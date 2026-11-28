@@ -171,7 +171,12 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
                 return nil, refuseUndeclaredAccessControl(firewall)
             }
 
-            effectiveAccessControl = mergeAccessControls(globalAccessControl, localAccessControl, firewall.config.Override.MergeStrategy)
+            mergedAccessControl, mergeErr := mergeAccessControls(firewall.name, globalAccessControl, localAccessControl, firewall.config.Override.MergeStrategy)
+            if nil != mergeErr {
+                return nil, mergeErr
+            }
+
+            effectiveAccessControl = mergedAccessControl
             accessControlSource = security.SourceMerged
         }
 
@@ -498,7 +503,31 @@ func refusePercentEscapedPath(firewallName string, field string, declaredPath st
     )
 }
 
-func mergeAccessControls(globalAccessControl *security.AccessControl, localAccessControl *security.AccessControl, strategy AccessControlMergeStrategy) *security.AccessControl {
+/* the merged rules meet NewAccessControl's refusals only here, so its panic is answered as Compile's error naming the firewall */
+func mergeAccessControls(
+    firewallName string,
+    globalAccessControl *security.AccessControl,
+    localAccessControl *security.AccessControl,
+    strategy AccessControlMergeStrategy,
+) (mergedAccessControl *security.AccessControl, mergeErr error) {
+    defer func() {
+        recoveredValue := recover()
+        if nil == recoveredValue {
+            return
+        }
+
+        refusal, isRefusal := recoveredValue.(*exception.Error)
+        if false == isRefusal {
+            panic(recoveredValue)
+        }
+
+        refusal.SetContextValue("firewallName", firewallName)
+        refusal.SetContextValue("field", "FirewallConfig.Override.MergeStrategy")
+
+        mergedAccessControl = nil
+        mergeErr = refusal
+    }()
+
     globalRules := make([]security.AccessControlRule, 0)
     localRules := make([]security.AccessControlRule, 0)
 
@@ -520,5 +549,5 @@ func mergeAccessControls(globalAccessControl *security.AccessControl, localAcces
         mergedRules = append(mergedRules, globalRules...)
     }
 
-    return security.NewAccessControl(mergedRules)
+    return security.NewAccessControl(mergedRules), nil
 }

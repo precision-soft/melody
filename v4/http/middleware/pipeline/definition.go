@@ -9,7 +9,7 @@ import (
 /* MiddlewareFactory builds a middleware against the booted kernel; an error refuses the build, naming the middleware. */
 type MiddlewareFactory func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error)
 
-/* HttpMiddlewareDefinition is one middleware of the pipeline as the builder orders it. Name and Factory are required at Build; a definition with an empty Name is skipped. The builder copies the lists when it takes the definition. */
+/* HttpMiddlewareDefinition is one middleware of the pipeline as the builder orders it. Name and Factory are required: an empty Name is refused when the builder takes the definition, a nil Factory at Build. The builder copies the lists when it takes the definition. */
 type HttpMiddlewareDefinition struct {
     Name string
 

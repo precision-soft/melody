@@ -53,8 +53,7 @@ func (instance *scope) RegisterScoped(
         )
     }
 
-    /* the "service." namespace is protected from substitution here too */
-    if true == strings.HasPrefix(serviceName, "service.") {
+    if true == strings.HasPrefix(serviceName, ProtectedServicePrefix) {
         return exception.NewError(
             "service is protected and cannot be registered as a scoped service",
             map[string]any{
@@ -84,15 +83,7 @@ func (instance *scope) MustRegisterScoped(
 ) {
     registerScopedErr := instance.RegisterScoped(serviceName, provider, options)
     if nil != registerScopedErr {
-        exception.Panic(
-            exception.NewError(
-                "failed to register scoped service on the scope",
-                map[string]any{
-                    "serviceName": serviceName,
-                },
-                registerScopedErr,
-            ),
-        )
+        exception.Panic(exception.FromError(registerScopedErr))
     }
 }
 
@@ -148,8 +139,10 @@ func (instance *scope) registerOnScope(
     containerIsClosed := containerInstance.isClosed
     _, containerHasName := containerInstance.providers[serviceName]
     containerTypeServiceNames := []string(nil)
+    containerIdentityType := reflect.Type(nil)
     if nil != canonicalType {
         containerTypeServiceNames = containerInstance.typeRegistrationNamesByType[canonicalType]
+        containerIdentityType = containerInstance.typeIdentityKeyToType[typeIdentityKey(canonicalType)]
     }
     containerInstance.mutex.RUnlock()
 
@@ -179,6 +172,28 @@ func (instance *scope) registerOnScope(
                 "serviceName": serviceName,
             },
             ErrScopedServiceIdAlreadyRegistered,
+        )
+    }
+
+    /* what the scope already holds answers before any provider, so a registration made after it would never be used */
+    if _, held := instance.instances[serviceName]; true == held {
+        return exception.NewError(
+            "the scope already holds the service, so a scoped registration of it would never be used",
+            map[string]any{
+                "serviceName": serviceName,
+            },
+            ErrScopedServiceIdAlreadyRegistered,
+        )
+    }
+
+    if _, held := instance.typeInstances[canonicalType]; true == held && nil != canonicalType && false == options.TypeRegistrationDisabled {
+        return exception.NewError(
+            "the scope already holds the service type, so a scoped registration of it would never be used",
+            map[string]any{
+                "serviceName": serviceName,
+                "serviceType": canonicalType.String(),
+            },
+            ErrScopedServiceTypeAlreadyRegistered,
         )
     }
 
@@ -218,6 +233,7 @@ func (instance *scope) registerOnScope(
         registerTypeErr := instance.registerTypeOnScopeLocked(
             canonicalType,
             containerTypeServiceNames,
+            containerIdentityType,
             serviceName,
             provider,
             false == options.TypeRegistrationRelaxed,
@@ -238,6 +254,7 @@ func (instance *scope) registerOnScope(
 func (instance *scope) registerTypeOnScopeLocked(
     canonicalType reflect.Type,
     containerTypeServiceNames []string,
+    containerIdentityType reflect.Type,
     serviceName string,
     provider providerAny,
     isStrict bool,
@@ -258,8 +275,8 @@ func (instance *scope) registerTypeOnScopeLocked(
         return nil
     }
 
-    /* a type whose identity key another scoped type claimed on this scope is refused, as the container refuses it */
-    if collidingType, collides := instance.scopedTypeIdentityCollision(canonicalType); true == collides {
+    /* a type whose identity key another type claimed, on this scope, in the plan or on the container, is refused, as the container refuses it */
+    if collidingType, collides := instance.scopedTypeIdentityCollision(canonicalType, containerIdentityType); true == collides {
         return exception.NewError(
             "scoped service type identity key collides with a different registered scoped type",
             map[string]any{
@@ -326,8 +343,12 @@ func (instance *scope) registerTypeOnScopeLocked(
     return nil
 }
 
-/* scopedTypeIdentityCollision reports a different scoped type registered on this scope under the same identity key; the same type is not a collision. */
-func (instance *scope) scopedTypeIdentityCollision(canonicalType reflect.Type) (reflect.Type, bool) {
+/* scopedTypeIdentityCollision reports a different type registered under the same identity key, on this scope or, through containerIdentityType, in the plan or on the container; the same type is not a collision. */
+func (instance *scope) scopedTypeIdentityCollision(canonicalType reflect.Type, containerIdentityType reflect.Type) (reflect.Type, bool) {
+    if nil != containerIdentityType && containerIdentityType != canonicalType {
+        return containerIdentityType, true
+    }
+
     identityKey := typeIdentityKey(canonicalType)
 
     for registeredType := range instance.ownTypeRegistrationNamesByType {

@@ -134,10 +134,10 @@ database-identity query a text run only performs under `--verbose`.
 
 The plain-text rendering escapes every control character visibly — the named C0 ones as `\n`, `\r`, `\t`, every
 other C0 one, DEL and the C1 block as `\xNN`, and the Unicode line and paragraph separators as `\uNNNN` —
-in every string the commands did not write themselves — the error text off the wire, the failed statement,
-the query names, the identity block the server answers and the migration names — and it does so before the
-table cells are measured, so the alignment counts the escaped spelling. The failed statement alone keeps its
-real line breaks. A byte that is not valid UTF-8 is rendered as `\xNN` of that byte, so a raw C1 introducer off the wire is shown rather than passed through or replaced by U+FFFD. The json rendering is the framework printer's, which spells the C1 block the encoder leaves raw as `\u00NN` escapes; a byte that is not valid UTF-8 reaches the document as U+FFFD, the encoder's documented answer.
+in every string the commands did not write themselves — the error text off the wire, the query names, the
+identity block the server answers and the migration names — and it does so before the table cells are
+measured, so the alignment counts the escaped spelling. A failed query prints its name and its error, never
+the statement, which may carry a secret into a CI or deploy log. A byte that is not valid UTF-8 is rendered as `\xNN` of that byte, so a raw C1 introducer off the wire is shown rather than passed through or replaced by U+FFFD. The json rendering is the framework printer's, which spells the C1 block the encoder leaves raw as `\u00NN` escapes; a byte that is not valid UTF-8 reaches the document as U+FFFD, the encoder's documented answer.
 
 The verbose `DATABASE` block is answered for MySQL and for PostgreSQL. Over a unix socket — the connection a
 local migration is most likely to take — PostgreSQL reports no server address, so the host reads
@@ -157,10 +157,12 @@ With the default prefix (`db`):
 
 - `db:init` — initializes the migrations tables.
 - `db:migrate` — applies pending migrations. A migration whose `Up` ran and whose mark in the migrations table failed is reported under `data.migrations.ranNotRecorded`, and the run writes a marker for it, a row `ranNotRecorded:<migrations table>:<name>` of the locks table beside bun's lock row; while a marker stands, the next `db:migrate` is refused before any `Up`, naming the migrations and the `--force` flag (`migrate.MigrateForceFlagName`), since running it again is what the report forbids. Insert its row in the migrations table or roll its change back by hand, then run with `--force`, which deletes the markers and migrates. The marker is written detached from the command's context, under `UnlockTimeout`, so a stop that cancels the run between the `Up` and the mark still leaves it. A marker the failed run could not write, the connection having died with the mark, is said in a warning, and the next run does not refuse: no process can write it then.
-- `db:rollback` — rolls back the last migration group.
-- `db:status` — shows applied and pending migrations.
-- `db:unlock` — unlocks the migrations table. It clears the lock whatever holds it, so it is run only once no migration is running against the database: a lock a live run holds, cleared, lets a second run apply the same set beside it. The failure of a run that could not release its lock names the table and this command.
+- `db:rollback` — rolls back the last migration group. It is refused while a marker stands, naming the migrations and the remedy, until run with `--force`, which deletes the markers and rolls back. A rollback whose `Down` ran and whose un-mark in the migrations table failed is reported under `data.migrations.rolledBackStillRecorded`, with a warning not to roll it back again, and the run writes a marker for it, `rolledBackStillRecorded:<migrations table>:<name>`, which `db:migrate` refuses on too: delete its row from the migrations table or apply its change again by hand, then run with `--force`.
+- `db:status` — shows applied and pending migrations, and the standing markers under `ranNotRecorded` and `rolledBackStillRecorded`, with the remedy in a warning.
+- `db:unlock` — unlocks the migrations table. A refused migration lock reads as held only from bun's own row for this migrations table, never from a marker or another set's lock, and a locks table that cannot be read names `db:init` for a database whose tables were never created. It clears the lock whatever holds it, so it is run only once no migration is running against the database: a lock a live run holds, cleared, lets a second run apply the same set beside it. The failure of a run that could not release its lock names the table and this command.
 - `db:create <migration-name>` — creates a Go migrations file.
+
+`db:create`, `db:init`, `db:migrate`, `db:rollback` and `db:unlock` journal a report the writer lost after their result landed, the file written or the change made, and exit 0, since a re-run would create a second migration or act a second time; `db:status`, whose report is its result, fails on it.
 
 Every command that reaches the database — `db:create` writes its file from the migrations collection alone and opens nothing — runs on the registry's DEDICATED migration connection — with the `mysql` and `pgsql` providers a pool with the driver's read and write deadlines lifted, so a DDL statement that legitimately runs for minutes is not cut mid-statement — and releases its hold on the way out through the registry's `CloseMigrationDatabase`. That connection recycles nothing by design, so leaving it memoized meant a migration run at the boot of a process that goes on to serve requests kept a deadline-less connection open for the life of that process. A provider whose migration door answers the very pool the registry holds for the name shares that pool, which belongs to the application: the release leaves it untouched.
 

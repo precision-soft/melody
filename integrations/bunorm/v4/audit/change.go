@@ -65,7 +65,7 @@ func changeSetWithIgnore(before any, after any, ignore map[string]struct{}, encr
 
     collectChanges(&changes, structValue(before, seen, false), structValue(after, seen, true), ignore, false, encryptedColumnsUnmasked, seen)
 
-    /* an empty result is returned as an empty slice, never a nil one: a nil slice marshals to the JSON literal null in the changes column, where a consumer reading it as an array errors out and cannot tell it from a genuinely absent change-set. An idempotent update and any non-struct model both land here. */
+    /* never nil: a nil slice marshals to null in the changes column, which an array reader cannot tell from an absent change-set */
     if 0 == len(changes) {
         return []Change{}
     }
@@ -89,8 +89,8 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
         return
     }
 
-    oldUsable := beforeValue.IsValid() && beforeValue.Type() == structType
-    newUsable := afterValue.IsValid() && afterValue.Type() == structType
+    oldUsable := true == beforeValue.IsValid() && beforeValue.Type() == structType
+    newUsable := true == afterValue.IsValid() && afterValue.Type() == structType
 
     for index := 0; index < structType.NumField(); index++ {
         field := structType.Field(index)
@@ -114,12 +114,12 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
                 embeddedAfter, afterCycle = structValueOf(afterValue.Field(index), seen, true)
             }
 
-            /* an embed leading back to a struct the walk is already inside contributes nothing: the frame that first reached that struct reports its fields, and descending again would repeat them until the stack is gone. Either side closing the loop drops the whole embed, because walking the other side alone would read as fields appearing or vanishing when nothing about them changed. */
+            /* an embed leading back into a struct the walk is inside would repeat its fields until the stack is gone, so it is dropped on both sides */
             if true == beforeCycle || true == afterCycle {
                 continue
             }
 
-            embedRedact := forceRedact || "redact" == field.Tag.Get("audit")
+            embedRedact := true == forceRedact || "redact" == field.Tag.Get("audit")
             collectChanges(changes, embeddedBefore, embeddedAfter, ignore, embedRedact, encryptedColumnsUnmasked, seen)
             continue
         }
@@ -134,7 +134,7 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
         }
 
         unmasked := true == encryptedColumnsUnmasked && false == forceRedact && "redact" != field.Tag.Get("audit") && true == isEncryptedColumnType(dereferencePointerType(field.Type))
-        redact := false == unmasked && (forceRedact || isRedactedField(field))
+        redact := false == unmasked && (true == forceRedact || true == isRedactedField(field))
 
         var oldValue any
         var newValue any
@@ -146,7 +146,7 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
         }
 
         if false == redact && false == unmasked {
-            redact = valueContainsRedactTag(oldValue) || valueContainsRedactTag(newValue)
+            redact = true == valueContainsRedactTag(oldValue) || true == valueContainsRedactTag(newValue)
         }
 
         if true == oldUsable && true == newUsable {
@@ -483,16 +483,9 @@ func auditFieldName(field reflect.StructField) (string, bool) {
         }
     }
 
-    first := tag
-    if comma := strings.IndexByte(tag, ','); -1 != comma {
-        first = tag[:comma]
-    }
-
-    if true == strings.HasPrefix(first, "rel:") || true == strings.HasPrefix(first, "m2m:") {
-        return "", true
-    }
-
-    if "" == first {
+    /* bun reads a leading key:value token as an option, never a column name, so such a field keeps its Go-derived name as an untagged one does */
+    first := splitBunTag(tag)[0]
+    if "" == first || true == strings.Contains(first, ":") {
         return field.Name, false
     }
 

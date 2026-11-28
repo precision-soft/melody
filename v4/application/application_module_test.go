@@ -812,3 +812,21 @@ func TestBoot_RefusesADuplicateModuleBeforeAnyPhaseRuns(t *testing.T) {
         t.Fatalf("expected the boot refused in the collision report before the failing phase, got %v: %s", runErr, output[max(0, len(output)-400):])
     }
 }
+
+type nilCliCommandModule struct {
+    fakeModule
+}
+
+func (instance *nilCliCommandModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+    return []clicontract.Command{&namedTestCommand{name: "probe:first"}, nil}
+}
+
+func TestBootModulesPostConfigurationResolve_ANilCliCommandIsRefusedNamingTheModuleAndTheIndex(t *testing.T) {
+    applicationInstance := newEnvironmentKeyBootApplication(t, nil)
+    applicationInstance.modules = []applicationcontract.Module{&nilCliCommandModule{fakeModule: fakeModule{name: "commands"}}}
+
+    refusal := refusalOf(t, applicationInstance.bootModulesPostConfigurationResolve)
+    if nil == refusal || "a module answered a nil cli command" != refusal.Message() || "commands" != refusal.Context()["module"] || 1 != refusal.Context()["index"] {
+        t.Fatalf("expected the nil command refused naming the module and the index, got %v", refusal)
+    }
+}

@@ -302,7 +302,7 @@ func TestMigrate_TheJudgeAndTheWholeRunShareOneConnection(t *testing.T) {
     responses := judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", "latin1"}}, "STRICT_TRANS_TABLES")
     responses[len(responses)-1] = scriptedSqlResponse{fragment: "ORDER BY", columns: []string{"id", "notes"}, rows: [][]driver.Value{{"7", "plain"}}}
     migrator, stub := newScriptedMigrator(t, responses)
-    migrator.db.DB.SetMaxIdleConns(0)
+    migrator.database.DB.SetMaxIdleConns(0)
 
     if _, runErr := migrator.MigrateEncrypt(testRuntime(), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes"}}); nil != runErr {
         t.Fatalf("run: %v", runErr)
@@ -424,7 +424,7 @@ func TestMigrate_AStalePinnedConnectionIsTradedOnceBeforeTheJudge(t *testing.T) 
 
 func TestMigrate_ARefusedJudgeHandsItsConnectionBack(t *testing.T) {
     migrator, _ := newScriptedMigrator(t, judgeTable(accountsColumns, [][]driver.Value{}, nil, "STRICT_TRANS_TABLES"))
-    migrator.db.DB.SetMaxOpenConns(1)
+    migrator.database.DB.SetMaxOpenConns(1)
 
     for attempt := 0; attempt < 2; attempt++ {
         bounded, cancel := context.WithTimeout(context.Background(), 2*time.Second)

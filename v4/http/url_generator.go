@@ -116,23 +116,23 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
         }
 
         if true == strings.HasPrefix(part, ":") {
-            paramName := strings.TrimPrefix(part, ":")
+            parameterName := strings.TrimPrefix(part, ":")
             isOptional := false
-            if true == strings.HasSuffix(paramName, "?") {
+            if true == strings.HasSuffix(parameterName, "?") {
                 isOptional = true
-                paramName = strings.TrimSuffix(paramName, "?")
+                parameterName = strings.TrimSuffix(parameterName, "?")
             }
 
-            value, exists := parameters[paramName]
+            value, exists := parameters[parameterName]
             if false == exists {
-                defaultValue, hasDefault := defaults[paramName]
+                defaultValue, hasDefault := defaults[parameterName]
                 if true == hasDefault {
                     value = defaultValue
                     exists = true
                 }
             } else if "" == value {
                 /* a non-empty default also fills in for a parameter supplied empty, which is what lets rejectNonTrailingOptionalParameter admit a non-trailing optional */
-                defaultValue, hasDefault := defaults[paramName]
+                defaultValue, hasDefault := defaults[parameterName]
                 if true == hasDefault && "" != defaultValue {
                     value = defaultValue
                 }
@@ -147,7 +147,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                     "route parameter missing",
                     exceptioncontract.Context{
                         "routeName":           routeName,
-                        "parameterName":       paramName,
+                        "parameterName":       parameterName,
                         "availableParameters": parameters,
                     },
                     nil,
@@ -164,7 +164,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                     "route parameter may not be empty",
                     exceptioncontract.Context{
                         "routeName":     routeName,
-                        "parameterName": paramName,
+                        "parameterName": parameterName,
                     },
                     nil,
                 )
@@ -176,20 +176,20 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                     "route parameter value cannot contain slash",
                     exceptioncontract.Context{
                         "routeName":     routeName,
-                        "parameterName": paramName,
+                        "parameterName": parameterName,
                         "value":         value,
                     },
                     nil,
                 )
             }
 
-            if regex, exists := requirements[paramName]; true == exists {
+            if regex, exists := requirements[parameterName]; true == exists {
                 if false == regex.MatchString(value) {
                     return "", exception.NewError(
                         "route parameter requirement failed",
                         exceptioncontract.Context{
                             "routeName":     routeName,
-                            "parameterName": paramName,
+                            "parameterName": parameterName,
                             "value":         value,
                         },
                         nil,
@@ -334,7 +334,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
             }
 
             for _, segment := range catchAllSegments {
-                resultParts = append(resultParts, url.PathEscape(segment))
+                resultParts = append(resultParts, escapeCatchAllSegment(segment))
             }
 
             /* a catch-all is terminal in registration and matching, so nothing after it is emitted */
@@ -366,3 +366,13 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
 }
 
 var _ httpcontract.UrlGenerator = (*UrlGenerator)(nil)
+
+/* escapeCatchAllSegment keeps the %2F the matcher writes for a slash decoded inside one segment, so a bound catch-all generates the path it was bound from */
+func escapeCatchAllSegment(segment string) string {
+    pieces := strings.Split(segment, "%2F")
+    for index, piece := range pieces {
+        pieces[index] = url.PathEscape(piece)
+    }
+
+    return strings.Join(pieces, "%2F")
+}

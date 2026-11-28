@@ -40,6 +40,8 @@ A `#` opens a comment when it is preceded by a space byte or by nothing: a whole
 
 A quoted value is kept byte for byte, whatever its encoding: the file is read as bytes and never decoded, so a password saved as Latin-1 between quotes reaches its parameter with exactly the bytes the file holds. An unquoted value that is not valid UTF-8 is refused at boot, naming the key and the file and never the value: quote it. The value is judged as godotenv reads it: a comment after it is not judged, and a second statement on its line is judged as its own value.
 
+One `.env` line is bounded by `EnvironmentSourceConfig.MaxLineBytes`, 1 MiB when left out, at least 1, unlimited refused; the application hands it `ApplicationConfig.EnvironmentMaxLineBytes`. A longer line refuses the load naming the field and the limit, never the line, and a value outside the rule is refused at construction naming the field.
+
 The environment name is resolved from `MELODY_ENV` inside the loaded `.env` values (the `.env.<name>` files it selects default to `dev` when it is missing or empty). See [`EnvironmentNameKey`](../../config/environment.go) and [`EnvironmentSource`](../../config/environment_source.go). A process whose `MELODY_ENV` no artifact sets fails the boot, in every mode, naming the key: the default selects the `.env.dev` files and turns the debug tooling on, so a production process would run on the development files without a word. A process environment variable does not set it; a command run before any `.env` exists, in a build stage for instance, writes one first (`printf 'MELODY_ENV=prod\n' > .env`). An http process whose `.env` artifacts contributed no key at all is refused for that first.
 
 **A present-but-empty `MELODY_ENV` selects the `.env.dev` files and then fails the boot.** The default above applies to the *file selection* — an empty value picks `dev` and `.env.dev` / `.env.dev.local` are loaded — but the parameter itself keeps the empty value it was given, and the kernel configuration refuses it: `environment may not be empty`, naming `MELODY_ENV`, `kernel.environment`, and the files the emptiness already selected. The two readers deliberately disagree, because an empty value is an accident of a rendered deployment template rather than a request to run in development, and the alternative — booting on the development files because a variable came out blank — is the failure mode worth refusing. Give it a value: a removed key is refused too, as a defaulted name, unless `.env.dev` sets it.
@@ -434,6 +436,7 @@ func registerConfiguration(
     )
 
     environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         environmentSource,
     )
     if nil != environmentErr {

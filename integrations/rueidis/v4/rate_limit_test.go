@@ -188,7 +188,7 @@ func TestRateLimiter_RedisRetryAfterIsTheCountersTtl(t *testing.T) {
     }
 }
 
-func TestRateLimiter_AKeyWithoutATtlAnswersNoRetryAfterAndIsRearmed(t *testing.T) {
+func TestRateLimiter_AKeyWithoutATtlIsRearmedAndAnswersTheRearmedWindowAsRetryAfter(t *testing.T) {
     client := rateLimiterTestClient(t)
     fullKey := rateLimiterTestPrefix + "persisted:" + t.Name()
     clearCounter(t, client, fullKey)
@@ -201,8 +201,8 @@ func TestRateLimiter_AKeyWithoutATtlAnswersNoRetryAfterAndIsRearmed(t *testing.T
     }
 
     decision, allowErr := limiter.Allow(rateLimiterTestRuntime(), t.Name(), httpcontract.AllowOptions{})
-    if nil != allowErr || true == decision.Allowed || 0 != decision.RetryAfter {
-        t.Fatalf("expected a denial with no RetryAfter, got %+v %v", decision, allowErr)
+    if nil != allowErr || true == decision.Allowed || time.Minute != decision.RetryAfter {
+        t.Fatalf("expected a denial retrying after the re-armed window, got %+v %v", decision, allowErr)
     }
 
     remaining, remainingErr := client.Do(context.Background(), client.B().Pttl().Key(fullKey).Build()).AsInt64()

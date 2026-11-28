@@ -177,6 +177,34 @@ func TestGeneratePath_CatchAllSplitsSegmentsAndTrimsSlashes(t *testing.T) {
     }
 }
 
+func TestGeneratePath_ACatchAllBoundFromAnEncodedSlashRoundTrips(t *testing.T) {
+    routeRegistry := NewRouteRegistry()
+    router := NewRouterWithRouteRegistry(routeRegistry)
+    urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
+
+    router.Handle(
+        "/download/*path...",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return EmptyResponse(200), nil
+        },
+        RouteOptions{Name: "download", Methods: []string{nethttp.MethodGet}},
+    )
+
+    matchResult, _ := router.Match(nethttp.MethodGet, "/download/a%2Fb/c d", "", "")
+    if nil == matchResult {
+        t.Fatal("expected the catch-all route to match")
+    }
+
+    pathValue, err := urlGenerator.GeneratePath("download", httpcontract.PathOptions{Parameters: map[string]string{"path": matchResult.Parameters["path"]}})
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if "/download/a%2Fb/c%20d" != pathValue {
+        t.Fatalf("expected the bound value to generate the path it was bound from, got %q from %q", pathValue, matchResult.Parameters["path"])
+    }
+}
+
 func TestGeneratePath_EscapesParameterSpecialCharacters(t *testing.T) {
     routeRegistry := NewRouteRegistry()
     router := NewRouterWithRouteRegistry(routeRegistry)

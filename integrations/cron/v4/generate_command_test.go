@@ -4809,14 +4809,14 @@ func TestJudgeTheLogsRoot_AnExistingRoot(t *testing.T) {
     } {
         withFakeLogsRoot(t, testCase.entries, testCase.groups, testCase.acl)
 
-        judgeErr := judgeTheLogsRoot(root, testCase.writers)
+        judgeErr := judgeTheLogsRoot(root, testCase.writers, DefaultGeneratorDirectoryMode)
         if testCase.refused != (nil != judgeErr) {
             t.Fatalf("%s: expected refused %v, got %v", name, testCase.refused, judgeErr)
         }
     }
 
     withFakeLogsRoot(t, map[string]fakeDirectory{root: {mode: 0o644}}, []string{}, false)
-    if judgeErr := judgeTheLogsRoot(root, direct); nil == judgeErr || false == strings.Contains(judgeErr.Error(), "is not a directory") {
+    if judgeErr := judgeTheLogsRoot(root, direct, DefaultGeneratorDirectoryMode); nil == judgeErr || false == strings.Contains(judgeErr.Error(), "is not a directory") {
         t.Fatalf("expected a root that is a file refused as such, got %v", judgeErr)
     }
 }
@@ -4866,3 +4866,56 @@ func TestRun_ARefusedLogsRootLeavesNothingBehind(t *testing.T) {
     }
 }
 
+
+func TestCreateTheLogsRoot_ARootGeneratorRefusesAMissingRootItsSubdirectoryWritersCouldNotEnterUnderTheModeItWouldGet(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, knownAccount)
+
+    for name, testCase := range map[string]struct {
+        directoryMode os.FileMode
+        umask         os.FileMode
+        refused       bool
+    }{
+        "a mode without the others' search":       {directoryMode: 0o750, refused: true},
+        "a umask taking the others' search away":  {directoryMode: 0o755, umask: 0o027, refused: true},
+        "the default mode under the common umask": {directoryMode: 0o755, umask: 0o022},
+    } {
+        root := filepath.Join(t.TempDir(), "logs")
+        withFakeLogsRoot(t, map[string]fakeDirectory{}, []string{}, false)
+
+        previousUmask := logDirectoryUmask
+        logDirectoryUmask = func() os.FileMode { return testCase.umask }
+
+        options := logsRootOptions(root)
+        options.directoryMode = testCase.directoryMode
+
+        createErr := createTheLogsRoot([]*ScheduledCommand{scheduledLogging("a:job", "deploy", "reports/a.log")}, options, true)
+        logDirectoryUmask = previousUmask
+
+        if testCase.refused != (nil != createErr) {
+            t.Fatalf("%s: expected refused %v, got %v", name, testCase.refused, createErr)
+        }
+
+        if true == testCase.refused {
+            if fmt.Sprint([]string{"deploy"}) != fmt.Sprint(refusalUsers(t, createErr)) {
+                t.Fatalf("%s: expected the subdirectory writer named, got %v", name, createErr)
+            }
+
+            if _, statErr := os.Stat(root); false == errors.Is(statErr, os.ErrNotExist) {
+                t.Fatalf("%s: expected nothing created after the refusal, got %v", name, statErr)
+            }
+        }
+    }
+}
+
+func TestProcessUmask_ReadsTheUmaskOfTheProcess(t *testing.T) {
+    current := syscall.Umask(0o027)
+    defer syscall.Umask(current)
+
+    if _, statErr := os.Stat("/proc/self/status"); nil != statErr {
+        t.Skip("no /proc on this host")
+    }
+
+    if os.FileMode(0o027) != processUmask() {
+        t.Fatalf("expected the umask 0027 read, got %o", processUmask())
+    }
+}

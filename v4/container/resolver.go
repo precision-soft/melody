@@ -44,7 +44,7 @@ func resolvedAs[T any](serviceName string, value any, getErr error) (T, error) {
         var melodyErr *exception.Error
         isMelodyErr := exception.ChainAs(getErr, &melodyErr)
 
-        /* the original error travels out whole; the service name is written into its context only where none is named yet, so a nested failure keeps the name of the service that failed, and an error value a provider returns again keeps the name it was first resolved under rather than each resolution's */
+        /* the service name goes into the context only where none is named yet, so a nested or re-returned error keeps the name it failed under */
         if true == isMelodyErr && nil != melodyErr {
             if _, named := melodyErr.Context()["serviceName"]; false == named {
                 melodyErr.SetContextValue("serviceName", serviceName)
@@ -63,8 +63,8 @@ func resolvedAs[T any](serviceName string, value any, getErr error) (T, error) {
         )
     }
 
-    typedValue, ok := value.(T)
-    if false == ok {
+    typedValue, isTyped := value.(T)
+    if false == isTyped {
         var zero T
 
         expectedType := reflect.TypeOf((*T)(nil)).Elem()
@@ -141,7 +141,7 @@ func resolvedByTypeAs[T any](value any, getByTypeErr error) (T, error) {
         var melodyErr *exception.Error
         isMelodyErr := exception.ChainAs(getByTypeErr, &melodyErr)
 
-        /* dressed as the name-keyed twin dresses it: the type written into the context only where none is named yet, so a nested failure keeps the type of the service that failed */
+        /* the type goes into the context only where none is named yet, so a nested failure keeps the type of the service that failed */
         if true == isMelodyErr && nil != melodyErr {
             if false == failureNamesAnotherType(melodyErr, "serviceType", canonicalTargetType.String()) {
                 melodyErr.SetContextValue("serviceType", canonicalTargetType.String())
@@ -159,9 +159,10 @@ func resolvedByTypeAs[T any](value any, getByTypeErr error) (T, error) {
         )
     }
 
-    typedValue, ok := value.(T)
-    if false == ok {
+    typedValue, isTyped := value.(T)
+    if false == isTyped {
         var zero T
+
         return zero, exception.NewError(
             "resolved service has unexpected type",
             map[string]any{
@@ -169,7 +170,7 @@ func resolvedByTypeAs[T any](value any, getByTypeErr error) (T, error) {
                 "canonicalType": canonicalTargetType.String(),
                 "actualType":    typeString(value),
             },
-            nil,
+            ErrServiceTypeMismatch,
         )
     }
 

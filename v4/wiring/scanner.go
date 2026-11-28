@@ -363,6 +363,10 @@ func refuseDetachedDirectives(fileSet *token.FileSet, currentPath string, fileNo
         }
 
         for _, comment := range commentGroup.List {
+            if blockErr := refuseBlockCommentDirective(fileSet, currentPath, comment, ""); nil != blockErr {
+                return blockErr
+            }
+
             text := strings.TrimSpace(comment.Text)
             if false == strings.HasPrefix(text, directivePrefix) {
                 continue
@@ -483,6 +487,20 @@ func parseDirectives(
                 )
             }
 
+            /* the constant lands verbatim in the generated source, so a selector, a second name or a non-identifier is refused rather than rendered or dropped */
+            if 1 < len(fields) || false == token.IsIdentifier(fields[0]) {
+                return nil, exception.NewError(
+                    "a service directive names exactly one exported constant of the scanned package",
+                    map[string]any{
+                        "directive":   text,
+                        "constructor": functionDeclaration.Name.Name,
+                        "file":        currentPath,
+                        "line":        fileSet.Position(comment.Pos()).Line,
+                    },
+                    nil,
+                )
+            }
+
             directives.serviceNameIdentifier = fields[0]
 
             continue
@@ -527,6 +545,10 @@ func parseDirectives(
             continue
         }
 
+        if blockErr := refuseBlockCommentDirective(fileSet, currentPath, comment, functionDeclaration.Name.Name); nil != blockErr {
+            return nil, blockErr
+        }
+
         /* a directive written with a blank after the slashes reads as prose and fails open as a typo does, so the scan names the spelling it expected */
         if spelled, isSpaced := spacedDirective(text); true == isSpaced {
             return nil, exception.NewError(
@@ -558,6 +580,35 @@ func parseDirectives(
     }
 
     return directives, nil
+}
+
+/* refuseBlockCommentDirective refuses a directive written as a block comment, melody:scoped between block delimiters for //melody:scoped: the scan reads line-comment directives alone, so it would read as prose and fail open as a typo does, a scoped service registered as a singleton, an ignored constructor registered */
+func refuseBlockCommentDirective(fileSet *token.FileSet, currentPath string, comment *ast.Comment, constructorName string) error {
+    text := strings.TrimSpace(comment.Text)
+    if false == strings.HasPrefix(text, "/*") {
+        return nil
+    }
+
+    inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "/*"), "*/"))
+    if false == strings.HasPrefix(inner, strings.TrimPrefix(directivePrefix, "//")) {
+        return nil
+    }
+
+    context := map[string]any{
+        "directive": text,
+        "expected":  "//" + strings.TrimSpace(strings.SplitN(inner, "\n", 2)[0]),
+        "file":      currentPath,
+        "line":      fileSet.Position(comment.Pos()).Line,
+    }
+    if "" != constructorName {
+        context["constructor"] = constructorName
+    }
+
+    return exception.NewError(
+        "a melody directive is written as a block comment; write it as a line comment with no blank after the slashes",
+        context,
+        nil,
+    )
 }
 
 /* spacedDirective answers the directive a line comment spells with blanks after its slashes, "// melody:ignore" for //melody:ignore, and whether it does */

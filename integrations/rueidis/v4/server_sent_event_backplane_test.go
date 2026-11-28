@@ -239,6 +239,7 @@ func TestServerSentEventBackplane_PublishAppliesCallTimeout(t *testing.T) {
     client := newTokenStoreClient(t)
 
     backplane := &ServerSentEventBackplane{
+        logger: logging.NewNopLogger(),
         client:      client,
         channel:     "melody:sse:test:timeout",
         origin:      "test-origin",
@@ -281,6 +282,7 @@ func newDeadlineRecordingBackplane(client *deadlineRecordingClient, callTimeout 
     lifetime, cancel := context.WithCancel(context.Background())
 
     return &ServerSentEventBackplane{
+        logger: logging.NewNopLogger(),
         client:      client,
         channel:     "melody:sse:test:caller-context",
         origin:      "test-origin",
@@ -406,7 +408,7 @@ func TestServerSentEventBackplane_PublishEndsWhenTheBackplaneCloses(t *testing.T
 }
 
 func TestServerSentEventBackplane_AListenerOutlivingTheDeadlineAnswersTheDeadline(t *testing.T) {
-    backplane := &ServerSentEventBackplane{hub: melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), cancel: func() {}, listenerDone: make(chan struct{})}
+    backplane := &ServerSentEventBackplane{logger: logging.NewNopLogger(), hub: melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), cancel: func() {}, listenerDone: make(chan struct{})}
 
     closeContext, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
     defer cancel()
@@ -420,7 +422,7 @@ func TestServerSentEventBackplane_AListenerOutlivingTheDeadlineAnswersTheDeadlin
 func TestServerSentEventBackplane_AListenerThatLeftAnswersNilEvenPastTheDeadline(t *testing.T) {
     listenerDone := make(chan struct{})
     close(listenerDone)
-    backplane := &ServerSentEventBackplane{hub: melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), cancel: func() {}, listenerDone: listenerDone}
+    backplane := &ServerSentEventBackplane{logger: logging.NewNopLogger(), hub: melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), cancel: func() {}, listenerDone: listenerDone}
 
     closeContext, cancel := context.WithCancel(t.Context())
     cancel()

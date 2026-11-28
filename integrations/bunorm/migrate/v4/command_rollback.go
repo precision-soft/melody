@@ -1,6 +1,10 @@
 package migrate
 
 import (
+    "context"
+    "strings"
+    "time"
+
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -26,7 +30,13 @@ func (instance *RollbackCommand) Description() string {
 func (instance *RollbackCommand) Flags() []clicontract.Flag {
     return output.MergeFlags(
         output.StandardFlags(),
-        []clicontract.Flag{instance.base.managerFlag()},
+        []clicontract.Flag{
+            instance.base.managerFlag(),
+            &clicontract.BoolFlag{
+                Name:  MigrateForceFlagName,
+                Usage: "roll back although a migration of an earlier run stands as ran but not recorded, or as rolled back but still recorded, clearing its marker: pass it once the migrations table and the schema agree again",
+            },
+        },
     )
 }
 
@@ -39,6 +49,9 @@ func (instance *RollbackCommand) runRollback(
     commandContext *clicontract.CommandContext,
     outputInstance *commandOutput,
 ) (runErr error) {
+    /* the change this command makes is its result, so a report the writer lost after the change landed is journaled rather than failing a run the operator would then repeat */
+    outputInstance.reportLostWritesTo(instance.base.journal(runtimeInstance))
+
     /* the per-query lines print through the command output's writer, so a write the report lost there is remembered by finish too */
     runnerOption := runnerOptionsForCommand(outputInstance.writer, outputInstance.options)
     ctx := withRunnerOptions(runtimeInstance.Context(), runnerOption)
@@ -47,7 +60,7 @@ func (instance *RollbackCommand) runRollback(
         ctx = withEmptyMigrationWarner(ctx, outputInstance.printWarning)
     }
 
-    db, managerName, migrator, tables, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
+    database, managerName, migrator, tables, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
     if nil != resolveErr {
         return resolveErr
     }
@@ -55,7 +68,7 @@ func (instance *RollbackCommand) runRollback(
 
     /* take the bun migration lock so two replicas rolling back concurrently cannot both act on the same applied group. */
     if lockErr := migrator.Lock(ctx); nil != lockErr {
-        return lockRefusal(ctx, db, lockErr, managerName, tables.locks, instance.base.config.CommandPrefix+":unlock")
+        return lockRefusal(ctx, database, lockErr, managerName, tables, instance.base.config.CommandPrefix)
     }
     /* the unlock failure becomes the command's verdict only when the rollback itself succeeded: a failed rollback keeps its own error, with the unlock failure printed beside it */
     defer func() {
@@ -65,14 +78,25 @@ func (instance *RollbackCommand) runRollback(
         }
     }()
 
-    if identityErr := instance.base.printDatabaseIdentity(ctx, db, outputInstance); nil != identityErr {
+    if identityErr := instance.base.printDatabaseIdentity(ctx, database, outputInstance); nil != identityErr {
         return identityErr
+    }
+
+    /* a migration an earlier run left half recorded makes the migrations table lie about the schema, so a Down chosen from it may undo what was never done */
+    if markerErr := clearRanNotRecordedMarkers(ctx, database, tables, managerName, commandContext.Bool(MigrateForceFlagName), outputInstance); nil != markerErr {
+        return markerErr
     }
 
     group, rollbackErr := migrator.Rollback(ctx)
     if nil != rollbackErr {
         /* bun hands the walked group back whole beside the failure, so which migrations were rolled back cannot be read from it; the group is reported so the operator checks those names in the migrations table */
         printRollbackGroupOnFailure(outputInstance, managerName, group)
+
+        if rolledBackStillRecorded := rolledBackStillRecordedOnFailure(ctx, migrator, group, rollbackErr, instance.base.unlockTimeout); "" != rolledBackStillRecorded {
+            outputInstance.printMigrationsBlock("rolledBackStillRecorded", "ROLLED BACK BUT STILL RECORDED", []string{rolledBackStillRecorded})
+            outputInstance.printWarning(rolledBackStillRecorded + " was rolled back but its row stayed in " + tables.migrations + ": do not roll it back again; delete its row from " + tables.migrations + ", or apply its change again by hand")
+            writeStandingMarker(ctx, database, tables, rolledBackStillRecordedMarkerPrefix(tables.migrations)+rolledBackStillRecorded, rolledBackStillRecorded, outputInstance, instance.base.unlockTimeout)
+        }
 
         return rollbackErr
     }
@@ -128,4 +152,39 @@ func printRollbackGroupOnFailure(outputInstance *commandOutput, managerName stri
     })
 
     outputInstance.printMigrationsBlock("rollbackGroup", "ROLLBACK GROUP MIGRATIONS", names)
+}
+
+/* rolledBackStillRecordedOnFailure answers the migration of a failed rollback whose Down ran and whose un-mark failed. bun answers an empty group for a failure before its walk, prefixes the failure of a Down with "<name>: down: " and returns the failure of an un-mark bare, so a bare failure beside a walked group is an un-mark; the migration is the last of the group the migrations table still records, read on a context of its own since a cancelled command is the commonest cause. */
+func rolledBackStillRecordedOnFailure(ctx context.Context, migrator *migrate.Migrator, group *migrate.MigrationGroup, rollbackErr error, readTimeout time.Duration) string {
+    names := migrationNamesOf(group)
+    if 0 == len(names) || nil == rollbackErr {
+        return ""
+    }
+
+    for _, name := range names {
+        if true == strings.HasPrefix(rollbackErr.Error(), name+": down: ") {
+            return ""
+        }
+    }
+
+    readContext, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+    defer cancelRead()
+
+    statuses, statusErr := migrator.MigrationsWithStatus(readContext)
+    if nil != statusErr {
+        return ""
+    }
+
+    recorded := make(map[string]struct{}, len(statuses))
+    for _, migration := range statuses.Applied() {
+        recorded[migration.Name] = struct{}{}
+    }
+
+    for index := len(names) - 1; 0 <= index; index-- {
+        if _, isRecorded := recorded[names[index]]; true == isRecorded {
+            return names[index]
+        }
+    }
+
+    return ""
 }

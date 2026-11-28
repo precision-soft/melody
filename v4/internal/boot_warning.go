@@ -15,6 +15,7 @@ const (
     BootWarningNameRetryPolicyServiceIgnored                  = "messagebus.retryPolicyServiceIgnored"
     BootWarningNameServiceBuiltAtBootFailed                   = "application.service.builtAtBootFailed"
     BootWarningNameCsrfDisabledOnLoginFirewall                = "security.csrfDisabledOnLoginFirewall"
+    BootWarningNameMessageBusConfigIgnored                    = "messagebus.configIgnored"
 )
 
 /* BootWarningRegistry holds the codes one application writes: the framework's own rows, then the ones its modules declare at boot, so two applications in one process never see each other's declarations */
@@ -33,6 +34,7 @@ func NewBootWarningRegistry() *BootWarningRegistry {
             BootWarningNameRetryPolicyServiceIgnored,
             BootWarningNameServiceBuiltAtBootFailed,
             BootWarningNameCsrfDisabledOnLoginFirewall,
+            BootWarningNameMessageBusConfigIgnored,
         },
     }
 }

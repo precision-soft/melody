@@ -94,13 +94,13 @@ func (instance *TablePrinter) Print(
         )
 
         if "" != envelope.Meta.Version.Application {
-            _, _ = fmt.Fprintf(writer, "APPLICATION: %s\n", envelope.Meta.Version.Application)
+            _, _ = fmt.Fprintf(writer, "APPLICATION: %s\n", escapeLine(envelope.Meta.Version.Application))
         }
         if "" != envelope.Meta.Version.Melody {
-            _, _ = fmt.Fprintf(writer, "MELODY: %s\n", envelope.Meta.Version.Melody)
+            _, _ = fmt.Fprintf(writer, "MELODY: %s\n", escapeLine(envelope.Meta.Version.Melody))
         }
         if "" != envelope.Meta.Version.Go {
-            _, _ = fmt.Fprintf(writer, "GO: %s\n", envelope.Meta.Version.Go)
+            _, _ = fmt.Fprintf(writer, "GO: %s\n", escapeLine(envelope.Meta.Version.Go))
         }
 
         _, _ = fmt.Fprintln(writer)

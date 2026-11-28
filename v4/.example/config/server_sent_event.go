@@ -6,6 +6,7 @@ import (
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     melodywebsocket "github.com/precision-soft/melody/integrations/websocket/v4"
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
+    "github.com/precision-soft/melody/v4/.example/route"
     "github.com/precision-soft/melody/v4/.example/subscriber"
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/.example/security"
@@ -73,7 +74,7 @@ func (instance *Module) eventStreamRevision() handlerevent.StreamRevisionConfig 
 }
 
 /* websocketRouteName names the /ws route, whose topic StreamTopicGateMiddleware gates, whose connections StreamSlotMiddleware counts in the event stream's slots and whose account StreamRevisionMiddleware re-reads */
-const websocketRouteName = "example.websocket"
+const websocketRouteName = route.WebsocketName
 
 /* websocketModuleConfig serves the hub over /ws beside the event stream, on the topic the query names as the event stream reads it, the hub resolved through each connection's runtime since its provider builds it at boot, after the routes are registered. IdleTimeout is written out although thirty seconds is its default: the keepalive ping is the only thing that reaps a tab that went away without a fin. OriginPatterns stays unset on purpose: the upgrade authenticates through the session cookie, which a browser sends cross-site too, so the library's same-origin default is what stops a foreign page riding a visitor's session; a client that sends no Origin header is not origin-checked. */
 func websocketModuleConfig() melodywebsocket.ModuleConfig {
@@ -81,7 +82,7 @@ func websocketModuleConfig() melodywebsocket.ModuleConfig {
         Streams: []melodywebsocket.StreamConfig{
             {
                 Hub:       subscriber.CatalogNotificationHubFromRuntime,
-                Path:      "/ws",
+                Path:      route.WebsocketPattern,
                 RouteName: websocketRouteName,
                 Handler: melodywebsocket.StreamHandlerConfig{
                     TopicResolver: handlerevent.TopicOf,

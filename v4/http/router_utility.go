@@ -83,16 +83,31 @@ func ControllerHandler(
         )
     }
 
-    firstParamType := controllerType.In(0)
+    firstParameterType := controllerType.In(0)
     requestContractType := reflect.TypeOf((*httpcontract.Request)(nil)).Elem()
-    if false == firstParamType.Implements(requestContractType) {
+    if false == firstParameterType.Implements(requestContractType) {
         exception.Panic(
             exception.NewError(
                 "first controller argument must implement http request contract",
                 exceptioncontract.Context{
                     "type":     controllerType.String(),
                     "expected": requestContractType.String(),
-                    "actual":   firstParamType.String(),
+                    "actual":   firstParameterType.String(),
+                },
+                nil,
+            ),
+        )
+    }
+
+    /* a middleware may hand the controller another implementation of the contract, so a concrete type would fail inside the call at request time */
+    if requestContractType != firstParameterType {
+        exception.Panic(
+            exception.NewError(
+                "first controller argument must be the http request contract",
+                exceptioncontract.Context{
+                    "type":     controllerType.String(),
+                    "expected": requestContractType.String(),
+                    "actual":   firstParameterType.String(),
                 },
                 nil,
             ),
@@ -163,14 +178,14 @@ func ControllerHandler(
         runtimeInterfaceType := reflect.TypeOf((*containercontract.Runtime)(nil)).Elem()
 
         for index := 1; index < controllerType.NumIn(); index++ {
-            paramType := controllerType.In(index)
+            parameterType := controllerType.In(index)
 
-            if runtimeInterfaceType == paramType {
+            if runtimeInterfaceType == parameterType {
                 arguments[index] = reflect.ValueOf(runtimeInstance)
                 continue
             }
 
-            dependency, err := runtime.FromRuntimeByReflectType(runtimeInstance, paramType)
+            dependency, err := runtime.FromRuntimeByReflectType(runtimeInstance, parameterType)
             if nil != err {
                 return nil, err
             }
@@ -400,7 +415,7 @@ func writeResponse(
             /* a session the cookie did not name has no entry to remove and no copy to bury */
             deleteAnsweredUnavailable := false
 
-            if true == requestNamesSession(request, sessionInstance.Id()) {
+            if true == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) {
                 persistenceRuntime, err := openPersistenceRuntime()
                 if nil == err {
                     err = sessionManager.DeleteSession(persistenceRuntime, sessionInstance.Id())
@@ -420,10 +435,10 @@ func writeResponse(
                         closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
 
                         if true == unavailable {
-                            response = sessionUnavailableResponse(unavailableRetryAfter)
+                            response = sessionUnavailableResponse(runtimeInstance, request, unavailableRetryAfter)
                             deleteAnsweredUnavailable = true
                         } else {
-                            response = EmptyResponse(nethttp.StatusInternalServerError)
+                            response = renderErrorResponse(runtimeInstance, request, nethttp.StatusInternalServerError, "internal server error", nil)
                         }
                     }
                 }
@@ -434,7 +449,7 @@ func writeResponse(
             }
         } else if true == sessionModified {
             /* a discarded response carries no Set-Cookie, so nothing could reference a session stored for it */
-            if true == responseIsDiscarded && false == requestNamesSession(request, sessionInstance.Id()) {
+            if true == responseIsDiscarded && false == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) {
                 sessionPersistFailed = true
 
                 logger := logging.LoggerFromRuntime(runtimeInstance)
@@ -482,9 +497,9 @@ func writeResponse(
                     closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
 
                     if true == unavailable {
-                        response = sessionUnavailableResponse(unavailableRetryAfter)
+                        response = sessionUnavailableResponse(runtimeInstance, request, unavailableRetryAfter)
                     } else {
-                        response = EmptyResponse(nethttp.StatusInternalServerError)
+                        response = renderErrorResponse(runtimeInstance, request, nethttp.StatusInternalServerError, "internal server error", nil)
                     }
                 } else {
                     setSessionCookie(response, sessionCookie(request, forwardedHeadersPolicy, sessionCookiePolicy, sessionInstance.Id()))
@@ -575,8 +590,8 @@ func isClientAbortWriteError(request httpcontract.Request, err error) bool {
     return context.Canceled == context.Cause(request.HttpRequest().Context())
 }
 
-func sessionUnavailableResponse(unavailableRetryAfter time.Duration) httpcontract.Response {
-    response := EmptyResponse(nethttp.StatusServiceUnavailable)
+func sessionUnavailableResponse(runtimeInstance containercontract.Runtime, request httpcontract.Request, unavailableRetryAfter time.Duration) httpcontract.Response {
+    response := renderErrorResponse(runtimeInstance, request, nethttp.StatusServiceUnavailable, "service unavailable", nil)
 
     if 0 >= unavailableRetryAfter {
         unavailableRetryAfter = config.DefaultUnavailableRetryAfter
@@ -641,7 +656,7 @@ func sessionPersistenceRuntime(
     return runtime.WithContext(runtimeInstance, persistenceContext), cancel, nil
 }
 
-func requestNamesSession(request httpcontract.Request, sessionId string) bool {
+func requestNamesSession(request httpcontract.Request, sessionCookiePolicy httpcontract.SessionCookiePolicy, sessionId string) bool {
     if true == internal.IsNilInterface(request) || "" == sessionId {
         return false
     }
@@ -651,7 +666,7 @@ func requestNamesSession(request httpcontract.Request, sessionId string) bool {
         return false
     }
 
-    cookie, cookieErr := httpRequest.Cookie(session.SessionCookieName)
+    cookie, cookieErr := httpRequest.Cookie(resolveSessionCookieName(sessionCookiePolicy))
     if nil != cookieErr || nil == cookie {
         return false
     }
@@ -666,7 +681,7 @@ func sessionCookie(
     sessionId string,
 ) *nethttp.Cookie {
     return &nethttp.Cookie{
-        Name:     session.SessionCookieName,
+        Name:     resolveSessionCookieName(sessionCookiePolicy),
         Value:    sessionId,
         Path:     resolveSessionCookiePath(sessionCookiePolicy),
         Domain:   sessionCookiePolicy.Domain,
@@ -691,6 +706,14 @@ func expiringSessionCookie(
 func setSessionCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
     SetCookie(response, cookie)
     markResponsePrivateForSessionCookie(response)
+}
+
+func resolveSessionCookieName(sessionCookiePolicy httpcontract.SessionCookiePolicy) string {
+    if "" == sessionCookiePolicy.Name {
+        return session.DefaultSessionCookieName
+    }
+
+    return sessionCookiePolicy.Name
 }
 
 func resolveSessionCookiePath(sessionCookiePolicy httpcontract.SessionCookiePolicy) string {
@@ -1156,9 +1179,6 @@ func matchPath(
                     }
 
                     parameters[wildcardName] = rest
-                    if RouteAttributeLocale == wildcardName {
-                        parameters[RouteAttributeLocale] = rest
-                    }
                 }
 
                 return parameters, true
@@ -1177,9 +1197,6 @@ func matchPath(
                 }
 
                 parameters[wildcardName] = pathPart
-                if RouteAttributeLocale == wildcardName {
-                    parameters[RouteAttributeLocale] = pathPart
-                }
             }
 
             pathIndex++
@@ -1189,15 +1206,10 @@ func matchPath(
         }
 
         if pathIndex >= len(pathSegments) {
-            if true == strings.HasPrefix(routePart, ":") {
-                paramName := strings.TrimPrefix(routePart, ":")
-                if true == strings.HasSuffix(paramName, "?") {
-                    paramName = strings.TrimSuffix(paramName, "?")
+            if true == strings.HasPrefix(routePart, ":") && true == strings.HasSuffix(routePart, "?") {
+                patternIndex++
 
-                    patternIndex++
-
-                    continue
-                }
+                continue
             }
 
             return nil, false
@@ -1219,22 +1231,18 @@ func matchPath(
                 return nil, false
             }
 
-            paramName := strings.TrimPrefix(routePart, ":")
-            if true == strings.HasSuffix(paramName, "?") {
-                paramName = strings.TrimSuffix(paramName, "?")
+            parameterName := strings.TrimPrefix(routePart, ":")
+            if true == strings.HasSuffix(parameterName, "?") {
+                parameterName = strings.TrimSuffix(parameterName, "?")
             }
 
-            if regex, exists := routeDefinition.requirements[paramName]; true == exists {
+            if regex, exists := routeDefinition.requirements[parameterName]; true == exists {
                 if false == regex.MatchString(pathPart) {
                     return nil, false
                 }
             }
 
-            parameters[paramName] = pathPart
-
-            if RouteAttributeLocale == paramName {
-                parameters[RouteAttributeLocale] = pathPart
-            }
+            parameters[parameterName] = pathPart
 
             pathIndex++
             patternIndex++

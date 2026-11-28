@@ -10,9 +10,12 @@ import (
     "time"
 
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
+    melodyclock "github.com/precision-soft/melody/v4/clock"
+    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/precision-soft/melody/v4/security/totp"
     bun "github.com/uptrace/bun"
@@ -85,11 +88,37 @@ type PendingEnrollment struct {
     CreatedAt      time.Time                                                    `bun:"created_at,notnull"`
 }
 
-/* PendingEnrollmentLifetime is how long a pending enrollment stays confirmable: a set-up abandoned, its key photographed or copied, does not stay a factor in waiting for the life of the account */
-const PendingEnrollmentLifetime = 15 * time.Minute
+/* DefaultPendingEnrollmentLifetime is how long a pending enrollment stays confirmable when StoreConfig leaves it out: a set-up abandoned, its key photographed or copied, does not stay a factor in waiting for the life of the account */
+const DefaultPendingEnrollmentLifetime = 15 * time.Minute
 
-func NewStore(database *bun.DB) *Store {
-    return &Store{database: database}
+/* StoreConfig declares the store. Clock is what the pending lifetime, the enrollment stamps and the doors' code verification read, the system clock when left out, a typed nil refused; PendingEnrollmentLifetime is DefaultPendingEnrollmentLifetime when left out and at least one second. */
+type StoreConfig struct {
+    Clock                     clockcontract.Clock
+    PendingEnrollmentLifetime time.Duration
+}
+
+func NewStore(database *bun.DB, config StoreConfig) *Store {
+    clockInstance, clockErr := melodyclock.ResolveOptionalClock(config.Clock, "two-factor store", "StoreConfig.Clock")
+    if nil != clockErr {
+        exception.Panic(exception.FromError(clockErr))
+    }
+
+    pendingLifetime := config.PendingEnrollmentLifetime
+    if 0 == pendingLifetime {
+        pendingLifetime = DefaultPendingEnrollmentLifetime
+    }
+
+    if time.Second > pendingLifetime {
+        exception.Panic(
+            exception.NewError(
+                "the pending enrollment lifetime is under one second",
+                exceptioncontract.Context{"field": "StoreConfig.PendingEnrollmentLifetime", "lifetime": pendingLifetime.String()},
+                nil,
+            ),
+        )
+    }
+
+    return &Store{database: database, clock: clockInstance, pendingLifetime: pendingLifetime}
 }
 
 /* ServiceStore is the container name of the store the two doors and the enrollment release read. */
@@ -113,7 +142,14 @@ func StoreFromRuntime(runtimeInstance melodycontainercontract.Runtime) (*Store, 
 }
 
 type Store struct {
-    database *bun.DB
+    database        *bun.DB
+    clock           clockcontract.Clock
+    pendingLifetime time.Duration
+}
+
+/* Clock is the clock the doors verify a code against, the one the sign-in's authenticator reads */
+func (instance *Store) Clock() clockcontract.Clock {
+    return instance.clock
 }
 
 /* Enroll generates a fresh secret and recovery codes for a user, persists them encrypted as a PENDING enrollment, and answers the secret, the otpauth URI to render as a QR code and the plaintext recovery codes to show once. A pending enrollment is no factor: the active one, if any, keeps verifying until ConfirmEnrollment moves this one in. Enrolling again while one is pending replaces the pending one, the case of a response its owner never received. replacesFactor records that the caller presented the active factor, the only grant under which the confirmation may replace one. */
@@ -148,7 +184,12 @@ func (instance *Store) Enroll(
         Secret:         melodyencrypt.EncryptedStringFor[PendingSecretColumn](secret),
         RecoveryCodes:  melodyencrypt.EncryptedStringFor[PendingRecoveryCodesColumn](encodedCodes),
         ReplacesFactor: replacesFactor,
-        CreatedAt:      time.Now(),
+        CreatedAt:      instance.clock.Now(),
+    }
+
+    /* every account's set-up past its lifetime goes here, since a sealed secret and its recovery codes that cannot be confirmed serve nothing at rest */
+    if _, purgeErr := instance.database.NewDelete().Model((*PendingEnrollment)(nil)).Where("created_at <= ?", instance.pendingCutoff()).Exec(ctx); nil != purgeErr {
+        return "", "", nil, purgeErr
     }
 
     if _, insertErr := enrollmentUpsert(instance.database, pending).Set("replaces_factor = VALUES(replaces_factor)").Exec(ctx); nil != insertErr {
@@ -160,9 +201,14 @@ func (instance *Store) Enroll(
 
 /* FindPendingSecret answers the secret of the user's pending enrollment still within its lifetime, for the confirmation to verify a code against */
 func (instance *Store) FindPendingSecret(ctx context.Context, userIdentifier string) (string, bool, error) {
+    cutoff := instance.pendingCutoff()
+    if purgeErr := deleteExpiredPending(ctx, instance.database, userIdentifier, cutoff); nil != purgeErr {
+        return "", false, purgeErr
+    }
+
     pending := &PendingEnrollment{}
 
-    selectErr := instance.database.NewSelect().Model(pending).Where("user_identifier = ?", userIdentifier).Where("created_at > ?", pendingCutoff()).Limit(1).Scan(ctx)
+    selectErr := instance.database.NewSelect().Model(pending).Where("user_identifier = ?", userIdentifier).Where("created_at > ?", cutoff).Limit(1).Scan(ctx)
     if nil != selectErr {
         if true == errors.Is(selectErr, sql.ErrNoRows) {
             return "", false, nil
@@ -193,9 +239,14 @@ func (instance *Store) ConfirmEnrollment(ctx context.Context, userIdentifier str
     outcome := ConfirmNothingPending
 
     txErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+        cutoff := instance.pendingCutoff()
+        if purgeErr := deleteExpiredPending(ctx, tx, userIdentifier, cutoff); nil != purgeErr {
+            return purgeErr
+        }
+
         pending := &PendingEnrollment{}
 
-        selectErr := tx.NewSelect().Model(pending).Where("user_identifier = ?", userIdentifier).Where("created_at > ?", pendingCutoff()).For("UPDATE").Limit(1).Scan(ctx)
+        selectErr := tx.NewSelect().Model(pending).Where("user_identifier = ?", userIdentifier).Where("created_at > ?", cutoff).For("UPDATE").Limit(1).Scan(ctx)
         if nil != selectErr {
             if true == errors.Is(selectErr, sql.ErrNoRows) {
                 return nil
@@ -228,7 +279,7 @@ func (instance *Store) ConfirmEnrollment(ctx context.Context, userIdentifier str
             UserIdentifier: userIdentifier,
             Secret:         melodyencrypt.EncryptedStringFor[SecretColumn](string(pending.Secret)),
             RecoveryCodes:  melodyencrypt.EncryptedStringFor[RecoveryCodesColumn](string(pending.RecoveryCodes)),
-            CreatedAt:      time.Now(),
+            CreatedAt:      instance.clock.Now(),
         }
 
         if _, upsertErr := enrollmentUpsert(tx, enrollment).Exec(ctx); nil != upsertErr {
@@ -257,7 +308,12 @@ func (instance *Store) EnrollmentState(ctx context.Context, userIdentifier strin
         return false, false, enrolledErr
     }
 
-    pending, pendingErr := instance.database.NewSelect().Table("melody_example_v4_two_factor_pending").Where("user_identifier = ?", userIdentifier).Where("created_at > ?", pendingCutoff()).Exists(ctx)
+    cutoff := instance.pendingCutoff()
+    if purgeErr := deleteExpiredPending(ctx, instance.database, userIdentifier, cutoff); nil != purgeErr {
+        return false, false, purgeErr
+    }
+
+    pending, pendingErr := instance.database.NewSelect().Table("melody_example_v4_two_factor_pending").Where("user_identifier = ?", userIdentifier).Where("created_at > ?", cutoff).Exists(ctx)
     if nil != pendingErr {
         return false, false, pendingErr
     }
@@ -265,8 +321,15 @@ func (instance *Store) EnrollmentState(ctx context.Context, userIdentifier strin
     return enrolled, pending, nil
 }
 
-func pendingCutoff() time.Time {
-    return time.Now().UTC().Add(-PendingEnrollmentLifetime)
+func (instance *Store) pendingCutoff() time.Time {
+    return instance.clock.Now().UTC().Add(-instance.pendingLifetime)
+}
+
+/* deleteExpiredPending removes the account's pending enrollment past its lifetime, so its sealed secret and recovery codes do not stay at rest */
+func deleteExpiredPending(ctx context.Context, database bun.IDB, userIdentifier string, cutoff time.Time) error {
+    _, deleteErr := database.NewDelete().Model((*PendingEnrollment)(nil)).Where("user_identifier = ?", userIdentifier).Where("created_at <= ?", cutoff).Exec(ctx)
+
+    return deleteErr
 }
 
 /* enrollmentUpsert is the write of an active or a pending enrollment kept as a query, so the clause that makes a second one a replacement is readable on its own. All three columns are written: the recovery codes belong to the secret they were minted beside. */

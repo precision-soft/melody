@@ -25,4 +25,15 @@ type Entry struct {
     Changes       string    `bun:"changes,type:text"`
     Actor         string    `bun:"actor"`
     CreatedAt     time.Time `bun:"created_at,notnull"`
+
+    journalChanges string
+}
+
+/* deadLetterChanges answers the change-set a dead-letter record carries: the masked one the recorder kept beside an unmasked trail, since the door unmasks the trail and never the journal, else the stored one */
+func (instance Entry) deadLetterChanges() string {
+    if "" != instance.journalChanges {
+        return instance.journalChanges
+    }
+
+    return instance.Changes
 }

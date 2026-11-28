@@ -17,6 +17,9 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
+/* LifecycleDurationMetricName is the histogram a handler decorator built with HandlerDecoratorConfig.Meter records each request on, short-circuited ones included. */
+const LifecycleDurationMetricName = "melody.http.server.lifecycle.duration"
+
 /* HandlerDecoratorConfig configures NewHandlerDecorator; Propagator is W3C TraceContext when left out. */
 type HandlerDecoratorConfig struct {
     Propagator propagation.TextMapPropagator
@@ -50,7 +53,7 @@ func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (ap
     var requestDuration metric.Float64Histogram
 
     if nil != config.Meter {
-        histogram, histogramErr := newDurationHistogram(config.Meter, "melody.http.server.lifecycle.duration", "duration of http requests observed at the lifecycle seam, including short-circuited ones", config.DurationBoundaries)
+        histogram, histogramErr := newDurationHistogram(config.Meter, LifecycleDurationMetricName, "duration of http requests observed at the lifecycle seam, including short-circuited ones", config.DurationBoundaries)
         if nil != histogramErr {
             return nil, exception.NewError("could not create the lifecycle duration histogram", nil, histogramErr)
         }

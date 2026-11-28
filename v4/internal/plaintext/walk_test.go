@@ -375,3 +375,13 @@ func TestRender_AnAddressableValueIsWrittenByTheMethodsOfItsPointerAsEncodingJso
         }
     }
 }
+
+func TestRender_AMapMemberAtTheDepthBoundIsAnEllipsisOnlyWhenItHoldsValues(t *testing.T) {
+    options := DefaultOptions()
+    options.MaxDepth = 1
+
+    body := Render([]any{map[string]any{"list": []int{1}, "scalar": 2, "text": walkTestValueStringer{name: "named"}}}, options)
+    if "-\n  list: ...\n  scalar: 2\n  text: named\n" != body {
+        t.Fatalf("expected the map at the bound written like a list, got %q", body)
+    }
+}

@@ -114,7 +114,7 @@ app.RegisterModule(melodycron.NewModule(melodycron.ModuleConfig{
 }))
 ```
 
-`RunnerConfig` also carries `Dialect`, `OutputCaptureLimit` (64 KiB), `ClockJumpResetThreshold` (3h, at least 2m, whole minutes) and `ShutdownTimeout` (5m); each is its default when left out, and a value below its minimum or an unlimited one where the field refuses it panics at boot naming the field.
+`RunnerConfig` also carries `Dialect`, `OutputCaptureLimit` (64 KiB), `ClockJumpResetThreshold` (3h, at least 2m, whole minutes), `ShutdownTimeout` (5m) and `ScopeCloseTimeout` (`container.DefaultScopeTeardownTimeout`, 3s, at least 1ms, unlimited refused: the wait on the close of a run's container scope, a close still running at it reported as the run's scope close failure so it never holds the shutdown); each is its default when left out, and a value below its minimum or an unlimited one where the field refuses it panics at boot naming the field. The command names (`cron.GenerateCommandName`, `cron.RunnerCommandName`), the flag names (`cron.OutputFlagName` … `cron.TimezoneFlagName`), the envelope codes (`cron.NothingScheduledWarningCode`, `cron.RunFailedErrorCode`, `cron.GenerateFailedErrorCode`, …) and the instance flags of the framework (`cli.MaxInstancesFlagName`, `cli.InstanceIndexFlagName`) are exported constants. A generator running as root refuses a missing logs root it would create with a mode (`GeneratorConfig.DirectoryMode` narrowed by the umask) an entry's user logging in a subdirectory could not enter.
 
 ## Doors
 

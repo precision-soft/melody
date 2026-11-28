@@ -2,6 +2,7 @@ package rueidis
 
 import (
     "context"
+    "io"
     "net"
     "strconv"
     "strings"
@@ -48,15 +49,6 @@ type Provider struct {
     plaintext *plaintextAddressJudge
 }
 
-/* resolvedLogger is the journal the retry reports in: the configured one, else the emergency logger, so a re-dial is never silent */
-func (instance *Provider) resolvedLogger() loggingcontract.Logger {
-    if nil == instance.logger {
-        return logging.EmergencyLogger()
-    }
-
-    return instance.logger
-}
-
 /* Open opens the client under the caller's runtime and answers its owner: the runtime's context ends the retry wait and bounds the boot ping, and the owner's CloseWithContext is the one close; connection.Client() reaches the raw client for commands. An address off this machine dialled without ClientConfig.TlsConfig is named once per address of the provider in the runtime's journal, under PlaintextAddressBootWarningName. */
 func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters) (*Connection, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.Provider.Open"); nil != nilErr {
@@ -68,7 +60,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
     }
 
     openContext := runtimeInstance.Context()
-    logger := instance.resolvedLogger()
+    logger := instance.logger
 
     attempt := 0
     maxAttempts := instance.retry.maxAttempts
@@ -89,7 +81,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
             if 1 < attempt {
                 logger.Info(
                     "redis connection successful after retry",
-                    map[string]interface{}{
+                    map[string]any{
                         "attempt": attempt,
                     },
                 )
@@ -105,7 +97,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
         if attempt >= maxAttempts {
             logger.Error(
                 "redis connection failed after max retry attempts",
-                map[string]interface{}{
+                map[string]any{
                     "attempt":     attempt,
                     "maxAttempts": maxAttempts,
                     "error":       openErr.Error(),
@@ -119,7 +111,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
 
         logger.Warning(
             "redis connection failed and retrying",
-            map[string]interface{}{
+            map[string]any{
                 "attempt":     attempt,
                 "maxAttempts": maxAttempts,
                 "retryIn":     delay.String(),
@@ -198,6 +190,16 @@ func (instance *Provider) isTransientError(inputErr error) bool {
         }
     }
 
+    if true == exception.ChainIs(inputErr, io.EOF) || true == exception.ChainIs(inputErr, io.ErrUnexpectedEOF) || true == exception.ChainIs(inputErr, net.ErrClosed) {
+        return true
+    }
+
+    /* a server still loading its dataset, or a cluster mid-failover, answers a typed error the retry outlasts */
+    var redisErr *rueidis.RedisError
+    if true == exception.ChainAs(inputErr, &redisErr) && (true == redisErr.IsLoading() || true == redisErr.IsTryAgain() || true == redisErr.IsClusterDown()) {
+        return true
+    }
+
     transientMarkers := []string{
         "connection refused",
         "i/o timeout",
@@ -213,8 +215,6 @@ func (instance *Provider) isTransientError(inputErr error) bool {
         "host is down",
         "broken pipe",
         "connection reset",
-        "eof",
-        "loading",
     }
 
     /* an open failure can come from the application, a hook or a verifier, and its chain may reach itself; each pointer link is read once */

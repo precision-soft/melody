@@ -59,12 +59,12 @@ func encodeHmacHeaderValue(keyId string, envelope hmacEnvelope, secret []byte) (
         return "", exception.NewError("could not encode internal-auth envelope", nil, payloadErr)
     }
 
-    part0 := base64.RawURLEncoding.EncodeToString(headerBytes)
-    part1 := base64.RawURLEncoding.EncodeToString(payloadBytes)
-    signature := signHmacSha256(part0+"."+part1, secret)
-    part2 := base64.RawURLEncoding.EncodeToString(signature)
+    encodedHeader := base64.RawURLEncoding.EncodeToString(headerBytes)
+    encodedPayload := base64.RawURLEncoding.EncodeToString(payloadBytes)
+    signature := signHmacSha256(encodedHeader+"."+encodedPayload, secret)
+    encodedSignature := base64.RawURLEncoding.EncodeToString(signature)
 
-    return part0 + "." + part1 + "." + part2, nil
+    return encodedHeader + "." + encodedPayload + "." + encodedSignature, nil
 }
 
 /* a short resolved secret is the provider's misconfiguration, answered as an infrastructure failure */

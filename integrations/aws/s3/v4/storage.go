@@ -47,12 +47,22 @@ type StorageConfig struct {
 
     /* MultipartAbortTimeout bounds the detached abort of the multipart upload a cancelled Put leaves behind: 10s by default, at least 1ms, unlimited refused. The abort is a single DELETE preceded by one list, so a bucket that is answering at all finishes it in milliseconds; the window only has to survive one slow round trip, and be short enough that an unresponsive bucket cannot hold the caller's goroutine after the request it belonged to is already gone. */
     MultipartAbortTimeout bound.Duration
+
+    /* UnknownSizePartSize is the part size of a Put whose size is negative, unknown: the buffer one such put holds, and a tenth of a thousandth of the largest object it can write, s3 taking ten thousand parts. 16 MiB by default, 5 MiB, the smallest part s3 takes, to 5 GiB, the largest, unlimited refused. A body of a known size is parted by minio. */
+    UnknownSizePartSize bound.Count
 }
 
 var putSpoolLimitRule = bound.Rule[int]{
     Name:    "StorageConfig.PutSpoolLimit",
     Default: 16 * 1024 * 1024,
     Minimum: 1,
+}
+
+var unknownSizePartSizeRule = bound.Rule[int]{
+    Name:    "StorageConfig.UnknownSizePartSize",
+    Default: minioPartSize,
+    Minimum: 5 * 1024 * 1024,
+    Maximum: 5 * 1024 * 1024 * 1024,
 }
 
 var multipartAbortTimeoutRule = bound.Rule[time.Duration]{
@@ -64,6 +74,7 @@ var multipartAbortTimeoutRule = bound.Rule[time.Duration]{
 type resolvedStorageConfig struct {
     putSpoolLimit         int64
     multipartAbortTimeout time.Duration
+    unknownSizePartSize   uint64
 }
 
 func resolveStorageConfig(config StorageConfig) (resolvedStorageConfig, error) {
@@ -77,9 +88,15 @@ func resolveStorageConfig(config StorageConfig) (resolvedStorageConfig, error) {
         return resolvedStorageConfig{}, multipartAbortTimeoutErr
     }
 
+    unknownSizePartSize, unknownSizePartSizeErr := bound.Resolve(config.UnknownSizePartSize, unknownSizePartSizeRule)
+    if nil != unknownSizePartSizeErr {
+        return resolvedStorageConfig{}, unknownSizePartSizeErr
+    }
+
     return resolvedStorageConfig{
         putSpoolLimit:         int64(putSpoolLimit.Value),
         multipartAbortTimeout: multipartAbortTimeout.Value,
+        unknownSizePartSize:   uint64(unknownSizePartSize.Value),
     }, nil
 }
 
@@ -136,7 +153,7 @@ func (instance *Storage) Put(
         return keyErr
     }
 
-    /* an s3 put replaces the key atomically, so a body longer than its declared size must never reach the end of its upload: minio would store it truncated to the declared size and report success, and on a bucket without versioning nothing brings the replaced object back. Neither the check nor the body is ever held in memory beyond the put spool limit. */
+    /* a body longer than its declared size must never complete: minio would store it truncated and report success, replacing the object */
     body, streaming, bodyErr := validatedPutBody(runtimeInstance.Context(), key, reader, size, instance.config.putSpoolLimit)
     if nil != bodyErr {
         return bodyErr
@@ -149,7 +166,7 @@ func (instance *Storage) Put(
         normalizedKey,
         boundedPutReader(body, size),
         size,
-        putObjectOptions(size, options.ContentType),
+        putObjectOptions(size, options.ContentType, instance.config.unknownSizePartSize),
     )
     if nil != putErr {
         instance.abortOrphanedMultipartUpload(runtimeInstance.Context(), normalizedKey, size)
@@ -165,14 +182,14 @@ func (instance *Storage) Put(
     return nil
 }
 
-/* minioPartSize is the part size of every put: minio's own for a body of a known size, which goes up as one request below it and multipart above, and the one the storage names for a body of unknown size */
+/* minioPartSize is minio's part size for a body of a known size, which goes up as one request below it and multipart above, and the default of StorageConfig.UnknownSizePartSize */
 const minioPartSize = 16 * 1024 * 1024
 
 /* putObjectOptions names the part size of a body of unknown size: left to minio, it is sized for the largest object s3 holds, one buffer of about 528 MiB a put, where a named part bounds the buffer and the object at ten thousand parts of it. */
-func putObjectOptions(size int64, contentType string) minio.PutObjectOptions {
+func putObjectOptions(size int64, contentType string, unknownSizePartSize uint64) minio.PutObjectOptions {
     options := minio.PutObjectOptions{ContentType: contentType}
     if 0 > size {
-        options.PartSize = minioPartSize
+        options.PartSize = unknownSizePartSize
     }
 
     return options

@@ -13,6 +13,7 @@ import (
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     store2fa "github.com/precision-soft/melody/v4/.example/twofactor"
     "github.com/precision-soft/melody/v4/bound"
+    melodyclockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
@@ -150,7 +151,7 @@ func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecurity
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "the set-up was replaced by a later one"), nil
         }
 
-        if refusal := acceptTotpCode(runtimeInstance, request, user, secret, code, replayGuard); nil != refusal {
+        if refusal := acceptTotpCode(runtimeInstance, request, user, secret, code, store.Clock(), replayGuard); nil != refusal {
             return refusal, nil
         }
 
@@ -346,23 +347,24 @@ func presentedFactor(
         return "", presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "user is not enrolled")
     }
 
-    if refusal := acceptTotpCode(runtimeInstance, request, user, secret, code, replayGuard); nil != refusal {
+    if refusal := acceptTotpCode(runtimeInstance, request, user, secret, code, store.Clock(), replayGuard); nil != refusal {
         return "", refusal
     }
 
     return factorTotp, nil
 }
 
-/* acceptTotpCode verifies a code against a secret and burns it in the replay guard under the nonce the sign-in writes, answering the refusal of a wrong or spent code */
+/* acceptTotpCode verifies a code against a secret on the store's clock, the one the sign-in verifies on, and burns it in the replay guard under the nonce the sign-in writes, answering the refusal of a wrong or spent code */
 func acceptTotpCode(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
     user string,
     secret string,
     code string,
+    clockInstance melodyclockcontract.Clock,
     replayGuard melodysecuritycontract.NonceGuard,
 ) melodyhttpcontract.Response {
-    verified, verifyErr := totp.Verify(secret, code, totp.Options{})
+    verified, verifyErr := totp.Verify(secret, code, totp.Options{Clock: clockInstance})
     if nil != verifyErr {
         return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not verify the code", verifyErr)
     }

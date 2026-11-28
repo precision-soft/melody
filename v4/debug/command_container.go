@@ -5,6 +5,7 @@ import (
     "context"
     "encoding"
     "encoding/json"
+    "errors"
     "fmt"
     "reflect"
     "slices"
@@ -153,7 +154,7 @@ func (instance *ContainerCommand) describeServiceList(
 ) {
     items := ([]containerServiceDescriptionItem)(nil)
 
-    if reporter, ok := serviceContainer.(serviceDescriptionReporter); true == ok {
+    if reporter, isReporter := serviceContainer.(serviceDescriptionReporter); true == isReporter {
         descriptions := reporter.ServiceDescriptions()
 
         items = make([]containerServiceDescriptionItem, 0, len(descriptions))
@@ -496,8 +497,12 @@ type containerServiceListItem struct {
     ErrorString      string                        `json:"error"`
     ErrorCauseChain  []string                      `json:"errorCauseChain"`
     ErrorContextJson string                        `json:"errorContextJson"`
+    NotBuilt         string                        `json:"notBuilt,omitempty"`
     Teardown         *containerServiceTeardownItem `json:"teardown,omitempty"`
 }
+
+/* ContainerSweepNotBuiltNeedsRequest is the reason the --build sweep gives a scoped registration that needs a request-phase service, which a console run cannot answer: it is listed as not built and counts as no failure. */
+const ContainerSweepNotBuiltNeedsRequest = "not built: needs a request"
 
 type containerServiceDetails struct {
     Name             string                        `json:"name"`
@@ -639,7 +644,7 @@ func (instance *ContainerCommand) populateServiceList(
 ) {
     registrations := ([]sweepRegistration)(nil)
 
-    if reporter, ok := serviceContainer.(serviceDescriptionReporter); true == ok {
+    if reporter, isReporter := serviceContainer.(serviceDescriptionReporter); true == isReporter {
         descriptions := reporter.ServiceDescriptions()
 
         registrations = make([]sweepRegistration, 0, len(descriptions))
@@ -676,6 +681,7 @@ func (instance *ContainerCommand) populateServiceList(
 
     okItems := make([]containerServiceListItem, 0, len(selected))
     errorItems := make([]containerServiceListItem, 0, len(selected))
+    notBuiltItems := make([]containerServiceListItem, 0)
 
     /* read after the sweep, since the plan lists what is built */
     shownNames := make(map[string]struct{}, len(selected))
@@ -688,6 +694,18 @@ func (instance *ContainerCommand) populateServiceList(
         }
 
         serviceInstance, getErr := resolveServiceForLifetime(ctx, serviceContainer, runScope, name, registration.lifetime)
+
+        if nil != getErr && containercontract.ServiceLifetimeScoped == registration.lifetime && true == errors.Is(getErr, containercontract.ErrRuntimeKindRefused) {
+            notBuiltItems = append(notBuiltItems, containerServiceListItem{
+                Name:             name,
+                Lifetime:         registration.lifetime,
+                ErrorCauseChain:  []string{},
+                ErrorContextJson: emptyErrorContextJsonForFormat(options),
+                NotBuilt:         ContainerSweepNotBuiltNeedsRequest,
+            })
+
+            continue
+        }
 
         typeName := ""
         errorString := ""
@@ -734,7 +752,7 @@ func (instance *ContainerCommand) populateServiceList(
 
     if output.FormatTable == options.Format {
         builder := output.NewTableBuilder()
-        shown := len(okItems) + len(errorItems)
+        shown := len(okItems) + len(errorItems) + len(notBuiltItems)
 
         summary := fmt.Sprintf(
             "SERVICES: %d total",
@@ -756,6 +774,14 @@ func (instance *ContainerCommand) populateServiceList(
             len(okItems),
             len(errorItems),
         )
+
+        if 0 < len(notBuiltItems) {
+            summary = fmt.Sprintf(
+                "%s | %d not built",
+                summary,
+                len(notBuiltItems),
+            )
+        }
 
         builder.AddSummaryLine(summary)
 
@@ -818,6 +844,17 @@ func (instance *ContainerCommand) populateServiceList(
             }
         }
 
+        if 0 < len(notBuiltItems) {
+            notBuiltBlock := builder.AddBlock(
+                "SERVICES (NOT BUILT)",
+                []string{"name", "reason"},
+            )
+
+            for _, item := range notBuiltItems {
+                notBuiltBlock.AddRow([]string{item.Name, item.NotBuilt})
+            }
+        }
+
         view.addBlock(builder, shownNames)
 
         envelope.Table = builder.Build()
@@ -825,9 +862,10 @@ func (instance *ContainerCommand) populateServiceList(
         return
     }
 
-    combined := make([]containerServiceListItem, 0, len(okItems)+len(errorItems))
+    combined := make([]containerServiceListItem, 0, len(okItems)+len(errorItems)+len(notBuiltItems))
     combined = append(combined, okItems...)
     combined = append(combined, errorItems...)
+    combined = append(combined, notBuiltItems...)
 
     envelope.Data = output.NewListPayload(
         combined,
@@ -1269,7 +1307,7 @@ func (instance *ContainerCommand) populateSingleService(
 ) {
     /* a name a scoped registration answers to resolves as scoped, even where a container service shares it */
     lifetime := containercontract.ServiceLifetimeContainer
-    if reporter, ok := serviceContainer.(serviceDescriptionReporter); true == ok {
+    if reporter, isReporter := serviceContainer.(serviceDescriptionReporter); true == isReporter {
         for _, description := range reporter.ServiceDescriptions() {
             if serviceName == description.Name && containercontract.ServiceLifetimeScoped == description.Lifetime {
                 lifetime = containercontract.ServiceLifetimeScoped

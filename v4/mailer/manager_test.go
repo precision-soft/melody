@@ -5,6 +5,7 @@ import (
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
 )
@@ -136,11 +137,21 @@ func TestInMemoryAndLogTransports_AnswerTheZeroReceipt(t *testing.T) {
 
     for name, transport := range map[string]mailercontract.Transport{
         "in memory": NewInMemoryTransport(),
-        "log":       NewLogTransport(logging.NewNopLogger()),
+        "log":       NewLogTransport(LogTransportConfig{Logger: logging.NewNopLogger()}),
     } {
         receipt, sendErr := transport.Send(testRuntime(), message)
         if nil != sendErr || (mailercontract.Receipt{}) != receipt {
             t.Fatalf("%s: expected the zero receipt, got %+v %v", name, receipt, sendErr)
         }
+    }
+}
+
+func TestManager_SendRefusesANilRuntimeNamingTheDoor(t *testing.T) {
+    _, sendErr := NewManager(NewInMemoryTransport(), ManagerConfig{}).Send(nil, mailercontract.Message{
+        From: mailercontract.Address{Email: "shop@example.com"},
+        To:   []mailercontract.Address{{Email: "ada@example.com"}},
+    })
+    if nil == sendErr || "mailer.Manager.Send" != exception.LogContext(sendErr, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected a nil runtime refused naming the door, got %v", sendErr)
     }
 }

@@ -86,14 +86,13 @@ cd "${REPOSITORY_ROOT_DIRECTORY_STRING}"
 
 BASELINE_PATH_STRING=".dev/validate/citation.baseline"
 
-# the majors this run gates. All three are gated: v3's documents were brought to the same bar during the
-# stabilization sweep, so a finding there is as actionable as one on the published majors, and the
-# baseline holds the declared collisions for each. The link dimension is gated on every major, the fourth
-# included: a document citing a file that does not exist is wrong whatever the major.
+# the majors this run gates: every major the tree declares, so a finding on any of them is actionable and
+# the baseline holds the declared collisions for each. A major cut later is added here when it is cut.
 GATED_MAJOR_STRING_LIST=(
     "v1"
     "v2"
     "v3"
+    "v4"
 )
 
 MAJOR_FILTER_STRING=""
@@ -513,6 +512,8 @@ BEGIN { FS = "\t"; OFS = "\t" }
 
 "declaration" == mode { declaredInMajor[$1] = 1; next }
 
+"previous" == mode { declaredInPreviousMajor[$1] = 1; next }
+
 # the file index spans the whole tree rather than the major under test. A link names a FILE, and the claim
 # it makes — this file is where that is described — is checkable wherever the file lives. Several documents
 # of one major deliberately link into the next, because the capability they describe was only ever built
@@ -574,6 +575,8 @@ BEGIN { FS = "\t"; OFS = "\t" }
         qualifiedDocument[key] = document
 
         if (1 == declaredInMajor[symbol]) {
+            qualifiedSatisfied[key] = 1
+        } else if (1 == declaredInPreviousMajor[symbol] && document ~ /(^|\/)(UPGRADE|CHANGELOG)\.md$/) {
             qualifiedSatisfied[key] = 1
         }
     }
@@ -688,6 +691,21 @@ for MAJOR_STRING in "${MAJOR_STRING_LIST[@]}"; do
         fail "${MAJOR_STRING} declares no symbol the reader can see, which is the reader being broken rather than the tree being empty — NO VERDICT was produced"
     fi
 
+    # the declarations of the major before this one, read only for its upgrade guide and changelogs: those
+    # documents name what the previous major declared in order to say what replaces it, so a name the
+    # previous major declares resolves there. Every other document of this major is judged on its own tree.
+    PREVIOUS_DECLARATION_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/declaration.previous.${MAJOR_STRING}"
+    : > "${PREVIOUS_DECLARATION_PATH_STRING}"
+    MAJOR_NUMBER_INTEGER="${MAJOR_STRING#v}"
+    if [[ 1 -lt ${MAJOR_NUMBER_INTEGER} ]]; then
+        list_major_source_file "v$((MAJOR_NUMBER_INTEGER - 1))" \
+            | xargs awk -f "${DECLARATION_READER_PATH_STRING}" | sort -u > "${PREVIOUS_DECLARATION_PATH_STRING}"
+
+        if [[ 0 -eq "$(wc -l < "${PREVIOUS_DECLARATION_PATH_STRING}")" ]]; then
+            fail "the major before ${MAJOR_STRING} declares no symbol the reader can see, so its upgrade guide would be judged against nothing — NO VERDICT was produced"
+        fi
+    fi
+
     # the package names this major declares, which is what tells a melody citation from a standard library
     # one. The example application is excluded here while its declarations are kept: it holds a package
     # named `url`, and counting that as melody's would turn every `url.Values` and `url.PathEscape` in the
@@ -711,6 +729,7 @@ for MAJOR_STRING in "${MAJOR_STRING_LIST[@]}"; do
     RESULT_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/result.${MAJOR_STRING}"
     awk -f "${JOIN_PATH_STRING}" \
         mode=declaration "${DECLARATION_PATH_STRING}" \
+        mode=previous "${PREVIOUS_DECLARATION_PATH_STRING}" \
         mode=global "${GLOBAL_DECLARATION_PATH_STRING}" \
         mode=package "${PACKAGE_PATH_STRING}" \
         mode=citation "${CITATION_PATH_STRING}" > "${RESULT_PATH_STRING}"

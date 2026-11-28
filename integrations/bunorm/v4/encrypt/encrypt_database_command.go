@@ -170,7 +170,7 @@ func (instance *EncryptDatabaseCommand) Run(
         return migratorErr
     }
 
-    /* the run is refused naming the flags it lacks, before any row is read: the migrator refuses the same specification, but as the cause of the run's failure, which the terminal does not print. The database is resolved first, so a factory failure still surfaces at the first run. A flag present with an empty value is refused as one that is missing */
+    /* refused here naming the missing flags, since the migrator's own refusal travels as a cause the terminal does not print; an empty value counts as missing */
     if "" == specification.Table || "" == specification.PrimaryKey || false == everyColumnNamed(specification.Columns) {
         return exception.NewError("--table, --primary-key and at least one --column are required, none of them empty", map[string]any{"table": specification.Table, "primaryKey": specification.PrimaryKey, "columns": specification.Columns}, nil)
     }
@@ -212,10 +212,10 @@ func (instance *EncryptDatabaseCommand) Run(
     processed := stats.rows
 
     if nil != runErr {
-        /* the reason of a refused run — an unknown or narrow column, an unlisted key — lives in the cause chain, which the process's exit line does not print, so the run writes it on the error stream, where the engine reports a failure and never where the command's document goes, escaped as the engine escapes its own banner since a driver refusal echoes the values it is handed; the error keeps its message, which the journal records */
+        /* the refusal's reason lives in the cause chain, which the exit line does not print, so it goes to the error stream escaped, since a driver refusal echoes its values */
         _, _ = fmt.Fprintln(
             commandErrorWriter(commandContext),
-            escapeControlCharacters("encrypt database migration failed: "+readableCauseChain(exception.BuildCauseChain(runErr, 8)), false),
+            escapeControlCharacters("encrypt database migration failed: "+readableCauseChain(exception.BuildCauseChain(runErr, exception.DefaultCauseChainDepth)), false),
         )
 
         /* the rows already converted travel with the error, since they are what says what a re-run costs */
@@ -228,6 +228,12 @@ func (instance *EncryptDatabaseCommand) Run(
 
     /* the record keys the bound columns as the run resolved them against the schema, the spelling the run's errors after the judge use; the table is the operator's, which the judge does not respell */
     recorded := stats.specification
+
+    /* the run's result is in the database, so the operator reads on the command's own stream that it landed and on what */
+    _, _ = fmt.Fprintln(
+        commandWriter(commandContext),
+        escapeControlCharacters(fmt.Sprintf("encrypt database migration finished: table %s, mode %s, %d rows", recorded.Table, mode, processed), false),
+    )
 
     if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
         logger.Info(
@@ -354,6 +360,15 @@ func batchSizeOf(flagValue int) bound.Count {
     }
 
     return bound.Of(flagValue)
+}
+
+/* commandWriter is the stream a success is reported on: the command's writer, and standard output for one left nil, a typed nil included */
+func commandWriter(commandContext *clicontract.CommandContext) io.Writer {
+    if false == isNilWriter(commandContext.Writer) {
+        return commandContext.Writer
+    }
+
+    return os.Stdout
 }
 
 /* commandErrorWriter is the stream a failure is reported on: the command's error writer, which the engine defaults to standard error, and standard error itself for one left nil, a typed nil included, as the engine reads it */

@@ -9,6 +9,8 @@ import (
     "sync"
     "testing"
 
+    "github.com/precision-soft/melody/v4/bag"
+    bagcontract "github.com/precision-soft/melody/v4/bag/contract"
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/container"
@@ -16,6 +18,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/event"
     "github.com/precision-soft/melody/v4/exception"
+    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -280,6 +283,40 @@ func TestRegisterKernelTerminateAccessLogListener_RecordsAZeroStatusWithoutAResp
 
     if 0 != loggedContext["statusCode"] {
         t.Fatalf("expected a zero status without a response, got: %v", loggedContext["statusCode"])
+    }
+}
+
+type accessLogTypedNilAttributesRequest struct {
+    httpcontract.Request
+}
+
+func (instance accessLogTypedNilAttributesRequest) Attributes() bagcontract.ParameterBag {
+    var attributes *bag.ParameterBag
+
+    return attributes
+}
+
+func TestRegisterKernelTerminateAccessLogListener_RecordsARequestWhoseAttributesAreATypedNil(t *testing.T) {
+    recordingLogger := &accessLogRecordingLogger{}
+    runtimeInstance := newAccessLogRuntime(recordingLogger)
+
+    dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
+    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+
+    var typedNilResponse *Response
+    terminateEvent := NewKernelTerminateEvent(
+        runtimeInstance,
+        accessLogTypedNilAttributesRequest{Request: testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest(nethttp.MethodGet, "/articles", nil))},
+        typedNilResponse,
+    )
+
+    if _, dispatchErr := dispatcher.DispatchName(runtimeInstance, kernelcontract.EventKernelTerminate, terminateEvent); nil != dispatchErr {
+        t.Fatalf("unexpected dispatch error: %v", dispatchErr)
+    }
+
+    loggedContext, logged := recordingLogger.accessLogContext()
+    if false == logged || 0 != loggedContext["statusCode"] {
+        t.Fatalf("expected the record written with a zero status, got %v %v", logged, loggedContext)
     }
 }
 

@@ -2,6 +2,7 @@ package totp
 
 import (
     "errors"
+    "strings"
     "testing"
     "time"
 
@@ -339,5 +340,22 @@ func expectRefusalNamingField(t *testing.T, err error, field string) {
 
     if field != refusal.Context()["field"] {
         t.Fatalf("expected the refusal to name %s, got %+v", field, refusal.Context())
+    }
+}
+
+func TestOtpauthUri_WritesASpaceInTheIssuerAsPercentTwenty(t *testing.T) {
+    uri, uriErr := OtpauthUri("Acme Corp", "alice@example.com", rfc6238Secret, Options{})
+    if nil != uriErr {
+        t.Fatalf("otpauth uri: %v", uriErr)
+    }
+
+    if false == containsAll(uri, "otpauth://totp/Acme%20Corp:", "issuer=Acme%20Corp") || true == strings.Contains(uri, "+") {
+        t.Fatalf("expected the space written as %%20 in the label and the query, got %s", uri)
+    }
+}
+
+func TestOtpauthUri_RefusesAnIssuerHoldingAColon(t *testing.T) {
+    if _, uriErr := OtpauthUri("Acme:Corp", "alice@example.com", rfc6238Secret, Options{}); nil == uriErr {
+        t.Fatal("expected an issuer holding a colon refused, since the label splits issuer and account at it")
     }
 }

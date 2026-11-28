@@ -1,7 +1,6 @@
 package application
 
 import (
-    middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "bufio"
     "context"
     "errors"
@@ -34,6 +33,7 @@ import (
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/http/middleware"
+    middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
@@ -1959,7 +1959,7 @@ func serveSessionReader(t *testing.T, applicationInstance *Application) int {
     t.Helper()
 
     request := httptest.NewRequest(nethttp.MethodGet, "/reads-the-session", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
 
     return serveTestRequest(t, applicationInstance, request).Code
 }

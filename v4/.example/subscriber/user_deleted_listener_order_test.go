@@ -102,7 +102,7 @@ func TestUserDeleted_AFailingListenerDoesNotLeaveTheDeletedAccountsTokens(t *tes
     controlDispatcher.AddSubscriber(NewAccessTokenReleaseSubscriber(func(runtimeInstance melodycontainercontract.Runtime) melodysecuritycontract.EpochRevocableTokenStore {
         return controlStore
     }))
-    controlDispatcher.AddSubscriber(NewTwoFactorEnrollmentSubscriber(fixedTwoFactorStore(twofactor.NewStore(database))))
+    controlDispatcher.AddSubscriber(NewTwoFactorEnrollmentSubscriber(fixedTwoFactorStore(twofactor.NewStore(database, twofactor.StoreConfig{}))))
 
     controlRuntime := deletionRuntime(t, refusing)
     if _, controlErr := controlDispatcher.DispatchName(controlRuntime, event.EventUserDeleted, event.NewUserDeletedEvent("user-4", "dave")); nil != controlErr {
@@ -150,7 +150,7 @@ func TestUserDeleted_ATokenStoreOutageStillReleasesTheSecondFactorAndDropsTheCac
     cacheInstance := newRecordingDeleteCache()
 
     runtimeInstance := deletionRuntime(t, cacheInstance)
-    _, dispatchErr := deletionDispatcher(tokenStore, fixedTwoFactorStore(twofactor.NewStore(database))).DispatchName(runtimeInstance, event.EventUserDeleted, event.NewUserDeletedEvent("user-4", "dave"))
+    _, dispatchErr := deletionDispatcher(tokenStore, fixedTwoFactorStore(twofactor.NewStore(database, twofactor.StoreConfig{}))).DispatchName(runtimeInstance, event.EventUserDeleted, event.NewUserDeletedEvent("user-4", "dave"))
 
     if false == errors.Is(dispatchErr, outage) {
         t.Fatalf("expected the answer to carry the outage, got %v", dispatchErr)
@@ -171,7 +171,7 @@ func TestUserDeleted_AFailingUntaggedListenerAheadOfTheReleaseDoesNotSkipIt(t *t
     database, _ := newRecordingDatabase()
 
     applicationFailure := errors.New("the application's listener failed")
-    dispatcher := deletionDispatcher(tokenStore, fixedTwoFactorStore(twofactor.NewStore(database)))
+    dispatcher := deletionDispatcher(tokenStore, fixedTwoFactorStore(twofactor.NewStore(database, twofactor.StoreConfig{})))
     dispatcher.AddListener(
         event.EventUserDeleted,
         func(runtimeInstance melodycontainercontract.Runtime, eventValue melodyeventcontract.Event) error {
@@ -198,7 +198,7 @@ func TestUserDeleted_WithoutTheDeclarationTheReleasesBehindAFailureDoNotRun(t *t
     cacheInstance := newRecordingDeleteCache()
 
     runtimeInstance := deletionRuntime(t, cacheInstance)
-    _, _ = undeclaredDeletionDispatcher(tokenStore, fixedTwoFactorStore(twofactor.NewStore(database))).DispatchName(runtimeInstance, event.EventUserDeleted, event.NewUserDeletedEvent("user-4", "dave"))
+    _, _ = undeclaredDeletionDispatcher(tokenStore, fixedTwoFactorStore(twofactor.NewStore(database, twofactor.StoreConfig{}))).DispatchName(runtimeInstance, event.EventUserDeleted, event.NewUserDeletedEvent("user-4", "dave"))
 
     if 0 != twoFactorReleaseCount(recorder) || 0 != len(cacheInstance.deletedKeys) {
         t.Fatalf("expected nothing behind the failed release to run without the declaration, got %v and %v", recorder.recordedQueries(), cacheInstance.deletedKeys)

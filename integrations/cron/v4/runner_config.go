@@ -6,6 +6,7 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
+    "github.com/precision-soft/melody/v4/container"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
@@ -29,6 +30,9 @@ type RunnerConfig struct {
 
     /* ShutdownTimeout is how long the command of an entry that names no window of its own is given to unwind after its context was cancelled, by its deadline or by the shutdown, before the runner stops waiting and closes the run's container scope under it: 5m by default, at least 1ms, unlimited refused, since an abandon that never comes is the leak the window ends. */
     ShutdownTimeout bound.Duration
+
+    /* ScopeCloseTimeout bounds the wait on the close of a run's container scope, so a scoped service whose close ignores its context cannot hold the shutdown wait forever: container.DefaultScopeTeardownTimeout, 3s, by default, at least 1ms, unlimited refused. */
+    ScopeCloseTimeout bound.Duration
 
     /* TickDedup is the per-tick dedup of a runner on several replicas: each tick of an entry runs on one replica. Its zero value is on, over the application's registered locker. */
     TickDedup TickDedupConfig
@@ -62,6 +66,12 @@ var runnerShutdownTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
+var runnerScopeCloseTimeoutRule = bound.Rule[time.Duration]{
+    Name:    "RunnerConfig.ScopeCloseTimeout",
+    Default: container.DefaultScopeTeardownTimeout,
+    Minimum: bound.TimeoutMinimum,
+}
+
 var entryTimeoutRule = bound.Rule[time.Duration]{
     Name:              "EntryConfig.Timeout",
     Minimum:           bound.TimeoutMinimum,
@@ -85,6 +95,7 @@ type resolvedRunner struct {
     clockJumpResetThreshold time.Duration
     timeout                 bound.Resolved[time.Duration]
     shutdownTimeout         time.Duration
+    scopeCloseTimeout       time.Duration
     tickDedup               resolvedTickDedup
 }
 
@@ -124,6 +135,11 @@ func resolveRunnerConfig(config RunnerConfig) (resolvedRunner, error) {
         return resolvedRunner{}, shutdownTimeoutErr
     }
 
+    scopeCloseTimeout, scopeCloseTimeoutErr := bound.Resolve(config.ScopeCloseTimeout, runnerScopeCloseTimeoutRule)
+    if nil != scopeCloseTimeoutErr {
+        return resolvedRunner{}, scopeCloseTimeoutErr
+    }
+
     tickDedup, tickDedupErr := resolveTickDedupConfig(config.TickDedup)
     if nil != tickDedupErr {
         return resolvedRunner{}, tickDedupErr
@@ -135,6 +151,7 @@ func resolveRunnerConfig(config RunnerConfig) (resolvedRunner, error) {
         clockJumpResetThreshold: clockJumpResetThreshold.Value,
         timeout:                 timeout,
         shutdownTimeout:         shutdownTimeout.Value,
+        scopeCloseTimeout:       scopeCloseTimeout.Value,
         tickDedup:               tickDedup,
     }, nil
 }

@@ -27,12 +27,9 @@ func (instance *anonymousTokenSource) Stateless() bool {
 }
 
 func (instance *anonymousTokenSource) Resolve(
-    runtimeInstance containercontract.Runtime,
-    request httpcontract.Request,
+    _ containercontract.Runtime,
+    _ httpcontract.Request,
 ) (securitycontract.Token, error) {
-    _ = runtimeInstance
-    _ = request
-
     return security.NewAnonymousToken(), nil
 }
 

@@ -445,6 +445,17 @@ func TestRedirectExternalResponse_AnswersAnAbsoluteLocation(t *testing.T) {
     }
 }
 
+func TestFileResponse_ADirectoryIsRefusedBeforeAnyStatusIsCommitted(t *testing.T) {
+    response, fileErr := FileResponse(nethttp.StatusOK, t.TempDir())
+    if nil == fileErr || nil != response {
+        t.Fatalf("expected a directory refused as no regular file, got %v and %v", response, fileErr)
+    }
+
+    if "the file is not a regular file" != fileErr.Error() {
+        t.Fatalf("expected the refusal to name the cause, got %q", fileErr.Error())
+    }
+}
+
 func TestConfinedFileResponse_ServesANameUnderTheRootAndNothingOutsideIt(t *testing.T) {
     rootDirectory := t.TempDir()
     outsideDirectory := t.TempDir()

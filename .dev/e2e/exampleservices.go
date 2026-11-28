@@ -25,7 +25,7 @@ type processServiceClassification struct {
     category processServiceCategory
 }
 
-/* exampleProcessServiceInventory is the v3 example's inventory of process services, classified field by field on 2026-09-18 with a go/types walk over every concrete type (the walk and its output live in the plans repository beside the session that ran it): I 29, L 14, L+C 6, C 12, X 5 over 66 types, the five X being four boot registries and one construction-time builder — no service held request or call state. What the band pins is the FORM of that class: every process service the composition root registers is classified here, by name and by the type it resolves to, so a new service is classified by whoever adds it, a service whose type changed is re-measured, and a row nobody registers any more is removed. The band reads fields of nothing — the measurement was the walk, this is its record. */
+/* exampleProcessServiceInventory classifies every process service the composition root registers, by name and resolved type, so a new service is classified by whoever adds it and a stale row is removed. */
 var exampleProcessServiceInventory = map[string]processServiceClassification{
     "*github.com/precision-soft/melody/v3/.example/reporting.CatalogReportExporter": {typeName: "*reporting.CatalogReportExporter", category: processServiceStateless},
     "*github.com/precision-soft/melody/v3/.example/reporting.CatalogReportService":  {typeName: "*reporting.CatalogReportService", category: processServiceStateless},
@@ -188,7 +188,7 @@ type exampleContainerBuildItem struct {
     ErrorString string `json:"error"`
 }
 
-/* runExampleCommandTolerantOfExit runs a command of the example and answers its output whatever the exit status: debug:container --build exits 1 by contract on this example, because the request-scoped report trail cannot be built in a console process (stack.sh asserts exactly that), and the document it wrote before exiting is what this section reads. An exit that is not the process's own verdict — a binary that could not start — still fails. */
+/* runExampleCommandTolerantOfExit answers a command's output whatever its exit status, since debug:container --build exits 1 after writing its document while a scoped service resolves a request-phase service by type; a binary that could not start still fails. */
 func runExampleCommandTolerantOfExit(major exampleMajor, workspace string, arguments ...string) string {
     command := exec.Command(filepath.Join(workspace, "application"), arguments...)
     command.Dir = workspace

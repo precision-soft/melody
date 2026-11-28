@@ -2,6 +2,7 @@ package rueidis
 
 import (
     "context"
+    "errors"
 
     melodyclock "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
@@ -35,6 +36,15 @@ func registerConnectionService(
 
 func resolveConnection(resolver containercontract.Resolver) (*Connection, error) {
     return container.FromResolver[*Connection](resolver.Runtime().Context(), resolver, ServiceConnection)
+}
+
+/* ConnectionMustFromRuntime answers the connection service resolved through the runtime's scope, which the package's constructors taking a *Connection are handed. */
+func ConnectionMustFromRuntime(runtimeInstance containercontract.Runtime) *Connection {
+    return runtime.MustFromRuntime[*Connection](runtimeInstance, ServiceConnection)
+}
+
+func ConnectionMustFromResolver(ctx context.Context, resolver containercontract.Resolver) *Connection {
+    return container.MustFromResolver[*Connection](ctx, resolver, ServiceConnection)
 }
 
 /* ClientMustFromRuntime answers the client of the connection service resolved through the runtime's scope; the connection keeps its lifecycle. */
@@ -81,7 +91,12 @@ func registerTokenStoreService(registrar serviceRegistrar, config TokenStoreConf
 
             storeConfig := resolved
             if nil == storeConfig.clock {
-                if clockInstance, clockErr := container.FromResolver[clockcontract.Clock](resolver.Runtime().Context(), resolver, melodyclock.ServiceClock); nil == clockErr {
+                clockInstance, clockErr := container.FromResolver[clockcontract.Clock](resolver.Runtime().Context(), resolver, melodyclock.ServiceClock)
+                if nil != clockErr && false == errors.Is(clockErr, container.ErrServiceNotRegistered) {
+                    return nil, clockErr
+                }
+
+                if nil == clockErr {
                     storeConfig.clock = clockInstance
                 }
             }

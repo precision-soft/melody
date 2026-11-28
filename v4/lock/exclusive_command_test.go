@@ -317,3 +317,17 @@ func TestNewExclusiveCommand_HandsTheProbeIntervalOnAndRefusesItBesideALeaseTtl(
 
     NewExclusiveCommand(&recordingCommand{name: "probe:lease"}, NewInMemoryLocker(InMemoryLockerConfig{}), ExclusiveCommandConfig{Ttl: bound.Of(time.Minute), ProbeInterval: bound.Of(time.Second)})
 }
+
+func TestNewExclusiveCommand_ARefusalOtherThanTheTtlNamesTheFieldTheLockerNamed(t *testing.T) {
+    var recovered any
+    func() {
+        defer func() { recovered = recover() }()
+
+        NewExclusiveCommand(&recordingCommand{name: "report:build"}, &nameRefusingLocker{}, ExclusiveCommandConfig{})
+    }()
+
+    refusal, isMelodyErr := recovered.(*exception.Error)
+    if false == isMelodyErr || "LockerConfig.MaxNameBytes" != refusal.Context()["field"] {
+        t.Fatalf("expected the refusal to name the locker's field, got %#v", recovered)
+    }
+}

@@ -56,33 +56,15 @@ func TestSmtpTransport_RequireAuthenticationFailsWhenServerHasNoAuthExtension(t 
     }
 }
 
-func TestSmtpTransport_RequireAuthenticationFailsWhenNoUsernameConfigured(t *testing.T) {
-    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
-    if nil != listenErr {
-        t.Fatalf("listen: %v", listenErr)
-    }
-    defer listener.Close()
+func TestNewSmtpTransport_RefusesRequireAuthenticationWithoutAUsername(t *testing.T) {
+    defer func() {
+        refusal, isRefusal := recover().(*exception.Error)
+        if false == isRefusal || "SmtpConfig.RequireAuthentication" != refusal.Context()["field"] || "SmtpConfig.Username" != refusal.Context()["conflictsWith"] {
+            t.Fatalf("expected RequireAuthentication without a username refused at construction naming both fields, got %v", refusal)
+        }
+    }()
 
-    go serveAuthlessSmtp(listener)
-
-    transport := NewSmtpTransport(listener.Addr().String(), SmtpConfig{
-        AllowPlaintext: true,
-        RequireAuthentication: true,
-    })
-
-    _, sendErr := transport.Send(testRuntime(), mailercontract.Message{
-        From:    mailercontract.Address{Email: "shop@example.com"},
-        To:      []mailercontract.Address{{Email: "ada@example.com"}},
-        Subject: "Hello",
-        Text:    "body",
-    })
-    if nil == sendErr {
-        t.Fatalf("expected RequireAuthentication to fail closed when no username is configured")
-    }
-
-    if false == strings.Contains(sendErr.Error(), "username") {
-        t.Fatalf("expected a missing-username error, got %v", sendErr)
-    }
+    NewSmtpTransport("smtp.example.com:587", SmtpConfig{RequireAuthentication: true})
 }
 
 func serveAuthlessSmtp(listener net.Listener) {
@@ -359,6 +341,9 @@ func TestSmtpTransport_CancellationInterruptsTheGreetingRead(t *testing.T) {
         if nil == sendErr {
             t.Fatal("expected an error when the runtime context is cancelled during the greeting read")
         }
+        if false == errors.Is(sendErr, context.Canceled) {
+            t.Fatalf("expected the cancellation chained in the send error, got %v", sendErr)
+        }
     case <-time.After(3 * time.Second):
         t.Fatal("send ignored the cancelled runtime context and stalled in the greeting read")
     }
@@ -530,8 +515,8 @@ func TestSmtpTransport_SendWithNilRuntimeReturnsError(t *testing.T) {
         t.Fatal("expected an error when the runtime is nil")
     }
 
-    if false == strings.Contains(sendErr.Error(), "runtime may not be nil") {
-        t.Fatalf("expected the nil-runtime error, got %v", sendErr)
+    if "mailer.SmtpTransport.Send" != exception.LogContext(sendErr, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected the nil-runtime refusal naming the door, got %v", sendErr)
     }
 }
 
@@ -1128,8 +1113,8 @@ func TestSmtpTransport_SendWithTypedNilRuntimeReturnsError(t *testing.T) {
         From: mailercontract.Address{Email: "shop@example.com"},
         To:   []mailercontract.Address{{Email: "ada@example.com"}},
     })
-    if nil == sendErr || false == strings.Contains(sendErr.Error(), "runtime may not be nil") {
-        t.Fatalf("expected the typed-nil runtime to be refused, got %v", sendErr)
+    if nil == sendErr || "mailer.SmtpTransport.Send" != exception.LogContext(sendErr, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected the typed-nil runtime to be refused naming the door, got %v", sendErr)
     }
 }
 

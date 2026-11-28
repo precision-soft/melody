@@ -321,7 +321,7 @@ func TestWriteResponse_SetsSessionCookieWithSecureAndSameSite(t *testing.T) {
 func TestWriteResponse_ClearsSessionCookieWithMaxAgeNegative(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
     netRequest.RemoteAddr = "127.0.0.1:1234"
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "session-123"})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "session-123"})
 
     melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
 
@@ -525,7 +525,7 @@ func TestWriteResponse_StillStoresASessionTheClientAlreadyHoldsOnADiscardedRespo
     netRequest.RemoteAddr = "127.0.0.1:1234"
     netRequest.AddCookie(
         &nethttp.Cookie{
-            Name:  session.SessionCookieName,
+            Name:  session.DefaultSessionCookieName,
             Value: "0123456789abcdef0123456789abcdef",
         },
     )
@@ -571,7 +571,7 @@ func TestWriteResponse_StillStoresASessionTheClientAlreadyHoldsOnADiscardedRespo
 func TestWriteResponse_StillDeletesAClearedSessionOnADiscardedResponse(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil)
     netRequest.RemoteAddr = "127.0.0.1:1234"
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
 
     melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
 
@@ -720,7 +720,7 @@ func TestControllerHandler_ResolvesTheControllersArgumentsFromTheContainer(t *te
 
     var received *dependencyA
 
-    controller := func(request *Request, dep *dependencyA) (*Response, error) {
+    controller := func(request httpcontract.Request, dep *dependencyA) (*Response, error) {
         received = dep
         return EmptyResponse(200), nil
     }
@@ -766,7 +766,7 @@ func TestControllerHandler_InsertsRuntimeWhenControllerRequestsRuntimeParameter(
     var receivedRuntime containercontract.Runtime
     var receivedDependency *dependencyA
 
-    controller := func(request *Request, runtimeInstance containercontract.Runtime, dep *dependencyA) (*Response, error) {
+    controller := func(request httpcontract.Request, runtimeInstance containercontract.Runtime, dep *dependencyA) (*Response, error) {
         receivedRuntime = runtimeInstance
         receivedDependency = dep
 
@@ -805,7 +805,7 @@ func TestControllerHandler_InsertsRuntimeWhenControllerRequestsRuntimeParameter(
 }
 
 func TestControllerHandler_ReturnsErrorWhenRuntimeIsNil(t *testing.T) {
-    controller := func(request *Request) (*Response, error) {
+    controller := func(request httpcontract.Request) (*Response, error) {
         return EmptyResponse(200), nil
     }
 
@@ -833,7 +833,7 @@ func TestControllerHandler_PropagatesScopeGetByTypeError(t *testing.T) {
 
     runtimeInstance := &testRuntime{scope: scope}
 
-    controller := func(request *Request, dep *dependencyA) (*Response, error) {
+    controller := func(request httpcontract.Request, dep *dependencyA) (*Response, error) {
         return EmptyResponse(200), nil
     }
 
@@ -855,7 +855,7 @@ func TestControllerHandler_PropagatesScopeGetByTypeError(t *testing.T) {
 func TestControllerHandler_ReturnsControllerErrorAndNilResponse(t *testing.T) {
     expectedErr := errors.New("controller failed")
 
-    controller := func(request *Request) (*Response, error) {
+    controller := func(request httpcontract.Request) (*Response, error) {
         return nil, expectedErr
     }
 
@@ -877,7 +877,7 @@ func TestControllerHandler_ReturnsControllerErrorAndNilResponse(t *testing.T) {
 }
 
 func TestControllerHandler_ReturnsNilResponseWhenControllerReturnsNilResponseAndNilError(t *testing.T) {
-    controller := func(request *Request) (*Response, error) {
+    controller := func(request httpcontract.Request) (*Response, error) {
         return nil, nil
     }
 
@@ -919,7 +919,7 @@ func TestControllerHandler_PanicsWhenControllerIsNil(t *testing.T) {
 }
 
 func TestControllerHandler_PanicsWhenControllerIsANilFunction(t *testing.T) {
-    var controller func(request *Request) (*Response, error)
+    var controller func(request httpcontract.Request) (*Response, error)
 
     assertPanicWithExceptionMessage(
         t,
@@ -950,11 +950,21 @@ func TestControllerHandler_PanicsWhenFirstArgumentIsNotRequest(t *testing.T) {
     )
 }
 
+func TestControllerHandler_PanicsWhenTheFirstArgumentIsAConcreteRequest(t *testing.T) {
+    assertPanicWithExceptionMessage(
+        t,
+        func() {
+            _ = ControllerHandler(func(request *Request) (*Response, error) { return EmptyResponse(200), nil })
+        },
+        "first controller argument must be the http request contract",
+    )
+}
+
 func TestControllerHandler_PanicsWhenControllerDoesNotReturnTwoResults(t *testing.T) {
     assertPanicWithExceptionMessage(
         t,
         func() {
-            _ = ControllerHandler(func(request *Request) *Response { return EmptyResponse(200) })
+            _ = ControllerHandler(func(request httpcontract.Request) *Response { return EmptyResponse(200) })
         },
         "controller must return two results, a response and an error",
     )
@@ -964,7 +974,7 @@ func TestControllerHandler_PanicsWhenFirstResultIsNotResponsePointer(t *testing.
     assertPanicWithExceptionMessage(
         t,
         func() {
-            _ = ControllerHandler(func(request *Request) (int, error) { return 1, nil })
+            _ = ControllerHandler(func(request httpcontract.Request) (int, error) { return 1, nil })
         },
         "controller must return response contract as first result",
     )
@@ -974,7 +984,7 @@ func TestControllerHandler_PanicsWhenSecondResultIsNotError(t *testing.T) {
     assertPanicWithExceptionMessage(
         t,
         func() {
-            _ = ControllerHandler(func(request *Request) (*Response, string) { return EmptyResponse(200), "" })
+            _ = ControllerHandler(func(request httpcontract.Request) (*Response, string) { return EmptyResponse(200), "" })
         },
         "controller must return error as second result",
     )
@@ -1075,7 +1085,7 @@ func TestControllerHandler_PanicsWhenDependencyIsNilFromScope(t *testing.T) {
 
     runtimeInstance := &testRuntime{scope: scope}
 
-    controller := func(request *Request, dep *dependencyA) (*Response, error) {
+    controller := func(request httpcontract.Request, dep *dependencyA) (*Response, error) {
         if nil == dep {
             return nil, errors.New("unexpected nil dependency")
         }
@@ -1121,7 +1131,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_UsesTheClientFacingProtoOfAChain
 func TestWriteResponse_NilResponsePersistsSessionAndWritesNoContent(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil)
     netRequest.RemoteAddr = "127.0.0.1:1234"
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "session-123"})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "session-123"})
 
     melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
 
@@ -1583,7 +1593,7 @@ func (instance *snapshotDivergentSession) Snapshot() (map[string]any, bool, bool
 func TestWriteResponse_TheBranchDecisionFollowsTheSnapshotNotTheAccessors(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
     netRequest.RemoteAddr = "127.0.0.1:1234"
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "1234567890abcdef1234567890abcdef"})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "1234567890abcdef1234567890abcdef"})
 
     melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
 
@@ -1852,7 +1862,7 @@ func writeResponseWithSessionOutcome(
 
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/account/settings", nil)
     netRequest.RemoteAddr = "127.0.0.1:1234"
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionInstance.Id()})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionInstance.Id()})
 
     sessionRequest := NewRequest(netRequest, nil, RequestConfig{})
     sessionRequest.Attributes().Set(requestAttributeSession, sessionInstance)
@@ -2356,7 +2366,7 @@ func TestWriteResponse_AnEarlyHintLeavesTheReturnedResponseToBeWritten(t *testin
 
 func TestWriteResponse_AClearedSessionTheRequestDoesNotNameIsNotDeleted(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil)
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "fedcba9876543210fedcba9876543210"})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "fedcba9876543210fedcba9876543210"})
 
     sessionManager := &stubSessionManager{}
     writer := httptest.NewRecorder()
@@ -2427,7 +2437,7 @@ func serveALogout(t *testing.T, storage *deleteCountingSessionStorage, cookieVal
     )
 
     request := httptest.NewRequest(nethttp.MethodPost, "/logout", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: cookieValue})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: cookieValue})
 
     recorder := httptest.NewRecorder()
     NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer).ServeHTTP(recorder, request)
@@ -2559,12 +2569,12 @@ func TestControllerHandler_SignatureRefusalsCarryTheSignature(t *testing.T) {
                 t.Fatalf("expected an exception error")
             }
 
-            if "func(*http.Request) *http.Response" != panicErr.Context()["type"] || 1 != panicErr.Context()["resultCount"] {
+            if "func(contract.Request) *http.Response" != panicErr.Context()["type"] || 1 != panicErr.Context()["resultCount"] {
                 t.Fatalf("expected the refusal to carry the signature and the count, got %v", panicErr.Context())
             }
         }()
 
-        _ = ControllerHandler(func(request *Request) *Response { return EmptyResponse(200) })
+        _ = ControllerHandler(func(request httpcontract.Request) *Response { return EmptyResponse(200) })
     })
 
     signatureCases := map[string]struct {
@@ -2574,8 +2584,8 @@ func TestControllerHandler_SignatureRefusalsCarryTheSignature(t *testing.T) {
         count      int
     }{
         "argument count": {controller: func() (*Response, error) { return EmptyResponse(200), nil }, signature: "func() (*http.Response, error)", countKey: "argumentCount", count: 0},
-        "first result":   {controller: func(request *Request) (string, error) { return "", nil }, signature: "func(*http.Request) (string, error)"},
-        "second result":  {controller: func(request *Request) (*Response, string) { return EmptyResponse(200), "" }, signature: "func(*http.Request) (*http.Response, string)"},
+        "first result":   {controller: func(request httpcontract.Request) (string, error) { return "", nil }, signature: "func(contract.Request) (string, error)"},
+        "second result":  {controller: func(request httpcontract.Request) (*Response, string) { return EmptyResponse(200), "" }, signature: "func(contract.Request) (*http.Response, string)"},
     }
 
     for name, signatureCase := range signatureCases {
@@ -2725,7 +2735,7 @@ func writeResponseUnderRequestContext(
     runtimeInstance := runtime.NewRequest(requestContext, scope)
 
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/account", nil).WithContext(requestContext)
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionInstance.Id()})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionInstance.Id()})
 
     sessionRequest := NewRequest(netRequest, nil, RequestConfig{})
     sessionRequest.Attributes().Set(requestAttributeSession, sessionInstance)
@@ -2778,7 +2788,7 @@ func TestWriteResponse_PersistsUnderTheRuntimesContextOverTheNetRequests(t *test
     runtimeInstance := runtime.NewRequest(context.WithValue(context.Background(), persistencePlantedKey{}, "planted"), scope)
 
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/account", nil)
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionInstance.Id()})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionInstance.Id()})
 
     sessionRequest := NewRequest(netRequest, nil, RequestConfig{})
     sessionRequest.Attributes().Set(requestAttributeSession, sessionInstance)
@@ -3011,7 +3021,7 @@ func writeResponseRecorded(
     runtimeInstance := runtime.NewRequest(context.Background(), scope)
 
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/account", nil)
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionInstance.Id()})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionInstance.Id()})
 
     sessionRequest := NewRequest(netRequest, nil, RequestConfig{})
     sessionRequest.Attributes().Set(requestAttributeSession, sessionInstance)
@@ -3041,6 +3051,43 @@ func TestWriteResponse_ASaveRefusedForAReasonThatIsNoOutageAnswers500WithoutRetr
 
     if _, recorded := recordingLogger.errorContextFor("failed to save session"); false == recorded {
         t.Fatalf("expected the failed save recorded at error")
+    }
+}
+
+func TestWriteResponse_ASessionPersistenceFailureAnswersTheNegotiatedErrorEnvelope(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        sessionManager *stubSessionManager
+        sessionInstance *stubSession
+        status         int
+    }{
+        "save failure":   {sessionManager: &stubSessionManager{saveErr: errors.New("session id is invalid in save session")}, sessionInstance: &stubSession{id: "session-1", isModified: true}, status: nethttp.StatusInternalServerError},
+        "save outage":    {sessionManager: &stubSessionManager{saveErr: exception.MarkInfrastructureFailure(errors.New("connection refused"))}, sessionInstance: &stubSession{id: "session-1", isModified: true}, status: nethttp.StatusServiceUnavailable},
+        "delete failure": {sessionManager: &stubSessionManager{deleteErr: errors.New("delete refused")}, sessionInstance: &stubSession{id: "session-1", isCleared: true}, status: nethttp.StatusInternalServerError},
+        "delete outage":  {sessionManager: &stubSessionManager{deleteErr: exception.MarkInfrastructureFailure(errors.New("connection refused"))}, sessionInstance: &stubSession{id: "session-1", isCleared: true}, status: nethttp.StatusServiceUnavailable},
+    } {
+        netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/account", nil)
+        netRequest.Header.Set("Accept", "application/json")
+        netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: testCase.sessionInstance.Id()})
+
+        sessionRequest := NewRequest(netRequest, nil, RequestConfig{})
+        sessionRequest.Attributes().Set(requestAttributeSession, testCase.sessionInstance)
+
+        writer := httptest.NewRecorder()
+        writeResponse(
+            sessionRuntime(),
+            sessionRequest,
+            writer,
+            TextResponse(nethttp.StatusOK, "handler body"),
+            testCase.sessionManager,
+            httpcontract.ForwardedHeadersPolicy{},
+            httpcontract.SessionCookiePolicy{Path: "/"},
+            7*time.Second,
+            nil,
+        )
+
+        if testCase.status != writer.Code || false == strings.Contains(writer.Header().Get("Content-Type"), "json") || false == strings.Contains(writer.Body.String(), "\"error\"") {
+            t.Fatalf("%s: expected the negotiated %d envelope, got %d %q %q", name, testCase.status, writer.Code, writer.Header().Get("Content-Type"), writer.Body.String())
+        }
     }
 }
 

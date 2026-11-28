@@ -3,6 +3,7 @@ package audit
 import (
     "context"
     "errors"
+    "fmt"
     "path/filepath"
     "strconv"
     "strings"
@@ -382,7 +383,7 @@ func (instance *panickingStorage) count() int {
 func TestAsyncStorage_WorkerSurvivesAPanickingDelegate(t *testing.T) {
     delegate := &panickingStorage{}
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
 
     if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "first"}}); nil != saveErr {
         t.Fatalf("first save: %v", saveErr)
@@ -1518,7 +1519,7 @@ func (instance *panicOnceStorage) savedEntities() []string {
 func TestAsyncStorage_WorkerSurvivesAPanicWhoseUnwrapPanics(t *testing.T) {
     delegate := &panicOnceStorage{panicValue: unwrapPanickingSaveError{}}
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
 
     for _, entity := range []string{"first", "second"} {
         if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: entity}}); nil != saveErr {
@@ -1557,7 +1558,7 @@ func (messagePanickingSaveError) Error() string {
 func TestAsyncStorage_WorkerSurvivesAPanicWhoseMessagePanicsBehindAJsonJournal(t *testing.T) {
     journal := &strings.Builder{}
     delegate := &panicOnceStorage{panicValue: messagePanickingSaveError{}}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: melodylogging.NewJsonLogger(&lockedJournal{builder: journal}, melodylogging.JsonLoggerConfig{MinLevel: loggingcontract.LevelInfo})})
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: melodylogging.NewJsonLogger(&lockedJournal{builder: journal}, melodylogging.JsonLoggerConfig{MinLevel: loggingcontract.LevelInfo})})
 
     for _, entity := range []string{"first", "second"} {
         if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: entity}}); nil != saveErr {
@@ -1593,7 +1594,7 @@ func (instance *lockedJournal) Write(payload []byte) (int, error) {
 func TestAsyncStorage_DeadLettersAReturnedErrorWhoseUnwrapPanicsUnderItsOwnMessage(t *testing.T) {
     delegate := &panicOnceStorage{returnErr: unwrapPanickingSaveError{}}
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
 
     for _, entity := range []string{"first", "second"} {
         if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: entity}}); nil != saveErr {
@@ -1988,4 +1989,73 @@ func TestAsyncStorage_ACancellationAfterTheCloseBeganIsNotReportedAsBeforeIt(t *
     if true == strings.Contains(closeErr.Error(), "before it began") || false == strings.Contains(closeErr.Error(), "cancelled by its caller") {
         t.Fatalf("expected the caller's withdrawal after the close began, got: %v", closeErr)
     }
+}
+
+type batchRecordingStorage struct {
+    mutex   sync.Mutex
+    entered chan struct{}
+    release chan struct{}
+    calls   [][]Entry
+    tables  []string
+}
+
+func (instance *batchRecordingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+    instance.mutex.Lock()
+    first := 0 == len(instance.calls)
+    instance.calls = append(instance.calls, append([]Entry{}, entries...))
+    instance.tables = append(instance.tables, table)
+    instance.mutex.Unlock()
+
+    if true == first {
+        close(instance.entered)
+        <-instance.release
+    }
+
+    return nil
+}
+
+func TestAsyncStorage_TheWorkerSavesWhatTheQueueHoldsInOneBatchPerTable(t *testing.T) {
+    delegate := &batchRecordingStorage{entered: make(chan struct{}), release: make(chan struct{})}
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(16), BatchSize: bound.Of(3), Logger: &fakeLogger{}})
+
+    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{{Entity: "first"}}); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+    <-delegate.entered
+
+    queued := []Entry{{Entity: "a"}, {Entity: "b"}, {Entity: "c"}, {Entity: "d"}}
+    if saveErr := storage.Save(context.Background(), "melody_audit", queued); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+    if saveErr := storage.Save(context.Background(), "other_audit", []Entry{{Entity: "e"}}); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    close(delegate.release)
+    if closeErr := storage.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    delegate.mutex.Lock()
+    defer delegate.mutex.Unlock()
+
+    sizes := make([]int, 0, len(delegate.calls))
+    for _, call := range delegate.calls {
+        sizes = append(sizes, len(call))
+    }
+
+    if "[1 3 1 1]" != fmt.Sprint(sizes) || "[melody_audit melody_audit melody_audit other_audit]" != fmt.Sprint(delegate.tables) {
+        t.Fatalf("expected batches capped at three and split by table, got sizes %v over %v", sizes, delegate.tables)
+    }
+}
+
+func TestNewAsyncStorage_RefusesABatchSizeOutsideItsRuleNamingTheField(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || "AsyncStorageConfig.BatchSize" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected the refusal naming AsyncStorageConfig.BatchSize, got %v", recoveredErr)
+        }
+    }()
+
+    NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BatchSize: bound.Of(0)})
 }

@@ -2,6 +2,7 @@ package mailer
 
 import (
     "context"
+    "errors"
     "crypto/tls"
     "io"
     "net"
@@ -68,6 +69,16 @@ func NewSmtpTransport(address string, config SmtpConfig) *SmtpTransport {
         )
     }
 
+    if true == config.RequireAuthentication && "" == config.Username {
+        exception.Panic(
+            exception.NewError(
+                "smtp RequireAuthentication cannot authenticate without a username",
+                exceptioncontract.Context{"field": "SmtpConfig.RequireAuthentication", "conflictsWith": "SmtpConfig.Username"},
+                nil,
+            ),
+        )
+    }
+
     if true == config.AllowPlaintext && true == config.ImplicitTls {
         exception.Panic(
             exception.NewError(
@@ -99,7 +110,6 @@ func NewSmtpTransport(address string, config SmtpConfig) *SmtpTransport {
         username:               config.Username,
         password:               config.Password,
         requireTls:             false == config.AllowPlaintext,
-        requireAuthentication:  config.RequireAuthentication,
         implicitTls:            config.ImplicitTls,
         tlsConfig:              config.TlsConfig,
         dialTimeout:            dialTimeout.Value,
@@ -193,7 +203,6 @@ type SmtpTransport struct {
     username               string
     password               string
     requireTls             bool
-    requireAuthentication  bool
     implicitTls            bool
     tlsConfig              *tls.Config
     dialTimeout            time.Duration
@@ -204,8 +213,8 @@ type SmtpTransport struct {
 
 func (instance *SmtpTransport) Send(runtimeInstance containercontract.Runtime, message mailercontract.Message) (mailercontract.Receipt, error) {
     /* the runtime's context drives cancellation, so a nil or typed-nil runtime is refused before the dial */
-    if true == internal.IsNilInterface(runtimeInstance) {
-        return mailercontract.Receipt{}, exception.NewError("runtime may not be nil", nil, nil)
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "mailer.SmtpTransport.Send"); nil != refuseErr {
+        return mailercontract.Receipt{}, refuseErr
     }
 
     /* judged here as well as in the manager, since the envelope writes each address between angle brackets as it is */
@@ -226,6 +235,15 @@ func (instance *SmtpTransport) Send(runtimeInstance containercontract.Runtime, m
     }
 
     if deliverErr := instance.deliver(runtimeInstance, message.From.Email, recipientList, payload); nil != deliverErr {
+        /* a cancelled send fails on the connection the watcher closed under it, so the runtime's cause is chained beside that failure */
+        if contextErr := runtimeInstance.Context().Err(); nil != contextErr {
+            return mailercontract.Receipt{}, exception.NewError(
+                "smtp send was cancelled",
+                map[string]any{"address": instance.address},
+                errors.Join(context.Cause(runtimeInstance.Context()), deliverErr),
+            )
+        }
+
         return mailercontract.Receipt{}, deliverErr
     }
 
@@ -266,14 +284,6 @@ func (instance *SmtpTransport) deliver(runtimeInstance containercontract.Runtime
         if upgradeErr := instance.startTls(client, connection); nil != upgradeErr {
             return upgradeErr
         }
-    }
-
-    if true == instance.requireAuthentication && "" == instance.username {
-        return exception.NewError(
-            "smtp authentication is required but no username is configured",
-            map[string]any{"address": instance.address},
-            nil,
-        )
     }
 
     if "" != instance.username {

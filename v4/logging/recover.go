@@ -290,7 +290,7 @@ func stepDeadlineWithin(budget time.Duration) time.Duration {
 /* runExitStepShieldedWithin contains a panic inside one step and echoes it to stderr best-effort, and abandons a step that outlasts its budget, so a blocked close cannot turn a dying process into a hung one. It answers whether the step ran to its end; an abandoned step and a contained panic both left work undone. */
 func runExitStepShieldedWithin(budget time.Duration, stepName string, step func(stepContext context.Context)) bool {
     /* the channel carries the outcome, so a recovered panic is not reported as a completed step; it is buffered so the send never parks once the budget abandoned the step */
-    stepDone := make(chan bool, 1)
+    stepDone := make(chan exitStepOutcome, 1)
 
     /* a non-positive budget hands the step a context with no deadline, as the caller asked */
     stepContext := context.Background()
@@ -303,21 +303,18 @@ func runExitStepShieldedWithin(budget time.Duration, stepName string, step func(
     }
 
     go func() {
-        stepCompleted := false
+        outcome := exitStepOutcome{}
 
         /* the recover lives on the step's own goroutine: a recover in the waiting parent could never catch a panic raised here */
         defer func() {
-            recoveredValue := recover()
-            if nil != recoveredValue {
-                _, _ = fmt.Fprintf(os.Stderr, "melody: panic while %s during the exit handler: %s\n", stepName, internal.EscapeControlCharacters(renderTextValue(recoveredValue)))
-            }
+            outcome.recoveredValue = recover()
 
-            stepDone <- stepCompleted
+            stepDone <- outcome
         }()
 
         step(stepContext)
 
-        stepCompleted = true
+        outcome.completed = true
     }()
 
     /* a non-positive budget leaves this channel nil, whose receive blocks forever, so the step is waited out to its end */
@@ -327,26 +324,43 @@ func runExitStepShieldedWithin(budget time.Duration, stepName string, step func(
     }
 
     select {
-    case stepCompleted := <-stepDone:
-        return stepCompleted
-
-    case <-budgetExpired:
-        /* echoed beside the wait, so a stderr nobody drains cannot hold the exit the abandonment exists for */
-        echoDone := make(chan struct{})
-
-        go func() {
-            defer close(echoDone)
-
-            _, _ = fmt.Fprintf(os.Stderr, "melody: %s did not return within %s during the exit handler; abandoning it\n", stepName, budget)
-        }()
-
-        select {
-        case <-echoDone:
-
-        case <-time.After(exitStepBudget):
+    case outcome := <-stepDone:
+        if nil != outcome.recoveredValue {
+            echoExitStepLine(func() string {
+                return fmt.Sprintf("melody: panic while %s during the exit handler: %s\n", stepName, internal.EscapeControlCharacters(describeRecoveredValue(outcome.recoveredValue)))
+            })
         }
 
+        return outcome.completed
+
+    case <-budgetExpired:
+        echoExitStepLine(func() string {
+            return fmt.Sprintf("melody: %s did not return within %s during the exit handler; abandoning it\n", stepName, budget)
+        })
+
         return false
+    }
+}
+
+type exitStepOutcome struct {
+    completed      bool
+    recoveredValue any
+}
+
+/* echoExitStepLine renders and writes the line beside the wait, so a stderr nobody drains holds the exit for exitStepBudget at most */
+func echoExitStepLine(line func() string) {
+    echoDone := make(chan struct{})
+
+    go func() {
+        defer close(echoDone)
+
+        _, _ = fmt.Fprint(os.Stderr, line())
+    }()
+
+    select {
+    case <-echoDone:
+
+    case <-time.After(exitStepBudget):
     }
 }
 
@@ -361,7 +375,7 @@ func resolveRecoveredExitShielded(recovered any, exitCode int) (err *exception.E
         err = exception.NewEmergency(
             "recovered panic value could not be resolved",
             map[string]any{
-                "resolvePanic": renderTextValue(recoveredValue),
+                "resolvePanic": describeRecoveredValue(recoveredValue),
             },
             nil,
         )
@@ -483,11 +497,11 @@ func isAlreadyLoggedValue(recovered any) bool {
     return exception.IsAlreadyLogged(err)
 }
 
-/* shieldedCauseChainDepth asks the logger its depth under a recover, a panic reading as the default 8 and a depth below 1 as one link, so a faulty logger costs the chain, never the exit line */
+/* shieldedCauseChainDepth asks the logger its depth under a recover, a panic reading as the default depth and a depth below 1 as one link, so a faulty logger costs the chain, never the exit line */
 func shieldedCauseChainDepth(logger loggingcontract.Logger) (depth int) {
     defer func() {
         if nil != recover() {
-            depth = 8
+            depth = causeChainDefaultDepth
         }
     }()
 

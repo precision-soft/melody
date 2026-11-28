@@ -93,6 +93,7 @@ func callAccessTokenDoor(t *testing.T, call accessTokenDoorCall) int {
     request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("access-token-test", time.Now())})
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",

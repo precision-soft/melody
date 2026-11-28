@@ -2,7 +2,6 @@ package migrate
 
 import (
     "context"
-    "errors"
     "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4"
@@ -112,31 +111,31 @@ func (instance *baseCommand) resolveMigrator(
         return nil, "", nil, migrationTables{}, nil, tablesErr
     }
 
-    db, managerName, releaseDatabase, dbErr := instance.resolveDatabase(runtimeInstance, commandContext, outputInstance)
-    if nil != dbErr {
-        return nil, "", nil, migrationTables{}, nil, dbErr
+    database, managerName, releaseDatabase, databaseErr := instance.resolveDatabase(runtimeInstance, commandContext, outputInstance)
+    if nil != databaseErr {
+        return nil, "", nil, migrationTables{}, nil, databaseErr
     }
 
-    migrator, migratorErr := instance.newMigrator(db, tables)
+    migrator, migratorErr := instance.newMigrator(database, tables)
     if nil != migratorErr {
         releaseDatabase()
 
         return nil, "", nil, migrationTables{}, nil, migratorErr
     }
 
-    return db, managerName, migrator, tables, releaseDatabase, nil
+    return database, managerName, migrator, tables, releaseDatabase, nil
 }
 
 func (instance *baseCommand) printDatabaseIdentity(
     ctx context.Context,
-    db *bun.DB,
+    database *bun.DB,
     outputInstance *commandOutput,
 ) error {
     if false == outputInstance.wantsDetail() {
         return nil
     }
 
-    identity, identityErr := fetchDatabaseIdentity(ctx, db)
+    identity, identityErr := fetchDatabaseIdentity(ctx, database)
     if nil != identityErr {
         return identityErr
     }
@@ -169,10 +168,6 @@ func (instance *baseCommand) optionFromCommand(commandContext *clicontract.Comma
 }
 
 func (instance *baseCommand) resolveRegistry(runtimeInstance containercontract.Runtime) (*bunorm.ManagerRegistry, error) {
-    if "" == instance.config.ManagerRegistryServiceId {
-        return nil, errors.New("manager registry service id is required")
-    }
-
     return runtime.FromRuntime[*bunorm.ManagerRegistry](runtimeInstance, instance.config.ManagerRegistryServiceId)
 }
 
@@ -190,7 +185,7 @@ func (instance *baseCommand) resolveDatabase(
     }
 
     if nil == registry {
-        return nil, "", noRelease, errors.New("manager registry service is nil")
+        return nil, "", noRelease, exception.NewError("manager registry service is nil", nil, nil)
     }
 
     managerName := commandContext.String(instance.config.ManagerFlagName)
@@ -198,8 +193,13 @@ func (instance *baseCommand) resolveDatabase(
         managerName = instance.config.ManagerName
     }
 
+    definitionName := managerName
+    if "" == definitionName {
+        definitionName = registry.DefaultProviderDefinitionName()
+    }
+
     /* the migration commands run on the provider's migration connection, opened under the run's runtime so a cancelled run refuses before the dial: the request pool carries driver deadlines sized for requests, and a DDL statement that legitimately runs past them is cut mid-statement */
-    database, migrationDatabaseErr := registry.MigrationDatabase(runtimeInstance, managerName)
+    database, migrationDatabaseErr := registry.MigrationDatabase(runtimeInstance, definitionName)
     if nil != migrationDatabaseErr {
         return nil, "", noRelease, migrationDatabaseErr
     }
@@ -213,7 +213,7 @@ func (instance *baseCommand) resolveDatabase(
 
     /* the release ends only the run's hold: the registry closes the migration connection with its last hold, and closes nothing for one it shares with the name's pool, which belongs to the application for as long as the registry does */
     release := func() {
-        if closeErr := registry.CloseMigrationDatabase(managerName); nil != closeErr {
+        if closeErr := registry.CloseMigrationDatabase(definitionName); nil != closeErr {
             outputInstance.printWarning("the dedicated migration connection did not close cleanly: " + closeErr.Error())
         }
     }
@@ -221,17 +221,17 @@ func (instance *baseCommand) resolveDatabase(
     return database, label, release, nil
 }
 
-func (instance *baseCommand) newMigrator(db *bun.DB, tables migrationTables) (*migrate.Migrator, error) {
-    if nil == db {
-        return nil, errors.New("bun database is nil")
+func (instance *baseCommand) newMigrator(database *bun.DB, tables migrationTables) (*migrate.Migrator, error) {
+    if nil == database {
+        return nil, exception.NewError("bun database is nil", nil, nil)
     }
 
     if nil == instance.migrations {
-        return nil, errors.New("migrations collection is nil")
+        return nil, exception.NewError("migrations collection is nil", nil, nil)
     }
 
     return migrate.NewMigrator(
-        db,
+        database,
         instance.migrations,
         migrate.WithMarkAppliedOnSuccess(true),
         migrate.WithTableName(tables.migrations),
@@ -269,7 +269,7 @@ func (instance *baseCommand) journal(runtimeInstance containercontract.Runtime) 
 /* newFileMigrator is the migrator of a command that only writes a migration file: bun's generator never touches the database it is handed, so none is opened. */
 func (instance *baseCommand) newFileMigrator() (*migrate.Migrator, error) {
     if nil == instance.migrations {
-        return nil, errors.New("migrations collection is nil")
+        return nil, exception.NewError("migrations collection is nil", nil, nil)
     }
 
     return migrate.NewMigrator(nil, instance.migrations), nil

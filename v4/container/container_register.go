@@ -5,6 +5,7 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 func Register[T any](
@@ -13,7 +14,7 @@ func Register[T any](
     provider containercontract.Provider[T],
     options containercontract.RegisterOptions,
 ) error {
-    if nil == registrar {
+    if true == internal.IsNilInterface(registrar) {
         return exception.NewError(
             "registrar is nil",
             nil,
@@ -52,7 +53,7 @@ func MustRegister[T any](
                 "failed to register service",
                 map[string]any{
                     "serviceName": serviceName,
-                    "serviceType": reflect.TypeOf((*T)(nil)).Elem().String(),
+                    "type":        reflect.TypeOf((*T)(nil)).Elem().String(),
                 },
                 registerErr,
             ),
@@ -93,7 +94,7 @@ func MustRegisterType[T any](
             exception.NewError(
                 "failed to register service by type",
                 map[string]any{
-                    "serviceType": reflect.TypeOf((*T)(nil)).Elem().String(),
+                    "type": reflect.TypeOf((*T)(nil)).Elem().String(),
                 },
                 registerTypeErr,
             ),

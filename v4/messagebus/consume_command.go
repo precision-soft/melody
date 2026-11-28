@@ -154,13 +154,24 @@ func resolveRetryPolicy(retryPolicy RetryPolicy) (resolvedRetryPolicy, error) {
     }, nil
 }
 
+const (
+    /* ConsumeCommandName is the name the consume command registers under. */
+    ConsumeCommandName = "melody:messagebus:consume"
+    /* ConsumeCommandFlagTransport names the flag of the transport the command consumes from. */
+    ConsumeCommandFlagTransport = "transport"
+    /* ConsumeCommandFlagLimit names the flag of the message count after which the command stops. */
+    ConsumeCommandFlagLimit = "limit"
+    /* ConsumeCommandFlagConcurrency names the flag of the messages handled at once. */
+    ConsumeCommandFlagConcurrency = "concurrency"
+)
+
 type ConsumeCommand struct {
     retryPolicy     resolvedRetryPolicy
     shutdownTimeout time.Duration
 }
 
 func (instance *ConsumeCommand) Name() string {
-    return "melody:messagebus:consume"
+    return ConsumeCommandName
 }
 
 func (instance *ConsumeCommand) Description() string {
@@ -170,16 +181,16 @@ func (instance *ConsumeCommand) Description() string {
 func (instance *ConsumeCommand) Flags() []clicontract.Flag {
     return []clicontract.Flag{
         &clicontract.StringFlag{
-            Name:  "transport",
+            Name:  ConsumeCommandFlagTransport,
             Usage: "name of the registered transport to consume from",
         },
         &clicontract.IntFlag{
-            Name:   "limit",
+            Name:   ConsumeCommandFlagLimit,
             Usage:  "stop after consuming this many messages; 0 means run until interrupted",
             Config: output.DecimalIntegerConfig,
         },
         &clicontract.IntFlag{
-            Name:   "concurrency",
+            Name:   ConsumeCommandFlagConcurrency,
             Usage:  "number of messages handled concurrently; 0 or 1 means sequential",
             Config: output.DecimalIntegerConfig,
         },
@@ -196,7 +207,7 @@ func (instance *ConsumeCommand) Run(
         return sessionErr
     }
 
-    transportName := commandContext.String("transport")
+    transportName := commandContext.String(ConsumeCommandFlagTransport)
     if "" == transportName {
         return exception.NewError("a transport name is required", nil, nil)
     }
@@ -212,12 +223,12 @@ func (instance *ConsumeCommand) Run(
 
     session.consumedTransportName = transportName
 
-    concurrency := commandContext.Int("concurrency")
+    concurrency := commandContext.Int(ConsumeCommandFlagConcurrency)
     if 0 >= concurrency {
         concurrency = 1
     }
 
-    return session.consumeFrom(runtimeInstance, transport, int64(commandContext.Int("limit")), concurrency)
+    return session.consumeFrom(runtimeInstance, transport, int64(commandContext.Int(ConsumeCommandFlagLimit)), concurrency)
 }
 
 /* consumeSession is the run-local view of one Run's collaborators, so a second overlapping Run of the same command instance shares nothing mutable with the first. */
@@ -474,7 +485,9 @@ func (instance *consumeSession) consume(
     }
 
     if false == internal.IsNilInterface(instance.failureTransport) {
-        if sendErr := instance.failureTransport.Send(runtimeInstance, envelopeInstance); nil != sendErr {
+        /* the replay from the failure transport starts a fresh retry budget, not the one this transport spent */
+        routed := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay)
+        if sendErr := instance.failureTransport.Send(runtimeInstance, routed); nil != sendErr {
             instance.logError(runtimeInstance, "could not route the exhausted message to the failure transport", sendErr)
 
             deadLetterAttempts := DeadLetterAttemptCount(envelopeInstance)

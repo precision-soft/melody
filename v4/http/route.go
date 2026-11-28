@@ -135,7 +135,7 @@ type route struct {
 type routeTreeNode struct {
     segment               string
     staticChildren        map[string]*routeTreeNode
-    paramChild            *routeTreeNode
+    parameterChild        *routeTreeNode
     wildcardSegmentChild  *routeTreeNode
     wildcardCatchAllChild *routeTreeNode
     routeIndices          []int

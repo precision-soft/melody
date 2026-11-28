@@ -195,6 +195,10 @@ jobs:
                 with:
                     go-version-file: go.work
                     cache: true
+            # the v4 example's config package compiles only with its generated wiring, which all.sh writes
+            # before every lane
+            -   name: generate the uncommitted files
+                run: .dev/generate.sh
             -   name: live suites (every integration module, race detector on)
                 run: |
                     set -euo pipefail
@@ -212,12 +216,26 @@ jobs:
                         done
                     # the bookkeeping init of the examples whose journal lives on postgres
                     # (v1, v3 and v4) against the live postgres, named because the examples
-                    # are not integration modules
+                    # are not integration modules; named-test.sh fails a unit whose named
+                    # test skipped or matched nothing, which `go test -run` answers ok
                     for EXAMPLE_DIRECTORY in .example v3/.example v4/.example; do
                         echo "::group::live ${EXAMPLE_DIRECTORY} migration bookkeeping"
-                        (cd "${EXAMPLE_DIRECTORY}" && go test -race -count=1 -run TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres ./migration)
+                        (cd "${EXAMPLE_DIRECTORY}" && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./migration TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres)
                         echo "::endgroup::"
                     done
+                    # the v4 example's tests gated on redis and mysql, the same names
+                    # in the same order as LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING in all.sh
+                    echo "::group::live v4/.example redis and mysql"
+                    (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./config \
+                        TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked \
+                        TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys \
+                        TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider \
+                        TestRegisterServerSentEventHubService_ClosesTheHubBeforeTheRedisConnectionItsBackplaneCaptured \
+                        TestOutboxSchema_EnsureSchemaAddsTheSendTimeOnMySql \
+                        TestOutboxSchema_EnsureSchemaAddsTheHeadersAndTheTransportOnMySql \
+                        TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql \
+                        TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue)
+                    echo "::endgroup::"
 
     # govulncheck over every module, gated on the REACHABLE findings against
     # `.dev/validate/vulncheck.baseline`. No other job reads a security advisory, so a vulnerable function

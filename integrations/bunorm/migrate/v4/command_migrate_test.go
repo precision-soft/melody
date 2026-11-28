@@ -16,6 +16,7 @@ import (
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/logging"
     "github.com/uptrace/bun/migrate"
 )
 
@@ -574,46 +575,58 @@ func (instance *failingOnWriter) Write(payload []byte) (int, error) {
     return instance.buffer.Write(payload)
 }
 
-func TestMigrateCommand_AReportCutShortIsRefusedInsteadOfExitingZero(t *testing.T) {
+func TestMigrationCommands_AReportCutShortAfterTheChangeIsJournaledNotFailed(t *testing.T) {
+    journal := &journalRecorder{Logger: logging.NewNopLogger()}
+
+    for _, testCase := range []struct {
+        label     string
+        writer    *failingOnWriter
+        arguments []string
+        command   func(migrations *migrate.Migrations) clicontract.Command
+    }{
+        {label: "migrate banner", writer: &failingOnWriter{marker: "applied 1 migration"}, arguments: []string{"--no-color"}, command: func(migrations *migrate.Migrations) clicontract.Command { return NewMigrateCommand(migrations, resolvedDefaultOptions) }},
+        {label: "migrate runner line", writer: &failingOnWriter{marker: "executing:"}, arguments: []string{"--no-color"}, command: func(migrations *migrate.Migrations) clicontract.Command { return NewMigrateCommand(migrations, resolvedDefaultOptions) }},
+        {label: "migrate json", writer: &failingOnWriter{marker: "\"meta\""}, arguments: []string{"--format=json"}, command: func(migrations *migrate.Migrations) clicontract.Command { return NewMigrateCommand(migrations, resolvedDefaultOptions) }},
+        {label: "unlock", writer: &failingOnWriter{marker: "unlocked"}, arguments: []string{"--no-color"}, command: func(migrations *migrate.Migrations) clicontract.Command { return NewUnlockCommand(migrations, resolvedDefaultOptions) }},
+        {label: "init", writer: &failingOnWriter{marker: "initialized"}, arguments: []string{"--no-color"}, command: func(migrations *migrate.Migrations) clicontract.Command { return NewInitializeCommand(migrations, resolvedDefaultOptions) }},
+    } {
+        database, recorder := newFakeBunDatabase()
+        recorder.queryHook = appliedMigrationRowsHook()
+        runtimeInstance := newRuntimeWithDatabaseAndJournal(t, database, journal)
+
+        migrations := migrate.NewMigrations()
+        migrations.Add(migrate.Migration{
+            Name:    "20240101000000",
+            Comment: "create_users",
+            Up: func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) error {
+                return RunQueries(ctx, database, "up", "20240101000000", []Query{{Name: "create-users", Sql: "CREATE TABLE users (id BIGINT)"}}, RunnerOptions{})
+            },
+        })
+
+        before := len(journal.warnings)
+        if runErr := runMigrationCommandTo(t, testCase.writer, runtimeInstance, testCase.command(migrations), testCase.arguments...); nil != runErr {
+            t.Fatalf("%s: expected the run whose change landed to pass, got %v (written: %q)", testCase.label, runErr, testCase.writer.buffer.String())
+        }
+
+        if before+1 != len(journal.warnings) {
+            t.Fatalf("%s: expected the lost report journaled once, got %v", testCase.label, journal.warnings)
+        }
+    }
+}
+
+func TestStatusCommand_AReportCutShortIsRefused(t *testing.T) {
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = appliedMigrationRowsHook()
-    runtimeInstance := newRuntimeWithDatabase(t, database)
 
-    migrations := migrate.NewMigrations()
-    migrations.Add(migrate.Migration{
-        Name:    "20240101000000",
-        Comment: "create_users",
-        Up: func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) error {
-            return RunQueries(ctx, database, "up", "20240101000000", []Query{{Name: "create-users", Sql: "CREATE TABLE users (id BIGINT)"}}, RunnerOptions{})
-        },
-    })
-
-    banner := &failingOnWriter{marker: "applied 1 migration"}
-    runErr := runMigrationCommandTo(t, banner, runtimeInstance, NewMigrateCommand(migrations, resolvedDefaultOptions), "--no-color")
+    banner := &failingOnWriter{marker: "PENDING"}
+    runErr := runMigrationCommandTo(t, banner, newRuntimeWithDatabase(t, database), NewStatusCommand(newSingleMigrationSet("20240101000000", "create_users", nil, nil), resolvedDefaultOptions), "--no-color")
     if nil == runErr || false == strings.Contains(runErr.Error(), "could not be written in full") {
-        t.Fatalf("expected the truncated text report refused, got %v (written: %q)", runErr, banner.buffer.String())
+        t.Fatalf("expected the truncated status report refused, got %v", runErr)
     }
 
     var reported *exception.Error
     if false == errors.As(runErr, &reported) || nil == reported.CauseErr() || false == strings.Contains(reported.CauseErr().Error(), "broken pipe") {
         t.Fatalf("expected the refusal to carry the lost write, got %v", runErr)
-    }
-
-    queryLine := &failingOnWriter{marker: "executing:"}
-    runErr = runMigrationCommandTo(t, queryLine, runtimeInstance, NewMigrateCommand(migrations, resolvedDefaultOptions), "--no-color")
-    if nil == runErr || false == strings.Contains(runErr.Error(), "could not be written in full") {
-        t.Fatalf("expected the report cut on the runner's line refused, got %v (written: %q)", runErr, queryLine.buffer.String())
-    }
-
-    document := &failingOnWriter{marker: "\"meta\""}
-    runErr = runMigrationCommandTo(t, document, runtimeInstance, NewMigrateCommand(migrations, resolvedDefaultOptions), "--format=json")
-    if nil == runErr || false == strings.Contains(runErr.Error(), "could not be written in full") {
-        t.Fatalf("expected the truncated json document refused, got %v (written: %q)", runErr, document.buffer.String())
-    }
-
-    var whole bytes.Buffer
-    if runErr = runMigrationCommandTo(t, &whole, runtimeInstance, NewMigrateCommand(migrations, resolvedDefaultOptions), "--no-color"); nil != runErr {
-        t.Fatalf("expected a report written whole to pass, got %v", runErr)
     }
 }
 
@@ -742,7 +755,7 @@ func TestLockRefusal_ACancelledContextSaysCancelled(t *testing.T) {
     cancelled, cancel := context.WithCancel(context.Background())
     cancel()
 
-    refusal := lockRefusal(cancelled, database, context.Canceled, "primary", DefaultLocksTable, "db:unlock")
+    refusal := lockRefusal(cancelled, database, context.Canceled, "primary", migrationTables{migrations: "bun_migrations", locks: DefaultLocksTable}, "db")
     if false == strings.Contains(refusal.Error(), "cancelled") || false == errors.Is(refusal, context.Canceled) {
         t.Fatalf("expected the cancelled refusal, got %v", refusal)
     }
@@ -1016,5 +1029,45 @@ func TestMigrateCommand_ReleasesTheLockUnderItsUnlockTimeout(t *testing.T) {
 
     if *remaining <= time.Second || *remaining > 2*time.Second {
         t.Fatalf("expected the unlock to run under the 2s unlock timeout, got %s left", *remaining)
+    }
+}
+
+func TestLockRefusal_CountsOnlyTheLockRowOfItsOwnMigrationsTable(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == strings.HasPrefix(query, "SELECT count(*)") && true == strings.Contains(query, "bun_migration_locks") {
+            if true == strings.Contains(query, "'bun_migrations'") {
+                return []string{"count"}, [][]driver.Value{{int64(0)}}, nil
+            }
+
+            return []string{"count"}, [][]driver.Value{{int64(1)}}, nil
+        }
+
+        return []string{}, nil, nil
+    }
+
+    refusal := lockRefusal(context.Background(), database, errors.New("migrate: migrations table is already locked"), "primary", migrationTables{migrations: "bun_migrations", locks: DefaultLocksTable}, "db")
+    if true == strings.Contains(refusal.Error(), "is held") {
+        t.Fatalf("expected a marker row not read as the held lock, got %v", refusal)
+    }
+
+    if _, namesUnlock := lockRefusalContextOf(t, refusal)["unlockCommand"]; true == namesUnlock {
+        t.Fatal("expected no unlock command named when only a marker row stands")
+    }
+}
+
+func TestLockRefusal_AMissingLocksTableNamesTheInitCommand(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == strings.Contains(query, "bun_migration_locks") {
+            return nil, nil, errors.New("Error 1146 (42S02): Table 'melody.bun_migration_locks' doesn't exist")
+        }
+
+        return []string{}, nil, nil
+    }
+
+    refusal := lockRefusal(context.Background(), database, errors.New("migrate: migrations table is already locked"), "primary", migrationTables{migrations: "bun_migrations", locks: DefaultLocksTable}, "db")
+    if "db:init" != lockRefusalContextOf(t, refusal)["initCommand"] || false == strings.Contains(refusal.Error(), "db:init") {
+        t.Fatalf("expected the refusal to name db:init, got %v", refusal)
     }
 }

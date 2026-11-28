@@ -95,7 +95,7 @@ func TestModule_RegisterHttpRoutesUsesDefaultName(t *testing.T) {
         Handler: StreamHandlerConfig{IdleTimeout: bound.Of(30 * time.Second)},
     }}}).RegisterHttpRoutes(kernel)
 
-    if 1 != len(kernel.router.handled) || defaultStreamRouteName+" GET /stream" != kernel.router.handled[0] {
+    if 1 != len(kernel.router.handled) || DefaultStreamRouteName+" GET /stream" != kernel.router.handled[0] {
         t.Fatalf("expected the default stream route, got %v", kernel.router.handled)
     }
 }

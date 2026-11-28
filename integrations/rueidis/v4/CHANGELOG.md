@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `client_config.go`: `ClientConfig.ClientSideCacheBytes`, the client-side cache's budget for each connection, 128 MiB when left out as the library's default, at least 1, unlimited refused, and refused naming both fields when the cache is not enabled.
 - `cache/service_resolver.go`, `cache/module.go`: `BackendConfig.ScanCount` and `DeleteBatch` reach a registered backend, which registration always built with the defaults.
 - `cache/backend.go`: `cache.ErrCallTimeout`, in the chain of the error of a round trip `BackendConfig.CallTimeout` cut and never of one the caller's own deadline or cancellation cut; it unwraps to `context.DeadlineExceeded` and is a timeout.
+- `service_resolver.go`: `ConnectionMustFromRuntime` and `ConnectionMustFromResolver` answer the connection service the package's constructors taking a `*Connection` are handed.
 
 ### Changed
 
@@ -64,6 +65,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** — `client_config.go`: `ClientConfig.SelectDb` is renamed `ClientConfig.SelectDatabase`, and the connection's journal context names it `selectDatabase`; the value still reaches the library's `SelectDB`.
 - **Breaking** — `retry_config.go`, `reconnect_config.go`: `RetryConfig.InitialDelay`, `MaxDelay` and `BackoffMultiplier` are one `RetryConfig.Backoff bound.Backoff` (500ms, 5s, 2), and `ReconnectConfig.InitialBackoff`, `MaxBackoff` and `BackoffFactor` one `ReconnectConfig.Backoff` (1s, 30s, 2), resolved by `bound.ResolveBackoff` and refused naming `RetryConfig.Backoff.<field>` and `ReconnectConfig.Backoff.<field>`; a retry `Max` below its `Initial` is refused where the first wait was capped; the open retry and the backplane's re-subscription wait `ResolvedBackoff.Delay(attempt)`, the sequences on the defaults unchanged.
 - `plaintext_address.go`: the warning's code is written under `applicationcontract.BootWarningContextKey`, the framework's key, in place of a private copy of it.
+- `provider.go`, `server_sent_event_backplane.go`: the logger guards that could never fire are removed and the log contexts are `map[string]any`; `service_resolver_twin_test.go` is folded into `service_resolver_test.go` and `provider_config.go` gains its test file.
+- `token_store.go`: the delete-by-user script's reading of the earlier release's PascalCase owner is documented beside it.
 
 ### Removed
 
@@ -81,4 +84,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `token_store.go`: `PurgeExpired` walks every node of the client on that node's own cursor, as the cache backend does, where a cluster client routed each step of the one `SCAN` to an arbitrary node and stale index members were left behind.
 - rate limit: a store failure whose `Unwrap` chain reaches itself no longer holds the limiter that classifies it. The provider's open returns on such a failure too, from a TLS verifier for one.
 - `README.md`, `module.go`: under `BootFailureWarns` a cli process builds the connection at its first use, and `BootFailureFailsBoot` connects in every process, a command included; the two documents were silent on it.
+- **Behavioural change** — `cache/backend.go`: `Clear` and `ClearByPrefix` delete page by page as the scan walks, holding one `DeleteBatch` in memory whatever the key count, where every matching key was held before the first delete and a late scan failure deleted nothing; a failure leaves the keys deleted so far deleted, its context naming `deletedBeforeFailure` once a batch was deleted (the context no longer carries `requestedTotal`, unknown before the scan ends).
+- `lock.go`, `nonce_guard.go`: `Acquire`, `Release`, `Refresh` and `NonceGuard.Remember` refuse a nil runtime through `RefuseNilRuntime`, naming the door, where they dereferenced it.
+- `service_resolver.go`: a container clock that fails to resolve refuses the token store with its error, where the store fell back to the system clock silently; a container with no clock registered still leaves the store's own default.
+- **Behavioural change** — `rate_limit.go`: a counter found without an expiry is re-armed and its denial answers the re-armed window as `RetryAfter`, where it answered 0.
+- `provider.go`: the open retry classifies an end of stream (`io.EOF`, `io.ErrUnexpectedEOF`, `net.ErrClosed`) and a server's `LOADING`, `TRYAGAIN` and `CLUSTERDOWN` by their type, where the words `eof` and `loading` anywhere in a message, a hook's included, made a failure transient.
+- `client_config.go`: `ClientConfig.TlsConfig` is cloned when the provider is built, so a later change of the caller's config changes no client it opens.
+- `cache/backend.go`: a `Clear` or `ClearByPrefix` whose later delete batch fails wraps the part-way failure once, carrying `deletedBeforeFailure` once, where the batch's failure was wrapped again on its way out of the scan.
 

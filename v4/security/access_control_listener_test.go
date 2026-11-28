@@ -378,13 +378,16 @@ func TestAccessControlListener_WhenSecurityContextHasNilToken_EmitsAuthorization
     runtimeInstance := newTestRuntime()
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -462,6 +465,7 @@ func TestAccessControlListener_WhenTokenNotAuthenticated_UsesEntryPointResponse(
     }
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
@@ -469,7 +473,9 @@ func TestAccessControlListener_WhenTokenNotAuthenticated_UsesEntryPointResponse(
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
         EntryPoint:                  entryPoint,
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -510,13 +516,16 @@ func TestAccessControlListener_WhenDecisionGranted_EmitsAuthorizationGranted(t *
     runtimeInstance := newTestRuntime()
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -563,13 +572,16 @@ func TestAccessControlListener_KeepsTheRegexRuleThatDecidedOnTheSecurityContext(
     runtimeInstance := newTestRuntime()
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRegexRule("^/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -613,13 +625,16 @@ func TestAccessControlListener_WhenDecisionDenied_EmitsAuthorizationDeniedAndRef
     runtimeInstance := newTestRuntime()
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")},
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -674,6 +689,7 @@ func TestAccessControlListener_WhenEntryPointReturnsNoResponse_FailsClosed(t *te
     }
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
@@ -681,7 +697,9 @@ func TestAccessControlListener_WhenEntryPointReturnsNoResponse_FailsClosed(t *te
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
         EntryPoint:                  entryPoint,
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -717,6 +735,7 @@ func TestAccessControlListener_WhenTheEntryPointAnswersATypedNilResponse_FailsCl
     }
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
@@ -724,7 +743,9 @@ func TestAccessControlListener_WhenTheEntryPointAnswersATypedNilResponse_FailsCl
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
         EntryPoint:                  entryPoint,
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -755,6 +776,7 @@ func TestAccessControlListener_ADeniedHandlerAnsweringATypedNilIsRefusedNotServe
     runtimeInstance := newTestRuntime()
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
@@ -762,7 +784,9 @@ func TestAccessControlListener_ADeniedHandlerAnsweringATypedNilIsRefusedNotServe
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")},
         AccessDeniedHandler:         &accessControlListenerTestAccessDeniedHandler{response: (*httpPkg.Response)(nil), err: nil},
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -793,13 +817,16 @@ func TestAccessControlListener_AMissingDecisionManagerIsRefused(t *testing.T) {
     runtimeInstance := newTestRuntime()
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
         AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")},
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -862,13 +889,16 @@ func TestAccessControlListener_TheDecisionIsDecideAllOverTheWholeAttributeSet(t 
     }
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN", "ROLE_AUDITOR"}})}),
         AccessDecisionManager:       decisionManager,
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -947,11 +977,14 @@ func TestRegisterKernelSecurityResolutionListener_ItsFailureEndsTheDispatch(t *t
     runtimeInstance := newTestRuntime()
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "main",
         Matcher:            &accessControlListenerTestPanickingMatcher{},
         MatcherDescription: "matcher:panicking",
         LoginPath:          "/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
     registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
 
@@ -988,6 +1021,7 @@ func TestAccessControlListener_AFailedDeniedHandlerKeepsItsErrorBesideTheDecisio
     handlerErr := errors.New("denied page renderer down")
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
@@ -995,7 +1029,9 @@ func TestAccessControlListener_AFailedDeniedHandlerKeepsItsErrorBesideTheDecisio
         AccessDecisionManager:       NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter()}, AccessDecisionManagerConfig{}),
         AccessDeniedHandler:         &accessControlListenerTestAccessDeniedHandler{response: nil, err: handlerErr},
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -1028,6 +1064,9 @@ func newRefusalSiteFirewall(config CompiledFirewallConfig) *CompiledFirewall {
     config.RoleHierarchySource = SourceFirewall
     config.AccessDecisionManagerSource = SourceFirewall
     config.AccessControlSource = SourceFirewall
+    if nil == config.TokenSource {
+        config.TokenSource = &doorTokenSource{}
+    }
 
     return NewCompiledFirewall(config)
 }
@@ -1696,13 +1735,16 @@ func TestAccessControlListener_HandsItsRuntimeToTheDecisionManager(t *testing.T)
     decisionManager := &accessControlListenerTestAccessDecisionManager{}
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
         Name:                        "main",
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
         AccessDecisionManager:       decisionManager,
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,

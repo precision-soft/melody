@@ -70,8 +70,8 @@ func TestBound_ForwardsEveryRuntimeDoorOfTheContract(t *testing.T) {
         forwarded[door.Name] = true
     }
 
-    if false == reflect.DeepEqual(map[string]bool{"CloseMigrationDatabase": true, "HasProviderDefinition": true, "CloseWithContext": true}, withoutRuntime) {
-        t.Fatalf("expected exactly the three doors without a runtime, got %v", withoutRuntime)
+    if false == reflect.DeepEqual(map[string]bool{"CloseMigrationDatabase": true, "HasProviderDefinition": true, "CloseWithContext": true, "DefaultProviderDefinitionName": true}, withoutRuntime) {
+        t.Fatalf("expected exactly the four doors without a runtime, got %v", withoutRuntime)
     }
 
     if 11 != len(forwarded) {

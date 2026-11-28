@@ -4,6 +4,8 @@ import (
     "context"
     "crypto/tls"
     "errors"
+    "fmt"
+    "io"
     "net"
     nethttp "net/http"
     "net/http/httptest"
@@ -258,7 +260,7 @@ func TestProvider_OpenWithRetry_ReportsEachRetryAndTheExhaustionOnTheLoggerItIsH
 
 func TestProvider_WithoutALoggerTheRetryReportsReachTheEmergencyLogger(t *testing.T) {
     emergencyDefault, _ := logging.ResolveOptionalLogger(nil, "test", "Test.Logger")
-    if emergencyDefault != NewProvider("melody", ProviderConfig{}).resolvedLogger() {
+    if emergencyDefault != NewProvider("melody", ProviderConfig{}).logger {
         t.Fatalf("expected the emergency logger when no logger is handed")
     }
 
@@ -267,7 +269,7 @@ func TestProvider_WithoutALoggerTheRetryReportsReachTheEmergencyLogger(t *testin
     })
 
     logger := &capturingLogger{}
-    if logger != NewProvider("melody", ProviderConfig{Logger: logger}).resolvedLogger() {
+    if logger != NewProvider("melody", ProviderConfig{Logger: logger}).logger {
         t.Fatalf("expected the handed logger to be the one the retry reports in")
     }
 }
@@ -679,5 +681,19 @@ func TestOptionalDependencies_NilIsTheDefaultAndATypedNilIsRefused(t *testing.T)
 
             expectPanicNamingField(t, row.field, func() { row.build(true) })
         })
+    }
+}
+
+func TestProvider_IsTransientErrorReadsTheTypedEndOfStreamAndNotAWordInAMessage(t *testing.T) {
+    provider := NewProvider("melody", ProviderConfig{})
+
+    if false == provider.isTransientError(fmt.Errorf("redis handshake: %w", io.EOF)) || false == provider.isTransientError(fmt.Errorf("redis read: %w", io.ErrUnexpectedEOF)) {
+        t.Fatal("expected an end of stream classified transient by its type")
+    }
+
+    for _, message := range []string{"the post-build hook failed loading its certificate", "geoff rejected the credentials"} {
+        if true == provider.isTransientError(errors.New(message)) {
+            t.Fatalf("expected %q not transient: a word in a message is not a broker state", message)
+        }
     }
 }

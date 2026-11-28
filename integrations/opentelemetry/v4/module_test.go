@@ -186,7 +186,7 @@ func TestModule_RegisterHttpRoutesUsesDefaultName(t *testing.T) {
     if 1 != len(kernel.router.handled) {
         t.Fatalf("expected one route, got %v", kernel.router.handled)
     }
-    if defaultMetricsRouteName+" GET /metrics" != kernel.router.handled[0] {
+    if DefaultMetricsRouteName+" GET /metrics" != kernel.router.handled[0] {
         t.Fatalf("expected the default metrics route, got %q", kernel.router.handled[0])
     }
 }

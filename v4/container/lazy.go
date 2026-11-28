@@ -15,6 +15,8 @@ type LazyService[T any] struct {
     resolve func(runtimeInstance containercontract.Runtime) (T, error)
     /* the captured resolver, kept so its liveness can be asked and dropped with the closure */
     source       any
+    /* lookup names the service in a refusal of a runtime of another scope */
+    lookup       string
     mutex        sync.Mutex
     resolved     bool
     value        T
@@ -29,6 +31,7 @@ func Lazy[T any](resolver containercontract.Resolver, serviceName string) *LazyS
 
     return &LazyService[T]{
         source: resolver,
+        lookup: serviceName,
         resolve: func(runtimeInstance containercontract.Runtime) (T, error) {
             return fromResolverUnderRuntime[T](runtimeInstance, resolver, serviceName)
         },
@@ -41,6 +44,7 @@ func LazyByType[T any](resolver containercontract.Resolver) *LazyService[T] {
 
     return &LazyService[T]{
         source: resolver,
+        lookup: reflect.TypeOf((*T)(nil)).Elem().String(),
         resolve: func(runtimeInstance containercontract.Runtime) (T, error) {
             return fromResolverByTypeUnderRuntime[T](runtimeInstance, resolver)
         },
@@ -61,7 +65,7 @@ func (instance *LazyService[T]) Get(runtimeInstance containercontract.Runtime) T
     return value
 }
 
-/* Resolve returns the memoized value once a non-nil resolution succeeded; a failure or a nil yield is returned unmemoized and retried next time. Once the resolver's scope reports itself closed the handle is terminal, answering the scope-is-closed error on every call, and ErrContainerClosed when the resolver reads the container. The resolver runs outside the handle's lock, so a re-entrant resolution through the same handle is reported by the container's cycle detection over a resolver context, or blocks on the creation wait over the container. Racing first uses may each run the resolver; the first to store wins. The runtime is the caller's: its context bounds the wait on a creation another goroutine runs, and a creation this call starts runs under it; an unmemoized call under a context already done is refused before it resolves. The handle resolves through the resolver it was built over, never through the runtime's scope, so the owner's dependency is recorded and a handle of a container service reaches no scoped service. A creation started through a handle whose resolver reads the container hands its provider a runtime of the caller's kind over the caller's context and a suspended scope; a scoped handle keeps its scope's kind and, until it memoized, refuses a runtime of another scope, a child run's included. Only the call that creates the value lends its runtime: the service keeps the phase of its first creator. A nil runtime, or one with no context, is refused; a cancelled resolution is a failure, so it is not memoized. */
+/* Resolve returns the memoized value once a non-nil resolution succeeded; a failure or a nil yield is returned unmemoized and retried next time. Once the resolver's scope reports itself closed the handle is terminal, answering the scope-is-closed error on every call, and ErrContainerClosed when the resolver reads the container. The resolver runs outside the handle's lock, so a re-entrant resolution through the same handle is reported by the container's cycle detection over a resolver context, or blocks on the creation wait over the container. Racing first uses may each run the resolver; the first to store wins. The runtime is the caller's: its context bounds the wait on a creation another goroutine runs, and a creation this call starts runs under it; an unmemoized call under a context already done is refused before it resolves. The handle resolves through the resolver it was built over, never through the runtime's scope, so the owner's dependency is recorded and a handle of a container service reaches no scoped service. A creation started through a handle whose resolver reads the container hands its provider a runtime of the caller's kind over the caller's context and a suspended scope; a scoped handle keeps its scope's kind and refuses a runtime of another scope, a child run's included, before and after it memoized. Only the call that creates the value lends its runtime: the service keeps the phase of its first creator. A nil runtime, or one with no context, is refused; a cancelled resolution is a failure, so it is not memoized. */
 func (instance *LazyService[T]) Resolve(runtimeInstance containercontract.Runtime) (T, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "container.LazyService.Resolve"); nil != nilErr {
         var zero T
@@ -81,7 +85,14 @@ func (instance *LazyService[T]) Resolve(runtimeInstance containercontract.Runtim
 
     if true == instance.resolved {
         value := instance.value
+        source := instance.source
         instance.mutex.Unlock()
+
+        if scopeErr := refuseRuntimeOfAnotherScopeForSource(source, runtimeInstance, instance.lookup); nil != scopeErr {
+            var zero T
+
+            return zero, scopeErr
+        }
 
         return value, nil
     }
@@ -111,7 +122,7 @@ func (instance *LazyService[T]) Resolve(runtimeInstance containercontract.Runtim
     defer instance.mutex.Unlock()
 
     /* the scope may have closed while the resolver ran, so the fresh value is not stored */
-    if true == instance.sourceClosed {
+    if true == instance.sourceIsClosedLocked() {
         var zero T
 
         return zero, instance.closedErrorLocked()

@@ -681,14 +681,14 @@ func readSessionFileFromHandle(fileInstance *os.File) (map[string]fileSessionEnt
         return nil, exception.NewError("failed to seek session storage file", nil, err)
     }
 
-    stat, err := fileInstance.Stat()
+    fileInfo, err := fileInstance.Stat()
     if nil != err {
         return nil, exception.NewError("failed to stat session storage file", nil, err)
     }
 
     decoded := make(map[string]fileSessionEntry)
 
-    if 0 == stat.Size() {
+    if 0 == fileInfo.Size() {
         return decoded, nil
     }
 
@@ -739,7 +739,7 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
         )
     }
 
-    tempFile, err := os.CreateTemp(directoryPath, sessionTemporaryPrefix(path)+"*.tmp")
+    temporaryFile, err := os.CreateTemp(directoryPath, sessionTemporaryPrefix(path)+"*.tmp")
     if nil != err {
         return exception.NewError(
             "failed to create session storage temp file",
@@ -750,43 +750,43 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
         )
     }
 
-    tempPath := tempFile.Name()
+    temporaryPath := temporaryFile.Name()
 
     /* CreateTemp creates at 0600, and the rename carries the temp file's mode onto the session file */
-    err = tempFile.Chmod(modes.file)
+    err = temporaryFile.Chmod(modes.file)
     if nil != err {
-        _ = tempFile.Close()
-        _ = os.Remove(tempPath)
+        _ = temporaryFile.Close()
+        _ = os.Remove(temporaryPath)
 
         return exception.NewError("failed to set the mode of the session storage temp file", exceptioncontract.Context{"path": path}, err)
     }
 
-    _, err = tempFile.Write(encoded)
+    _, err = temporaryFile.Write(encoded)
     if nil != err {
-        _ = tempFile.Close()
-        _ = os.Remove(tempPath)
+        _ = temporaryFile.Close()
+        _ = os.Remove(temporaryPath)
 
         return exception.NewError("failed to write session storage temp file", nil, err)
     }
 
-    err = tempFile.Sync()
+    err = temporaryFile.Sync()
     if nil != err {
-        _ = tempFile.Close()
-        _ = os.Remove(tempPath)
+        _ = temporaryFile.Close()
+        _ = os.Remove(temporaryPath)
 
         return exception.NewError("failed to sync session storage file", nil, err)
     }
 
-    err = tempFile.Close()
+    err = temporaryFile.Close()
     if nil != err {
-        _ = os.Remove(tempPath)
+        _ = os.Remove(temporaryPath)
 
         return exception.NewError("failed to close session storage temp file", nil, err)
     }
 
-    err = os.Rename(tempPath, path)
+    err = os.Rename(temporaryPath, path)
     if nil != err {
-        _ = os.Remove(tempPath)
+        _ = os.Remove(temporaryPath)
 
         return exception.NewError("failed to replace session storage file", nil, err)
     }
@@ -866,10 +866,30 @@ func removeOrphanSessionTemporaryFiles(path string) {
         }
 
         name := entry.Name()
-        if true == strings.HasPrefix(name, prefix) && true == strings.HasSuffix(name, ".tmp") {
+        if true == isSessionTemporaryName(name, prefix) {
             _ = os.Remove(filepath.Join(directoryPath, name))
         }
     }
+}
+
+/* CreateTemp's random part is decimal digits, so a neighbour whose name extends the prefix is told apart from this storage's own temporary file */
+func isSessionTemporaryName(name string, prefix string) bool {
+    if false == strings.HasPrefix(name, prefix) || false == strings.HasSuffix(name, ".tmp") {
+        return false
+    }
+
+    randomPart := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".tmp")
+    if "" == randomPart {
+        return false
+    }
+
+    for _, character := range randomPart {
+        if '0' > character || '9' < character {
+            return false
+        }
+    }
+
+    return true
 }
 
 /* an appending handle is refused by a zero-length WriteAt and a read-only one by its access mode; a truncate probe would refuse a handle whose writes work */

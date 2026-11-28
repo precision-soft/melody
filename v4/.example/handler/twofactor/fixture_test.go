@@ -1,6 +1,8 @@
 package twofactor
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "database/sql"
     "database/sql/driver"
@@ -196,6 +198,12 @@ func (instance *enrollmentRows) Next(destination []driver.Value) error {
 func enrolledStore(t *testing.T, enrolledIdentifier string, secret string) (*store2fa.Store, *enrollmentConnector) {
     t.Helper()
 
+    return enrolledStoreWith(t, enrolledIdentifier, secret, store2fa.StoreConfig{})
+}
+
+func enrolledStoreWith(t *testing.T, enrolledIdentifier string, secret string, config store2fa.StoreConfig) (*store2fa.Store, *enrollmentConnector) {
+    t.Helper()
+
     useFixtureCipher()
 
     connector := &enrollmentConnector{enrolledIdentifier: enrolledIdentifier}
@@ -219,7 +227,7 @@ func enrolledStore(t *testing.T, enrolledIdentifier string, secret string) (*sto
         _ = database.Close()
     })
 
-    return store2fa.NewStore(database), connector
+    return store2fa.NewStore(database, config), connector
 }
 
 func withPending(t *testing.T, connector *enrollmentConnector, pendingIdentifier string, secret string) {
@@ -249,6 +257,7 @@ func authenticatedTwoFactorRequest(t *testing.T, target string, userIdentifier s
     }
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",
@@ -283,6 +292,11 @@ func fixedStore(store *store2fa.Store) store2fa.StoreSource {
     return func(runtimeInstance melodycontainercontract.Runtime) (*store2fa.Store, error) {
         return store, nil
     }
+}
+
+/* isExpiredSetUpPurge answers whether a statement is the store deleting pending set-ups past their lifetime */
+func isExpiredSetUpPurge(statement string) bool {
+    return true == strings.HasPrefix(statement, "DELETE FROM `melody_example_v4_two_factor_pending`") && true == strings.Contains(statement, "created_at <= ")
 }
 
 func insertStatements(statements []string) []string {

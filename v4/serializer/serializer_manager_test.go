@@ -580,3 +580,53 @@ func TestResolveByAcceptHeader_TheMemberCapFollowsMaxAcceptMembers(t *testing.T)
         })
     }
 }
+
+func TestResolveByAcceptHeader_TheParametersOfAMemberFollowMaxAcceptMembers(t *testing.T) {
+    serializers := map[string]serializercontract.Serializer{
+        MimeApplicationJson: NewJsonSerializer(),
+        MimeTextPlain:       NewPlainTextSerializer(PlainTextSerializerConfig{}),
+    }
+
+    parameters := make([]string, 0, 100)
+    for index := 0; index < 100; index++ {
+        parameters = append(parameters, "p"+strconv.Itoa(index)+"=1")
+    }
+    header := "text/plain;" + strings.Join(parameters, ";")
+
+    raised, raisedErr := NewSerializerManager(serializers, SerializerManagerConfig{MaxAcceptMembers: bound.Of(200)})
+    if nil != raisedErr {
+        t.Fatalf("unexpected manager error: %v", raisedErr)
+    }
+
+    if within, resolveErr := raised.ResolveByAcceptHeader(header); nil != resolveErr || false == strings.HasPrefix(within.ContentType(), MimeTextPlain) {
+        t.Fatalf("expected a raised bound to read a member of 100 parameters, got %v / %v", within, resolveErr)
+    }
+
+    lowered, loweredErr := NewSerializerManager(serializers, SerializerManagerConfig{MaxAcceptMembers: bound.Of(2)})
+    if nil != loweredErr {
+        t.Fatalf("unexpected manager error: %v", loweredErr)
+    }
+
+    if _, resolveErr := lowered.ResolveByAcceptHeader("text/plain;a=1;b=2;q=1"); false == errors.Is(resolveErr, ErrNotAcceptable) {
+        t.Fatalf("expected a bound of 2 to refuse a member of three parameters, got %v", resolveErr)
+    }
+}
+
+func TestResolveByAcceptHeader_ARefusedHeaderIsBoundedInTheRefusalContext(t *testing.T) {
+    serializers := map[string]serializercontract.Serializer{
+        MimeApplicationJson: NewJsonSerializer(),
+    }
+
+    manager, managerErr := NewSerializerManager(serializers, SerializerManagerConfig{MaxAcceptMembers: bound.Of(2)})
+    if nil != managerErr {
+        t.Fatalf("unexpected manager error: %v", managerErr)
+    }
+
+    for _, header := range []string{"a/a, b/b, " + strings.Repeat("x", 10000), "application/json;q=0, " + strings.Repeat("y", 10000) + "/z"} {
+        _, resolveErr := manager.ResolveByAcceptHeader(header)
+        accept, _ := exception.LogContext(resolveErr, exception.LogContextOptions{})["accept"].(string)
+        if nil == resolveErr || 1024 < len(accept) || false == strings.Contains(accept, "truncated") {
+            t.Fatalf("expected the refused header bounded in the context, got %d bytes: %v", len(accept), resolveErr)
+        }
+    }
+}

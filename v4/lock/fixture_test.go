@@ -14,6 +14,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -206,4 +207,10 @@ func (instance *refreshRecordingLock) Refresh(runtimeInstance containercontract.
     instance.locker.mutex.Unlock()
 
     return instance.Lock.Refresh(runtimeInstance, options)
+}
+
+type nameRefusingLocker struct{}
+
+func (instance *nameRefusingLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return nil, exception.NewError("lock name is too long", exceptioncontract.Context{"field": "LockerConfig.MaxNameBytes"}, nil)
 }

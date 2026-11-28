@@ -152,7 +152,7 @@ func TestIsSafeMethod_ExactUpperCaseNamesOnly(t *testing.T) {
 
 func TestRequestCarriesSessionCookie_PresentedAndAbsent(t *testing.T) {
     withCookie := httptest.NewRequest(nethttp.MethodPost, "http://example.com/", nil)
-    withCookie.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "stale"})
+    withCookie.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "stale"})
 
     if false == RequestCarriesSessionCookie(NewRequest(withCookie, nil, RequestConfig{})) {
         t.Fatalf("expected the presented cookie read")

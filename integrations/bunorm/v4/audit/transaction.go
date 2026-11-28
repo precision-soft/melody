@@ -36,8 +36,17 @@ type TransactionOptions struct {
     Extras map[string]any
 }
 
-/* BeginTransaction answers the context an audited operation records under, so it takes and answers a context, never a runtime. */
+/* BeginTransaction answers the context an audited operation records under, so it takes and answers a context, never a runtime; it writes to DefaultTransactionTable, and Registry.BeginTransaction to the registry's RegistryConfig.TransactionTable. */
 func BeginTransaction(ctx context.Context, database *bun.DB, options TransactionOptions) (context.Context, int64, error) {
+    return beginTransaction(ctx, database, DefaultTransactionTable, options)
+}
+
+/* BeginTransaction is the package's BeginTransaction writing to the registry's transaction table. */
+func (instance *Registry) BeginTransaction(ctx context.Context, database *bun.DB, options TransactionOptions) (context.Context, int64, error) {
+    return beginTransaction(ctx, database, instance.transactionTable, options)
+}
+
+func beginTransaction(ctx context.Context, database *bun.DB, table string, options TransactionOptions) (context.Context, int64, error) {
     encodedExtras := ""
     if 0 != len(options.Extras) {
         payload, marshalErr := json.Marshal(options.Extras)
@@ -53,8 +62,8 @@ func BeginTransaction(ctx context.Context, database *bun.DB, options Transaction
         CreatedAt: time.Now(),
     }
 
-    if _, insertErr := databaseFromContext(ctx, database).NewInsert().Model(&transaction).Exec(ctx); nil != insertErr {
-        return ctx, 0, exception.NewError("could not open the audit transaction", nil, insertErr)
+    if _, insertErr := databaseFromContext(ctx, database).NewInsert().Model(&transaction).ModelTableExpr("?", bun.Ident(table)).Exec(ctx); nil != insertErr {
+        return ctx, 0, exception.NewError("could not open the audit transaction", map[string]any{"table": table}, insertErr)
     }
 
     return context.WithValue(ctx, transactionContextKey{}, transaction.Id), transaction.Id, nil

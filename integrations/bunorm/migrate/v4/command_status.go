@@ -41,13 +41,13 @@ func (instance *StatusCommand) runStatus(
     commandContext *clicontract.CommandContext,
     outputInstance *commandOutput,
 ) (runErr error) {
-    db, managerName, migrator, _, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
+    database, managerName, migrator, tables, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
     if nil != resolveErr {
         return resolveErr
     }
     defer releaseDatabase()
 
-    if identityErr := instance.base.printDatabaseIdentity(runtimeInstance.Context(), db, outputInstance); nil != identityErr {
+    if identityErr := instance.base.printDatabaseIdentity(runtimeInstance.Context(), database, outputInstance); nil != identityErr {
         return identityErr
     }
 
@@ -81,6 +81,25 @@ func (instance *StatusCommand) runStatus(
             pendingNames = append(pendingNames, migration.Name)
         }
         outputInstance.printMigrationsBlock("pending", "PENDING", pendingNames)
+    }
+
+    markers, markersErr := readStandingMarkers(runtimeInstance.Context(), database, tables, managerName)
+    if nil != markersErr {
+        return markersErr
+    }
+
+    if 0 < len(markers.ranNotRecorded) {
+        outputInstance.newline()
+        outputInstance.printMigrationsBlock("ranNotRecorded", "RAN BUT NOT RECORDED", markers.ranNotRecorded)
+    }
+
+    if 0 < len(markers.rolledBackStillRecorded) {
+        outputInstance.newline()
+        outputInstance.printMigrationsBlock("rolledBackStillRecorded", "ROLLED BACK BUT STILL RECORDED", markers.rolledBackStillRecorded)
+    }
+
+    if false == markers.empty() {
+        outputInstance.printWarning(markers.remedy(tables.migrations) + ", then clear the marker with --" + MigrateForceFlagName + " on the next migrate or rollback")
     }
 
     if 0 == len(applied) && 0 == len(unapplied) {

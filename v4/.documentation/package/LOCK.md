@@ -198,7 +198,7 @@ A failed resolution never panics: `CreateLock` resolves nothing and always hands
 
 A backend implements [`Locker`](../../lock/contract/lock.go) and its [`Lock`](../../lock/contract/lock.go): `CreateLock` reaches no store, `Acquire` is one non-blocking attempt, `Release` bounds its own round trip and may be handed a context that is never done, and `Refresh` answers the lost lease as an error; a lease locker reads the ttl through `ResolveLeaseTtl` and `ResolveLeaseRefreshTtl`.
 
-A test or a backend probe that drives the doors itself releases on a runtime detached from its cancellation, as the helpers do: a backend that runs the release under the runtime's context, the redis locker among them, refuses a request that already ended, and the lock stays held until its ttl. The mysql and pgsql lockers detach the release themselves, and the in-memory one reads no context:
+A test or a backend probe that drives the doors itself releases on a runtime detached from its cancellation, as the helpers do: a backend that runs the release under the runtime's context, the redis locker among them, refuses a request that already ended, and the lock stays held until its ttl. The mysql and pgsql lockers detach the release themselves; the in-memory one refuses a nil runtime and an ended one at every door, as the redis locker does:
 
 ```go
 pickingLock, createErr := locker.CreateLock("picking:order:42", lockcontract.CreateLockOptions{Ttl: bound.Of(30 * time.Second)})

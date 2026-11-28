@@ -1,6 +1,8 @@
 package messagebus
 
 import (
+    "slices"
+
     "github.com/precision-soft/melody/v4/internal"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
@@ -31,8 +33,9 @@ func (instance *envelope) Message() any {
     return instance.message
 }
 
+/* Stamps answers a copy of the envelope's stamps, so a caller appending to it cannot change the envelope. */
 func (instance *envelope) Stamps() []messagebuscontract.Stamp {
-    return instance.stamps
+    return append([]messagebuscontract.Stamp(nil), instance.stamps...)
 }
 
 func (instance *envelope) WithStamps(stamps []messagebuscontract.Stamp) messagebuscontract.Envelope {
@@ -66,6 +69,20 @@ func withReplacedStamp(envelopeInstance messagebuscontract.Envelope, stamp messa
         message: concrete.message,
         stamps:  append(kept, stamp),
     }
+}
+
+/* withoutStamps answers an envelope of the same message carrying every stamp but those of the given names. */
+func withoutStamps(envelopeInstance messagebuscontract.Envelope, stampNames ...string) messagebuscontract.Envelope {
+    kept := make([]messagebuscontract.Stamp, 0, len(envelopeInstance.Stamps()))
+    for _, existing := range envelopeInstance.Stamps() {
+        if false == internal.IsNilInterface(existing) && true == slices.Contains(stampNames, existing.StampName()) {
+            continue
+        }
+
+        kept = append(kept, existing)
+    }
+
+    return NewEnvelope(envelopeInstance.Message(), kept)
 }
 
 var _ messagebuscontract.Envelope = (*envelope)(nil)

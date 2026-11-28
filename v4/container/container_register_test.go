@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "reflect"
+    "strings"
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -214,3 +215,34 @@ func TestRegisterGeneric_AnyServiceTypeIsRefusedForTheTypeRegistration(t *testin
         t.Fatalf("expected the second refusal to come from the provider contract, got %v", withoutTypeErr)
     }
 }
+
+func TestRegisterGeneric_ATypedNilRegistrarIsRefused(t *testing.T) {
+    var typedNilContainer *container
+
+    for name, register := range map[string]func() error{
+        "register": func() error {
+            return Register[*registerTypedNilProbe](typedNilContainer, "app.typed.nil", func(resolver containercontract.Resolver) (*registerTypedNilProbe, error) {
+                return &registerTypedNilProbe{}, nil
+            }, RegisterOptions{})
+        },
+        "register scoped": func() error {
+            return RegisterScoped[*registerTypedNilProbe](typedNilContainer, "app.typed.nil", func(resolver containercontract.Resolver) (*registerTypedNilProbe, error) {
+                return &registerTypedNilProbe{}, nil
+            }, RegisterOptions{})
+        },
+    } {
+        func() {
+            defer func() {
+                if recovered := recover(); nil != recovered {
+                    t.Fatalf("%s: expected a typed-nil registrar refused, it panicked with %v", name, recovered)
+                }
+            }()
+
+            if registerErr := register(); nil == registerErr || false == strings.HasSuffix(registerErr.Error(), "registrar is nil") {
+                t.Fatalf("%s: expected the typed-nil registrar refused, got %v", name, registerErr)
+            }
+        }()
+    }
+}
+
+type registerTypedNilProbe struct{}

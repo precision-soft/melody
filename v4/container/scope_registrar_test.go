@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "reflect"
+    "strings"
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -460,7 +461,7 @@ func TestScopeRegisterScoped_ReplacingAdmitsWhatTheContainerHolds(t *testing.T) 
     }
 }
 
-func TestScopeMustRegisterScoped_PanicNamesTheScopeRegistration(t *testing.T) {
+func TestScopeMustRegisterScoped_PanicsWithTheRefusalWhole(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
     scopeInstance := serviceContainer.NewScope()
@@ -476,7 +477,7 @@ func TestScopeMustRegisterScoped_PanicNamesTheScopeRegistration(t *testing.T) {
             t.Fatalf("expected an error panic value, got %#v", recoveredValue)
         }
 
-        if "failed to register scoped service on the scope" != recoveredErr.Error() {
+        if "service name is required to register a scoped service" != recoveredErr.Error() {
             t.Fatalf("unexpected panic message: %q", recoveredErr.Error())
         }
     }()
@@ -697,3 +698,55 @@ func TestScope_RegisterScoped_RefusesAnOptionalTeardownDependency(t *testing.T) 
         }
     }
 }
+
+func scopeRegistrarLocalTypeOnTheContainer(serviceContainer containercontract.Container) {
+    type localCollidingProbe struct{ first bool }
+
+    MustRegister[*localCollidingProbe](serviceContainer, "app.local.container", func(resolver containercontract.Resolver) (*localCollidingProbe, error) {
+        return &localCollidingProbe{}, nil
+    }, RegisterOptions{})
+}
+
+func scopeRegistrarLocalTypeOnTheScope(scopeInstance containercontract.Scope) error {
+    type localCollidingProbe struct{ second bool }
+
+    return scopeInstance.RegisterScoped("app.local.scope", func(resolver containercontract.Resolver) (*localCollidingProbe, error) {
+        return &localCollidingProbe{}, nil
+    }, RegisterOptions{})
+}
+
+func TestScopeRegisterScoped_ATypeWhoseIdentityKeyTheContainerClaimedIsRefused(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    scopeRegistrarLocalTypeOnTheContainer(serviceContainer)
+
+    scopeInstance := serviceContainer.NewScope()
+    defer scopeInstance.CloseWithContext(context.Background())
+
+    registerErr := scopeRegistrarLocalTypeOnTheScope(scopeInstance)
+    if nil == registerErr || false == strings.Contains(registerErr.Error(), "identity key collides") {
+        t.Fatalf("expected the scope to refuse a type whose identity key the container claimed, got %v", registerErr)
+    }
+}
+
+func TestScopeRegisterScoped_ANameTheScopeAlreadyHoldsIsRefused(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    MustRegister[*scopeRegistrarHeldProbe](serviceContainer, "app.scope.held", func(resolver containercontract.Resolver) (*scopeRegistrarHeldProbe, error) {
+        return &scopeRegistrarHeldProbe{}, nil
+    }, RegisterOptions{})
+
+    scopeInstance := serviceContainer.NewScope()
+    defer scopeInstance.CloseWithContext(context.Background())
+
+    if overrideErr := scopeInstance.OverrideInstance("app.scope.held", &scopeRegistrarHeldProbe{}, OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    registerErr := scopeInstance.RegisterScoped("app.scope.held", func(resolver containercontract.Resolver) (*scopeRegistrarHeldProbe, error) {
+        return &scopeRegistrarHeldProbe{}, nil
+    }, RegisterOptions{ReplacesContainerService: true})
+    if false == errors.Is(registerErr, ErrScopedServiceIdAlreadyRegistered) {
+        t.Fatalf("expected a registration of a name the scope already holds refused, got %v", registerErr)
+    }
+}
+
+type scopeRegistrarHeldProbe struct{}

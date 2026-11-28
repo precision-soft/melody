@@ -55,8 +55,7 @@ func (instance *CreateCommand) runCreate(
     }
 
     if "" == migrationName {
-        err := errors.New("migration name is required (usage: " + instance.Name() + " <name>)")
-        return err
+        return exception.NewError("migration name is required (usage: "+instance.Name()+" <name>)", map[string]any{"usage": instance.Name() + " <name>"}, nil)
     }
 
     /* the name becomes part of a file path, so a path separator or a parent reference is refused here, before bun, rather than relying on the pinned dependency's regexp */
@@ -103,7 +102,7 @@ func (instance *CreateCommand) runCreate(
     /* bun wrote the file with a single os.WriteFile, so the same content is rewritten atomically and durably before the command reports success */
     if nil != files && "" != files.Path {
         if finishErr := finishFileAtomically(files.Path, []byte(files.Content)); nil != finishErr {
-            /* the rename landed and only the directory fsync did not: the file is whole and in place, so the run is a success with a warning naming what could not be guaranteed — reported as a failure, the operator's re-run would create a second migration under a new timestamp beside this one */
+            /* only the directory fsync failed and the file is in place, so a warning, not a failure, whose re-run would create a second migration */
             if false == errors.Is(finishErr, errDirectorySyncAfterRename) {
                 return finishErr
             }

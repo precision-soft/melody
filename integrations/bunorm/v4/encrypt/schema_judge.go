@@ -24,12 +24,12 @@ func (instance *Migrator) queries() sqlSession {
         return instance.session
     }
 
-    return instance.db.DB
+    return instance.database.DB
 }
 
 /* pinSession answers a copy of the migrator whose every query runs on one connection of the pool, and the release that hands it back */
 func (instance *Migrator) pinSession(ctx context.Context) (*Migrator, func(), error) {
-    connection, connectionErr := instance.db.DB.Conn(ctx)
+    connection, connectionErr := instance.database.DB.Conn(ctx)
     if nil != connectionErr {
         return nil, nil, exception.NewError("migrate could not take a connection for the run", nil, connectionErr)
     }
@@ -38,7 +38,7 @@ func (instance *Migrator) pinSession(ctx context.Context) (*Migrator, func(), er
     if pingErr := connection.PingContext(ctx); nil != pingErr {
         _ = connection.Close()
 
-        connection, connectionErr = instance.db.DB.Conn(ctx)
+        connection, connectionErr = instance.database.DB.Conn(ctx)
         if nil != connectionErr {
             return nil, nil, exception.NewError("migrate could not take a connection for the run", nil, connectionErr)
         }

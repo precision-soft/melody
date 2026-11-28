@@ -26,10 +26,20 @@ import (
     "github.com/precision-soft/melody/v4/logging"
 )
 
+/* RunnerCommandName is the name the in-process runner registers under. */
+const RunnerCommandName = "melody:cron:run"
+
+/* the codes of the runner's envelope, which a supervisor reading the json output matches on */
 const (
-    flagNameOnce       = "once"
-    flagNameReportIdle = "report-idle"
-    flagNameTimezone   = "timezone"
+    NothingScheduledWarningCode = "cron.nothingScheduled"
+    RunFailedErrorCode          = "cron.runFailed"
+)
+
+/* the runner's flags, named as a deployment's scripts spell them */
+const (
+    OnceFlagName       = "once"
+    ReportIdleFlagName = "report-idle"
+    TimezoneFlagName   = "timezone"
 )
 
 /* scheduledRunEntry pairs a parsed schedule with the registered command it fires, resolved once at construction so the tick loop never looks a command up by name. fixedTime is the vixie-cron entry class the wall-clock reconciliation reads: a fixed-time entry pins both a minute and an hour. */
@@ -58,6 +68,7 @@ type RunnerCommand struct {
     location *time.Location
     /* the window a run whose entry names none of its own is given to unwind; an entry's own window is resolved onto the entry */
     shutdownTimeout         time.Duration
+    scopeCloseTimeout       time.Duration
     outputCaptureLimit      int
     clockJumpResetThreshold time.Duration
     inFlight                sync.WaitGroup
@@ -248,6 +259,7 @@ func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *Runner
         now:                     time.Now,
         location:                mustLoadConfiguredLocation(configuration.TimezoneName()),
         shutdownTimeout:         runner.shutdownTimeout,
+        scopeCloseTimeout:       runner.scopeCloseTimeout,
         outputCaptureLimit:      runner.outputCaptureLimit,
         clockJumpResetThreshold: runner.clockJumpResetThreshold,
         tickDedup:               runner.tickDedup,
@@ -305,7 +317,7 @@ func (instance *RunnerCommand) shutdownTimeoutOf(entry *scheduledRunEntry) time.
 }
 
 func (instance *RunnerCommand) Name() string {
-    return "melody:cron:run"
+    return RunnerCommandName
 }
 
 func (instance *RunnerCommand) Description() string {
@@ -318,15 +330,15 @@ func (instance *RunnerCommand) Flags() []clicontract.Flag {
         output.StandardFlags(),
         []clicontract.Flag{
             &clicontract.BoolFlag{
-                Name:  flagNameOnce,
+                Name:  OnceFlagName,
                 Usage: "evaluate every schedule once against the current time, run the commands that are due, and exit instead of running the scheduler loop",
             },
             &clicontract.BoolFlag{
-                Name:  flagNameReportIdle,
+                Name:  ReportIdleFlagName,
                 Usage: "in the scheduler loop, report every evaluated minute instead of only the ones that dispatched a command, so a consumer can tell a live scheduler with nothing due from a dead one",
             },
             &clicontract.StringFlag{
-                Name:  flagNameTimezone,
+                Name:  TimezoneFlagName,
                 Usage: "the IANA zone name the schedules are evaluated under (for example Europe/Bucharest), overriding the one the configuration declared; unset, the configuration's zone applies, and without one the process zone does",
                 Value: "",
             },
@@ -355,7 +367,7 @@ func (instance *RunnerCommand) Run(
 
     /* the flag wins over the configuration, so one invocation can run against another region's calendar; a mistyped zone is the command's error rather than a panic */
     location := instance.location
-    if timezoneName := commandContext.String(flagNameTimezone); "" != timezoneName {
+    if timezoneName := commandContext.String(TimezoneFlagName); "" != timezoneName {
         flagLocation, loadErr := loadLocation(timezoneName)
         if nil != loadErr {
             return loadErr
@@ -364,7 +376,7 @@ func (instance *RunnerCommand) Run(
         location = flagLocation
     }
 
-    if true == commandContext.Bool(flagNameOnce) {
+    if true == commandContext.Bool(OnceFlagName) {
         /* the minute is dispatched and reported as the wall minute, the form the scheduler loop reports; the clock reading keeps its seconds for the envelope's meta */
         startedAt := instance.nowInZone(location)
         report, runErr := instance.dispatchDue(runtimeInstance, startedAt.Truncate(time.Minute), true, true)()
@@ -378,7 +390,7 @@ func (instance *RunnerCommand) Run(
         &runReporting{
             commandContext: commandContext,
             options:         option,
-            reportIdle:     commandContext.Bool(flagNameReportIdle),
+            reportIdle:     commandContext.Bool(ReportIdleFlagName),
         },
     )
 }
@@ -458,7 +470,7 @@ func (instance *RunnerCommand) renderRunReport(
         envelope.Warnings = append(
             envelope.Warnings,
             output.NewWarning(
-                "cron.nothingScheduled",
+                NothingScheduledWarningCode,
                 "the cron runner drives no scheduled entries: nothing will ever be dispatched",
                 nil,
             ),
@@ -467,7 +479,7 @@ func (instance *RunnerCommand) renderRunReport(
 
     if nil != runErr {
         envelope.SetError(
-            "cron.runFailed",
+            RunFailedErrorCode,
             "one or more scheduled commands failed",
             output.ErrorConfig{
                 Details: map[string]any{"failed": failedCommandsOf(report)},
@@ -873,7 +885,7 @@ func wallMinuteTime(index int64, location *time.Location) time.Time {
 
 /* reconcileWallClock is the vixie-cron virtual-time algorithm: it compares the wall rendering of the minute the loop woke for with the last wall minute evaluated and decides which minutes to evaluate for which entry class, where the chain continues and whether the wake needs a log line. A one-minute advance evaluates the current minute for both classes; a larger forward jump below the reset threshold evaluates the current minute for wildcard entries and every skipped minute plus the current one for fixed-time entries, so a schedule pinned inside a gap runs exactly once. A zero or backward jump below the threshold evaluates the current minute for wildcard entries only and keeps the anchor, so fixed-time entries cannot run twice; a jump of at least the threshold, RunnerConfig.ClockJumpResetThreshold, re-anchors without catch-up and returns a note. The threshold is the vixie-cron three hours by default: a jump below it (a daylight-saving transition, a suspend, an ntp step) is resolved minute by minute. The function is pure, so callers own every side effect. */
 func reconcileWallClock(previousTarget time.Time, current time.Time, resetThreshold time.Duration) ([]minuteEvaluation, time.Time, string) {
-    /* every evaluated minute is reported as its real local instant, since it becomes the document's timestamp: the current minute is taken from the clock as it came, and the catch-up minutes before it are materialised by wallMinuteTime, which keeps the utc form only for minutes a spring-forward skipped */
+    /* a skipped spring-forward minute keeps its utc form, since every minute becomes the document's timestamp */
     currentMinute := current.Truncate(time.Minute)
 
     previousIndex := wallMinuteIndex(previousTarget)
@@ -918,6 +930,35 @@ func reconcileWallClock(previousTarget time.Time, current time.Time, resetThresh
     return evaluations, previousTarget, ""
 }
 
+/* closeChildScopeWithin stops waiting on a close still running at its bound, which only a scoped service ignoring its context keeps going, and answers that as the close's failure. */
+func closeChildScopeWithin(childScope containercontract.Scope, limit time.Duration) error {
+    closeContext, cancel := context.WithTimeout(context.Background(), limit)
+    defer cancel()
+
+    closed := make(chan error, 1)
+    go func() {
+        closed <- childScope.CloseWithContext(closeContext)
+    }()
+
+    select {
+    case closeErr := <-closed:
+        return closeErr
+    case <-closeContext.Done():
+    }
+
+    select {
+    case closeErr := <-closed:
+        return closeErr
+    default:
+    }
+
+    return exception.NewError(
+        "cron: the child scope close did not return within its bound and is abandoned",
+        exceptioncontract.Context{"field": runnerScopeCloseTimeoutRule.Name, "bound": limit.String()},
+        nil,
+    )
+}
+
 /* invokeRun runs one command on a child runtime under the run id the dispatch minted, a fresh scope so scoped services do not bleed across ticks and a context derived from the runner's carrying the entry's deadline. The command line goes through cli.DispatchCommand with the command's declared flags, the surface a command sees under the cli entry point minus the banner, the scope close and the exit handling; an error carrying an exit code comes back as an error, since melody's inert exit handler replaces the engine's os.Exit. A child scope that cannot be opened fails the run before the command, naming it; a panic inside the command is recovered as an error, and a child scope close failure travels beside the command's error in its context. The command runs on its own goroutine so a cancellation can be enforced against a command that never looks at its context, in three steps whether the deadline or the shutdown cancels it: the context is cancelled; a command that watches it unwinds inside the graceful window and reports its own error with the timeout; a command that ignores it is abandoned when the window lapses, reported at warning, has its scope closed under it and stops counting towards the shutdown wait. That last step is a kill: scope.MustGet on the closed scope panics, and the recover here covers only the goroutine this runner started, so a command resolving from the scope on a goroutine of its own can take the process down. That is why the window is minutes long and a slow unwind names its own EntryConfig.ShutdownTimeout. */
 func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runtime, entry *scheduledRunEntry, runId string) (invokeErr error) {
     childContext, cancel := commandContextOf(runtimeInstance.Context(), entry.timeout)
@@ -936,7 +977,7 @@ func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runti
 
     childScope := childRuntime.Scope()
     defer func() {
-        closeErr := childScope.CloseWithContext(context.Background())
+        closeErr := closeChildScopeWithin(childScope, instance.scopeCloseTimeout)
         if nil == closeErr {
             return
         }
@@ -969,7 +1010,7 @@ func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runti
         )
     }()
 
-    /* each run gets the console identity the cli entry point installs, because the child scope is a sibling and inherits nothing: a fresh ProcessContext under the per-run id, so overlapping runs stay distinguishable, and a logger derived from the run's, so the job's records carry the processId and the cronRunId */
+    /* the child scope is a sibling and inherits nothing, so each run gets its own ProcessContext and a logger carrying the processId and cronRunId */
     if runLogger := logging.LoggerFromRuntime(runtimeInstance); nil != runLogger {
         childScope.MustOverrideProtectedInstance(
             logging.ServiceLogger,
@@ -994,7 +1035,7 @@ func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runti
         completed <- runScheduledCommand(childContext, entry, childRuntime, capturedOutput, instance.declaredApplicationVersion())
     }()
 
-    /* the abandon signal sits one unwind grace past whichever cancellation reaches the command, so a command that honours its cancelled context always reports its own outcome. The deadline arms it at the start of the run and the shutdown arms it on arrival; an entry that opted out of the deadline is never abandoned while the runner is live, a nil channel blocking forever, and is abandoned at shutdown like every other. */
+    /* the abandon signal sits one unwind grace past the cancellation, so a command honouring its context reports its own outcome; an entry without a deadline is abandoned only at shutdown */
     var abandon <-chan time.Time
     if 0 < entry.timeout {
         abandonTimer := time.NewTimer(abandonDelayOf(entry.timeout, instance.shutdownTimeoutOf(entry)))

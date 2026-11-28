@@ -4,6 +4,7 @@ import (
     "strconv"
     "time"
 
+    "github.com/precision-soft/melody/v4/.example/twofactor"
     "github.com/precision-soft/melody/v4/.example/wiring"
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -20,6 +21,7 @@ const (
     environmentKeyCatalogueSeed            = "APP_CATALOGUE_SEED"
 
     environmentKeyEventStreamRevisionInterval = "APP_EVENT_STREAM_REVISION_INTERVAL"
+    environmentKeyTwoFactorPendingLifetime    = "APP_TWO_FACTOR_PENDING_LIFETIME"
 )
 
 const (
@@ -32,6 +34,7 @@ const (
     parameterCatalogueSeed            = "app.catalogue.seed"
 
     parameterEventStreamRevisionInterval = "app.event_stream.revision_interval"
+    parameterTwoFactorPendingLifetime    = "app.two_factor.pending_lifetime"
 
     parameterMysqlHost     = "app.mysql.host"
     parameterMysqlPort     = "app.mysql.port"
@@ -111,6 +114,7 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
         /* a counter's ttl is at least a second, so a shorter window refuses the boot rather than every read */
         exampleKey(environmentKeyProductViewsWindow, parameterProductViewsWindow, defaultProductViewsWindow.String(), false, melodyconfig.LimitKeyRule(melodybound.Rule[time.Duration]{Default: defaultProductViewsWindow, Minimum: time.Second})),
         exampleKey(environmentKeyEventStreamRevisionInterval, parameterEventStreamRevisionInterval, defaultEventStreamRevisionInterval.String(), false, melodyconfig.LimitKeyRule(eventStreamRevisionIntervalRule)),
+        exampleKey(environmentKeyTwoFactorPendingLifetime, parameterTwoFactorPendingLifetime, twofactor.DefaultPendingEnrollmentLifetime.String(), false, melodyconfig.LimitKeyRule(twoFactorPendingLifetimeRule)),
         exampleKey(environmentKeyCatalogueSeed, parameterCatalogueSeed, defaultCatalogueSeed, false, switchRule),
 
         exampleKey(environmentKeyMysqlHost, parameterMysqlHost, "", false, nil),

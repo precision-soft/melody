@@ -12,7 +12,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/http"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -57,7 +57,7 @@ func (instance *GenerateCommand) Run(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    router := http.RouterMustFromRuntime(runtimeInstance)
+    router := melodyhttp.RouterMustFromRuntime(runtimeInstance)
 
     out := commandContext.String("out")
 

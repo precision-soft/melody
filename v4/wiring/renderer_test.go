@@ -1,6 +1,9 @@
 package wiring
 
 import (
+    "os"
+    "path/filepath"
+    "strings"
     "testing"
 )
 
@@ -211,5 +214,21 @@ func TestAssignVariableNames_StepsOverTheEmittedIdentifiers(t *testing.T) {
 
     if "port" != resolvedArguments[1].variableName {
         t.Fatalf("expected an ordinary parameter name to stay put, got %q", resolvedArguments[1].variableName)
+    }
+}
+
+func TestRender_HandsAContextParameterTheResolutionContext(t *testing.T) {
+    golden, readErr := os.ReadFile(filepath.FromSlash(fixtureGoldenFile))
+    if nil != readErr {
+        t.Fatalf("read the golden file: %v", readErr)
+    }
+
+    source := string(golden)
+    if false == strings.Contains(source, "ctx := resolver.Runtime().Context()") || false == strings.Contains(source, "runtimeInstance := resolver.Runtime()") {
+        t.Fatal("expected the context and the runtime handed from the resolution")
+    }
+
+    if true == strings.Contains(source, "FromResolverByType[context.Context]") || true == strings.Contains(source, "FromResolverByType[containercontract.Runtime]") || true == strings.Contains(source, "FromResolverByType[melodycontainercontract.Runtime]") {
+        t.Fatal("expected no by-type lookup of the context or the runtime")
     }
 }

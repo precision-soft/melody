@@ -31,7 +31,8 @@ type LogContextOptions struct {
     CauseChainDepth int
 }
 
-const logContextDefaultCauseChainDepth = 8
+/* DefaultCauseChainDepth is the cause chain depth every framework writer of a cause chain takes when its field is left out: LogContextOptions, the loggers and the cli error line. */
+const DefaultCauseChainDepth = 8
 
 /* LogContext assembles the loggable context of an error: its message under "error", the context of the nearest ContextProvider in its chain, the cause chain walked from the error's own wrap link to the configured depth, and the configured extra merged on top; a nil or typed-nil error answers a copy of the extra. A negative depth panics naming the field, before the error is read. */
 func LogContext(err error, options LogContextOptions) exceptioncontract.Context {
@@ -74,15 +75,11 @@ func LogContext(err error, options LogContextOptions) exceptioncontract.Context 
 
         if false == hasCause || false == hasCauseChain {
             causeChain := buildCauseChainFromRoots(causeErrs, causeChainDepth)
-            if 0 < len(causeChain) {
-                if false == hasCause {
-                    context["cause"] = causeChain[0]
-                }
-                if false == hasCauseChain {
-                    context["causeChain"] = causeChain
-                }
-            } else if false == hasCause {
-                context["cause"] = renderErrorText(causeErrs[0])
+            if false == hasCause {
+                context["cause"] = causeChain[0]
+            }
+            if false == hasCauseChain {
+                context["causeChain"] = causeChain
             }
         }
 
@@ -118,7 +115,7 @@ func resolveLogContextCauseChainDepth(causeChainDepth int) int {
     }
 
     if 0 == causeChainDepth {
-        return logContextDefaultCauseChainDepth
+        return DefaultCauseChainDepth
     }
 
     return causeChainDepth
@@ -209,7 +206,7 @@ func renderErrorText(err error) (text string) {
             return
         }
 
-        text = fmt.Sprintf("error message panicked: %v", recoveredValue)
+        text = "error message panicked: " + describeRecoveredValue(recoveredValue)
     }()
 
     return err.Error()

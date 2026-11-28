@@ -832,3 +832,50 @@ func TestLazy_ACancelledResolutionIsNotMemoizedAndTheNextOneResolves(t *testing.
         t.Fatalf("expected the next resolution to answer the built value, got %v, %v", value, resolveErr)
     }
 }
+
+type lazyParkedCreated struct {
+    kind containercontract.Kind
+}
+
+func TestLazy_ACallerCancelledWhileAnotherGoroutineCreatesLeavesTheWaitUnmemoized(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{}).(*container)
+    release := make(chan struct{})
+    started := make(chan struct{})
+    MustRegister[*lazyParkedCreated](serviceContainer, "app.lazy.parked", func(resolver containercontract.Resolver) (*lazyParkedCreated, error) {
+        close(started)
+        <-release
+
+        return &lazyParkedCreated{kind: resolver.Runtime().Kind()}, nil
+    }, RegisterOptions{})
+    handle := Lazy[*lazyParkedCreated](serviceContainer, "app.lazy.parked")
+
+    creatorDone := make(chan *lazyParkedCreated, 1)
+    go func() {
+        creatorDone <- handle.Get(&resolutionRuntime{ctx: t.Context(), kind: containercontract.KindRun, scope: serviceContainer.NewScope()})
+    }()
+    <-started
+
+    waiterContext, cancelWaiter := context.WithCancel(t.Context())
+    waiterDone := make(chan error, 1)
+    go func() {
+        _, waitErr := handle.Resolve(&resolutionRuntime{ctx: waiterContext, kind: containercontract.KindRequest, scope: serviceContainer.NewScope()})
+        waiterDone <- waitErr
+    }()
+
+    awaitCreationWaiter(t, serviceContainer, "app.lazy.parked", 1)
+    cancelWaiter()
+    if waitErr := <-waiterDone; false == errors.Is(waitErr, context.Canceled) {
+        close(release)
+        t.Fatalf("expected the parked waiter to leave with its context's error, got %v", waitErr)
+    }
+
+    close(release)
+    created := <-creatorDone
+    if containercontract.KindRun != created.kind {
+        t.Fatalf("the creation read %s, wanted the creator's run", created.kind)
+    }
+
+    if again := handle.Get(&resolutionRuntime{ctx: t.Context(), kind: containercontract.KindRequest, scope: serviceContainer.NewScope()}); again != created {
+        t.Fatalf("the cancelled waiter's failure was memoized or the value was not")
+    }
+}

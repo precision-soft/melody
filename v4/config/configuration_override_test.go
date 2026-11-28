@@ -3,6 +3,8 @@ package config
 import (
     "context"
     "errors"
+    "fmt"
+    "strings"
     "testing"
 
     configcontract "github.com/precision-soft/melody/v4/config/contract"
@@ -457,5 +459,46 @@ func TestSecretKey_AMarkOnAnOverriddenParameterDoesNotHopToTheKeyItStoppedReadin
 
     if true == configuration.MustGet("app.key_reader").IsSecret() || true == configuration.secretEnvironmentKeys["MELODY_X_TEXT"] {
         t.Fatalf("expected a mark on the override not to reach the key it stopped reading")
+    }
+}
+
+func TestParameterOverride_ASecretValueRefusedByTheKernelOrHttpSectionIsNeverQuoted(t *testing.T) {
+    tokenKey := applicationKey("APP_TOKEN", "app.token", "")
+    tokenKey.Secret = true
+
+    for _, override := range []map[string]string{
+        {KernelHttpAddress: "%env(APP_TOKEN)%:x"},
+        {KernelDefaultLocale: "%env(APP_TOKEN)%"},
+        {KernelLogLevel: "%env(APP_TOKEN)%"},
+        {KernelProcessRole: "%env(APP_TOKEN)%"},
+        {KernelNamespace: "%env(APP_TOKEN)%"},
+        {KernelBootWarningsIgnored: "%env(APP_TOKEN)%,%env(APP_TOKEN)%"},
+    } {
+        _, overrideErr := newOverriddenConfiguration(
+            map[string]string{"APP_TOKEN": "S3cr3t!"},
+            []configcontract.EnvironmentKey{tokenKey},
+            override,
+        )
+        if nil == overrideErr {
+            t.Fatalf("expected %v refused", override)
+        }
+
+        for current := error(overrideErr); nil != current; current = errors.Unwrap(current) {
+            if true == strings.Contains(current.Error(), "S3cr3t!") || true == strings.Contains(fmt.Sprintf("%v", exception.FromError(current).Context()), "S3cr3t!") {
+                t.Fatalf("expected %v refused without quoting the secret, got %v %v", override, current, exception.FromError(current).Context())
+            }
+        }
+    }
+}
+
+func TestNewConfiguration_ABadPublicUrlFieldIsRefusedWhileTheKeyIsSet(t *testing.T) {
+    environment, environmentErr := NewEnvironment(context.Background(), &testEnvironmentSource{values: map[string]string{HttpPublicUrlKey: "https://key.example.com"}})
+    if nil != environmentErr {
+        t.Fatalf("new environment error: %v", environmentErr)
+    }
+
+    _, configurationErr := NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{HttpPublicUrl: "https://x?a=1"})
+    if nil == configurationErr || "ApplicationConfig.HttpPublicUrl" != exception.FromError(configurationErr).Context()["field"] {
+        t.Fatalf("expected the field refused naming it while the key is set, got %v", configurationErr)
     }
 }

@@ -10,6 +10,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -195,7 +196,7 @@ func (instance *ImpersonationTokenSource) Resolve(
             userErr,
         )
 
-        /* the caller passed the switch-role check, so a failed resolution never runs with the caller's broader roles: a resolver that cannot answer is the unavailable token, recorded once by the resolution listener, any other error a denial with an anonymous token; the earlier branches narrow nothing and pass the inner token through */
+        /* a failed resolution never runs with the caller's broader roles: unavailable when the resolver cannot answer, otherwise denied as anonymous */
         if true == exception.IsInfrastructureFailure(userErr) {
             return NewUnavailableToken(resolutionErr), nil
         }
@@ -212,6 +213,16 @@ func (instance *ImpersonationTokenSource) Resolve(
         instance.logDenied(runtimeInstance, "impersonated user is unknown or not authenticated", target)
 
         return NewAnonymousToken(), nil
+    }
+
+    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
+        logger.Info(
+            "switch-user granted",
+            loggingcontract.Context{
+                "impersonator": internal.BoundDiagnosticText(innerToken.UserIdentifier()),
+                "target":       internal.BoundDiagnosticText(target),
+            },
+        )
     }
 
     return NewImpersonationToken(impersonatedToken, innerToken, instance.roleMode), nil

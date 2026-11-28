@@ -18,7 +18,7 @@ func NewClient(endpoint string, config Config) (*minio.Client, error) {
         return nil, exception.NewError("object storage endpoint is empty", exceptioncontract.Context{"argument": "endpoint"}, nil)
     }
 
-    /* minio treats an empty access key OR an empty secret key as a request for ANONYMOUS access rather than an error, so a missing credential env var would boot cleanly and serve reads off any public bucket policy while writes fail much later with a bare AccessDenied. A caller who wants anonymous access holds a decision, not an accident, and can build the minio client directly. */
+    /* minio reads an empty access or secret key as anonymous access, so a missing credential would boot and fail later with a bare AccessDenied */
     if "" == config.AccessKey || "" == config.SecretKey {
         return nil, exception.NewError(
             "object storage credentials are incomplete: an empty access key or secret key would silently downgrade the client to anonymous access",
@@ -80,10 +80,18 @@ type EnsureBucketOptions struct {
     Region string
 }
 
-/* EnsureBucket creates the bucket when it does not exist, its calls bounded by the runtime's context; one that exists, or that a concurrent replica created first, is answered as success. A nil runtime is refused. */
+/* EnsureBucket creates the bucket when it does not exist, its calls bounded by the runtime's context; one that exists, or that a concurrent replica created first, is answered as success. A nil runtime, a nil client and an empty bucket are refused naming the argument. */
 func EnsureBucket(runtimeInstance containercontract.Runtime, client *minio.Client, bucket string, options EnsureBucketOptions) error {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "awss3.EnsureBucket"); nil != runtimeErr {
         return runtimeErr
+    }
+
+    if nil == client {
+        return exception.NewError("object storage client is nil", exceptioncontract.Context{"argument": "client", "door": "awss3.EnsureBucket"}, nil)
+    }
+
+    if "" == bucket {
+        return exception.NewError("object storage bucket is empty", exceptioncontract.Context{"argument": "bucket", "door": "awss3.EnsureBucket"}, nil)
     }
 
     ctx := runtimeInstance.Context()
@@ -102,7 +110,7 @@ func EnsureBucket(runtimeInstance containercontract.Runtime, client *minio.Clien
         return nil
     }
 
-    /* the exists-then-create pair is not atomic: two replicas booting together both read "absent" and race the creation, and the loser's refusal names a bucket that now exists — exactly the state this function promises. The re-check, not the error code alone, settles it: BucketAlreadyExists on AWS also means the name is taken by ANOTHER account, and only a fresh BucketExists answering true proves the bucket is this caller's to use. */
+    /* the create races other replicas, and BucketAlreadyExists also means another account owns the name, so only a fresh BucketExists proves the bucket is ours */
     switch minio.ToErrorResponse(makeErr).Code {
     case "BucketAlreadyOwnedByYou", "BucketAlreadyExists":
         existsNow, recheckErr := client.BucketExists(ctx, bucket)

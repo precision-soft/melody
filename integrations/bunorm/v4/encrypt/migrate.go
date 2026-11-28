@@ -98,30 +98,30 @@ func (instance *Migrator) resolveSpecificationBindings(specification TableSpecif
 }
 
 type Migrator struct {
-    db     *bun.DB
-    cipher Cipher
+    database *bun.DB
+    cipher   Cipher
     /* session is the connection a run is pinned to, nil outside a run */
     session sqlSession
 }
 
-func NewMigrator(db *bun.DB, cipher Cipher) *Migrator {
-    if nil == db {
+func NewMigrator(database *bun.DB, cipher Cipher) *Migrator {
+    if nil == database {
         exception.Panic(exception.NewError("migrator database is nil", nil, nil))
     }
 
-    if nil == cipher {
+    if true == isNilCipher(cipher) {
         exception.Panic(exception.NewError("migrator cipher is nil", nil, nil))
     }
 
-    if dialect.MySQL != db.Dialect().Name() {
+    if dialect.MySQL != database.Dialect().Name() {
         exception.Panic(exception.NewError(
             "migrator requires a mysql dialect",
-            map[string]any{"dialect": db.Dialect().Name().String()},
+            map[string]any{"dialect": database.Dialect().Name().String()},
             nil,
         ))
     }
 
-    return &Migrator{db: db, cipher: cipher}
+    return &Migrator{database: database, cipher: cipher}
 }
 
 /* judged pins one connection for the run and judges the specification against the schema on it, answering the migrator and the specification the run uses, in the table's spelling, and the release */
@@ -986,7 +986,7 @@ func (instance *Migrator) applyRow(ctx context.Context, specification TableSpeci
     arguments = append(arguments, row.primaryKeyArgument)
     arguments = append(arguments, valueArguments...)
 
-    /* guard each assignment on the value read for this row so a concurrent application write between the select and this update is not silently reverted; a row that changed under us matches zero rows and is re-encrypted on the next run. The comparison is byte-exact, which is what makes the guard hold at all — see binaryComparison. */
+    /* guarded on the value read for the row, byte-exact, so a concurrent write is not reverted; a changed row matches nothing and is re-encrypted next run */
     whereClause := quoteIdentifier(specification.PrimaryKey) + " = ?"
     for _, predicate := range valuePredicates {
         whereClause += " AND " + predicate
@@ -1028,7 +1028,7 @@ type migrateRow struct {
 func scanMigrateRows(rows *sql.Rows, columnCount int) ([]migrateRow, error) {
     var batch []migrateRow
 
-    /* the primary key's database type decides how the cursor is bound back: read once per page, before the first row, from the driver's own answer. A driver that does not report column types answers the empty string, which keeps the string binding — the shape every non-integer key needs anyway. */
+    /* the key's database type decides the cursor's binding; a driver reporting no type keeps the string binding */
     primaryKeyTypeName := ""
     if columnTypes, columnTypesErr := rows.ColumnTypes(); nil == columnTypesErr && 0 < len(columnTypes) {
         primaryKeyTypeName = columnTypes[0].DatabaseTypeName()

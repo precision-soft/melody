@@ -1,6 +1,7 @@
 package messagebus
 
 import (
+    "reflect"
     "sync"
     "testing"
 
@@ -104,5 +105,25 @@ func TestHandleMessageMiddleware_HandsTheDispatchedEnvelopeToTheHandler(t *testi
 
     if "dispatched-1" != seenId {
         t.Fatalf("expected the handler to read the dispatched envelope's message id, got %q", seenId)
+    }
+}
+
+func TestHandlerLocator_RegisterRefusesANilTypeAndANilHandler(t *testing.T) {
+    var typedNilHandler *functionHandler[taskCreated]
+
+    for name, register := range map[string]func(){
+        "nil type":          func() { NewHandlerLocator().Register(nil, &functionHandler[taskCreated]{}) },
+        "nil handler":       func() { NewHandlerLocator().Register(reflect.TypeOf(taskCreated{}), nil) },
+        "typed nil handler": func() { NewHandlerLocator().Register(reflect.TypeOf(taskCreated{}), typedNilHandler) },
+    } {
+        t.Run(name, func(t *testing.T) {
+            defer func() {
+                if nil == recover() {
+                    t.Fatalf("expected the registration refused")
+                }
+            }()
+
+            register()
+        })
     }
 }

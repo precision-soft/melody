@@ -47,14 +47,21 @@ func newLocker(database *bun.DB, releaseTimeout time.Duration) *Locker {
     }
 
     return &Locker{
-        database:       database,
+        source:         &databaseSource{database: database},
         releaseTimeout: releaseTimeout,
     }
 }
 
-/* Locker holds the database handle and the release timeout, both fixed at construction. An advisory lock lives in postgres, on the connection that took it, so one Locker serves concurrent callers without a lock of its own. */
+func newLockerFromFactory(databaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error), releaseTimeout time.Duration) *Locker {
+    return &Locker{
+        source:         &databaseSource{databaseFactory: databaseFactory},
+        releaseTimeout: releaseTimeout,
+    }
+}
+
+/* Locker holds the source of its database, a handle fixed at construction or a factory resolved once at the first acquire, and the release timeout. An advisory lock lives in postgres, on the connection that took it, so one Locker serves concurrent callers with no lock of its own beyond the one that memoizes the factory. */
 type Locker struct {
-    database       *bun.DB
+    source         *databaseSource
     releaseTimeout time.Duration
 }
 
@@ -63,7 +70,7 @@ func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockO
     keyHigh, keyLow := advisoryLockKey(name)
 
     return &pgsqlLock{
-        database:       instance.database,
+        source:         instance.source,
         name:           name,
         keyHigh:        keyHigh,
         keyLow:         keyLow,
@@ -73,7 +80,7 @@ func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockO
 
 /* pgsqlLock carries the name the caller gave and the two halves of the advisory key the server was asked for, and every error context names both, so a diagnostic can be matched against pg_locks. */
 type pgsqlLock struct {
-    database       *bun.DB
+    source         *databaseSource
     name           string
     keyHigh        int32
     keyLow         int32
@@ -84,11 +91,15 @@ type pgsqlLock struct {
 }
 
 func (instance *pgsqlLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "pgsql.pgsqlLock.Acquire"); nil != nilErr {
+        return false, nilErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
     if nil != instance.connection {
-        /* a session advisory lock is held for as long as its backend session lives, so a still-alive pinned connection still holds this lock and re-acquire is a no-op. Liveness is probed on a fresh context so a canceled request context is never read as a lost lock. A dead connection means the session — and the advisory lock with it — is already gone server-side, so discard the pin and take the lock afresh below. */
+        /* an advisory lock lives as long as its session, so a live pinned connection still holds it; the probe runs on a fresh context so a cancelled request never reads as a lost lock */
         if alive, _ := instance.pinnedConnectionAlive(); true == alive {
             return true, nil
         }
@@ -96,7 +107,12 @@ func (instance *pgsqlLock) Acquire(runtimeInstance containercontract.Runtime) (b
         instance.discardPinnedConnection()
     }
 
-    connection, connectionErr := instance.database.DB.Conn(runtimeInstance.Context())
+    database, databaseErr := instance.source.resolve(runtimeInstance)
+    if nil != databaseErr {
+        return false, databaseErr
+    }
+
+    connection, connectionErr := database.DB.Conn(runtimeInstance.Context())
     if nil != connectionErr {
         return false, exception.NewError("pgsql lock connection failed", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, connectionErr)
     }
@@ -161,7 +177,6 @@ func (instance *pgsqlLock) Refresh(runtimeInstance containercontract.Runtime, op
     }
 
     /* a session advisory lock has no ttl: it lives as long as its backend session, so Refresh is a liveness probe on a fresh bounded context and only a dead connection fails it; nothing is released on a transient error */
-    /* the probe's failure travels as the cause, as the mysql twin's Refresh carries its lost cause */
     if alive, lostCause := instance.pinnedConnectionAlive(); false == alive {
         instance.discardPinnedConnection()
 
@@ -171,8 +186,7 @@ func (instance *pgsqlLock) Refresh(runtimeInstance containercontract.Runtime, op
     return nil
 }
 
-/* pinnedConnectionAlive reports whether the pinned connection's backend session is still up (and therefore still holds the advisory lock). It pings on a fresh, bounded context so a canceled or expired request context cannot make a live lock look lost. */
-/* pinnedConnectionAlive probes the pinned session and answers the probe's failure beside the verdict, so a refusal built on it carries why the lock is read as lost. */
+/* pinnedConnectionAlive reports whether the pinned connection's backend session is still up, and therefore still holds the advisory lock, with the probe's failure beside the verdict so a refusal built on it carries why the lock is read as lost. It pings on a fresh, bounded context so a canceled or expired request context cannot make a live lock look lost. */
 func (instance *pgsqlLock) pinnedConnectionAlive() (bool, error) {
     pingCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
     defer cancel()

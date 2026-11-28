@@ -1,7 +1,7 @@
 package http
 
 import (
-    "net/http"
+    nethttp "net/http"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
@@ -31,11 +31,11 @@ func RegisterKernelResponseNormalizerListener(eventDispatcher eventcontract.Even
             }
 
             if 0 == responseEvent.Response().StatusCode() {
-                responseEvent.Response().SetStatusCode(http.StatusOK)
+                responseEvent.Response().SetStatusCode(nethttp.StatusOK)
             }
 
             if nil == responseEvent.Response().Headers() {
-                responseEvent.Response().SetHeaders(make(http.Header))
+                responseEvent.Response().SetHeaders(make(nethttp.Header))
             }
 
             return nil

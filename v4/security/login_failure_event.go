@@ -23,6 +23,6 @@ func (instance *LoginFailureEvent) Request() httpcontract.Request {
     return instance.request
 }
 
-func (instance *LoginFailureEvent) Error() error {
+func (instance *LoginFailureEvent) Err() error {
     return instance.err
 }

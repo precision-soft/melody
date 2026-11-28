@@ -796,7 +796,7 @@ func expectARawDeliveryRequeuesCounted(t *testing.T, queueName string, rawHeader
         t.Fatalf("serialize: %v", serializeErr)
     }
 
-    headers := amqp091.Table{headerMessageType: typeName}
+    headers := amqp091.Table{HeaderMessageType: typeName}
     for key, value := range rawHeaders {
         headers[key] = value
     }

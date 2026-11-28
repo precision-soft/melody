@@ -12,7 +12,7 @@ import (
 )
 
 /* causeChainDefaultDepth is the cause chain depth of a logger that does not report one, and the default of the config fields that set it. */
-const causeChainDefaultDepth = 8
+const causeChainDefaultDepth = exception.DefaultCauseChainDepth
 
 func causeChainDepthRule(name string) bound.Rule[int] {
     return bound.Rule[int]{
@@ -130,16 +130,13 @@ func enrichContextWithCause(exceptionValue *exception.Error, causeChainDepth int
     _, hasCause := context["cause"]
     _, hasCauseChain := context["causeChain"]
 
+    /* a non-nil cause always yields at least its own link, whatever the depth */
     causeChain := exception.BuildCauseChain(causeErr, causeChainDepth)
-    if 0 < len(causeChain) {
-        if false == hasCause {
-            context["cause"] = causeChain[0]
-        }
-        if false == hasCauseChain {
-            context["causeChain"] = causeChain
-        }
-    } else if false == hasCause {
-        context["cause"] = causeErr.Error()
+    if false == hasCause {
+        context["cause"] = causeChain[0]
+    }
+    if false == hasCauseChain {
+        context["causeChain"] = causeChain
     }
 
     _, hasCauseContextChain := context["causeContextChain"]

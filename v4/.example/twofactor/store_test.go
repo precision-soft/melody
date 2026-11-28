@@ -69,7 +69,7 @@ func TestEnrollmentDeleteIsKeyedOnTheAccountIdentifierAlone(t *testing.T) {
 }
 
 func TestStoreFromRuntime_ResolvesTheRegisteredStoreAndRefusesAnAbsentOne(t *testing.T) {
-    published := NewStore(nil)
+    published := NewStore(nil, StoreConfig{})
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     containerInstance.MustRegister(

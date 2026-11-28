@@ -169,9 +169,15 @@
         const bellCount = $('#catalogNotificationCount');
         let pendingChanges = 0;
 
+        const socketPath = '{{websocket_path}}';
+
         const connectCatalogNotifications = () => {
+            if ('' === socketPath) {
+                return;
+            }
+
             const scheme = 'https:' === location.protocol ? 'wss' : 'ws';
-            const socket = new WebSocket(scheme + '://' + location.host + '/ws?topic=user-directory');
+            const socket = new WebSocket(scheme + '://' + location.host + socketPath + '?topic=user-directory');
 
             socket.onopen = () => {
                 bell.prop('disabled', false).attr('title', 'watching for changes');

@@ -1674,3 +1674,15 @@ func TestChainAs_FindsTheLinkOfAJoinOnACyclicChain(t *testing.T) {
         }
     })
 }
+
+type renderDoublyPanickingError struct{}
+
+func (instance renderDoublyPanickingError) Error() string {
+    panic(contextDoublyPanickingValue{})
+}
+
+func TestRenderErrorText_AnErrorWhosePanicValueAlsoPanicsIsNamedByItsType(t *testing.T) {
+    if text := renderErrorText(renderDoublyPanickingError{}); false == strings.Contains(text, "whose rendering panicked") {
+        t.Fatalf("expected the panic value named by its type, got %q", text)
+    }
+}

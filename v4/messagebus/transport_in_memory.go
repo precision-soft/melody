@@ -58,6 +58,9 @@ func NewInMemoryTransport(config InMemoryTransportConfig) *InMemoryTransport {
     }
 }
 
+/* InMemoryTransportName is the transport name the in-memory transport stamps on an envelope it receives without one. */
+const InMemoryTransportName = "in_memory"
+
 type InMemoryTransport struct {
     queue     chan messagebuscontract.Envelope
     done      chan struct{}
@@ -76,12 +79,16 @@ func (instance *InMemoryTransport) Send(
     runtimeInstance containercontract.Runtime,
     envelopeInstance messagebuscontract.Envelope,
 ) error {
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "messagebus.InMemoryTransport.Send"); nil != refuseErr {
+        return refuseErr
+    }
+
     if headersErr := ValidateHeaders(Headers(envelopeInstance), instance.headerLimits); nil != headersErr {
         return headersErr
     }
 
     if _, received := LastStampOfType[ReceivedStamp](envelopeInstance); false == received {
-        envelopeInstance = envelopeInstance.WithStamps([]messagebuscontract.Stamp{ReceivedStamp{TransportName: "in_memory"}})
+        envelopeInstance = envelopeInstance.WithStamps([]messagebuscontract.Stamp{ReceivedStamp{TransportName: InMemoryTransportName}})
     }
 
     /* held across the two-step send, so CloseWithContext cannot close the queue between the closed-check and the send */

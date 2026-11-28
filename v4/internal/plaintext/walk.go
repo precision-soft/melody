@@ -294,14 +294,14 @@ func (instance *Walk) entry(indent string, key string, value reflect.Value, dept
         return
     }
 
-    if instance.options.MaxDepth <= depth {
-        instance.lines = append(instance.lines, labelled(label, "..."))
+    if text, isText := methodText(reflected); true == isText {
+        instance.lines = append(instance.lines, labelled(label, instance.spend(text)))
 
         return
     }
 
-    if text, isText := methodText(reflected); true == isText {
-        instance.lines = append(instance.lines, labelled(label, instance.spend(text)))
+    if instance.options.MaxDepth <= depth && true == isComposite(reflected) {
+        instance.lines = append(instance.lines, labelled(label, "..."))
 
         return
     }
@@ -341,7 +341,7 @@ func (instance *Walk) entries(indent string, reflected reflect.Value, depth int)
 
     mapEntries := make([]mapEntry, 0, reflected.Len())
     iterator := reflected.MapRange()
-    for iterator.Next() {
+    for true == iterator.Next() {
         key := iterator.Key()
         if reflect.Interface == key.Kind() && false == key.IsNil() {
             key = key.Elem()

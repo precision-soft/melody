@@ -1,6 +1,8 @@
 package service
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "errors"
     "strings"
@@ -227,7 +229,7 @@ func TestCategoryService_WritesUnderTheWriteContext(t *testing.T) {
     melodysecurity.SecurityContextSetOnRuntime(
         runtimeInstance,
         melodysecurity.NewSecurityContext(
-            melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{Name: "main", Matcher: melodysecurity.NewPathPrefixMatcher("/"), MatcherDescription: "prefix /"}),
+            melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{TokenSource: melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}), Name: "main", Matcher: melodysecurity.NewPathPrefixMatcher("/"), MatcherDescription: "prefix /"}),
             melodysecurity.NewAuthenticatedToken("editor-7", []string{entity.RoleEditor}, nil),
         ),
     )

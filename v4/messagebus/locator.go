@@ -21,7 +21,16 @@ type HandlerLocator struct {
     handlersByType map[reflect.Type][]messagebuscontract.MessageHandler
 }
 
+/* Register files the handler under the message type; a nil type or a nil or typed-nil handler is refused with a panic, since it would fail only at the first delivery. */
 func (instance *HandlerLocator) Register(messageType reflect.Type, handler messagebuscontract.MessageHandler) {
+    if nil == messageType {
+        exception.Panic(exception.NewError("message handler type is nil", nil, nil))
+    }
+
+    if true == internal.IsNilInterface(handler) {
+        exception.Panic(exception.NewError("message handler is nil", map[string]any{"messageType": messageType.String()}, nil))
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

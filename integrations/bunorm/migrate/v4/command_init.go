@@ -43,13 +43,16 @@ func (instance *InitializeCommand) runInitialize(
     commandContext *clicontract.CommandContext,
     outputInstance *commandOutput,
 ) (runErr error) {
-    db, managerName, migrator, _, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
+    /* the change this command makes is its result, so a report the writer lost after the change landed is journaled rather than failing a run the operator would then repeat */
+    outputInstance.reportLostWritesTo(instance.base.journal(runtimeInstance))
+
+    database, managerName, migrator, _, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
     if nil != resolveErr {
         return resolveErr
     }
     defer releaseDatabase()
 
-    if identityErr := instance.base.printDatabaseIdentity(runtimeInstance.Context(), db, outputInstance); nil != identityErr {
+    if identityErr := instance.base.printDatabaseIdentity(runtimeInstance.Context(), database, outputInstance); nil != identityErr {
         return identityErr
     }
 

@@ -12,12 +12,16 @@ type serviceRegistrar interface {
 }
 
 /* registerLockerService publishes the MySQL Locker under the framework's own locker service name, built with config when it is first resolved; the configuration is resolved here, so a ReleaseTimeout outside its rule panics at the wiring, naming the field, not at the first lock. */
-func registerLockerService(registrar serviceRegistrar, database *bun.DB, config LockerConfig) {
+func registerLockerService(registrar serviceRegistrar, database *bun.DB, databaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error), config LockerConfig) {
     releaseTimeout := mustResolveLockerReleaseTimeout(config)
 
     registrar.RegisterService(
         melodylock.ServiceLocker,
         func(resolver containercontract.Resolver) (lockcontract.Locker, error) {
+            if nil != databaseFactory {
+                return newLockerFromFactory(databaseFactory, releaseTimeout), nil
+            }
+
             return newLocker(database, releaseTimeout), nil
         },
         containercontract.RegisterOptions{},

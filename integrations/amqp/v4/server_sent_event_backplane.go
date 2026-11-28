@@ -237,7 +237,7 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
         defer instance.publishMutex.Unlock()
     }
 
-    /* the owned connection is closed before the listen join, because subscribe's RPCs observe no context and only this close unblocks a listen goroutine wedged in one; and before the channels, with a deadline, since after the connection shut down a channel close answers ErrClosed without touching the socket; a connection close that did not return within its bound leaves the channels to end with the connection */
+    /* the owned connection closes before the listen join and the channels: subscribe's RPCs observe no context, and after the connection shut down a channel close answers without touching the socket */
     connectionCloseReturned := true
 
     if true == ownsConnection && nil != connection {
@@ -265,9 +265,9 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
             nil,
         ))
     case false == connectionCloseReturned:
-        /* the client's close of the owned connection did not return within its bound, so its shutdown is still under way — stalled behind a wedged write, or given no time — and a channel close would queue behind the same send lock; the channels end with the connection when that shutdown completes */
+        /* the owned connection's close is still under way, and a channel close would queue behind the same send lock; the channels end with the connection */
     default:
-        /* a caller-owned connection, or an owned one whose close returned: the channel close is bounded by the join timeout either way, as the transport bounds the same operation, and not by the call timeout, since under a resource alarm the broker answers a channel close late exactly as it answers a publish late, and a close that returned at once may answer for a cut begun before this close, over a conn that ignores the cut's deadline, the channel close then parking on the mutex the wedged write still holds */
+        /* bounded by the join timeout, not the call timeout: under a resource alarm the broker answers a channel close as late as a publish */
         closeErrs = append(closeErrs, closeChannelsWithin(teardownStretchWithin(closeContext, instance.joinBound), consumeChannel, publishChannel)...)
     }
 
@@ -358,7 +358,7 @@ func (instance *ServerSentEventBackplane) abandonWedgedPublish(channelConnection
     verdict := instance.abandonWedgedWrite(&instance.mutex, func() publishOwnerState {
         return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection, connection: instance.connection}
     }, func() {
-        /* the cut connection and the channels that ride it are let go of, so the next publish and the listen loop dial instead of being handed the cut connection back before the client reports it closed; the channels end with the connection, since a close of them would park on the mutex the wedged write holds */
+        /* let go of so the next publish and the listen loop dial afresh; closing the channels would park on the mutex the wedged write holds */
         instance.connection = nil
         instance.publishChannel = nil
         instance.publishConnection = nil
@@ -674,7 +674,7 @@ func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection,
     instance.consumeChannel = nil
     instance.mutex.Unlock()
 
-    /* the channels of the dead connection are closed with the mutex released, on a goroutine of their own: a write the peer stopped reading still holds the publish channel's mutex, the client's close parks on it, and this redial runs inside a publish under its call timeout */
+    /* closed off the mutex on their own goroutine: a wedged write holds the publish channel's mutex and this redial runs under a publish's call timeout */
     if nil != previousPublishChannel || nil != previousConsumeChannel {
         joinBound := instance.joinBound
 
@@ -701,7 +701,7 @@ func (instance *ServerSentEventBackplane) resetPublishChannel(failed *amqp091.Ch
     instance.publishConnection = nil
     instance.mutex.Unlock()
 
-    /* the close is an RPC over the socket and runs with the mutex released and under the join bound: held across it, a peer that stopped reading would park isClosing and the whole publish path behind one write, and the client's close itself parks on the channel mutex a wedged write holds */
+    /* a socket RPC, run off the mutex under the join bound, so a peer that stopped reading cannot park the whole publish path */
     _ = closeChannelsWithin(instance.joinBound, detached)
 }
 
@@ -725,21 +725,11 @@ func (instance *ServerSentEventBackplane) sleep(backoff time.Duration) bool {
 }
 
 func (instance *ServerSentEventBackplane) logError(message string, err error) {
-    if nil == instance.logger {
-        return
-    }
-
     instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
 
 /* logTerminal reports a permanent capability loss: an absent logger was resolved to the emergency one at construction, so the receive half never dies with no signal. */
 func (instance *ServerSentEventBackplane) logTerminal(message string, err error) {
-    if nil == instance.logger {
-        logging.EmergencyLogger().Emergency(message, exception.LogContext(err, exception.LogContextOptions{}))
-
-        return
-    }
-
     instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
 

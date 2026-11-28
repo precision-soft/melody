@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `handler.go`: `Options.CloseHandshakeGrace` bounds the closing handshake on the teardown path, 1s when left out as the constant was, at least 1ms, unlimited refused.
+- `module.go`: `DefaultStreamRouteName` exports the route name of a module declaring a single stream.
 
 ### Changed
 
@@ -23,3 +24,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** — `handler.go`, `module.go`: `Options` is `StreamHandlerConfig` and `StreamConfig.Options` is `StreamConfig.Handler`, the four limits refused naming `StreamHandlerConfig.<field>`; `OnMessage` is `func(runtimeInstance, connection StreamConnection, message InboundMessage) error`, carrying no `coder/websocket` type: `InboundMessage{Binary, Payload}` is the frame, a nil error keeps the connection, a non-nil error is logged once at error and closes the connection with status 1011, and a panicking callback closes with 1011 where it closed with 1000.
 - `handler.go`: `StreamConnection.Send(runtimeInstance, OutboundMessage{Binary, Payload})` writes a frame to the connection a message arrived on, from the callback or any goroutine keeping it, under the one writer lock every data frame takes, bounded by `StreamHandlerConfig.WriteTimeout` and the runtime's context; a nil runtime is refused and a closing or closed connection answers `ErrStreamConnectionClosed`, joined with the library's error when the close meets the write; a runtime context ending mid-write closes the connection, as the library does.
 - `handler.go`: a failing or panicking `OnMessage` leaves the connection context alive and the 1011 close is sent once a broadcast frame in flight has left, so the peer reads the status rather than an abnormal closure; a peer that never echoes the 1011 close does not hold the handler past `StreamHandlerConfig.CloseHandshakeGrace`.
+- **Behavioural change** — `handler.go`: a refused upgrade is recorded at warning as `websocket upgrade refused`, where it was recorded at error as `websocket upgrade failed`: the library has already answered the client, and the refusal is the client's request.
+- `handler.go`: a stream whose subscription is refused after the upgrade is closed with status 1011, internal error, where the client read 1006.

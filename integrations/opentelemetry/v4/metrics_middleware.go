@@ -24,6 +24,9 @@ type MetricsMiddlewareConfig struct {
     DurationBoundaries []float64
 }
 
+/* RequestDurationMetricName is the histogram NewMetricsMiddleware records each handled request on, the http.server.request.duration of the HTTP semantic conventions. */
+const RequestDurationMetricName = "http.server.request.duration"
+
 /* NewMetricsMiddleware records every handled request on the http.server.request.duration histogram of the HTTP semantic conventions, in seconds, with the method, the route, the scheme and the integer status code; a nil meter is refused. */
 func NewMetricsMiddleware(meter metric.Meter, config MetricsMiddlewareConfig) (httpcontract.Middleware, error) {
     if nil == meter {
@@ -34,7 +37,7 @@ func NewMetricsMiddleware(meter metric.Meter, config MetricsMiddlewareConfig) (h
         return nil, exception.NewError("MetricsMiddlewareConfig.DurationBoundaries is empty: leave it nil for DefaultDurationBoundaries()", nil, nil)
     }
 
-    requestDuration, histogramErr := newDurationHistogram(meter, "http.server.request.duration", "duration of handled http requests", config.DurationBoundaries)
+    requestDuration, histogramErr := newDurationHistogram(meter, RequestDurationMetricName, "duration of handled http requests", config.DurationBoundaries)
     if nil != histogramErr {
         return nil, exception.NewError("could not create the duration histogram", nil, histogramErr)
     }

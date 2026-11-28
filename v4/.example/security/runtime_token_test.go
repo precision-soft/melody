@@ -1,6 +1,7 @@
 package security
 
 import (
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "testing"
 
@@ -28,6 +29,7 @@ func runtimeCarryingToken(t *testing.T, token melodysecuritycontract.Token) melo
     runtimeInstance := runtimeWithoutSecurityContext(t)
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",

@@ -17,8 +17,8 @@
 # Fields are trimmed, so the columns may be aligned. The reason is mandatory: a line whose reason is empty
 # is a line nobody can review.
 #
-# All three majors are gated and carry lines here. The classes are the same on each; a symbol present on
-# one major's list and absent from another's reflects what each major's documents actually cite.
+# Every major is gated and carries lines here. The classes are the same on each; a symbol present on one
+# major's list and absent from another's reflects what each major's documents actually cite.
 #
 # ------------------------------------------------------------------------------------------------------
 # the standard library, under a name melody also uses
@@ -57,6 +57,17 @@ v3 ~ symbol ~ v3/.documentation/package/HTTP.md:http.MaxBytesReader ~ net/http.M
 v3 ~ symbol ~ v3/CHANGELOG.md:http.Pusher ~ net/http.Pusher, named among the writer interfaces a decorator must not swallow
 v3 ~ symbol ~ v3/CHANGELOG.md:runtime.SetFinalizer ~ runtime.SetFinalizer, named as the thing the framework deliberately does not rely on
 
+v4 ~ symbol ~ v4/.documentation/package/EXCEPTION.md:debug.Stack ~ runtime/debug.Stack, captured into the panicStack context key; melody's own debug package is the command surface
+v4 ~ symbol ~ v4/.documentation/package/HTTP.md:http.MaxBytesReader ~ net/http.MaxBytesReader, named as the mechanism behind the request body cap
+v4 ~ symbol ~ v4/.documentation/package/CONTAINER.md:runtime.Goexit ~ runtime.Goexit, named as a way a provider leaves that is not a context ending
+v4 ~ symbol ~ v4/CHANGELOG.md:runtime.Goexit ~ runtime.Goexit, named as a way a provider leaves that is not a context ending
+v4 ~ symbol ~ v4/.documentation/package/STORAGE.md:http.MethodGet ~ net/http.MethodGet, the method a presigned download is signed for
+v4 ~ symbol ~ v4/.documentation/package/STORAGE.md:http.MethodPut ~ net/http.MethodPut, the method a presigned upload is signed for
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:http.MethodGet ~ net/http.MethodGet, the method a presigned download is signed for
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:http.MethodPut ~ net/http.MethodPut, the method a presigned upload is signed for
+v4 ~ symbol ~ integrations/aws/s3/v4/README.md:http.MethodGet ~ net/http.MethodGet, the method a presigned download is signed for
+v4 ~ symbol ~ integrations/aws/s3/v4/README.md:http.MethodPut ~ net/http.MethodPut, the method a presigned upload is signed for
+
 # ------------------------------------------------------------------------------------------------------
 # the third-party client, under the name of the integration that wraps it
 #
@@ -78,6 +89,11 @@ v3 ~ symbol ~ integrations/websocket/v3/CHANGELOG.md:websocket.Dial ~ github.com
 v3 ~ symbol ~ integrations/websocket/v3/README.md:websocket.Dial ~ github.com/coder/websocket Dial, named as the in-process test's client half
 v3 ~ symbol ~ integrations/websocket/v3/README.md:websocket.MessageBinary ~ github.com/coder/websocket MessageBinary, named as what BinaryWrites switches the outbound frames to
 
+v4 ~ symbol ~ integrations/rueidis/v4/README.md:rueidis.ClientOption ~ github.com/redis/rueidis ClientOption, named to say which timeouts do NOT reach it
+v4 ~ symbol ~ integrations/websocket/v4/README.md:websocket.Accept ~ github.com/coder/websocket Accept, named where the hijack takes the connection out of the server's timeouts
+v4 ~ symbol ~ integrations/websocket/v4/README.md:websocket.Dial ~ github.com/coder/websocket Dial, named as the in-process test's client half
+v4 ~ symbol ~ integrations/websocket/v4/README.md:websocket.MessageBinary ~ github.com/coder/websocket MessageBinary, named as what the binary writes switch the outbound frames to
+
 # ------------------------------------------------------------------------------------------------------
 # the absences the documents themselves announce
 #
@@ -91,6 +107,10 @@ v3 ~ symbol ~ integrations/websocket/v3/README.md:websocket.MessageBinary ~ gith
 # to be scheduled — the sentence is only usable if it names the interface it is denying, and it is only
 # true while nothing declares it. These three rows were the first thing this band saw when it began
 # reading the example's own documents, which nothing had ever read.
+#
+# A name the previous major declares needs no line: the band reads an upgrade guide and a changelog against
+# the previous major's tree too. What is left here is a name no tree declares, among them the fourth
+# major's names before its tag, which its upgrade guide and changelog record under `Unreleased`.
 # ------------------------------------------------------------------------------------------------------
 
 v1 ~ symbol ~ .documentation/UPGRADE.md:output.SplitFields ~ withdrawn with the --fields and --sort flags; the upgrade note names it to say so
@@ -102,6 +122,29 @@ v2 ~ symbol ~ v2/.example/README.md:cron.Metadata ~ never declared; the example 
 v2 ~ symbol ~ v2/CHANGELOG.md:testhelper.AssertPanics ~ removed from the internal test helper; the upgrade note names it to say so
 
 v3 ~ symbol ~ v3/.example/README.md:cron.Metadata ~ never declared; the example readme names it to say a scheduled command implements no interface
+
+v4 ~ symbol ~ v4/.example/README.md:cron.Metadata ~ never declared; the example readme names it to say a scheduled command implements no interface
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:audit.CloseGrace ~ a pre-tag field of audit.AsyncStorageConfig, removed; MELODY_TEARDOWN_TIMEOUT bounds the drain
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:awss3.EnsureBucketConfig ~ the pre-tag name of awss3.EnsureBucketOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:cache.RememberConfig ~ the pre-tag name of cache.RememberOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:cli.DispatchConfig ~ the pre-tag name of cli.DispatchOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:config.CliBootWarningsIgnoredKey ~ a pre-tag key of the boot warning switches, removed with BootWarningsIgnored
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:container.ContextOf ~ removed; resolver.Runtime().Context() replaces it
+v4 ~ symbol ~ v4/CHANGELOG.md:container.ContextOf ~ removed; resolver.Runtime().Context() replaces it
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:encrypt.RefuseUnbound ~ the pre-tag field inverted into SealBindingConfig.UnboundAdmitted
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:exception.FromErrorConfig ~ the pre-tag name of exception.FromErrorOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:exception.LogContextConfig ~ the pre-tag name of exception.LogContextOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:http.ExceptionRenderConfig ~ the pre-tag name of http.ExceptionRenderOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:lock.ExclusiveConfig ~ the pre-tag name of lock.ExclusiveOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:logging.ExitConfig ~ the pre-tag name of logging.ExitOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:logging.ShieldedStepConfig ~ the pre-tag name of logging.ShieldedStepOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:output.NewUnboundedTablePrinter ~ a pre-tag constructor removed; output.NewTablePrinter takes its configuration
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:output.OptionLimitRule ~ the pre-tag name of output.OptionsLimitRule
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:output.OptionOffsetRule ~ the pre-tag name of output.OptionsOffsetRule
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:output.OptionTableMaxWidthRule ~ the pre-tag name of output.OptionsTableMaxWidthRule
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:security.CrossSitePolicy ~ a pre-tag type removed; a login or logout door is checked by the firewall forgery check
+v4 ~ symbol ~ v4/CHANGELOG.md:internal.BootWarningNameEnvironmentUndeclaredKey ~ the boot warning's name, removed when the undeclared key became a boot refusal
+v4 ~ symbol ~ v4/CHANGELOG.md:internal.BootWarningNameSecretMarkUnmatched ~ the boot warning's name, removed when the unmatched secret marking became a boot refusal
 
 # ------------------------------------------------------------------------------------------------------
 # the umbrella README of an integration, which documents all three bindings
@@ -131,3 +174,4 @@ v1 ~ symbol ~ integrations/rueidis/README.md:security.NewInMemoryTokenStore ~ th
 v1 ~ sample ~ integrations/bunorm/migrate/README.md block 2    ~ imports your/module/database, the placeholder the reader replaces with their own module path
 v2 ~ sample ~ integrations/bunorm/migrate/v2/README.md block 2 ~ imports your/module/database, the placeholder the reader replaces with their own module path
 v3 ~ sample ~ integrations/bunorm/migrate/v3/README.md block 2 ~ imports your/module/database, the placeholder the reader replaces with their own module path
+v4 ~ sample ~ integrations/bunorm/migrate/v4/README.md block 2 ~ imports your/module/database, the placeholder the reader replaces with their own module path

@@ -52,14 +52,8 @@ func ResolvedLocker(runtimeInstance containercontract.Runtime, locker lockcontra
 }
 
 func (instance *lazyLocker) resolveLocker(runtimeInstance containercontract.Runtime) (lockcontract.Locker, error) {
-    if true == internal.IsNilInterface(runtimeInstance) {
-        return nil, exception.NewError(
-            "runtime is required to resolve the lazy locker",
-            exceptioncontract.Context{
-                "serviceName": ServiceLocker,
-            },
-            nil,
-        )
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "lock.lazyLocker.resolveLocker"); nil != refuseErr {
+        return nil, refuseErr
     }
 
     locker, resolveErr := instance.locker.Resolve(runtimeInstance)

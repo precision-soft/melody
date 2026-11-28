@@ -10,9 +10,12 @@ import (
     "github.com/precision-soft/melody/v4/.example/twofactor"
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
     melodybound "github.com/precision-soft/melody/v4/bound"
+    melodyclock "github.com/precision-soft/melody/v4/clock"
     melodyclockcontract "github.com/precision-soft/melody/v4/clock/contract"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodyhttpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
     melodysecurity "github.com/precision-soft/melody/v4/security"
@@ -38,6 +41,8 @@ func (instance *Module) registerTwoFactorStoreService(registrar melodyapplicatio
         return
     }
 
+    pendingLifetime := instance.twoFactorPendingLifetime()
+
     registrar.RegisterService(
         twofactor.ServiceStore,
         func(resolver melodycontainercontract.Resolver) (*twofactor.Store, error) {
@@ -52,10 +57,32 @@ func (instance *Module) registerTwoFactorStoreService(registrar melodyapplicatio
                 return nil, schemaErr
             }
 
-            return twofactor.NewStore(database), nil
+            return twofactor.NewStore(database, twofactor.StoreConfig{
+                Clock:                     melodyclock.ClockMustFromResolver(resolver.Runtime().Context(), resolver),
+                PendingEnrollmentLifetime: pendingLifetime,
+            }), nil
         },
         melodycontainer.RegisterOptions{},
     )
+}
+
+/* twoFactorPendingLifetime is APP_TWO_FACTOR_PENDING_LIFETIME, the time a set-up stays confirmable */
+func (instance *Module) twoFactorPendingLifetime() time.Duration {
+    resolved, resolveErr := melodyconfig.ResolveLimitParameter(
+        instance.configuration.MustGet(parameterTwoFactorPendingLifetime),
+        environmentKeyTwoFactorPendingLifetime,
+        twoFactorPendingLifetimeRule,
+    )
+    if nil != resolveErr {
+        melodyexception.Panic(melodyexception.FromError(resolveErr))
+    }
+
+    return resolved.Value
+}
+
+var twoFactorPendingLifetimeRule = melodybound.Rule[time.Duration]{
+    Default: twofactor.DefaultPendingEnrollmentLifetime,
+    Minimum: time.Second,
 }
 
 /* buildSecondFactorReplayGuard is the one memory of accepted codes both the sign-in and the verification door burn a code in, so a code spent at either door is refused at the other: in redis when the example has one, shared by every replica, and in this process otherwise. */

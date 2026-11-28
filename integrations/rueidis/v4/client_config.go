@@ -106,10 +106,16 @@ func resolveClient(config ClientConfig) (resolvedClient, error) {
         return resolvedClient{}, clientSideCacheBytesErr
     }
 
+    /* cloned so a caller mutating its config after the provider was built changes no client it opens */
+    tlsConfig := config.TlsConfig
+    if nil != tlsConfig {
+        tlsConfig = tlsConfig.Clone()
+    }
+
     return resolvedClient{
         clientName:             config.ClientName,
         selectDatabase:         config.SelectDatabase,
-        tlsConfig:              config.TlsConfig,
+        tlsConfig:              tlsConfig,
         dialTimeout:            dialTimeout.Value,
         connectionWriteTimeout: connectionWriteTimeout.Value,
         bootPingTimeout:        bootPingTimeout.Value,

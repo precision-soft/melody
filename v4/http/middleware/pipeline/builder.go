@@ -23,9 +23,22 @@ type Builder struct {
     definitions []*HttpMiddlewareDefinition
 }
 
-/* Add appends the definitions in order, copying each one's lists, since the builder reads them at every Build and Describe. */
+/* Add appends the definitions in order, copying each one's lists, since the builder reads them at every Build and Describe; a definition with an empty Name is refused with a panic naming its position in definitions. */
 func (instance *Builder) Add(definitions []HttpMiddlewareDefinition) {
-    for _, definition := range definitions {
+    for position, definition := range definitions {
+        if "" == definition.Name {
+            exception.Panic(
+                exception.NewError(
+                    "middleware definition has an empty name",
+                    exceptioncontract.Context{
+                        "field":    "HttpMiddlewareDefinition.Name",
+                        "position": position,
+                    },
+                    nil,
+                ),
+            )
+        }
+
         taken := definition
         taken.Before = copyDefinitionList(definition.Before)
         taken.After = copyDefinitionList(definition.After)
@@ -47,10 +60,6 @@ func (instance *Builder) Build(
 
     middlewares := make([]httpcontract.Middleware, 0, len(ordered))
     for _, definition := range ordered {
-        if "" == definition.Name {
-            continue
-        }
-
         /* the report travels with the refusal, so a boot can explain why the pipeline could not be built */
         if nil == definition.Factory {
             return nil, report, exception.NewError(
@@ -109,10 +118,6 @@ func (instance *Builder) Describe(
     selectedNames := make([]string, 0, len(ordered))
 
     for _, definition := range ordered {
-        if "" == definition.Name {
-            continue
-        }
-
         /* Build's nil-factory refusal is mirrored here, so a described pipeline is one the boot accepts */
         if nil == definition.Factory {
             return nil, report, exception.NewError(
@@ -201,16 +206,6 @@ func (instance *Builder) selectDefinitions(
     admittedByName := make(map[string]*admittedName)
 
     for position, definition := range instance.definitions {
-        if "" == definition.Name {
-            report.setInactive(
-                append(
-                    report.Inactive(),
-                    newInactiveMiddleware("", "skipped: empty name"),
-                ),
-            )
-            continue
-        }
-
         if true == definition.ReplaceExisting && true == definition.AllowDuplicates {
             return nil, exception.NewError(
                 "middleware definition both replaces an existing one and allows duplicates",

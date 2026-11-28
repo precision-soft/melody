@@ -38,7 +38,7 @@ Defined in [`cache/service_resolver.go`](../../cache/service_resolver.go):
 
 ### Default backend configuration (in-memory)
 
-Melody’s default wiring uses [`cache.NewInMemoryBackend`](../../cache/in_memory.go), built from an `InMemoryBackendConfig` whose zero value is the default:
+Melody’s default wiring uses [`cache.NewInMemoryBackend`](../../cache/in_memory.go), built from an `InMemoryBackendConfig` whose zero value is the default. The default backend is per process: two replicas of one deployment each hold their own entries, a process restarted holds none, and whatever reads the application's cache, the second-factor throttle among them, is shared between replicas exactly when the backend is. An application running several replicas registers a shared backend under `cache.ServiceCacheBackend`, a redis one of the `rueidis` integration for instance; the framework installs the in-memory one silently, with no boot warning.
 
 ```go
 package main
@@ -136,14 +136,12 @@ The example below demonstrates a typical Melody flow:
 package main
 
 import (
-    "context"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/cache"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
     "github.com/precision-soft/melody/v4/clock"
-    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 

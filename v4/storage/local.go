@@ -11,6 +11,7 @@ import (
     "os"
     "path/filepath"
     "strings"
+    "sync"
     "syscall"
     "time"
 
@@ -19,17 +20,21 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/entitytag"
+    "github.com/precision-soft/melody/v4/logging"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
 /* LocalStorageConfig configures the sweep of the temporary objects a crash mid-write leaves; the zero value is the framework's. */
 type LocalStorageConfig struct {
-    /* TemporaryStaleAge is the age past which a later Put of the same key sweeps a leftover temporary object; an in-flight Put refreshes its temporary's mtime with every write. 1h when left out, at least 1s, unlimited never sweeps. */
+    /* TemporaryStaleAge is the age past which a later Put in the same directory sweeps a leftover temporary object, and how often a directory is swept at most; an in-flight Put refreshes its temporary's mtime with every write. 1h when left out, at least 1s, unlimited never sweeps. */
     TemporaryStaleAge bound.Duration
 
     /* SweepBatchSize is how many names of a key's directory the sweep reads at a time; 256 when left out, at least 1, unlimited refused since a batch is held in memory. */
     SweepBatchSize bound.Count
+
+    /* MaxSweptDirectories is how many directories' last sweep time the storage remembers, so each is swept once per TemporaryStaleAge; past it the times are forgotten and the next Put of each directory sweeps again. 4096 when left out, at least 1, unlimited refused since each is held in memory. */
+    MaxSweptDirectories bound.Count
 
     /* FileMode is the creation mode of every object and its metadata object, which the process umask narrows: DefaultLocalStorageFileMode when left out; permission bits only, the owner's read and write required. */
     FileMode os.FileMode
@@ -52,6 +57,12 @@ var localStorageTemporaryStaleAgeRule = bound.Rule[time.Duration]{
     UnlimitedAdmitted: true,
 }
 
+var localStorageMaxSweptDirectoriesRule = bound.Rule[int]{
+    Name:    "LocalStorageConfig.MaxSweptDirectories",
+    Default: storageMaxSweptDirectories,
+    Minimum: 1,
+}
+
 var localStorageSweepBatchSizeRule = bound.Rule[int]{
     Name:    "LocalStorageConfig.SweepBatchSize",
     Default: storageSweepBatchSize,
@@ -72,6 +83,11 @@ func NewLocalStorage(baseDirectory string, config LocalStorageConfig) *LocalStor
     sweepBatchSize, sweepBatchSizeErr := bound.Resolve(config.SweepBatchSize, localStorageSweepBatchSizeRule)
     if nil != sweepBatchSizeErr {
         exception.Panic(exception.FromError(sweepBatchSizeErr))
+    }
+
+    maxSweptDirectories, maxSweptDirectoriesErr := bound.Resolve(config.MaxSweptDirectories, localStorageMaxSweptDirectoriesRule)
+    if nil != maxSweptDirectoriesErr {
+        exception.Panic(exception.FromError(maxSweptDirectoriesErr))
     }
 
     fileMode, fileModeErr := internal.ResolveCreationMode(config.FileMode, DefaultLocalStorageFileMode, internal.JournalFileModeFloor, internal.FileModeRefusal, "LocalStorageConfig.FileMode")
@@ -112,19 +128,25 @@ func NewLocalStorage(baseDirectory string, config LocalStorageConfig) *LocalStor
     return &LocalStorage{
         baseDirectory:     cleanBaseDirectory,
         temporaryStaleAge: temporaryStaleAge,
-        sweepBatchSize:    sweepBatchSize.Value,
-        fileMode:          fileMode,
-        directoryMode:     directoryMode,
+        sweepBatchSize:      sweepBatchSize.Value,
+        maxSweptDirectories: maxSweptDirectories.Value,
+        sweptAt:             make(map[string]time.Time),
+        fileMode:            fileMode,
+        directoryMode:       directoryMode,
     }
 }
 
-/* LocalStorage stores each object as a file under its base directory. It reads no context from the runtime it is handed, a local file operation taking none. The content type a Put declares is kept in a metadata object beside the file, so one whose metadata could pass 4096 bytes is refused naming PutOptions.ContentType. */
+/* LocalStorage stores each object as a file under its base directory. It reads no context from the runtime it is handed, a local file operation taking none; a Put whose directory flush fails after its renames is journaled on the runtime's logger and answers nil, the object stored. The content type a Put declares is kept in a metadata object beside the file, so one whose metadata could pass 4096 bytes is refused naming PutOptions.ContentType. */
 type LocalStorage struct {
     baseDirectory     string
     temporaryStaleAge bound.Resolved[time.Duration]
     sweepBatchSize    int
     fileMode          os.FileMode
     directoryMode     os.FileMode
+
+    maxSweptDirectories int
+    sweptAtMutex        sync.Mutex
+    sweptAt             map[string]time.Time
 }
 
 func (instance *LocalStorage) Put(
@@ -163,26 +185,34 @@ func (instance *LocalStorage) Put(
     }
     defer root.Close()
 
-    if directory := filepath.Dir(relativeKey); "." != directory {
-        if mkdirErr := root.MkdirAll(directory, instance.directoryMode); nil != mkdirErr {
-            return exception.NewError("could not create the storage object's directory", map[string]any{"key": key, "directory": directory}, mkdirErr)
-        }
+    directory := filepath.Dir(relativeKey)
+    if mkdirErr := instance.createKeyDirectory(root, directory); nil != mkdirErr {
+        return exception.NewError("could not create the storage object's directory", map[string]any{"key": key, "directory": directory}, mkdirErr)
     }
 
-    /* a key whose leaf is an existing symlink is refused rather than replaced by the rename below */
-    if info, lstatErr := root.Lstat(relativeKey); nil == lstatErr && 0 != info.Mode()&os.ModeSymlink {
-        return exception.NewError("storage key resolves to a symlink", map[string]any{"key": key}, nil)
+    if info, lstatErr := root.Lstat(relativeKey); nil == lstatErr {
+        /* a key whose leaf is an existing symlink is refused rather than replaced by the rename below */
+        if 0 != info.Mode()&os.ModeSymlink {
+            return exception.NewError("storage key resolves to a symlink", map[string]any{"key": key}, nil)
+        }
+
+        if true == info.IsDir() {
+            return exception.NewError("storage key resolves to a directory", map[string]any{"key": key}, storagecontract.ErrKeyIsDirectory)
+        }
     }
 
     /* written to a temporary object and renamed over the key once flushed, so a failed write never destroys the stored object; the rename is atomic within the pinned root */
     writeStartedAt := time.Now()
 
-    if info, statErr := root.Lstat(relativeKey); nil == statErr && true == info.IsDir() {
-        return exception.NewError("storage key resolves to a directory", map[string]any{"key": key}, storagecontract.ErrKeyIsDirectory)
-    }
-
     temporaryKey, file, createErr := createStorageTemporaryFile(root, relativeKey, instance.fileMode)
+    /* a concurrent Delete may remove the directory it emptied between the MkdirAll and the create */
+    if nil != createErr && true == os.IsNotExist(createErr) {
+        if mkdirErr := instance.createKeyDirectory(root, directory); nil == mkdirErr {
+            temporaryKey, file, createErr = createStorageTemporaryFile(root, relativeKey, instance.fileMode)
+        }
+    }
     if nil != createErr {
+        removeEmptiedStorageDirectories(root, directory)
         return exception.NewError("could not create the storage object", map[string]any{"key": key}, createErr)
     }
 
@@ -195,20 +225,20 @@ func (instance *LocalStorage) Put(
     written, copyErr := io.Copy(file, source)
     if nil != copyErr {
         _ = file.Close()
-        _ = root.Remove(temporaryKey)
+        removeStorageTemporaryObject(root, temporaryKey)
         /* "copy", not "write": io.Copy answers one error for both sides, and the cause names which */
         return exception.NewError("could not copy the payload into the storage object", map[string]any{"key": key}, copyErr)
     }
 
     if 0 <= size && written != size {
         _ = file.Close()
-        _ = root.Remove(temporaryKey)
+        removeStorageTemporaryObject(root, temporaryKey)
         return exception.NewError("storage object size does not match the declared size", map[string]any{"key": key, "declared": size, "written": written}, nil)
     }
 
     if syncErr := file.Sync(); nil != syncErr {
         _ = file.Close()
-        _ = root.Remove(temporaryKey)
+        removeStorageTemporaryObject(root, temporaryKey)
         return exception.NewError("could not flush the storage object", map[string]any{"key": key}, syncErr)
     }
 
@@ -216,19 +246,19 @@ func (instance *LocalStorage) Put(
     temporaryInfo, temporaryStatErr := file.Stat()
     if nil != temporaryStatErr {
         _ = file.Close()
-        _ = root.Remove(temporaryKey)
+        removeStorageTemporaryObject(root, temporaryKey)
         return exception.NewError("could not stat the storage object", map[string]any{"key": key}, temporaryStatErr)
     }
 
     if closeErr := file.Close(); nil != closeErr {
-        _ = root.Remove(temporaryKey)
+        removeStorageTemporaryObject(root, temporaryKey)
         return exception.NewError("could not close the storage object", map[string]any{"key": key}, closeErr)
     }
 
     if renameErr := root.Rename(temporaryKey, relativeKey); nil != renameErr {
-        _ = root.Remove(temporaryKey)
+        removeStorageTemporaryObject(root, temporaryKey)
 
-        /* a temporary object gone before its rename, on a write that lasted longer than the stale age, was swept as stale by a concurrent Put of the same key; a shorter write lost it to something else, the temporary or its directory removed under it */
+        /* a temporary object gone before its rename, on a write that lasted longer than the stale age, was swept as stale by a concurrent Put in its directory; a shorter write lost it to something else, the temporary or its directory removed under it */
         if true == os.IsNotExist(renameErr) && false == instance.temporaryStaleAge.Unlimited && instance.temporaryStaleAge.Value <= time.Since(writeStartedAt) {
             return exception.NewError("could not store the storage object: its temp object was swept as stale while this write stalled", map[string]any{"key": key, "staleAge": instance.temporaryStaleAge.Value.String()}, renameErr)
         }
@@ -237,17 +267,113 @@ func (instance *LocalStorage) Put(
     }
 
     /* the content type is stored after the object it describes, so a failed rename above leaves the previous object and its content type as they were; until it lands, the previous metadata describes another write and reads as none */
+    var metadataErr error
     if "" == options.ContentType {
         _ = root.Remove(storageMetadataKey(relativeKey))
-    } else if metadataErr := writeStorageMetadata(root, relativeKey, temporaryInfo, options.ContentType, instance.fileMode); nil != metadataErr {
+    } else {
+        metadataErr = writeStorageMetadata(root, relativeKey, temporaryInfo, options.ContentType, instance.fileMode)
+    }
+
+    /* one flush of the directory makes both renames durable; the renames already stored the object, so a filesystem refusing the flush is journaled and the Put stands */
+    if syncErr := flushStorageDirectory(root, directory); nil != syncErr {
+        journalStorageDirectoryFlushFailure(runtimeInstance, key, directory, syncErr)
+    }
+
+    if nil != metadataErr {
         return exception.NewError("could not store the storage object's content type", map[string]any{"key": key}, metadataErr)
     }
 
-    if false == instance.temporaryStaleAge.Unlimited {
-        sweepStaleTemporaryObjects(root, relativeKey, instance.temporaryStaleAge.Value, instance.sweepBatchSize)
+    if false == instance.temporaryStaleAge.Unlimited && true == instance.claimDirectorySweep(directory) {
+        sweepStaleTemporaryObjects(root, directory, instance.temporaryStaleAge.Value, instance.sweepBatchSize)
     }
 
     return nil
+}
+
+/* createKeyDirectory creates the missing directories of a key; the base directory itself always exists here */
+func (instance *LocalStorage) createKeyDirectory(root *os.Root, directory string) error {
+    if "." == directory {
+        return nil
+    }
+
+    mkdirErr := root.MkdirAll(directory, instance.directoryMode)
+    /* a concurrent Delete may remove a parent it emptied between two steps of the MkdirAll */
+    if nil != mkdirErr && true == os.IsNotExist(mkdirErr) {
+        mkdirErr = root.MkdirAll(directory, instance.directoryMode)
+    }
+
+    return mkdirErr
+}
+
+/* claimDirectorySweep answers whether this Put sweeps the directory, true at most once per TemporaryStaleAge per directory, so a directory of many objects is not read whole on every Put */
+func (instance *LocalStorage) claimDirectorySweep(directory string) bool {
+    instance.sweptAtMutex.Lock()
+    defer instance.sweptAtMutex.Unlock()
+
+    now := time.Now()
+    if sweptAt, swept := instance.sweptAt[directory]; true == swept && instance.temporaryStaleAge.Value > now.Sub(sweptAt) {
+        return false
+    }
+
+    if _, swept := instance.sweptAt[directory]; false == swept && instance.maxSweptDirectories <= len(instance.sweptAt) {
+        for trackedDirectory, sweptAt := range instance.sweptAt {
+            if instance.temporaryStaleAge.Value <= now.Sub(sweptAt) {
+                delete(instance.sweptAt, trackedDirectory)
+            }
+        }
+
+        if instance.maxSweptDirectories <= len(instance.sweptAt) {
+            clear(instance.sweptAt)
+        }
+    }
+
+    instance.sweptAt[directory] = now
+
+    return true
+}
+
+/* removeStorageTemporaryObject removes a failed Put's temporary object and the directories that leaves empty */
+func removeStorageTemporaryObject(root *os.Root, temporaryKey string) {
+    _ = root.Remove(temporaryKey)
+    removeEmptiedStorageDirectories(root, filepath.Dir(temporaryKey))
+}
+
+/* removeEmptiedStorageDirectories removes directory and each parent up to the base while they are empty; a directory a concurrent Put filled refuses its removal, which ends the walk */
+func removeEmptiedStorageDirectories(root *os.Root, directory string) {
+    for "." != directory && "/" != directory && "" != directory {
+        if removeErr := root.Remove(directory); nil != removeErr {
+            return
+        }
+
+        directory = filepath.Dir(directory)
+    }
+}
+
+/* journalStorageDirectoryFlushFailure records an object persisted despite its directory flush failing, on the runtime's logger or the emergency logger when it has none */
+func journalStorageDirectoryFlushFailure(runtimeInstance containercontract.Runtime, key string, directory string, flushErr error) {
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    if true == internal.IsNilInterface(logger) {
+        logger = logging.EmergencyLogger()
+    }
+
+    logger.Warning(
+        "storage object persisted despite its directory flush failing; it may not survive a crash",
+        exception.LogContext(flushErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"key": key, "directory": directory}}),
+    )
+}
+
+/* flushStorageDirectory is the directory flush Put runs after its renames; a test replaces it to fail */
+var flushStorageDirectory = syncStorageDirectory
+
+/* syncStorageDirectory flushes the directory's entries, so a rename into it survives a crash */
+func syncStorageDirectory(root *os.Root, directory string) error {
+    directoryFile, openErr := root.Open(directory)
+    if nil != openErr {
+        return openErr
+    }
+    defer directoryFile.Close()
+
+    return directoryFile.Sync()
 }
 
 /* storageTemporaryStaleAge is the default of LocalStorageConfig.TemporaryStaleAge. */
@@ -263,11 +389,8 @@ func storageTemporaryPrefix(relativeKey string) string {
     return ".melody-storage-" + hex.EncodeToString(digest[:]) + "."
 }
 
-/* sweepStaleTemporaryObjects removes abandoned temporary objects for this key after a successful Put, best-effort: a failure is retried by the next Put. It costs one pass over the key's directory per Put, the price of cleaning up after a crash without a journal of the temporary objects. */
-func sweepStaleTemporaryObjects(root *os.Root, relativeKey string, staleAge time.Duration, batchSize int) {
-    directory := filepath.Dir(relativeKey)
-    prefix := storageTemporaryPrefix(relativeKey)
-
+/* sweepStaleTemporaryObjects removes the abandoned temporary objects of every key of the directory after a successful Put, best-effort: a failure is retried by a later sweep. It costs one pass over the directory, the price of cleaning up after a crash without a journal of the temporary objects. */
+func sweepStaleTemporaryObjects(root *os.Root, directory string, staleAge time.Duration, batchSize int) {
     directoryFile, openErr := root.Open(directory)
     if nil != openErr {
         return
@@ -279,11 +402,7 @@ func sweepStaleTemporaryObjects(root *os.Root, relativeKey string, staleAge time
         names, readErr := directoryFile.Readdirnames(batchSize)
 
         for _, name := range names {
-            if false == strings.HasPrefix(name, prefix) || false == strings.HasSuffix(name, storageTemporaryObjectSuffix) {
-                continue
-            }
-
-            if false == isStorageTemporaryRandomPart(strings.TrimSuffix(name[len(prefix):], storageTemporaryObjectSuffix)) {
+            if false == isStorageTemporaryObjectName(name) {
                 continue
             }
 
@@ -306,6 +425,9 @@ func sweepStaleTemporaryObjects(root *os.Root, relativeKey string, staleAge time
         }
     }
 }
+
+/* storageMaxSweptDirectories is the default of LocalStorageConfig.MaxSweptDirectories. */
+const storageMaxSweptDirectories = 4096
 
 /* storageSweepBatchSize is the default of LocalStorageConfig.SweepBatchSize. */
 const storageSweepBatchSize = 256
@@ -616,6 +738,7 @@ func (instance *LocalStorage) Delete(
     }
 
     _ = root.Remove(storageMetadataKey(relativeKey))
+    removeEmptiedStorageDirectories(root, filepath.Dir(relativeKey))
 
     return nil
 }

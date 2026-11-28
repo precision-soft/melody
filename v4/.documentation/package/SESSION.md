@@ -16,7 +16,7 @@ The [`session`](../../session) package provides a small session subsystem for Me
 
 - Create and load sessions through a `Manager` (`NewSession`, `Session`).
 - Rotate a session id without losing its values (`RegenerateSession`), the defence against session fixation.
-- Provide an in-memory `Storage` implementation for development/testing.
+- Provide an in-memory `Storage` implementation for development/testing. The application registers it under `session.ServiceSessionStorage` when nothing else is, with no boot warning, and it is per process: two replicas of one deployment do not share a session, a sign-in on one is unknown to the next, and a restart signs every user out. An application running several replicas registers a `Storage` of its own over a store every replica reaches under `session.ServiceSessionStorage`.
 - Persist session changes only when a session is modified (and delete when cleared).
 - Provide container helpers to resolve the session manager and storage.
 
@@ -185,7 +185,7 @@ The returned session is a **new object marked modified**, and the one passed in 
 - [`DefaultStorageTimeout`](../../session/manager.go) — 5s, the bound of every storage call when `ManagerConfig.StorageTimeout` is left out or a manager answers an absent one
 - [`DefaultMaxSessions`](../../session/in_memory_storage.go) — 100,000, the sessions a storage holds when its `MaxSessions` is left out
 - [`DefaultJournalMaxBytes`](../../session/file_storage_journal.go) — 8 MiB, the journal size past which a write compacts it into the snapshot when `JournalMaxBytes` is left out
-- [`SessionCookieName`](../../session/const.go) — `MELODYSESSID`, the name of the browser cookie every passage below calls "the session cookie"
+- [`DefaultSessionCookieName`](../../session/const.go) — `MELODYSESSID`, the name of the browser cookie every passage below calls "the session cookie" when [`SessionCookiePolicy.Name`](../../http/contract/kernel.go) is left out; two applications on one host, or under one cookie `Domain`, take two names, since a cookie ignores the port
 - [`http.SessionKeyCsrf`](../../http/csrf.go) — `_csrf`, the first session key the framework owns: the csrf secret [`http.CsrfToken`](../../http/csrf.go) issues, dropped by [`http.RegenerateRequestSession`](../../http/session.go); a session holding no other key reads as empty to the forgery check
 
 ### Constructors

@@ -31,15 +31,17 @@ type EntityOptions struct {
 type Registry struct {
     mutex               sync.RWMutex
     defaultTable        string
+    transactionTable    string
     globalIgnoredFields []string
     optionsByEntity     map[string]EntityOptions
 
     encryptedColumnsUnmasked bool
 }
 
-/* RegistryConfig declares the registry's defaults: DefaultTable, the audit table an entity writes to unless its options name one, DefaultTable when left out and refused when it is not a plain SQL identifier; GlobalIgnoredFields, the fields every entity leaves out of its changes. */
+/* RegistryConfig declares the registry's defaults: DefaultTable, the audit table an entity writes to unless its options name one, DefaultTable when left out and refused when it is not a plain SQL identifier; TransactionTable, the table EnsureSchema creates and Registry.BeginTransaction writes the transaction rows to, DefaultTransactionTable when left out and refused when it is not a plain SQL identifier; GlobalIgnoredFields, the fields every entity leaves out of its changes. */
 type RegistryConfig struct {
     DefaultTable        string
+    TransactionTable    string
     GlobalIgnoredFields []string
 
     /* EncryptedColumnsUnmasked records a field typed as an encrypted column with its plaintext, for every entity of the registry; the zero value masks it to <redacted>, since the trail then holds in clear what the column stores sealed. A field tagged audit:"redact" stays masked either way. */
@@ -54,8 +56,16 @@ func NewRegistry(config RegistryConfig) *Registry {
 
     validateAuditTableName(defaultTable, "RegistryConfig.DefaultTable")
 
+    transactionTable := config.TransactionTable
+    if "" == transactionTable {
+        transactionTable = DefaultTransactionTable
+    }
+
+    validateAuditTableName(transactionTable, "RegistryConfig.TransactionTable")
+
     return &Registry{
-        defaultTable: defaultTable,
+        defaultTable:     defaultTable,
+        transactionTable: transactionTable,
         /* copied rather than aliased: a caller reusing that slice after boot would mutate what request goroutines read */
         globalIgnoredFields: append([]string{}, config.GlobalIgnoredFields...),
         optionsByEntity:     make(map[string]EntityOptions),
@@ -86,8 +96,8 @@ func (instance *Registry) EnsureSchema(runtimeInstance containercontract.Runtime
     }
 
     ctx := runtimeInstance.Context()
-    if _, txErr := database.NewCreateTable().Model((*Transaction)(nil)).IfNotExists().Exec(ctx); nil != txErr {
-        return exception.NewError("could not create the audit transaction table", map[string]any{"table": DefaultTransactionTable}, txErr)
+    if _, transactionErr := database.NewCreateTable().Model((*Transaction)(nil)).ModelTableExpr("?", bun.Ident(instance.transactionTable)).IfNotExists().Exec(ctx); nil != transactionErr {
+        return exception.NewError("could not create the audit transaction table", map[string]any{"table": instance.transactionTable}, transactionErr)
     }
 
     for _, table := range instance.distinctTables() {

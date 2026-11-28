@@ -17,8 +17,8 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
-    "github.com/precision-soft/melody/v4/http/middleware"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/http/middleware"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/httpkernelseam"
@@ -464,14 +464,14 @@ func awaitHttpServerEnd(
 
         return markHttpWindDownFailure(runErrs)
 
-    case err := <-errorChannel:
-        if nil != err && false == errors.Is(err, nethttp.ErrServerClosed) {
+    case serveErr := <-errorChannel:
+        if nil != serveErr && false == errors.Is(serveErr, nethttp.ErrServerClosed) {
             logger.Error(
                 "http server error",
-                exception.LogContext(err, exception.LogContextOptions{}),
+                exception.LogContext(serveErr, exception.LogContextOptions{}),
             )
 
-            return markHttpRunErrorLogged(err)
+            return markHttpRunErrorLogged(serveErr)
         }
 
         return nil
@@ -492,8 +492,8 @@ func markHttpWindDownFailure(runErrs []error) error {
 }
 
 /* markHttpRunErrorLogged hands the exit handler an error that already carries its record, so the http failure is rendered once. */
-func markHttpRunErrorLogged(err error) error {
-    wrappedErr := exception.FromError(err)
+func markHttpRunErrorLogged(runErr error) error {
+    wrappedErr := exception.FromError(runErr)
 
     _ = exception.MarkLogged(wrappedErr)
 

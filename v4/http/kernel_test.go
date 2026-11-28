@@ -21,6 +21,7 @@ import (
     "github.com/precision-soft/melody/v4/cache"
     "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/config"
+    configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -1600,7 +1601,7 @@ func serveOverSessionManager(t *testing.T, sessionManager sessioncontract.Manage
 
     request := httptest.NewRequest(nethttp.MethodGet, path, nil)
     if true == withCookie {
-        request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionOutageTestCookieValue})
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionOutageTestCookieValue})
     }
 
     served.recorder = httptest.NewRecorder()
@@ -1820,7 +1821,7 @@ func TestKernel_ASessionAnsweredBesideALoadErrorIsNotSavedWhenTheResponsePathPan
     handler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
 
     request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionOutageTestCookieValue})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionOutageTestCookieValue})
 
     recorder := httptest.NewRecorder()
     handler.ServeHTTP(recorder, request)
@@ -1984,7 +1985,7 @@ func TestKernel_RotationWithoutRepublishingClearsTheAbandonedSession(t *testing.
     request := httptest.NewRequest(nethttp.MethodGet, "/login-without-republish", nil)
     request.AddCookie(
         &nethttp.Cookie{
-            Name:  session.SessionCookieName,
+            Name:  session.DefaultSessionCookieName,
             Value: existingId,
         },
     )
@@ -2503,7 +2504,7 @@ func TestKernel_MintsASessionWhenTheManagerAnswersWithATypedNil(t *testing.T) {
     handler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
 
     request := httptest.NewRequest(nethttp.MethodGet, "/session", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
 
     recorder := httptest.NewRecorder()
 
@@ -4613,6 +4614,30 @@ func TestKernel_AnUnroutedRequestBoundsItsMethodAndHostInTheNoRouteRecord(t *tes
     }
 }
 
+func TestKernel_AnUnroutedPathAMiddlewareAnswersLeavesNoNoRouteRecord(t *testing.T) {
+    recordingLogger := &warningRecordingLogger{}
+
+    serviceContainer := newHttpTestContainer()
+    serviceContainer.MustOverrideProtectedInstance(logging.ServiceLogger, recordingLogger, container.OverrideOptions{})
+
+    answeringMiddleware := func(next httpcontract.Handler) httpcontract.Handler {
+        return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return TextResponse(nethttp.StatusOK, "asset"), nil
+        }
+    }
+
+    recorder := httptest.NewRecorder()
+    NewKernel(NewRouter(), KernelConfig{Middlewares: []httpcontract.Middleware{answeringMiddleware}}).ServeHttp(serviceContainer).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/asset.css", nil))
+
+    if nethttp.StatusOK != recorder.Code {
+        t.Fatalf("expected the middleware's answer, got %d", recorder.Code)
+    }
+
+    if _, logged := recordingLogger.warningContextFor("no route matched"); true == logged {
+        t.Fatalf("expected no no-route record for a path a middleware answered, got %v", recordingLogger.warningMessages)
+    }
+}
+
 func newKernelConfigTestRouter() *Router {
     router := NewRouter()
     router.Handle(
@@ -5887,7 +5912,7 @@ func TestKernel_EmptyOnOutageServesTheRouteAndAnswersNoCookie(t *testing.T) {
         handler := NewKernel(router, KernelConfig{SessionPolicy: httpcontract.SessionPolicy{EmptyOnOutage: true}}).ServeHttp(serviceContainer)
 
         request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
-        request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionOutageTestCookieValue})
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionOutageTestCookieValue})
 
         recorder := httptest.NewRecorder()
         handler.ServeHTTP(recorder, request)
@@ -5941,7 +5966,7 @@ func TestKernel_ALoadBlockedInTheStorageEndsWhenTheRequestsContextIsCancelled(t 
     defer cancel()
 
     request := httptest.NewRequest(nethttp.MethodGet, "/read", nil).WithContext(requestContext)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
 
     savesBefore, deletesBefore := storage.saves.Load(), storage.deletes.Load()
 
@@ -5985,7 +6010,7 @@ func TestKernel_AClientHangupBeforePersistenceStillRecordsTheDelete(t *testing.T
     })
 
     request := httptest.NewRequest(nethttp.MethodGet, "/logout", nil).WithContext(requestContext)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
     handler.ServeHTTP(httptest.NewRecorder(), request)
 
     if 1 != storage.deletes.Load() {
@@ -6023,7 +6048,7 @@ func TestKernel_AClientHangupBeforePersistenceStillStoresTheSave(t *testing.T) {
     })
 
     request := httptest.NewRequest(nethttp.MethodGet, "/write", nil).WithContext(requestContext)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
     handler.ServeHTTP(httptest.NewRecorder(), request)
 
     data, held, _ := storage.inner.Load(sessionRuntime(), sessionId)
@@ -6050,7 +6075,7 @@ func TestKernel_AHungSaveIsCutByTheStorageTimeout(t *testing.T) {
     })
 
     request := httptest.NewRequest(nethttp.MethodGet, "/write", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
 
     recorder := httptest.NewRecorder()
     done := make(chan struct{})
@@ -6087,7 +6112,7 @@ func TestKernel_ALogoutWhoseDeleteWasCutAnswers503AndKeepsTheCookie(t *testing.T
     })
 
     request := httptest.NewRequest(nethttp.MethodGet, "/logout", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
 
     recorder := httptest.NewRecorder()
     done := make(chan struct{})
@@ -6130,7 +6155,7 @@ func TestKernel_ARetriedLogoutAfterThe503RemovesTheSession(t *testing.T) {
 
     logout := func() *httptest.ResponseRecorder {
         request := httptest.NewRequest(nethttp.MethodGet, "/logout", nil)
-        request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
 
         recorder := httptest.NewRecorder()
         done := make(chan struct{})
@@ -6184,7 +6209,7 @@ func TestKernel_ASessionPersistedCallbackSeesTheDeleteTheBoundCut(t *testing.T) 
     })
 
     request := httptest.NewRequest(nethttp.MethodGet, "/logout", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
 
     recorder := httptest.NewRecorder()
     done := make(chan struct{})
@@ -6224,7 +6249,7 @@ func TestKernel_ASessionPersistedCallbackErrorIsRaisedAsAHandlerError(t *testing
     })
 
     request := httptest.NewRequest(nethttp.MethodGet, "/logout", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
 
     recorder := httptest.NewRecorder()
     handler.ServeHTTP(recorder, request)
@@ -6271,7 +6296,7 @@ func TestKernel_APersistenceWaitingOnAHeldStripeIsCutByTheStorageTimeout(t *test
     })
 
     request := httptest.NewRequest(nethttp.MethodGet, "/write", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
 
     recorder := httptest.NewRecorder()
     done := make(chan struct{})
@@ -6499,4 +6524,175 @@ func TestKernel_HandlerDroppingTheFormErrorAndAnsweringAnError_FilesNoWarning(t 
 
 func passThroughKernelMiddleware(next httpcontract.Handler) httpcontract.Handler {
     return next
+}
+
+func TestKernel_TheSessionCookieTakesThePolicysName(t *testing.T) {
+    router := NewRouter()
+    router.Handle(
+        "/session-write",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                t.Fatal("expected the request to carry a session")
+            }
+
+            sessionInstance.Set("key", "value")
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    carried := []bool{}
+    observed := []any{}
+    router.Handle(
+        "/session-read",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            carried = append(carried, RequestCarriesSessionCookie(request))
+
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                t.Fatal("expected the request to carry a session")
+            }
+
+            observed = append(observed, sessionInstance.Get("key"))
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{SessionCookiePolicy: httpcontract.SessionCookiePolicy{Name: "APPSESSID"}}).ServeHttp(newHttpTestContainer())
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/session-write", nil))
+
+    cookies := recorder.Result().Cookies()
+    if 1 != len(cookies) || "APPSESSID" != cookies[0].Name {
+        t.Fatalf("expected one session cookie named APPSESSID, got %v", cookies)
+    }
+
+    for _, cookieName := range []string{"APPSESSID", session.DefaultSessionCookieName} {
+        request := httptest.NewRequest(nethttp.MethodGet, "/session-read", nil)
+        request.AddCookie(&nethttp.Cookie{Name: cookieName, Value: cookies[0].Value})
+
+        handler.ServeHTTP(httptest.NewRecorder(), request)
+    }
+
+    if 2 != len(observed) || "value" != observed[0] || nil != observed[1] || true != carried[0] || false != carried[1] {
+        t.Fatalf("expected the session read under the policy's name only, got values %v, carried %v", observed, carried)
+    }
+}
+
+func TestKernel_RefusesASessionCookieNameThatIsNotACookieToken(t *testing.T) {
+    for _, name := range []string{"bad name", "a;b", "a=b", "séance"} {
+        func() {
+            defer func() {
+                refusal, isRefusal := recover().(*exception.Error)
+                if false == isRefusal || "SessionCookiePolicy.Name" != refusal.Context()["field"] {
+                    t.Fatalf("%q: expected the name refused naming SessionCookiePolicy.Name, got %v", name, refusal)
+                }
+            }()
+
+            NewKernel(NewRouter(), KernelConfig{SessionCookiePolicy: httpcontract.SessionCookiePolicy{Name: name}})
+        }()
+    }
+}
+
+type phaseRecorder struct {
+    mutex sync.Mutex
+    kinds map[string]containercontract.Kind
+}
+
+func (instance *phaseRecorder) record(serviceName string, resolver containercontract.Resolver) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.kinds[serviceName] = resolver.Runtime().Kind()
+}
+
+func (instance *phaseRecorder) kindOf(serviceName string) containercontract.Kind {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return instance.kinds[serviceName]
+}
+
+func TestKernel_TheSingletonsTheRequestPathBuildsFirstReadKindRequest(t *testing.T) {
+    recorder := &phaseRecorder{kinds: map[string]containercontract.Kind{}}
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    serviceContainer.MustRegister(
+        logging.ServiceLogger,
+        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+            recorder.record(logging.ServiceLogger, resolver)
+
+            _ = config.ConfigMustFromResolver(resolver.Runtime().Context(), resolver)
+
+            return logging.NewNopLogger(), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    serviceContainer.MustRegister(
+        config.ServiceConfig,
+        func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+            recorder.record(config.ServiceConfig, resolver)
+
+            environment, err := config.NewEnvironment(context.Background(),
+                &testEnvironmentSource{
+                    values: map[string]string{config.EnvironmentNameKey: config.EnvironmentDevelopment},
+                },
+            )
+            if nil != err {
+                return nil, err
+            }
+
+            return config.NewConfiguration(environment, "/tmp/melody", config.ConfigurationConfig{})
+        },
+        container.RegisterOptions{},
+    )
+
+    serviceContainer.MustRegister(
+        session.ServiceSessionManager,
+        func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
+            recorder.record(session.ServiceSessionManager, resolver)
+
+            return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    serviceContainer.MustRegister(
+        event.ServiceEventDispatcher,
+        func(resolver containercontract.Resolver) (eventcontract.EventDispatcher, error) {
+            return event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    router := NewRouter()
+    router.Handle(
+        "/phase",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
+
+    responseRecorder := httptest.NewRecorder()
+    handler.ServeHTTP(responseRecorder, httptest.NewRequest(nethttp.MethodGet, "/phase", nil))
+
+    if nethttp.StatusOK != responseRecorder.Code {
+        t.Fatalf("expected status 200, got %d", responseRecorder.Code)
+    }
+
+    for _, serviceName := range []string{logging.ServiceLogger, config.ServiceConfig, session.ServiceSessionManager} {
+        if containercontract.KindRequest != recorder.kindOf(serviceName) {
+            t.Fatalf("expected %s, first built on the request path, to read kind request, got %s", serviceName, recorder.kindOf(serviceName))
+        }
+    }
 }

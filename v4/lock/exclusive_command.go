@@ -8,7 +8,6 @@ import (
     melodyconfig "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -74,9 +73,7 @@ func NewExclusiveCommand(
         exception.Panic(
             exception.NewError(
                 message,
-                exceptioncontract.Context{
-                    "field": exclusiveCommandTtlRule.Name,
-                },
+                constructionRefusalContext(createErr, exclusiveCommandTtlRule.Name),
                 createErr,
             ),
         )

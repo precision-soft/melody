@@ -140,3 +140,30 @@ func TestFirewall_Check_ANilRuntimeIsRefusedBeforeAnyRule(t *testing.T) {
         })
     }
 }
+
+type runtimeRecordingRule struct {
+    runtimes []containercontract.Runtime
+}
+
+func (instance *runtimeRecordingRule) Applies(request httpcontract.Request) bool {
+    return true
+}
+
+func (instance *runtimeRecordingRule) Check(runtimeInstance containercontract.Runtime, request httpcontract.Request) error {
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    return nil
+}
+
+func TestFirewall_Check_HandsItsRuntimeToTheRule(t *testing.T) {
+    rule := &runtimeRecordingRule{}
+    runtimeInstance := newTestRuntime()
+
+    if err := NewFirewall([]securitycontract.Rule{rule}).Check(runtimeInstance, newFirewallTestRequest("/x")); nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if 1 != len(rule.runtimes) || runtimeInstance != rule.runtimes[0] {
+        t.Fatalf("expected the rule handed the firewall's runtime, got %v", rule.runtimes)
+    }
+}

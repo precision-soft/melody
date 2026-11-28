@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `storage.go`: `Storage.Stat(runtime, key, options)` answers the object's `storagecontract.ObjectInfo` from one `HEAD`; `PresignedUrl` signs an upload link under `PresignOptions{Method: http.MethodPut}`; `Get` reads `GetOptions.Range` with one `GET` from the offset, a range past the end refused with `storagecontract.ErrRangeNotSatisfiable` before it; a negative range refused before any request; an absent key answers `storagecontract.ErrObjectNotFound` in the chain at `Get` and `Stat`, confirmed by one `HEAD` of the bucket after the object's 404, so a missing bucket answers a failure. See the framework's `UPGRADE.md`.
 - `module.go`, `service_resolver.go`: `ModuleConfig.BucketCheck`, a `BucketCheckConfig{Enabled, Region, BootFailure}`: enabled, the storage's provider ensures the bucket under the runtime of whoever resolves the storage before answering it, and the storage is built at boot with the declared mode, the zero value warning and the first use checking the bucket again; a bucket check without a client, and a `Region` or a `BootFailure` without `Enabled`, are refused naming the field.
 - `module.go`, `plaintext_endpoint.go`: the module is a `BootWarningModule`: it declares `aws.s3.plaintextEndpoint`, exported as `PlaintextEndpointBootWarningName`, and over a plaintext client off this machine adds the warning at boot, so `MELODY_BOOT_WARNINGS_IGNORED` accepts the code and silences it in the http and the cli process; a storage built with `NewStorage` honours the key at its first use.
+- `storage.go`: `StorageConfig.UnknownSizePartSize`, the part size of a `Put` of unknown size, 16 MiB by default, 5 MiB to 5 GiB, unlimited refused.
 
 ### Changed
 
@@ -38,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `plaintext_endpoint.go`: the plaintext endpoint warning names `Config.Insecure`, where it told the reader to set `Secure`, a field the fourth major no longer has.
 - `plaintext_endpoint.go`: the plaintext endpoint warning is written once per endpoint host per process, where each storage over the same client wrote its own, so an application registering the module and building a storage of its own over one client wrote it twice.
 - storage: an upload body's read error whose `Unwrap` chain reaches itself no longer holds the goroutine that checks the body's end.
+- `provider.go`: `EnsureBucket` refuses a nil client and an empty bucket naming the argument, where it panicked inside the client or asked the store about an unnamed bucket; `module_bucket_check_test.go` is folded into `module_test.go`.
 
 ### Security
 

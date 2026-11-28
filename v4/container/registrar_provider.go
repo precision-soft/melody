@@ -57,9 +57,9 @@ func reflectedProvider(serviceName string, provider any) (providerAny, reflect.T
 
         var err error
         if nil != errorInterface {
-            var ok bool
-            err, ok = errorInterface.(error)
-            if false == ok {
+            var isError bool
+            err, isError = errorInterface.(error)
+            if false == isError {
                 return nil, exception.NewError(
                     "provider for service returned a non error second value",
                     map[string]any{

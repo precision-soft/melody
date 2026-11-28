@@ -40,6 +40,32 @@ func (instance *RuntimeFlags) Role() string {
     return instance.role
 }
 
+func validateRuntimeFlags(runtimeFlags *RuntimeFlags, field string) error {
+    if config.ModeHttp != runtimeFlags.Mode() && config.ModeCli != runtimeFlags.Mode() {
+        return exception.NewError(
+            "the runtime flags name an unknown mode, only http or cli",
+            exceptioncontract.Context{
+                "field": field,
+                "mode":  runtimeFlags.Mode(),
+            },
+            nil,
+        )
+    }
+
+    if config.RoleWeb != runtimeFlags.Role() && config.RoleWorker != runtimeFlags.Role() && config.RoleAll != runtimeFlags.Role() {
+        return exception.NewError(
+            "the runtime flags name an unknown role, only web, worker or all",
+            exceptioncontract.Context{
+                "field": field,
+                "role":  runtimeFlags.Role(),
+            },
+            nil,
+        )
+    }
+
+    return nil
+}
+
 /* ParseRuntimeFlags resolves the runtime mode and process role from os.Args. An explicit --mode wins, any other non-runtime argument implies cli, otherwise the configured default applies; an explicit --role wins over the configured default, which is how containers built from one image are told apart, since melody reads configuration only from .env artifacts. Both flags are runtime-only, never imply cli mode and are stripped before the cli framework parses the arguments. A foreign value-taking flag placed before the command must use its --flag=value form, since the first bare token is read as the command, while --mode and --role themselves take the next token (see subcommandBoundaryIndex). */
 func ParseRuntimeFlags(defaults RuntimeFlagsConfig) *RuntimeFlags {
     arguments := os.Args

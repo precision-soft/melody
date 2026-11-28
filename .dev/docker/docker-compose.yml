@@ -23,8 +23,8 @@ services:
             # the way a release build is; the value is one word, since the entrypoint splits the command on spaces and
             # matches it against the process's command line
             MELODY_DEV_RUN_COMMAND: ${MELODY_DEV_RUN_COMMAND:-go run -ldflags=-X=main.applicationVersion=dev-stack .}
-            # the third major's serving process reopens its file journal on SIGHUP, so the entrypoint can rotate it
-            # by size; the first and second majors' do not, and their services leave the rotation off.
+            # the third and fourth majors' serving processes reopen their file journal on SIGHUP, so the entrypoint can
+            # rotate it by size; the first and second majors' do not, and their services leave the rotation off.
             MELODY_DEV_LOG_ROTATE_BYTES: ${MELODY_DEV_LOG_ROTATE_BYTES:-67108864}
             # note: the example's live-integration endpoints (MYSQL_HOST, REDIS_ADDRESS,
             # AMQP_DSN, S3_*, SMTP_ADDRESS) live in v3/.example/.env and are loaded into the
@@ -118,6 +118,7 @@ services:
             MELODY_DEV_REFLEX_ENABLED: ${MELODY_DEV_V4_REFLEX_ENABLED:-1}
             MELODY_DEV_EXAMPLE_DIR: /app/v4/.example
             MELODY_DEV_RUN_COMMAND: ${MELODY_DEV_RUN_COMMAND:-go run .}
+            MELODY_DEV_LOG_ROTATE_BYTES: ${MELODY_DEV_LOG_ROTATE_BYTES:-67108864}
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}:${CONTAINER_ROOT_PATH}
             - go-mod-cache:/go/pkg/mod

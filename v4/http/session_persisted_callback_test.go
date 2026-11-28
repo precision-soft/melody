@@ -35,7 +35,7 @@ func newSessionPersistedProbe(t *testing.T, sessionInstance contract.Session) *s
     scope.MustOverrideProtectedInstance(logging.ServiceLogger, recordingLogger, container.OverrideOptions{})
 
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil)
-    netRequest.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionInstance.Id()})
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionInstance.Id()})
 
     request := NewRequest(netRequest, nil, RequestConfig{})
     request.Attributes().Set(requestAttributeSession, sessionInstance)
@@ -199,6 +199,24 @@ func TestWriteResponse_ACallbackErrorIsRaisedAndKeepsTheCookie(t *testing.T) {
     cookies := writer.Result().Cookies()
     if 1 != len(cookies) || 0 <= cookies[0].MaxAge {
         t.Fatalf("expected the expiring cookie kept on the raised answer, got %v", cookies)
+    }
+}
+
+func TestWriteResponse_ACallbackErrorRaisedOnAResponseWithoutHeadersKeepsTheCookie(t *testing.T) {
+    probe := newSessionPersistedProbe(t, &stubSession{id: "session-1", isCleared: true})
+    probe.register(t, errors.New("audit unavailable"))
+
+    writer := httptest.NewRecorder()
+    probe.write(&stubSessionManager{}, writer, func(err error) httpcontract.Response {
+        raised := EmptyResponse(nethttp.StatusConflict)
+        raised.SetHeaders(nil)
+
+        return raised
+    })
+
+    cookies := writer.Result().Cookies()
+    if nethttp.StatusConflict != writer.Code || 1 != len(cookies) {
+        t.Fatalf("expected the raised answer written with the expiring cookie, got %d and %v", writer.Code, cookies)
     }
 }
 

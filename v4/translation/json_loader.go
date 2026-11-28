@@ -9,6 +9,7 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     translationcontract "github.com/precision-soft/melody/v4/translation/contract"
 )
 
@@ -24,7 +25,7 @@ type JsonDirectoryLoader struct {
 
 /* Load reads every <domain>.<locale>.json of the directory under ctx, which is judged before the directory is read and before each file, so a done context answers its error and no catalog. */
 func (instance *JsonDirectoryLoader) Load(ctx context.Context) ([]translationcontract.Catalog, error) {
-    if nil == ctx {
+    if true == internal.IsNilInterface(ctx) {
         return nil, exception.NewError("the load context is nil", map[string]any{"door": "JsonDirectoryLoader.Load", "directory": instance.directory}, nil)
     }
 

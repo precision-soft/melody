@@ -89,7 +89,7 @@ end
 return 1
 `)
 
-/* a member may name a verbatim key an earlier release wrote with PascalCase claims, so both spellings are read; an undecodable record has no owner to check and is removed */
+/* only this script reads the PascalCase owner older records carry, since a missed owner here would leave a token of the user alive; an undecodable record is removed */
 var tokenDeleteByUserScript = rueidis.NewLuaScript(`
 local removed = 0
 for index = 2, #KEYS do

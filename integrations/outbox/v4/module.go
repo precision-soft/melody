@@ -30,12 +30,15 @@ func NewModule(config ModuleConfig) *Module {
     return &Module{config: config}
 }
 
+/* ModuleName is the name the outbox module registers under. */
+const ModuleName = "outbox"
+
 type Module struct {
     config ModuleConfig
 }
 
 func (instance *Module) Name() string {
-    return "outbox"
+    return ModuleName
 }
 
 func (instance *Module) Description() string {

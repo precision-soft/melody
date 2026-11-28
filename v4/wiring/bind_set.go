@@ -1,5 +1,10 @@
 package wiring
 
+import (
+    "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+)
+
 /* BindSet declares how the scalar arguments of the scanned constructors are filled: an argument whose type is not a service is bound by name to a configuration parameter. A bind declared on a package applies to the constructors under it, one declared on the set everywhere; the generator reports a bind that never matched an argument. */
 func NewBindSet() *BindSet {
     return &BindSet{
@@ -29,12 +34,13 @@ func (instance *BindSet) Package(importPath string, directory string) *PackageBi
     return packageBinding
 }
 
-/* Name binds an argument name to a configuration parameter across every scanned package. */
+/* Name binds an argument name to a configuration parameter across every scanned package; a name bound twice on the set is refused by panic naming both parameters, since the second would silently replace the first. */
 func (instance *BindSet) Name(argumentName string, parameterName string) *BindSet {
-    if _, exists := instance.globalBinds[argumentName]; false == exists {
-        instance.globalBindOrder = append(instance.globalBindOrder, argumentName)
+    if boundParameterName, exists := instance.globalBinds[argumentName]; true == exists {
+        refuseDuplicateBind(argumentName, boundParameterName, parameterName, "")
     }
 
+    instance.globalBindOrder = append(instance.globalBindOrder, argumentName)
     instance.globalBinds[argumentName] = parameterName
 
     return instance
@@ -69,12 +75,13 @@ type PackageBinding struct {
     bindOrder  []string
 }
 
-/* Name binds an argument name to a configuration parameter for the constructors of this package only, taking precedence over a bind of the same name declared on the set. */
+/* Name binds an argument name to a configuration parameter for the constructors of this package only, taking precedence over a bind of the same name declared on the set; a name bound twice on the package is refused by panic naming both parameters. */
 func (instance *PackageBinding) Name(argumentName string, parameterName string) *PackageBinding {
-    if _, exists := instance.binds[argumentName]; false == exists {
-        instance.bindOrder = append(instance.bindOrder, argumentName)
+    if boundParameterName, exists := instance.binds[argumentName]; true == exists {
+        refuseDuplicateBind(argumentName, boundParameterName, parameterName, instance.importPath)
     }
 
+    instance.bindOrder = append(instance.bindOrder, argumentName)
     instance.binds[argumentName] = parameterName
 
     return instance
@@ -100,4 +107,17 @@ func (instance *PackageBinding) Bind(argumentName string) (string, bool) {
     parameterName, exists := instance.binds[argumentName]
 
     return parameterName, exists
+}
+
+func refuseDuplicateBind(argumentName string, boundParameterName string, parameterName string, importPath string) {
+    exception.Panic(exception.NewError(
+        "an argument name is bound twice",
+        exceptioncontract.Context{
+            "argument":          argumentName,
+            "boundParameter":    boundParameterName,
+            "parameter":         parameterName,
+            "packageImportPath": importPath,
+        },
+        nil,
+    ))
 }

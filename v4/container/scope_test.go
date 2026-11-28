@@ -2844,3 +2844,115 @@ func TestScope_CloseWithContextRefusesANilContextAndLeavesTheCloseToALaterCall(t
         t.Fatalf("expected the later close to close the service")
     }
 }
+
+type scopeEvictedNonComparable struct {
+    closes *atomic.Int32
+    tags   []string
+}
+
+func (instance scopeEvictedNonComparable) CloseWithContext(closeContext context.Context) error {
+    instance.closes.Add(1)
+
+    return nil
+}
+
+func TestScope_AClosedWithScopeOverrideEvictingANameAndTypeFilingClosesItOnce(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    closes := &atomic.Int32{}
+
+    MustRegisterScoped[scopeEvictedNonComparable](serviceContainer, "app.scope.evicted", func(resolver containercontract.Resolver) (scopeEvictedNonComparable, error) {
+        return scopeEvictedNonComparable{closes: closes, tags: []string{"built"}}, nil
+    }, RegisterOptions{})
+
+    scopeInstance := serviceContainer.NewScope()
+
+    if _, getByTypeErr := scopeInstance.GetByType(t.Context(), reflect.TypeFor[scopeEvictedNonComparable]()); nil != getByTypeErr {
+        t.Fatalf("unexpected get by type error: %v", getByTypeErr)
+    }
+
+    if overrideErr := scopeInstance.OverrideInstance("app.scope.evicted", scopeEvictedNonComparable{closes: &atomic.Int32{}, tags: []string{"override"}}, OverrideOptions{ClosedWithScope: true}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    if closeErr := scopeInstance.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if 1 != closes.Load() {
+        t.Fatalf("expected the evicted instance closed once, got %d", closes.Load())
+    }
+}
+
+func TestScope_CloseReleasesTheRegistrationsMadeOnTheScope(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    scopeInstance := serviceContainer.NewScope().(*scope)
+
+    if registerErr := scopeInstance.RegisterScoped("app.scope.released", func(resolver containercontract.Resolver) (*scopeReleasedProbe, error) {
+        return &scopeReleasedProbe{}, nil
+    }, RegisterOptions{CollectionPriority: 3}); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    if closeErr := scopeInstance.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    scopeInstance.mutex.RLock()
+    retained := len(scopeInstance.ownProviders) + len(scopeInstance.ownTypeProviders) + len(scopeInstance.ownTypeRegistrationNamesByType) + len(scopeInstance.ownCollectionPriorityByName)
+    scopeInstance.mutex.RUnlock()
+
+    if 0 != retained {
+        t.Fatalf("expected the closed scope to release its own registrations, %d entries kept", retained)
+    }
+
+    if registerErr := scopeInstance.RegisterScoped("app.scope.after.close", func(resolver containercontract.Resolver) (*scopeReleasedProbe, error) {
+        return &scopeReleasedProbe{}, nil
+    }, RegisterOptions{}); false == errors.Is(registerErr, ErrScopeClosed) {
+        t.Fatalf("expected a registration on the closed scope refused, got %v", registerErr)
+    }
+
+    if _, getErr := scopeInstance.Get(t.Context(), "app.scope.released"); false == errors.Is(getErr, ErrScopeClosed) {
+        t.Fatalf("expected a resolution on the closed scope refused, got %v", getErr)
+    }
+}
+
+type scopeReleasedProbe struct{}
+
+type scopeMustPanicProbe struct{}
+
+func TestScope_MustDoorsPanicWithTheFailureWholeAsTheContainerDoes(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    scopeInstance := serviceContainer.NewScope()
+    defer scopeInstance.CloseWithContext(context.Background())
+
+    probeType := reflect.TypeFor[*scopeMustPanicProbe]()
+
+    for name, door := range map[string]func(){
+        "by type":   func() { _ = scopeInstance.MustGetByType(t.Context(), probeType) },
+        "by name":   func() { _ = scopeInstance.MustGet(t.Context(), "app.scope.must.missing") },
+        "container": func() { _ = serviceContainer.MustGetByType(t.Context(), probeType) },
+    } {
+        func() {
+            defer func() {
+                melodyErr, isMelodyErr := recover().(*exception.Error)
+                if false == isMelodyErr || nil == melodyErr || false == errors.Is(melodyErr, ErrServiceNotRegistered) {
+                    t.Fatalf("%s: expected the refusal whole under ErrServiceNotRegistered, got %v", name, melodyErr)
+                }
+
+                if "by name" == name {
+                    if "app.scope.must.missing" != melodyErr.Context()["serviceName"] {
+                        t.Fatalf("%s: expected the name under serviceName, got %v", name, melodyErr.Context())
+                    }
+
+                    return
+                }
+
+                if probeType.String() != melodyErr.Context()["type"] {
+                    t.Fatalf("%s: expected the type under the type key, got %v", name, melodyErr.Context())
+                }
+            }()
+
+            door()
+        }()
+    }
+}

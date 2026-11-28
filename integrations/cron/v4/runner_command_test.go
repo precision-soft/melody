@@ -2265,7 +2265,7 @@ func TestRunnerCommand_CarriesTheStandardFlags(t *testing.T) {
         }
     }
 
-    for _, ownFlag := range []string{flagNameOnce, flagNameReportIdle} {
+    for _, ownFlag := range []string{OnceFlagName, ReportIdleFlagName} {
         if false == declared[ownFlag] {
             t.Fatalf("expected the runner's own flag %q to be declared", ownFlag)
         }
@@ -4416,4 +4416,68 @@ func TestInvoke_AClosedRunScopeFailsTheRunBeforeTheCommand(t *testing.T) {
     if 0 != job.runCount {
         t.Fatalf("expected the command not run, ran %d", job.runCount)
     }
+}
+
+type wedgedCloseService struct {
+    release chan struct{}
+}
+
+func (instance *wedgedCloseService) CloseWithContext(closeContext context.Context) error {
+    <-instance.release
+
+    return nil
+}
+
+func TestRunnerCommand_InvokeStopsWaitingOnAChildScopeCloseThatIgnoresItsContext(t *testing.T) {
+    job := newRecordingCommand("job:top")
+    job.resolveName = failingCloseServiceName
+
+    configuration := NewConfiguration().
+        Schedule("job:top", EntryConfig{Schedule: &Schedule{Minute: "0"}})
+
+    runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}, ScopeCloseTimeout: bound.Of(50 * time.Millisecond)})
+
+    release := make(chan struct{})
+    defer close(release)
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{ScopeTeardownTimeout: bound.UnlimitedDuration()})
+    serviceContainer.MustRegisterScoped(
+        failingCloseServiceName,
+        func(resolver containercontract.Resolver) (*wedgedCloseService, error) {
+            return &wedgedCloseService{release: release}, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    finished := make(chan error, 1)
+    go func() {
+        finished <- runner.invokeRun(runtime.NewRun(context.Background(), serviceContainer.NewScope()), runner.entries[0], logging.GenerateProcessId())
+    }()
+
+    select {
+    case invokeErr := <-finished:
+        if nil == invokeErr || false == strings.Contains(fmt.Sprintf("%v", exception.LogContext(invokeErr, exception.LogContextOptions{})), "did not return within its bound") {
+            t.Fatalf("expected the abandoned close reported, got %v", invokeErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the run to stop waiting on the wedged scope close at its bound")
+    }
+}
+
+func TestNewRunnerCommand_ResolvesTheScopeCloseTimeout(t *testing.T) {
+    configuration := NewConfiguration().Schedule("job:top", EntryConfig{Schedule: &Schedule{Minute: "0"}})
+    job := newRecordingCommand("job:top")
+
+    if container.DefaultScopeTeardownTimeout != NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}}).scopeCloseTimeout {
+        t.Fatal("expected the scope close timeout to default to the container's scope teardown timeout")
+    }
+
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || runnerScopeCloseTimeoutRule.Name != exception.LogContext(recoveredErr, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected an unlimited scope close timeout refused naming the field, got %v", recoveredErr)
+        }
+    }()
+
+    NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}, ScopeCloseTimeout: bound.UnlimitedDuration()})
 }

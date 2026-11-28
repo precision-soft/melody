@@ -122,7 +122,10 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
             writeHeader(&builder, key, value)
             continue
         }
-        writeHeader(&builder, key, encodeHeaderText(value))
+        if tokenErr := validateCustomHeaderTokens(key, value); nil != tokenErr {
+            return nil, tokenErr
+        }
+        writeHeader(&builder, key, mime.QEncoding.Encode("utf-8", value))
     }
 
     if 0 == len(message.Attachments) {
@@ -345,8 +348,8 @@ func newMessageId(senderEmail string) string {
     }
 
     domain := "localhost"
-    if at := strings.LastIndexByte(senderEmail, '@'); -1 != at && at+1 < len(senderEmail) {
-        domain = senderEmail[at+1:]
+    if separatorIndex := strings.LastIndexByte(senderEmail, '@'); -1 != separatorIndex && separatorIndex+1 < len(senderEmail) {
+        domain = senderEmail[separatorIndex+1:]
     }
 
     return "<" + hex.EncodeToString(buffer) + "@" + headerSanitizer.Replace(domain) + ">"
@@ -566,6 +569,25 @@ func validateStructuredIdentifierHeader(name string, value string) error {
     for _, token := range strings.Split(value, " ") {
         if 1+len(token) > maxHardHeaderLineLength {
             return exception.NewError(name+" header has an identifier token too long to encode on a single header line without corrupting it", nil, nil)
+        }
+    }
+
+    return nil
+}
+
+/* validateCustomHeaderTokens refuses an ASCII custom header token too long for a continuation line: RFC 2047 §5 forbids encoded-words in a structured header the mailer cannot tell apart, and folding would split the token */
+func validateCustomHeaderTokens(name string, value string) error {
+    if mime.QEncoding.Encode("utf-8", value) != value {
+        return nil
+    }
+
+    for _, token := range strings.Split(headerSanitizer.Replace(value), " ") {
+        if 1+len(token) > maxHardHeaderLineLength {
+            return exception.NewError(
+                "mailer header has a token too long for a single header line",
+                map[string]any{"header": internal.BoundDiagnosticText(name), "tokenBytes": len(token), "limitBytes": maxHardHeaderLineLength - 1},
+                nil,
+            )
         }
     }
 

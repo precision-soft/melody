@@ -2,6 +2,7 @@ package openapi
 
 import (
     "reflect"
+    "sort"
     "sync/atomic"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -116,4 +117,16 @@ func (instance *Registry) Get(routeName string) (Descriptor, bool) {
     }
 
     return copyDescriptor(descriptor), true
+}
+
+/* describedRouteNames answers the names descriptors are filed under, sorted, so a refusal of the generator names the same route on every run. */
+func (instance *Registry) describedRouteNames() []string {
+    routeNames := make([]string, 0, len(instance.descriptorsByRoute))
+    for routeName := range instance.descriptorsByRoute {
+        routeNames = append(routeNames, routeName)
+    }
+
+    sort.Strings(routeNames)
+
+    return routeNames
 }

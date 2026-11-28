@@ -118,3 +118,11 @@ func TestModule_AnEmptyConfigRegistersNothing(t *testing.T) {
 func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
     return nil
 }
+
+func TestModule_TheLockerHandedBothADatabaseAndAFactoryIsRefusedNamingTheFactory(t *testing.T) {
+    expectModuleRefusalNaming(t, "ModuleConfig.DatabaseFactory", ModuleConfig{
+        Database:        newMysqlDatabase(),
+        DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) { return newMysqlDatabase(), nil },
+        Locker:          &LockerConfig{},
+    })
+}

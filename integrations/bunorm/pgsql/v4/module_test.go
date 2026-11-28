@@ -5,8 +5,10 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     melodylock "github.com/precision-soft/melody/v4/lock"
+    "github.com/uptrace/bun"
 )
 
 func TestModule_NameAndDescription(t *testing.T) {
@@ -68,4 +70,12 @@ func TestModule_AnEmptyConfigRegistersNothing(t *testing.T) {
     if 0 != len(registrar.names) {
         t.Fatalf("expected no service from an empty module, got %v", registrar.names)
     }
+}
+
+func TestModule_TheLockerHandedBothADatabaseAndAFactoryIsRefusedNamingTheFactory(t *testing.T) {
+    expectModuleRefusalNaming(t, "ModuleConfig.DatabaseFactory", ModuleConfig{
+        Database:        newUndialedDatabase(),
+        DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) { return newUndialedDatabase(), nil },
+        Locker:          &LockerConfig{},
+    })
 }

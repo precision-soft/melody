@@ -11,7 +11,8 @@ import (
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
-const defaultStreamRouteName = "melody.websocket"
+/* DefaultStreamRouteName names the stream route of a module declaring a single stream when its RouteName is left out. */
+const DefaultStreamRouteName = "melody.websocket"
 
 /* ModuleConfig declares every stream route of the application, since a module registers once per application: one entry per endpoint, each bridged onto its own hub. */
 type ModuleConfig struct {
@@ -92,7 +93,7 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance kernelcontract.Kernel)
     for index, stream := range streams {
         routeName := stream.RouteName
         if "" == routeName {
-            routeName = defaultStreamRouteName
+            routeName = DefaultStreamRouteName
         }
 
         kernelInstance.HttpRouter().Handle(

@@ -125,7 +125,7 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
     keepLease := func() {
         if nil == refreshErr && 0 < refreshInterval && time.Since(lastRefresh) >= refreshInterval {
             if failure := refresh(runtimeInstance); nil != failure {
-                /* the lease could not be extended — lost to another holder, or a backend error. The rows of this batch are fenced by their claim token, so the new holder cannot claim them and draining them alongside it publishes nothing twice; the refresh is not tried again, and the failure is reported after the batch. */
+                /* the batch's rows are fenced by their claim token, so draining them beside a new lease holder publishes nothing twice */
                 refreshErr = failure
             } else {
                 lastRefresh = time.Now()
@@ -368,7 +368,7 @@ func (instance *Relay) reportFailedSend(runtimeInstance containercontract.Runtim
 func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pending Pending) (delivered bool, failure *failedSend, err error) {
     ctx := runtimeInstance.Context()
 
-    /* record this delivery attempt — and persist it — before decoding or sending, either of which can hang the relay. Charging the attempt per row at this point (rather than to the whole batch at claim time) means a row that keeps hanging advances only its own poison counter; a batch-mate the relay never reaches is never charged an attempt it never received, so it is never falsely dead-lettered. */
+    /* recorded per row before decode and send, so a row that hangs the relay advances only its own poison counter */
     deliveryAttempts, claimed, recordErr := instance.config.Repository.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken)
     if nil != recordErr {
         return false, nil, recordErr
@@ -380,7 +380,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     }
 
     if deliveryAttempts > instance.config.MaxDeliveryAttempts {
-        /* the row has been delivered more times than the delivery cap without ever resolving. A row that merely fails to send is dead-lettered by the send-failure path at MaxAttempts, so exceeding the (larger) delivery cap means it keeps crashing or hanging the relay between the recorded attempt and resolve — its send-failure attempts never advance. Dead-letter it as poison so it cannot re-surface forever. */
+        /* past the delivery cap the row keeps crashing or hanging the relay before resolve, so it is dead-lettered as poison */
         return false, nil, instance.markDead(runtimeInstance, pending, pending.Attempts, "exceeded max delivery attempts (poison crashing the relay between claim and resolve)")
     }
 
@@ -410,7 +410,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
         )
     }
 
-    /* stamp the outbox row id as the message id so the transport can carry it (for example as the AMQP message id) and a consumer can deduplicate: the outbox is at-least-once (a transport success followed by a crash before MarkSent redelivers the row), so the same logical message must always publish under the same id. */
+    /* delivery is at-least-once, so a message always publishes under its row id for consumers to deduplicate */
     stamps := []messagebuscontract.Stamp{messagebus.MessageIdStamp{MessageId: outboxMessageId(pending.Table, pending.Id)}}
 
     if "" != pending.Headers {
@@ -656,7 +656,7 @@ func storedLastError(prefix string, err error) string {
 
     rendered := strings.Join(parts, " <- ")
     if maximumStoredErrorLength < len(rendered) {
-        /* the cut backs off to a rune boundary: a byte-offset cut through a multi-byte rune leaves an invalid string, which a strict utf8mb4 column refuses — failing the very resolution write the cap exists to protect, so the row re-surfaced every visibility timeout with nothing recorded */
+        /* cut on a rune boundary, since a strict utf8mb4 column refuses an invalid string and the resolution write would fail */
         cut := maximumStoredErrorLength
         for 0 < cut && false == utf8.RuneStart(rendered[cut]) {
             cut--
@@ -745,17 +745,19 @@ func (instance *Relay) releaseLease(runtimeInstance containercontract.Runtime, l
         return
     }
 
-    logger.Error(
-        "outbox relay lease release failed",
-        exception.LogContext(
-            releaseErr,
-            exception.LogContextOptions{
-                Extra: exceptioncontract.Context{
-                    "lock": instance.lockName(runtimeInstance),
+    _ = runContained(func() {
+        logger.Error(
+            "outbox relay lease release failed",
+            exception.LogContext(
+                releaseErr,
+                exception.LogContextOptions{
+                    Extra: exceptioncontract.Context{
+                        "lock": instance.lockName(runtimeInstance),
+                    },
                 },
-            },
-        ),
-    )
+            ),
+        )
+    })
 }
 
 /* outboxMessageId is the stable message id of a row: melody-outbox-<id> for the default table, melody-outbox-<table>-<id> for another, since two tables number their rows alike. */

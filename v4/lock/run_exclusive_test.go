@@ -218,11 +218,13 @@ func TestRunExclusive_ReleasesEvenWhenCallerContextIsCancelled(t *testing.T) {
     locker := NewInMemoryLocker(InMemoryLockerConfig{})
 
     cancelledContext, cancel := context.WithCancel(context.Background())
-    cancel()
+    defer cancel()
 
     runtimeInstance := testRuntimeWithContext(cancelledContext)
 
     ran, runErr := RunExclusive(runtimeInstance, locker, "cron:sigterm", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(childRuntime containercontract.Runtime) error {
+        cancel()
+
         return nil
     })
     if nil != runErr || false == ran {

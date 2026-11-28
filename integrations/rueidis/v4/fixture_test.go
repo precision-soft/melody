@@ -621,3 +621,11 @@ func captureStandardError(t *testing.T, action func()) string {
 
     return string(written)
 }
+
+func expectRefusalNamingDoor(t *testing.T, refusal error, door string) {
+    t.Helper()
+
+    if nil == refusal || door != exception.LogContext(refusal, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected a nil-runtime refusal naming %s, got %v", door, refusal)
+    }
+}

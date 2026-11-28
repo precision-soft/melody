@@ -510,14 +510,57 @@ func reservedTemporaryName(leaf string, randomPart string) string {
     return ".melody-storage-" + hex.EncodeToString(digest[:]) + "." + randomPart + ".tmp"
 }
 
+func TestLocalStorage_PutStoresTheObjectWhenTheDirectoryFlushFailsAndJournalsIt(t *testing.T) {
+    previousFlush := flushStorageDirectory
+    flushStorageDirectory = func(root *os.Root, directory string) error {
+        return errors.New("directory flush refused")
+    }
+    t.Cleanup(func() { flushStorageDirectory = previousFlush })
+
+    baseDirectory := t.TempDir()
+    storage := NewLocalStorage(baseDirectory, LocalStorageConfig{})
+    runtimeInstance, logger := runtimeWithRecordingLogger()
+
+    staleTemporary := filepath.Join(baseDirectory, reservedTemporaryName("report.txt", "00112233445566aa"))
+    if writeErr := os.WriteFile(staleTemporary, []byte("orphan"), 0o640); nil != writeErr {
+        t.Fatalf("could not plant the stale temp: %v", writeErr)
+    }
+    staleInstant := time.Now().Add(-2 * time.Hour)
+    if touchErr := os.Chtimes(staleTemporary, staleInstant, staleInstant); nil != touchErr {
+        t.Fatalf("could not age the stale temp: %v", touchErr)
+    }
+
+    if putErr := storage.Put(runtimeInstance, "report.txt", strings.NewReader("stored"), -1, storagecontract.PutOptions{ContentType: "text/plain"}); nil != putErr {
+        t.Fatalf("expected the stored object answered nil despite the directory flush failing, got %v", putErr)
+    }
+
+    object, getErr := storage.Get(runtimeInstance, "report.txt", storagecontract.GetOptions{})
+    if nil != getErr {
+        t.Fatalf("expected the object to read back: %v", getErr)
+    }
+    content, readErr := io.ReadAll(object.Body)
+    _ = object.Body.Close()
+    if nil != readErr || "stored" != string(content) || "text/plain" != object.Info.ContentType {
+        t.Fatalf("expected the stored bytes and content type, got %q %q error %v", content, object.Info.ContentType, readErr)
+    }
+
+    if _, statErr := os.Stat(staleTemporary); false == os.IsNotExist(statErr) {
+        t.Fatalf("expected the stale sweep to run despite the directory flush failing, stat answered %v", statErr)
+    }
+
+    entries := logger.entries()
+    if 1 != len(entries) || "warning" != entries[0].level || false == strings.Contains(entries[0].message, "directory flush") {
+        t.Fatalf("expected one warning journaling the directory flush failure, got %+v", entries)
+    }
+    if "report.txt" != entries[0].context["key"] || false == strings.Contains(fmt.Sprint(entries[0].context), "directory flush refused") {
+        t.Fatalf("expected the record to name the key and the flush cause, got %+v", entries[0].context)
+    }
+}
+
 func TestLocalStorage_PutSweepsStaleTemporaryObjectsAndKeepsLiveOnes(t *testing.T) {
     baseDirectory := t.TempDir()
     storage := NewLocalStorage(baseDirectory, LocalStorageConfig{})
     runtimeInstance := testRuntime()
-
-    if putErr := storage.Put(runtimeInstance, "report.txt", strings.NewReader("first"), -1, storagecontract.PutOptions{}); nil != putErr {
-        t.Fatalf("unexpected put error: %v", putErr)
-    }
 
     staleInstant := time.Now().Add(-2 * time.Hour)
     plant := func(name string, content string, aged bool) string {
@@ -544,19 +587,10 @@ func TestLocalStorage_PutSweepsStaleTemporaryObjectsAndKeepsLiveOnes(t *testing.
         t.Fatalf("unexpected put error: %v", putErr)
     }
 
-    if _, statErr := os.Stat(otherKeyTemporary); false == os.IsNotExist(statErr) {
-        t.Fatalf("expected the stale temp of the other key to be swept by its own Put, stat answered %v", statErr)
-    }
-    if _, statErr := os.Stat(staleTemporary); nil != statErr {
-        t.Fatalf("expected the stale temp of report.txt to survive a Put of another key: %v", statErr)
-    }
-
-    if putErr := storage.Put(runtimeInstance, "report.txt", strings.NewReader("second"), -1, storagecontract.PutOptions{}); nil != putErr {
-        t.Fatalf("unexpected put error: %v", putErr)
-    }
-
-    if _, statErr := os.Stat(staleTemporary); false == os.IsNotExist(statErr) {
-        t.Fatalf("expected the stale temp to be swept, stat answered %v", statErr)
+    for _, swept := range []string{staleTemporary, otherKeyTemporary} {
+        if _, statErr := os.Stat(swept); false == os.IsNotExist(statErr) {
+            t.Fatalf("expected the stale temp %s of the directory swept, stat answered %v", filepath.Base(swept), statErr)
+        }
     }
 
     for _, survivor := range []string{freshTemporary, lookalikeKey, reservedButNotGenerated} {
@@ -571,6 +605,107 @@ func TestLocalStorage_PutSweepsStaleTemporaryObjectsAndKeepsLiveOnes(t *testing.
     }
 }
 
+func TestLocalStorage_ADirectoryIsSweptAtMostOncePerStaleAge(t *testing.T) {
+    baseDirectory := t.TempDir()
+    storage := NewLocalStorage(baseDirectory, LocalStorageConfig{TemporaryStaleAge: bound.Of(time.Second)})
+    runtimeInstance := testRuntime()
+
+    if putErr := storage.Put(runtimeInstance, "a.txt", strings.NewReader("a"), -1, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("unexpected put error: %v", putErr)
+    }
+
+    planted := filepath.Join(baseDirectory, reservedTemporaryName("report.txt", "00112233445566aa"))
+    if writeErr := os.WriteFile(planted, []byte("orphan"), 0o640); nil != writeErr {
+        t.Fatalf("could not plant the temp: %v", writeErr)
+    }
+    agedInstant := time.Now().Add(-time.Hour)
+    if touchErr := os.Chtimes(planted, agedInstant, agedInstant); nil != touchErr {
+        t.Fatalf("could not age the temp: %v", touchErr)
+    }
+
+    if putErr := storage.Put(runtimeInstance, "report.txt", strings.NewReader("report"), -1, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("unexpected put error: %v", putErr)
+    }
+    if _, statErr := os.Stat(planted); nil != statErr {
+        t.Fatalf("expected no second sweep of the directory within the stale age, stat answered %v", statErr)
+    }
+
+    time.Sleep(1100 * time.Millisecond)
+
+    if putErr := storage.Put(runtimeInstance, "report.txt", strings.NewReader("report"), -1, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("unexpected put error: %v", putErr)
+    }
+    if _, statErr := os.Stat(planted); false == os.IsNotExist(statErr) {
+        t.Fatalf("expected the directory swept again once the stale age passed, stat answered %v", statErr)
+    }
+}
+
+func TestLocalStorage_ForgettingTheSweptDirectoriesSweepsAgain(t *testing.T) {
+    baseDirectory := t.TempDir()
+    storage := NewLocalStorage(baseDirectory, LocalStorageConfig{MaxSweptDirectories: bound.Of(1)})
+    runtimeInstance := testRuntime()
+
+    for _, key := range []string{"a/one.txt", "b/one.txt"} {
+        if putErr := storage.Put(runtimeInstance, key, strings.NewReader("one"), -1, storagecontract.PutOptions{}); nil != putErr {
+            t.Fatalf("unexpected put error: %v", putErr)
+        }
+    }
+
+    if 1 != len(storage.sweptAt) {
+        t.Fatalf("expected the swept directories bounded at one, got %d", len(storage.sweptAt))
+    }
+}
+
+func TestLocalStorage_DeleteRemovesTheDirectoriesItEmptied(t *testing.T) {
+    baseDirectory := t.TempDir()
+    storage := NewLocalStorage(baseDirectory, LocalStorageConfig{})
+    runtimeInstance := testRuntime()
+
+    for _, key := range []string{"a/b/one.txt", "a/two.txt"} {
+        if putErr := storage.Put(runtimeInstance, key, strings.NewReader("one"), -1, storagecontract.PutOptions{ContentType: "text/plain"}); nil != putErr {
+            t.Fatalf("unexpected put error: %v", putErr)
+        }
+    }
+
+    if deleteErr := storage.Delete(runtimeInstance, "a/b/one.txt", storagecontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+    if _, statErr := os.Stat(filepath.Join(baseDirectory, "a", "b")); false == os.IsNotExist(statErr) {
+        t.Fatalf("expected the emptied directory a/b removed, stat answered %v", statErr)
+    }
+    if _, statErr := os.Stat(filepath.Join(baseDirectory, "a")); nil != statErr {
+        t.Fatalf("expected a, still holding a/two.txt, kept: %v", statErr)
+    }
+
+    if deleteErr := storage.Delete(runtimeInstance, "a/two.txt", storagecontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+    if _, statErr := os.Stat(filepath.Join(baseDirectory, "a")); false == os.IsNotExist(statErr) {
+        t.Fatalf("expected the emptied directory a removed, stat answered %v", statErr)
+    }
+    if _, statErr := os.Stat(baseDirectory); nil != statErr {
+        t.Fatalf("expected the base directory kept: %v", statErr)
+    }
+
+    if putErr := storage.Put(runtimeInstance, "a", strings.NewReader("a"), -1, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("expected a key where an emptied directory was to be stored, got %v", putErr)
+    }
+}
+
+func TestLocalStorage_AFailedPutRemovesTheDirectoriesItCreated(t *testing.T) {
+    baseDirectory := t.TempDir()
+    storage := NewLocalStorage(baseDirectory, LocalStorageConfig{})
+
+    putErr := storage.Put(testRuntime(), "x/y/object.bin", strings.NewReader("short"), 99, storagecontract.PutOptions{})
+    if nil == putErr {
+        t.Fatalf("expected a size mismatch refused")
+    }
+
+    if _, statErr := os.Stat(filepath.Join(baseDirectory, "x")); false == os.IsNotExist(statErr) {
+        t.Fatalf("expected the directories of the failed put removed, stat answered %v", statErr)
+    }
+}
+
 func TestNewLocalStorage_RefusesAFieldOutsideItsRuleByName(t *testing.T) {
     cases := map[string]struct {
         config LocalStorageConfig
@@ -579,6 +714,8 @@ func TestNewLocalStorage_RefusesAFieldOutsideItsRuleByName(t *testing.T) {
         "stale age below 1s":    {LocalStorageConfig{TemporaryStaleAge: bound.Of(time.Millisecond)}, "LocalStorageConfig.TemporaryStaleAge"},
         "sweep batch zero":      {LocalStorageConfig{SweepBatchSize: bound.Of(0)}, "LocalStorageConfig.SweepBatchSize"},
         "sweep batch unlimited": {LocalStorageConfig{SweepBatchSize: bound.UnlimitedCount()}, "LocalStorageConfig.SweepBatchSize"},
+        "swept directories zero":      {LocalStorageConfig{MaxSweptDirectories: bound.Of(0)}, "LocalStorageConfig.MaxSweptDirectories"},
+        "swept directories unlimited": {LocalStorageConfig{MaxSweptDirectories: bound.UnlimitedCount()}, "LocalStorageConfig.MaxSweptDirectories"},
     }
 
     for name, testCase := range cases {

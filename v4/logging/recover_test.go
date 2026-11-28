@@ -1744,3 +1744,75 @@ func TestEchoExitToStderr_AWrappedErrorAtDepthOneStillShowsItsCause(t *testing.T
         t.Fatalf("expected the repeated link not counted against the depth, got %q", output)
     }
 }
+
+type doublyPanickingStepValue struct{}
+
+func (instance doublyPanickingStepValue) Error() string {
+    panic(recoveredMessagePanicsError{})
+}
+
+func TestRunExitStepShieldedWithin_APanicValueWhoseRenderingPanicsIsContained(t *testing.T) {
+    readEnd, writeEnd, pipeErr := os.Pipe()
+    if nil != pipeErr {
+        t.Fatalf("pipe: %v", pipeErr)
+    }
+    savedStandardError := os.Stderr
+    os.Stderr = writeEnd
+
+    completed := runExitStepShieldedWithin(time.Second, "probing", func(stepContext context.Context) {
+        panic(doublyPanickingStepValue{})
+    })
+
+    os.Stderr = savedStandardError
+    _ = writeEnd.Close()
+    written, _ := io.ReadAll(readEnd)
+
+    if true == completed || false == strings.Contains(string(written), "whose rendering panicked") {
+        t.Fatalf("expected the panic contained and named by its type, got %t %q", completed, written)
+    }
+}
+
+func TestRunExitStepShieldedWithin_APanicEchoOnAStalledStderrDoesNotHoldAnUnlimitedShield(t *testing.T) {
+    originalBudget := exitStepBudget
+    exitStepBudget = 30 * time.Millisecond
+    originalStderr := os.Stderr
+    defer func() {
+        exitStepBudget = originalBudget
+        os.Stderr = originalStderr
+    }()
+
+    reader, writer, pipeErr := os.Pipe()
+    if nil != pipeErr {
+        t.Fatalf("pipe: %v", pipeErr)
+    }
+    defer reader.Close()
+    defer writer.Close()
+
+    filled := make(chan struct{})
+    go func() {
+        defer close(filled)
+        _, _ = writer.Write(make([]byte, 1<<20))
+    }()
+    select {
+    case <-filled:
+    case <-time.After(200 * time.Millisecond):
+    }
+
+    os.Stderr = writer
+
+    returned := make(chan bool, 1)
+    go func() {
+        returned <- runExitStepShieldedWithin(0, "a step that panics", func(_ context.Context) {
+            panic("step failed")
+        })
+    }()
+
+    select {
+    case completed := <-returned:
+        if true == completed {
+            t.Fatal("expected the contained panic reported as unfinished")
+        }
+    case <-time.After(2 * time.Second):
+        t.Fatal("the panic echo on a stalled stderr held the shield")
+    }
+}

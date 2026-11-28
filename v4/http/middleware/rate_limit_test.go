@@ -15,6 +15,7 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
+    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -330,11 +331,11 @@ func TestFixedWindowLimiter_Cleanup(t *testing.T) {
 
     allowedBy(limiter, "key3")
 
-    limiter.mutex.RLock()
+    limiter.mutex.Lock()
     _, key1Exists := limiter.buckets["key1"]
     _, key2Exists := limiter.buckets["key2"]
     _, key3Exists := limiter.buckets["key3"]
-    limiter.mutex.RUnlock()
+    limiter.mutex.Unlock()
 
     if true == key1Exists {
         t.Fatalf("expected key1 to be cleaned up")
@@ -359,11 +360,11 @@ func TestSlidingWindowLimiter_Cleanup(t *testing.T) {
 
     allowedBy(limiter, "key3")
 
-    limiter.mutex.RLock()
+    limiter.mutex.Lock()
     _, key1Exists := limiter.windows["key1"]
     _, key2Exists := limiter.windows["key2"]
     _, key3Exists := limiter.windows["key3"]
-    limiter.mutex.RUnlock()
+    limiter.mutex.Unlock()
 
     if true == key1Exists {
         t.Fatalf("expected key1 to be cleaned up")
@@ -432,19 +433,19 @@ func boundedLimiters(limit int, window time.Duration, config LimiterConfig) []bo
             name:    "fixed",
             limiter: fixed,
             held: func(key string) bool {
-                fixed.mutex.RLock()
-                defer fixed.mutex.RUnlock()
+                fixed.mutex.Lock()
+                defer fixed.mutex.Unlock()
                 _, held := fixed.buckets[key]
                 return held
             },
             size: func() int {
-                fixed.mutex.RLock()
-                defer fixed.mutex.RUnlock()
+                fixed.mutex.Lock()
+                defer fixed.mutex.Unlock()
                 return len(fixed.buckets)
             },
             ordered: func() int {
-                fixed.mutex.RLock()
-                defer fixed.mutex.RUnlock()
+                fixed.mutex.Lock()
+                defer fixed.mutex.Unlock()
                 return len(fixed.recency.elements)
             },
         },
@@ -452,19 +453,19 @@ func boundedLimiters(limit int, window time.Duration, config LimiterConfig) []bo
             name:    "sliding",
             limiter: sliding,
             held: func(key string) bool {
-                sliding.mutex.RLock()
-                defer sliding.mutex.RUnlock()
+                sliding.mutex.Lock()
+                defer sliding.mutex.Unlock()
                 _, held := sliding.windows[key]
                 return held
             },
             size: func() int {
-                sliding.mutex.RLock()
-                defer sliding.mutex.RUnlock()
+                sliding.mutex.Lock()
+                defer sliding.mutex.Unlock()
                 return len(sliding.windows)
             },
             ordered: func() int {
-                sliding.mutex.RLock()
-                defer sliding.mutex.RUnlock()
+                sliding.mutex.Lock()
+                defer sliding.mutex.Unlock()
                 return len(sliding.recency.elements)
             },
         },
@@ -750,9 +751,9 @@ func TestFixedWindowLimiter_ForgetsAnIdleKeyAtTheDeclaredCleanupInterval(t *test
     frozenClock.Advance(11 * time.Second)
     allowedBy(limiter, "other")
 
-    limiter.mutex.RLock()
+    limiter.mutex.Lock()
     _, idleHeld := limiter.buckets["idle"]
-    limiter.mutex.RUnlock()
+    limiter.mutex.Unlock()
 
     if true == idleHeld {
         t.Fatalf("expected the idle key forgotten after the declared cleanup interval")
@@ -992,6 +993,35 @@ func TestSimpleRateLimit_ChargesTheDirectPeer(t *testing.T) {
     }
 }
 
+func TestQuickRateLimits_CountTheBudgetOverTheConfiguredWindowAndClock(t *testing.T) {
+    userId := func(request httpcontract.Request) string { return "user-1" }
+
+    for name, build := range map[string]func(frozenClock clockcontract.Clock) httpcontract.Middleware{
+        "simple": func(frozenClock clockcontract.Clock) httpcontract.Middleware {
+            return SimpleRateLimit(1, QuickLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
+        },
+        "ip": func(frozenClock clockcontract.Clock) httpcontract.Middleware {
+            return IpRateLimit(1, QuickLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
+        },
+        "user": func(frozenClock clockcontract.Clock) httpcontract.Middleware {
+            return UserRateLimit(1, userId, UserLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
+        },
+    } {
+        frozenClock := clock.NewFrozenClock(time.Now())
+        handler := build(frozenClock)(allowingNext())
+
+        if _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "")); nil != firstErr {
+            t.Fatalf("%s: the first request must pass, got: %v", name, firstErr)
+        }
+
+        frozenClock.Advance(2 * time.Minute)
+
+        if _, secondErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "")); nil == secondErr {
+            t.Fatalf("%s: expected the budget counted over the configured hour, read on the configured clock", name)
+        }
+    }
+}
+
 func TestSimpleRateLimit_RefusesWithTooManyRequests(t *testing.T) {
     handler := SimpleRateLimit(1, QuickLimitConfig{})(allowingNext())
 
@@ -1030,9 +1060,9 @@ func TestQuickRateLimits_RefuseAMissingRequiredArgumentByName(t *testing.T) {
         message  string
         argument string
     }{
-        {"simple budget of zero", func() { SimpleRateLimit(0, QuickLimitConfig{}) }, "the limit is below its minimum", "requestsPerMinute"},
-        {"ip budget below zero", func() { IpRateLimit(-1, QuickLimitConfig{}) }, "the limit is below its minimum", "requestsPerMinute"},
-        {"user budget of zero", func() { UserRateLimit(0, userId, UserLimitConfig{}) }, "the limit is below its minimum", "requestsPerMinute"},
+        {"simple budget of zero", func() { SimpleRateLimit(0, QuickLimitConfig{}) }, "the limit is below its minimum", "limit"},
+        {"ip budget below zero", func() { IpRateLimit(-1, QuickLimitConfig{}) }, "the limit is below its minimum", "limit"},
+        {"user budget of zero", func() { UserRateLimit(0, userId, UserLimitConfig{}) }, "the limit is below its minimum", "limit"},
         {"nil user id callback", func() { UserRateLimit(1, nil, UserLimitConfig{}) }, "get user id callback is required for user rate limit middleware", "userId"},
     }
 

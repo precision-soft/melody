@@ -1,6 +1,8 @@
 package event
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "errors"
     "net"
@@ -138,6 +140,7 @@ func streamRequestAs(t *testing.T, target string, roles []string) (*melodyhttp.R
 
 func authenticateOnRuntime(runtimeInstance melodycontainercontract.Runtime, userId string, roles []string) {
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",

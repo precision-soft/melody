@@ -875,3 +875,38 @@ func TestCompile_AdmitsEveryFallbackForm(t *testing.T) {
         t.Fatalf("expected a firewall merging the global fallback admitted, got %v", compileErr)
     }
 }
+
+func TestCompile_AMergedControlWithARegexBesideTheGlobalRootPrefixIsAnErrorNamingTheFirewall(t *testing.T) {
+    configuration := Configuration{
+        global: GlobalConfig{AccessControl: openAccessControl(), AccessDecisionManager: roleDecisionManager()},
+        firewalls: []firewallDeclaration{
+            {
+                name:        "api",
+                matcher:     security.NewPathPrefixMatcher("/"),
+                tokenSource: &anonymousTokenSource{},
+                config: FirewallConfig{
+                    Override: FirewallOverride{
+                        AccessControl: security.NewAccessControl([]security.AccessControlRule{
+                            accesscontrol.NewRegexRule("^/api", accesscontrol.RuleConfig{Attributes: []string{"ROLE_API"}}),
+                        }),
+                    },
+                },
+            },
+        },
+    }
+
+    var compileErr error
+    func() {
+        defer func() {
+            if recoveredValue := recover(); nil != recoveredValue {
+                t.Fatalf("expected Compile to answer an error, it panicked with %v", recoveredValue)
+            }
+        }()
+
+        _, compileErr = Compile(configuration)
+    }()
+
+    if nil == compileErr || "api" != exception.LogContext(compileErr, exception.LogContextOptions{})["firewallName"] {
+        t.Fatalf("expected an error naming firewall api, got %v", compileErr)
+    }
+}

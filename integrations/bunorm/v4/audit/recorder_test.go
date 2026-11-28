@@ -520,3 +520,45 @@ func TestRecorder_EncryptedColumnsStayMaskedByDefault(t *testing.T) {
         t.Fatalf("expected both encrypted columns masked, got %s", changes)
     }
 }
+
+func TestRecorder_TheDeadLetterMasksEncryptedColumnsUnderTheUnmaskedRegistry(t *testing.T) {
+    before := account{Id: 1, Password: "password-old", LookupEmail: "old@example.com"}
+    after := account{Id: 1, Password: "password-new", LookupEmail: "new@example.com"}
+
+    assertMasked := func(label string, logger *fakeLogger) {
+        logger.mutex.Lock()
+        defer logger.mutex.Unlock()
+
+        if 1 != len(logger.errorContexts) {
+            t.Fatalf("%s: expected one dead-letter record, got %d", label, len(logger.errorContexts))
+        }
+
+        changes, _ := logger.errorContexts[0]["changes"].(string)
+        for _, plaintext := range []string{"password-old", "password-new", "old@example.com", "new@example.com"} {
+            if true == strings.Contains(changes, plaintext) {
+                t.Fatalf("%s: expected the dead-letter record to mask %q, got %s", label, plaintext, changes)
+            }
+        }
+        if false == strings.Contains(changes, `"old":"\u003credacted\u003e"`) {
+            t.Fatalf("%s: expected the masked placeholder in the dead-letter record, got %s", label, changes)
+        }
+    }
+
+    recorderLogger := &fakeLogger{}
+    recorder := NewRecorder(&fakeStorage{failWith: context.DeadlineExceeded}, RecorderConfig{Logger: recorderLogger, Registry: NewRegistry(RegistryConfig{EncryptedColumnsUnmasked: true})})
+    if recordErr := recorder.RecordUpdate(context.Background(), "account", "1", before, after); nil == recordErr {
+        t.Fatal("expected the storage failure to propagate")
+    }
+    assertMasked("recorder", recorderLogger)
+
+    asyncLogger := &fakeLogger{}
+    asyncStorage := NewAsyncStorage(&fakeStorage{failWith: context.DeadlineExceeded}, AsyncStorageConfig{Logger: asyncLogger})
+    asyncRecorder := NewRecorder(asyncStorage, RecorderConfig{Logger: asyncLogger, Registry: NewRegistry(RegistryConfig{EncryptedColumnsUnmasked: true})})
+    if recordErr := asyncRecorder.RecordUpdate(context.Background(), "account", "1", before, after); nil != recordErr {
+        t.Fatalf("expected the async storage to accept the entry, got %v", recordErr)
+    }
+    if closeErr := asyncStorage.CloseWithContext(context.Background()); nil != closeErr {
+        t.Logf("close: %v", closeErr)
+    }
+    assertMasked("async storage", asyncLogger)
+}

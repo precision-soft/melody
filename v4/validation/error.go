@@ -114,8 +114,8 @@ func (instance ValidationErrors) Error() string {
     }
 
     messages := make([]string, len(instance))
-    for i, err := range instance {
-        messages[i] = err.Error()
+    for index, err := range instance {
+        messages[index] = err.Error()
     }
 
     sort.Strings(messages)

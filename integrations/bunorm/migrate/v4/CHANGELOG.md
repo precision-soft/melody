@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change** — `command_rollback.go`, `command_status.go`, `command_migrate.go`, `option.go`: `db:rollback` is refused while a migration of an earlier run stands as ran but not recorded, naming it and the remedy, until run with `--force`, which clears the marker; a rollback whose Down ran and whose un-mark failed writes a `rolledBackStillRecorded:<migrations table>:<name>` marker with a warning, which `db:migrate` refuses on too; `db:status` lists the standing markers. See `UPGRADE.md`.
+- **Behavioural change** — `migrate.go`: a failed query prints its name and its error, never the statement, which may carry a secret into a deploy log; `RunQueries` answers an `exception.Error` naming the migration, the direction, the step and the query, the driver failure its cause. See `UPGRADE.md`.
+- **Behavioural change** — `command_init.go`, `command_migrate.go`, `command_rollback.go`, `command_unlock.go`, `output.go`: a report the writer lost after the change landed is journaled and the run exits 0, as `db:create` does, where the run failed and invited a repeat; `db:status` keeps the refusal. See `UPGRADE.md`.
+- `base_command.go`, `command_create.go`, `database_identity.go`, `migrate.go`, `output.go`: the refusals are `exception.NewError`, the database is named `database`, and the error document reads the cause chain to `exception.DefaultCauseChainDepth`.
 - **Breaking** — `migrate.go`, `option.go`, `context.go`, `module.go`, `README.md`: `RunnerOption` is `RunnerOptions`, the struct `RunQueries`, `Up` and `Down` take per call, and `Options`, the struct the command constructors, `RegisterCommands` and `RegisterContextCommands` take, is `CommandConfig`; `ContextConfig.Options` and `ModuleConfig.Options` are `Command`; the unlock budget's refusal names `CommandConfig.UnlockTimeout`. No field and no behaviour changed.
 - **Breaking** — `option.go`: `DefaultManagerRegistryServiceId` is `service.bunorm.manager_registry`, where it was `service.database.manager.registry`, the container's one service-name grammar; a registry registered under the old name is named through `ManagerRegistryServiceId` or moved to the new one.
 - **Breaking** with the framework: the fourth major's runtime is read from `v4/container/contract` and built through `v4/container/runtime`, a runtime resolving through its scope only; `runtime.New` and `Runtime.Container()` are gone. See the framework's `UPGRADE.md`.
@@ -32,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `command_migrate.go`: a refused migration lock reads as held only from bun's row for its own migrations table, where a marker or another set's lock row named the unlock command; a locks table that cannot be read names `db:init`.
 - `output.go`: the name column of a migrations listing follows the longest name, counted in runes, bounded by `Options.TableMaxWidth`, a longer name wrapping onto continuation rows, where every name was cut at 46 characters and two names sharing their first 46 printed alike.
 - `output.go`: the DETAILS and DATABASE blocks follow the same rule, the value column fitting the longest value, bounded by `Options.TableMaxWidth`, a longer value wrapping onto rows under an empty key, where a migration name was cut at 46 characters and a host, a user or a version at 15.
 - output: a migration's error whose `Unwrap` chain reaches itself no longer holds the command that renders it.

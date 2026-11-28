@@ -344,15 +344,6 @@ func TestHttpClientRequest_AJsonOptionSetsContentType(t *testing.T) {
     }
 }
 
-func TestHttpClientRequest_InvalidBaseUrlReturnsError(t *testing.T) {
-    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: ":"})
-
-    _, err := client.Get(testRuntime(), "/", RequestOptions{})
-    if nil == err {
-        t.Fatalf("expected error")
-    }
-}
-
 func TestHttpClientConcurrentSettersAndRequests(t *testing.T) {
     server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
         writer.WriteHeader(200)
@@ -1658,14 +1649,12 @@ func TestHttpClient_ATruncatedResponseBodyIsReportedAsAReadFailure(t *testing.T)
 }
 
 func TestHttpClient_AnUnparsableBaseUrlIsNamedAsTheBase(t *testing.T) {
-    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: "http://user:SECRET@exam ple.com"})
-
-    _, requestErr := client.Get(testRuntime(), "http://other.example.com/path", RequestOptions{})
+    _, requestErr := NewHttpClient(HttpClientConfig{BaseUrl: "http://user:SECRET@exam ple.com"})
     if nil == requestErr {
         t.Fatalf("expected the unparsable base url to be refused")
     }
 
-    if "failed to parse the base url" != requestErr.Error() {
+    if "the base url does not parse" != requestErr.Error() {
         t.Fatalf("unexpected refusal message: %q", requestErr.Error())
     }
 

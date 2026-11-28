@@ -43,6 +43,14 @@ func TestSetCookie_PanicsWhenNameIsEmpty(t *testing.T) {
     )
 }
 
+func TestSetCookie_PanicsWhenTheCookieIsNil(t *testing.T) {
+    response := EmptyResponse(200)
+
+    testhelper.AssertPanicsWithError(t, func() {
+        SetCookie(response, nil)
+    }, "the cookie is nil and can not be set")
+}
+
 func TestDeleteCookie_SetsDefaultPath(t *testing.T) {
     response := EmptyResponse(200)
 

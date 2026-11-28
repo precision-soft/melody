@@ -1,6 +1,7 @@
 package user
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "bytes"
     "context"
     "errors"
@@ -447,6 +448,7 @@ func adminRuntimeOverCache(t *testing.T, userRepository repository.UserRepositor
     runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",

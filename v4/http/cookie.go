@@ -8,8 +8,14 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* SetCookie adds the cookie to the response and leaves Cache-Control alone: whether a response addresses one client is the caller's decision. The session path marks the session cookie's response private itself. */
+/* SetCookie adds the cookie to the response and leaves Cache-Control alone: whether a response addresses one client is the caller's decision. The session path marks the session cookie's response private itself. A nil cookie and an empty or invalid name are refused. */
 func SetCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
+    if nil == cookie {
+        exception.Panic(
+            exception.NewError("the cookie is nil and can not be set", nil, nil),
+        )
+    }
+
     if "" == cookie.Name {
         exception.Panic(
             exception.NewError("the cookie name is empty and can not be set", nil, nil),

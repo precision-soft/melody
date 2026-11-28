@@ -4,8 +4,9 @@ This document describes local development, testing, and contribution rules for M
 
 ## Versioning and where to make changes
 
-Melody ships as three parallel Go module lines (see the [`README.md`](./README.md#versions--project-status)):
+Melody ships as three parallel Go module lines, with a fourth in development (see the [`README.md`](./README.md#versions--project-status)):
 
+- **v4** (`./v4/`) — in development, unreleased. Its breaking changes land before its freeze on 2027-01-15, each recorded in [`v4/.documentation/UPGRADE.md`](./v4/.documentation/UPGRADE.md) and its `CHANGELOG.md` under `[Unreleased]`; the tag is planned for Q1 2027.
 - **v3** (`./v3/`) — stable, actively maintained. **New features go here up to v3.14.0, its last feature release;** after it v3 receives security fixes and patch-level defect fixes, and new features target v4 (planned Q1 2027).
 - **v2** (`./v2/`) and **v1** (repository root) — maintenance mode.
 
@@ -14,7 +15,7 @@ Rules for contributions:
 - **New features:** v3 only, up to v3.14.0; a feature proposed after it targets v4. Do not add features to v1 or v2.
 - **Bug fixes:** apply to v3. **Back-port to v1 and v2 whenever the defect is observable there and the fix fits a patch release** — no new public symbols, no signature changes, nothing breaking (a `**Behavioural change**` that closes a defect is admitted at patch level; a `**Breaking**` one is not). A fix that needs new API surface stays on v3, and a capability gap is not a defect: behavior that is merely poorer on a frozen line does not qualify. v1 and v2 receive such patch-level fixes through the support dates in [`README.md`](./README.md#versions--project-status) — 2027-08-17 for v1, 2027-09-08 for v2.
 - **Breaking changes:** instead of changing a v3 API in place, mark the old form with a `/* Deprecated: ... */` doc comment and keep it working; breaking changes accumulate toward v4 (planned Q1 2027).
-- The three versions are **intentionally duplicated** so each binds to one framework version. Do not try to consolidate or de-duplicate them — such pull requests will not be accepted.
+- The versions are **intentionally duplicated** so each binds to one framework version. Do not try to consolidate or de-duplicate them — such pull requests will not be accepted.
 
 When a change touches multiple version lines, keep each line's edit self-contained and update each line's `CHANGELOG.md`.
 
@@ -58,7 +59,7 @@ Melody supports two independent embedding modes controlled by build tags:
 - Environment embedding: `melody_env_embedded` (see [`./application/environment_embedded.go`](./application/environment_embedded.go))
 - Static embedding: `melody_static_embedded` (see [`./application/static_embedded.go`](./application/static_embedded.go))
 
-All changes must be tested and vetted under **all supported build-tag combinations**, for every workspace module the change touches — the enforced gate, [`.dev/validate/all.sh`](./.dev/validate/all.sh), runs the matrix for the framework majors (repository root, [`v2/`](./v2/), [`v3/`](./v3/)), their example applications, and every integration module; its `vulncheck` lane runs govulncheck over every module and fails on a reachable advisory not filed with a reason in [`.dev/validate/vulncheck.baseline`](./.dev/validate/vulncheck.baseline), the one lane that reads a security advisory. The commands below show the matrix for the v1 pair:
+All changes must be tested and vetted under **all supported build-tag combinations**, for every workspace module the change touches — the enforced gate, [`.dev/validate/all.sh`](./.dev/validate/all.sh), runs the matrix for the framework majors (repository root, [`v2/`](./v2/), [`v3/`](./v3/), [`v4/`](./v4/)), their example applications, and every integration module; its `defaults` lane checks every default of the fourth major against [`v4/.documentation/DEFAULTS.md`](./v4/.documentation/DEFAULTS.md); its `vulncheck` lane runs govulncheck over every module and fails on a reachable advisory not filed with a reason in [`.dev/validate/vulncheck.baseline`](./.dev/validate/vulncheck.baseline), the one lane that reads a security advisory. The commands below show the matrix for the v1 pair:
 
 - the framework (repository root)
 - the example application ([`.example/`](./.example/))

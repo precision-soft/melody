@@ -906,3 +906,42 @@ func TestManager_ASlidingCounterKeepsItsRefreshThroughTheManager(t *testing.T) {
         t.Fatal("expected the sliding window kept alive through the manager")
     }
 }
+
+func TestManager_GetCounterKeepsTheTrueCauseOfTheRefusal(t *testing.T) {
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
+    defer backend.CloseWithContext(context.Background())
+
+    manager := NewManager(backend, NewJsonSerializer(), ManagerConfig{})
+
+    for payload, cause := range map[string]string{"99999999999999999999": "value is out of the int64 range", "007": "value is not a canonical integer"} {
+        if setErr := backend.Set(testRuntime(), "counter", []byte(payload), bound.Of(time.Hour), cachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("unexpected set error: %v", setErr)
+        }
+
+        _, _, getCounterErr := manager.GetCounter(testRuntime(), "counter")
+        if nil == getCounterErr || false == strings.Contains(fmt.Sprint(exception.LogContext(getCounterErr, exception.LogContextOptions{})), cause) {
+            t.Fatalf("expected the payload %s refused for %q, got %v", payload, cause, exception.LogContext(getCounterErr, exception.LogContextOptions{}))
+        }
+    }
+}
+
+func TestManager_ASerializationRefusalQuotesAnOverlongKeyCut(t *testing.T) {
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
+    defer backend.CloseWithContext(context.Background())
+
+    manager := NewManager(backend, refusingSerializer{}, ManagerConfig{})
+    overlongKey := strings.Repeat("k", 4096)
+
+    setErr := manager.Set(testRuntime(), overlongKey, "value", bound.Of(time.Hour), cachecontract.SetOptions{})
+    setMultipleErr := manager.SetMultiple(testRuntime(), map[string]any{overlongKey: "value"}, bound.Of(time.Hour), cachecontract.SetOptions{})
+
+    for name, refusal := range map[string]error{"Set": setErr, "SetMultiple": setMultipleErr} {
+        if nil == refusal {
+            t.Fatalf("expected %s refused", name)
+        }
+
+        if rendered := fmt.Sprint(exception.LogContext(refusal, exception.LogContextOptions{})); true == strings.Contains(rendered, overlongKey) {
+            t.Fatalf("expected %s to quote the key cut, got %d bytes", name, len(rendered))
+        }
+    }
+}

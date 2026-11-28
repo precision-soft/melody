@@ -1,7 +1,6 @@
 package application
 
 import (
-    middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "context"
     nethttp "net/http"
     "net/http/httptest"
@@ -15,6 +14,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -44,6 +44,7 @@ func newFirewallDoorTestApplication(t *testing.T) (*Application, *http.Router) {
     application.securityConfiguration = security.NewCompiledConfiguration(
         []*security.CompiledFirewall{
             security.NewCompiledFirewall(security.CompiledFirewallConfig{
+                TokenSource:  security.NewResolverTokenSource(func(containercontract.Runtime, httpcontract.Request) (securitycontract.Token, error) { return security.NewAnonymousToken(), nil }, security.ResolverTokenSourceConfig{}),
                 Name:         "main",
                 Matcher:      security.NewPathPrefixMatcher("/"),
                 LoginPath:    "/login/check/",
@@ -205,6 +206,7 @@ func TestFirewallDoor_ARouteOnTheCsrfTokenPathIsReported(t *testing.T) {
     application.securityConfiguration = security.NewCompiledConfiguration(
         []*security.CompiledFirewall{
             security.NewCompiledFirewall(security.CompiledFirewallConfig{
+                TokenSource:   security.NewResolverTokenSource(func(containercontract.Runtime, httpcontract.Request) (securitycontract.Token, error) { return security.NewAnonymousToken(), nil }, security.ResolverTokenSourceConfig{}),
                 Name:          "main",
                 Matcher:       security.NewPathPrefixMatcher("/"),
                 CsrfTokenPath: "/csrf-token",
@@ -260,7 +262,7 @@ func serveCsrfApplicationWrite(t *testing.T, csrf security.CsrfConfig, headers m
     }
 
     request := httptest.NewRequest(nethttp.MethodPost, "http://app.example.com/account", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: sessionInstance.Id()})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionInstance.Id()})
     for name, value := range headers {
         request.Header.Set(name, value)
     }

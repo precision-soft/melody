@@ -2,12 +2,14 @@ package wiring
 
 import (
     "testing"
+
+    "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
-func TestBindSet_NameKeepsTheDeclarationOrderAndTheLastValue(t *testing.T) {
+func TestBindSet_NameKeepsTheDeclarationOrder(t *testing.T) {
     bindSet := NewBindSet()
 
-    chained := bindSet.Name("address", "parameter.address").Name("timeout", "parameter.timeout").Name("address", "parameter.address.other")
+    chained := bindSet.Name("address", "parameter.address").Name("timeout", "parameter.timeout")
 
     if bindSet != chained {
         t.Fatal("expected Name to answer the set it was called on")
@@ -15,16 +17,28 @@ func TestBindSet_NameKeepsTheDeclarationOrderAndTheLastValue(t *testing.T) {
 
     names := bindSet.GlobalBindNames()
     if 2 != len(names) || "address" != names[0] || "timeout" != names[1] {
-        t.Fatalf("expected the declaration order to survive a re-bind, got %v", names)
+        t.Fatalf("expected the declaration order, got %v", names)
     }
 
     parameterName, exists := bindSet.GlobalBind("address")
-    if false == exists || "parameter.address.other" != parameterName {
-        t.Fatalf("expected the last value of a re-bound name, got %q exists=%v", parameterName, exists)
+    if false == exists || "parameter.address" != parameterName {
+        t.Fatalf("expected the bound parameter, got %q exists=%v", parameterName, exists)
     }
 
     if parameterName, exists := bindSet.GlobalBind("absent"); true == exists || "" != parameterName {
         t.Fatalf("expected an undeclared name to be absent, got %q", parameterName)
+    }
+}
+
+func TestBindSet_NameRefusesANameBoundTwice(t *testing.T) {
+    bindSet := NewBindSet().Name("address", "parameter.address")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        bindSet.Name("address", "parameter.address.other")
+    }, "an argument name is bound twice")
+
+    if parameterName, _ := bindSet.GlobalBind("address"); "parameter.address" != parameterName {
+        t.Fatalf("expected the first bind kept, got %q", parameterName)
     }
 }
 
@@ -69,23 +83,35 @@ func TestBindSet_PackageDeclaresAScannedPackageInOrder(t *testing.T) {
 func TestPackageBinding_NameChainsAndKeepsItsOrder(t *testing.T) {
     packageBinding := NewBindSet().Package("example.com/domain", "domain")
 
-    chained := packageBinding.Name("address", "parameter.address").Name("timeout", "parameter.timeout").Name("address", "parameter.address.other")
+    chained := packageBinding.Name("address", "parameter.address").Name("timeout", "parameter.timeout")
     if packageBinding != chained {
         t.Fatal("expected Name to answer the package binding it was called on")
     }
 
     names := packageBinding.BindNames()
     if 2 != len(names) || "address" != names[0] || "timeout" != names[1] {
-        t.Fatalf("expected the declaration order to survive a re-bind, got %v", names)
+        t.Fatalf("expected the declaration order, got %v", names)
     }
 
     parameterName, exists := packageBinding.Bind("address")
-    if false == exists || "parameter.address.other" != parameterName {
-        t.Fatalf("expected the last value of a re-bound name, got %q exists=%v", parameterName, exists)
+    if false == exists || "parameter.address" != parameterName {
+        t.Fatalf("expected the bound parameter, got %q exists=%v", parameterName, exists)
     }
 
     if parameterName, exists := packageBinding.Bind("absent"); true == exists || "" != parameterName {
         t.Fatalf("expected an undeclared name to be absent, got %q", parameterName)
+    }
+}
+
+func TestPackageBinding_NameRefusesANameBoundTwice(t *testing.T) {
+    packageBinding := NewBindSet().Package("example.com/domain", "domain").Name("address", "parameter.address")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        packageBinding.Name("address", "parameter.address.other")
+    }, "an argument name is bound twice")
+
+    if parameterName, _ := packageBinding.Bind("address"); "parameter.address" != parameterName {
+        t.Fatalf("expected the first bind kept, got %q", parameterName)
     }
 }
 

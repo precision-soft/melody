@@ -17,10 +17,10 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/config"
-    "github.com/precision-soft/melody/v4/internal/testhelper"
-    container "github.com/precision-soft/melody/v4/container"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    runtime "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -79,7 +79,9 @@ func bootServingTestApplicationWithEnvironment(t *testing.T, environmentName str
     applicationConfig.PublicFiles = fstest.MapFS{"public/" + servingTestStaticFile: &fstest.MapFile{Data: staticFile}}
 
     applicationInstance := NewApplication(context.Background(), applicationConfig)
-    applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})
+    if nil == applicationConfig.RuntimeFlags {
+        applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})
+    }
 
     if nil != prepare {
         prepare(applicationInstance)
@@ -114,7 +116,7 @@ func sessionCookieOfAnIdentity(t *testing.T, kernelInstance kernelcontract.Kerne
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    return &nethttp.Cookie{Name: session.SessionCookieName, Value: sessionInstance.Id()}
+    return &nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionInstance.Id()}
 }
 
 func registerLevelCapturingLogger(applicationInstance *Application) *levelCapturingLogger {

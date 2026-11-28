@@ -244,7 +244,7 @@ func TestPlainTextSerializer_Serialize_EndsAValueThatHoldsItself(t *testing.T) {
 
     select {
     case body := <-rendered:
-        if "name: loop\nself:\n  name: loop\n  self:\n    name: loop\n    self:\n      name: ...\n      self: ...\n" != body {
+        if "name: loop\nself:\n  name: loop\n  self:\n    name: loop\n    self:\n      name: loop\n      self: ...\n" != body {
             t.Fatalf("expected the walk cut at the depth bound, got %q", body)
         }
     case <-time.After(5 * time.Second):

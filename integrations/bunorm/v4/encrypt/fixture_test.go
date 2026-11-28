@@ -427,8 +427,8 @@ func newScriptedMigrator(t *testing.T, responses []scriptedSqlResponse) (*Migrat
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
 
     return &Migrator{
-        db:     bun.NewDB(sqlDatabase, mysqldialect.New()),
-        cipher: NewCipher(provider),
+        database: bun.NewDB(sqlDatabase, mysqldialect.New()),
+        cipher:   NewCipher(provider),
     }, stub
 }
 
@@ -661,6 +661,12 @@ func (instance *recordingLogger) CauseChainDepth() int {
 func runCommandLine(t *testing.T, command *EncryptDatabaseCommand, logger loggingcontract.Logger, arguments ...string) error {
     t.Helper()
 
+    return runCommandLineTo(t, io.Discard, command, logger, arguments...)
+}
+
+func runCommandLineTo(t *testing.T, writer io.Writer, command *EncryptDatabaseCommand, logger loggingcontract.Logger, arguments ...string) error {
+    t.Helper()
+
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     if registerErr := serviceContainer.Register(logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
         return logger, nil
@@ -674,7 +680,7 @@ func runCommandLine(t *testing.T, command *EncryptDatabaseCommand, logger loggin
     engineCommand := &clicontract.CommandContext{
         Name:      command.Name(),
         Flags:     command.Flags(),
-        Writer:    io.Discard,
+        Writer:    writer,
         ErrWriter: io.Discard,
         ExitErrHandler: func(context.Context, *clicontract.CommandContext, error) {
         },
@@ -695,5 +701,5 @@ func newScriptedNotesCommand(t *testing.T, cipherInstance Cipher, rows [][]drive
 
     migrator, stub := newScriptedMigrator(t, scriptedNotesTable(rows))
 
-    return NewEncryptDatabaseCommand(cipherInstance, EncryptDatabaseCommandConfig{Database: migrator.db, SealBindings: sealBindings}), stub
+    return NewEncryptDatabaseCommand(cipherInstance, EncryptDatabaseCommandConfig{Database: migrator.database, SealBindings: sealBindings}), stub
 }

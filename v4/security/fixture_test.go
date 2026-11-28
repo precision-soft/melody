@@ -438,6 +438,7 @@ var _ securitycontract.Token = (*unauthenticatedRoledToken)(nil)
 
 func newTestCompiledFirewallWithRoleHierarchy(name string, roleHierarchy *RoleHierarchy) *CompiledFirewall {
     return NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               name,
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",
@@ -773,7 +774,7 @@ func (instance *csrfFixture) serve(t *testing.T, probe csrfProbe) *httptest.Resp
     }
 
     if "" != probe.sessionId {
-        request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: probe.sessionId})
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: probe.sessionId})
     }
 
     recorder := httptest.NewRecorder()

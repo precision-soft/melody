@@ -732,3 +732,106 @@ func TestReadWriteSplitter_AReservationGivenBackLeavesALaterDateStanding(t *test
         t.Fatalf("expected the reservation given back, got %v", splitter.unreachableReplicas["replica"].failedAt)
     }
 }
+
+func TestReadWriteSplitter_AProbeOutlastingTheIntervalIsNotJoinedByAnotherReader(t *testing.T) {
+    replica := &stallingSplitProvider{stall: make(chan struct{}), entered: make(chan struct{}, 2)}
+    registry, registryErr := NewManagerRegistry(
+        []ProviderDefinition{
+            ProviderDefinition{Name: "primary", Provider: &fakeProvider{}, Parameters: testConnectionParameters, IsDefault: true},
+            ProviderDefinition{Name: "replica", Provider: replica, Parameters: testConnectionParameters},
+        },
+        ManagerRegistryConfig{Logger: &fakeLogger{}},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry: %v", registryErr)
+    }
+
+    var clock atomic.Int64
+    start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
+    splitter.now = func() time.Time { return start.Add(time.Duration(clock.Load())) }
+
+    if _, readerErr := splitter.Reader(testRuntime()); nil != readerErr {
+        t.Fatalf("expected the primary served in place of the replica, got: %v", readerErr)
+    }
+
+    clock.Store(int64(time.Minute))
+
+    probed := make(chan error, 1)
+    go func() {
+        _, probeErr := splitter.Reader(testRuntime())
+        probed <- probeErr
+    }()
+
+    select {
+    case <-replica.entered:
+    case <-time.After(2 * time.Second):
+        t.Fatal("the lapsed interval dialled no probe")
+    }
+
+    clock.Store(int64(3 * time.Minute))
+
+    served := make(chan error, 1)
+    go func() {
+        _, readerErr := splitter.Reader(testRuntime())
+        served <- readerErr
+    }()
+
+    select {
+    case readerErr := <-served:
+        if nil != readerErr {
+            t.Fatalf("expected the primary served beside the long probe, got: %v", readerErr)
+        }
+    case <-time.After(2 * time.Second):
+        close(replica.stall)
+        t.Fatal("a reader joined a probe that outlasted the interval")
+    }
+
+    close(replica.stall)
+
+    if probeErr := <-probed; nil != probeErr {
+        t.Fatalf("expected the probe served by the primary once its dial failed, got: %v", probeErr)
+    }
+
+    if 2 != replica.opens.Load() {
+        t.Fatalf("expected one dial during the probe, got %d", replica.opens.Load()-1)
+    }
+
+    remembered, _ := splitter.unreachableReplicas["replica"]
+    if false == remembered.failedAt.Equal(start.Add(3*time.Minute)) {
+        t.Fatalf("expected the failure dated at the probe's end, got %v", remembered.failedAt)
+    }
+}
+
+func TestReadWriteSplitter_AProbeEndedOtherwiseLetsTheNextIntervalProbe(t *testing.T) {
+    registry, registryErr := NewManagerRegistry(
+        []ProviderDefinition{
+            ProviderDefinition{Name: "primary", Provider: &fakeProvider{}, Parameters: testConnectionParameters, IsDefault: true},
+        },
+        ManagerRegistryConfig{Logger: &fakeLogger{}},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry: %v", registryErr)
+    }
+
+    now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
+    splitter.now = func() time.Time { return now }
+    splitter.unreachableReplicas["replica"] = unreachableReplica{failedAt: now.Add(-time.Minute), err: errors.New("replica is down")}
+
+    reservation, rememberedErr := splitter.rememberedUnreachable("replica")
+    if nil != rememberedErr || false == reservation.reserved {
+        t.Fatalf("expected the lapsed interval reserved, got %v", rememberedErr)
+    }
+
+    if _, beside := splitter.rememberedUnreachable("replica"); nil == beside {
+        t.Fatal("expected a reader beside the probe kept off the replica")
+    }
+
+    splitter.endProbe("replica", reservation)
+    now = now.Add(time.Minute)
+
+    if next, nextErr := splitter.rememberedUnreachable("replica"); nil != nextErr || false == next.reserved {
+        t.Fatalf("expected the next interval to probe again, got %v", nextErr)
+    }
+}

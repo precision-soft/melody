@@ -44,7 +44,7 @@ func newScopeResolverContext(containerInstance *container, scopeInstance *scope)
 
 /* resolutionStack is the live chain of node keys one resolution is building, shared by every view of it so the cycle detection reads one chain. types runs parallel to keys, the canonical type of a type node and nil for a name node, compared by identity. */
 type resolutionStack struct {
-    /* mutex serialises the chain: it belongs to one resolution, but a goroutine a provider starts before it returns can reach it through a retained view (container.Lazy) while the provider still resolves on it. That use is outside the Lazy contract and may read an interleaved chain; the mutex keeps it from being a memory race. */
+    /* a goroutine a provider starts may reach the chain through a retained view while it still resolves; outside the Lazy contract, but no memory race */
     mutex sync.Mutex
     keys  []string
     types []reflect.Type
@@ -248,15 +248,11 @@ func (instance *resolverContext) uncoalescedPhaseRefusalLocked(serviceName strin
         return nil
     }
 
-    return instance.phaseRefusal(serviceName, nil)
+    return instance.phaseRefusal(serviceName)
 }
 
 /* phaseRefusal judges the kind of the resolution in flight: the visible scope's bound kind, otherwise the kind the chain carries, a late creation or a handle over the container carrying its caller's, so the three sources a name is reached through answer alike */
-func (instance *resolverContext) phaseRefusal(serviceName string, serviceType reflect.Type) error {
-    if "" == serviceName {
-        return nil
-    }
-
+func (instance *resolverContext) phaseRefusal(serviceName string) error {
     reservedKind, reserved := instance.containerInstance.phaseReservation(serviceName)
     if false == reserved {
         return nil
@@ -355,25 +351,6 @@ func containerNameStore(
     }
 }
 
-func containerTypeStore(
-    containerInstance *container,
-    canonicalTargetType reflect.Type,
-) instanceStore {
-    return instanceStore{
-        keep: func(value any) (any, bool, error) {
-            if existingValue, exists := containerInstance.typeInstances[canonicalTargetType]; true == exists {
-                return existingValue, true, nil
-            }
-
-            containerInstance.typeInstances[canonicalTargetType] = value
-            containerInstance.recordCreationOrderLocked(containerTypeNodeKey(canonicalTargetType))
-            containerInstance.recordHeldIdentitiesLocked(containerTypeNodeKey(canonicalTargetType), value)
-
-            return value, false, nil
-        },
-    }
-}
-
 func (instance *resolverContext) Get(ctx context.Context, serviceName string) (answeredValue any, answeredErr error) {
     if true == internal.IsNilInterface(ctx) {
         return nil, exception.NewError("context is required in get", exceptioncontract.Context{"serviceName": serviceName}, nil)
@@ -408,23 +385,6 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
     }
 
     parentKey := instance.parentNodeKey()
-
-    /* a resolution with nothing to write — no scope, no node to record an edge for, the instance already built — takes the read lock; anything that records an edge falls through to the exclusive path */
-    if false == instance.scopeVisible() && "" == parentKey {
-        instance.containerInstance.mutex.RLock()
-        memoizedValue, memoized := instance.containerInstance.instances[serviceName]
-        teardownFinished := instance.containerInstance.teardownFinished
-        instance.containerInstance.mutex.RUnlock()
-
-        /* the fast path answers out of the map, so it refuses a finished teardown itself */
-        if true == teardownFinished {
-            return nil, newContainerClosedError(serviceName)
-        }
-
-        if true == memoized {
-            return memoizedValue, nil
-        }
-    }
 
     pushKeyErr := instance.pushKey(nodeKey, nil)
     if nil != pushKeyErr {
@@ -476,6 +436,13 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
         }
     }
 
+    /* reached past the scope's own override and registration, a resolution with no node to record an edge for answers a built container service under the read lock */
+    if "" == parentKey {
+        if memoizedValue, memoized, memoizedErr := instance.memoizedContainerValue(serviceName); true == memoized || nil != memoizedErr {
+            return memoizedValue, memoizedErr
+        }
+    }
+
     instance.containerInstance.mutex.Lock()
     defer instance.containerInstance.mutex.Unlock()
 
@@ -516,7 +483,7 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
             lookup: instance.lookupByName(serviceName),
             create: func(resolver containercontract.Resolver) (any, error, *providerDebugInfo) {
                 if false == providerExists {
-                    if phaseErr := instance.phaseRefusal(serviceName, nil); nil != phaseErr {
+                    if phaseErr := instance.phaseRefusal(serviceName); nil != phaseErr {
                         return nil, phaseErr, nil
                     }
 
@@ -554,6 +521,43 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
     )
 }
 
+/* memoizedContainerValue reads a built container service under the read lock; it answers out of the map, bypassing the creation guard, so it refuses a finished teardown itself */
+func (instance *resolverContext) memoizedContainerValue(serviceName string) (any, bool, error) {
+    instance.containerInstance.mutex.RLock()
+    memoizedValue, memoized := instance.containerInstance.instances[serviceName]
+    teardownFinished := instance.containerInstance.teardownFinished
+    instance.containerInstance.mutex.RUnlock()
+
+    if true == teardownFinished {
+        return nil, false, newContainerClosedError(serviceName)
+    }
+
+    return memoizedValue, memoized, nil
+}
+
+/* memoizedContainerValueByType is memoizedContainerValue for a type standing for one registered name whose type node is already filed, the only case the exclusive path would answer without writing */
+func (instance *resolverContext) memoizedContainerValueByType(canonicalTargetType reflect.Type) (any, bool, error) {
+    instance.containerInstance.mutex.RLock()
+    defer instance.containerInstance.mutex.RUnlock()
+
+    registeredServiceNames := instance.containerInstance.typeRegistrationNamesByType[canonicalTargetType]
+    if 1 != len(registeredServiceNames) {
+        return nil, false, nil
+    }
+
+    if true == instance.containerInstance.teardownFinished {
+        return nil, false, newContainerClosedError(registeredServiceNames[0])
+    }
+
+    if _, filed := instance.containerInstance.typeInstances[canonicalTargetType]; false == filed {
+        return nil, false, nil
+    }
+
+    memoizedValue, memoized := instance.containerInstance.instances[registeredServiceNames[0]]
+
+    return memoizedValue, memoized, nil
+}
+
 /* lookupByName finds a named service for the creation guard: this scope's instance first, then the process-wide one. A closed scope reports nothing; the store raises that failure. */
 func (instance *resolverContext) lookupByName(serviceName string) createWithGuardLookupFunc {
     return func() (any, bool) {
@@ -585,32 +589,35 @@ func (instance *resolverContext) lookupByType(canonicalTargetType reflect.Type) 
     }
 }
 
-/* MustGet panics with the failure FromResolver would return, told apart by a direct assertion where FromResolver asks errors.As: a melody error whole, the service name in its context unless a nested failure already named the service that failed, and a foreign error, a melody error under a foreign wrapper included, wrapped naming the service. */
 func (instance *resolverContext) MustGet(ctx context.Context, serviceName string) any {
     value, getErr := instance.Get(ctx, serviceName)
     if nil != getErr {
-        melodyErr, isMelodyErr := getErr.(*exception.Error)
-        /* the service name is written only where none is named yet, so a nested failure keeps the name of the service that failed */
-        if true == isMelodyErr && nil != melodyErr {
-            if _, named := melodyErr.Context()["serviceName"]; false == named {
-                melodyErr.SetContextValue("serviceName", serviceName)
-            }
-
-            exception.Panic(melodyErr)
-        }
-
-        exception.Panic(
-            exception.NewError(
-                "failed to get service instance",
-                exceptioncontract.Context{
-                    "serviceName": serviceName,
-                },
-                getErr,
-            ),
-        )
+        panicNamingService(getErr, serviceName)
     }
 
     return value
+}
+
+/* panicNamingService is the panic of every Must door resolving a name, told apart by a direct assertion where FromResolver asks errors.As: a melody error whole, the service name in its context unless a nested failure already named the service that failed, and a foreign error, a melody error under a foreign wrapper included, wrapped naming the service. */
+func panicNamingService(getErr error, serviceName string) {
+    melodyErr, isMelodyErr := getErr.(*exception.Error)
+    if true == isMelodyErr && nil != melodyErr {
+        if _, named := melodyErr.Context()["serviceName"]; false == named {
+            melodyErr.SetContextValue("serviceName", serviceName)
+        }
+
+        exception.Panic(melodyErr)
+    }
+
+    exception.Panic(
+        exception.NewError(
+            "failed to get service instance",
+            exceptioncontract.Context{
+                "serviceName": serviceName,
+            },
+            getErr,
+        ),
+    )
 }
 
 func (instance *resolverContext) GetByType(ctx context.Context, targetType reflect.Type) (answeredValue any, answeredErr error) {
@@ -768,6 +775,12 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
         }
     }
 
+    if "" == parentKey {
+        if memoizedValue, memoized, memoizedErr := instance.memoizedContainerValueByType(canonicalTargetType); true == memoized || nil != memoizedErr {
+            return memoizedValue, memoizedErr
+        }
+    }
+
     instance.containerInstance.mutex.Lock()
     defer instance.containerInstance.mutex.Unlock()
 
@@ -840,7 +853,7 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
                 lookup: instance.lookupByName(serviceName),
                 create: func(resolver containercontract.Resolver) (any, error, *providerDebugInfo) {
                     if false == providerExists {
-                        if phaseErr := instance.phaseRefusal(serviceName, nil); nil != phaseErr {
+                        if phaseErr := instance.phaseRefusal(serviceName); nil != phaseErr {
                             return nil, phaseErr, nil
                         }
 
@@ -878,97 +891,55 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
         )
     }
 
-    /* the provider is read under the mutex, since the create closure runs unlocked */
-    provider, providerExists := instance.containerInstance.typeProviders[canonicalTargetType]
+    /* a type registers its provider with its name, so a type no name stands for is not registered; refused as the creation guard refuses once the teardown finished */
+    if true == instance.containerInstance.teardownFinished {
+        return nil, newContainerClosedError(typeKey)
+    }
 
-    return instance.containerInstance.serviceWithCreationGuardLocked(
-        guardedCreation{
-            waitContext:  ctx,
-            requestedKey: requestedKey,
-            creatingKey:  typeKey,
-            ownerNodeKey: nodeKey,
-            getCreatingState: func() (*creationState, bool) {
-                state, exists := instance.containerInstance.creatingByType[typeKey]
-                return state, exists
-            },
-            setCreatingState: func(state *creationState) {
-                instance.containerInstance.creatingByType[typeKey] = state
-            },
-            clearCreatingState: func() {
-                delete(instance.containerInstance.creatingByType, typeKey)
-            },
-            lookup: instance.lookupByType(canonicalTargetType),
-            create: func(resolver containercontract.Resolver) (any, error, *providerDebugInfo) {
-                if false == providerExists {
-                    if phaseErr := instance.phaseRefusal("", canonicalTargetType); nil != phaseErr {
-                        return nil, phaseErr, nil
-                    }
-
-                    return nil, exception.NewError(
-                        "service type is not registered",
-                        exceptioncontract.Context{
-                            "type": canonicalTargetType.String(),
-                        },
-                        ErrServiceNotRegistered,
-                    ), nil
-                }
-
-                providerTypeString := reflect.TypeOf(provider).String()
-
-                providerFunctionString := ""
-                providerPointer := reflect.ValueOf(provider).Pointer()
-                if 0 != providerPointer {
-                    providerFunction := runtime.FuncForPC(providerPointer)
-                    if nil != providerFunction {
-                        providerFunctionString = providerFunction.Name()
-                    }
-                }
-
-                createdValue, createErr := provider(resolver)
-
-                return createdValue, createErr, &providerDebugInfo{
-                    providerTypeString:     providerTypeString,
-                    providerFunctionString: providerFunctionString,
-                }
-            },
-            store:         containerTypeStore(instance.containerInstance, canonicalTargetType),
-            suspendsScope: true,
+    return nil, exception.NewError(
+        "service type is not registered",
+        exceptioncontract.Context{
+            "type": canonicalTargetType.String(),
         },
-        instance,
+        ErrServiceNotRegistered,
     )
 }
 
-/* MustGetByType panics with the failure FromResolverByType would return: a melody error whole, the type written into its context only where no nested failure named one — as MustGet writes the name —, and a foreign error wrapped naming the type. */
 func (instance *resolverContext) MustGetByType(ctx context.Context, targetType reflect.Type) any {
     value, getByTypeErr := instance.GetByType(ctx, targetType)
     if nil != getByTypeErr {
-        typeString := ""
-        if nil != targetType {
-            typeString = targetType.String()
-        }
-
-        melodyErr, isMelodyErr := getByTypeErr.(*exception.Error)
-        if true == isMelodyErr && nil != melodyErr {
-            /* a nested failure keeps the type of the service that failed: the outer type would point the reader at a service that is registered */
-            if false == failureNamesAnotherType(melodyErr, "type", typeString) {
-                melodyErr.SetContextValue("type", typeString)
-            }
-
-            exception.Panic(melodyErr)
-        }
-
-        exception.Panic(
-            exception.NewError(
-                "failed to get service instance by type",
-                exceptioncontract.Context{
-                    "type": typeString,
-                },
-                getByTypeErr,
-            ),
-        )
+        panicNamingServiceType(getByTypeErr, targetType)
     }
 
     return value
+}
+
+/* panicNamingServiceType is the panic of every Must door resolving a type: a melody error whole, the type written under the type key only where no nested failure named one, as panicNamingService writes the name, and a foreign error wrapped naming the type. */
+func panicNamingServiceType(getByTypeErr error, targetType reflect.Type) {
+    typeString := ""
+    if nil != targetType {
+        typeString = targetType.String()
+    }
+
+    melodyErr, isMelodyErr := getByTypeErr.(*exception.Error)
+    if true == isMelodyErr && nil != melodyErr {
+        /* a nested failure keeps the type of the service that failed: the outer type would point the reader at a service that is registered */
+        if false == failureNamesAnotherType(melodyErr, "type", typeString) {
+            melodyErr.SetContextValue("type", typeString)
+        }
+
+        exception.Panic(melodyErr)
+    }
+
+    exception.Panic(
+        exception.NewError(
+            "failed to get service instance by type",
+            exceptioncontract.Context{
+                "type": typeString,
+            },
+            getByTypeErr,
+        ),
+    )
 }
 
 /* Runtime is a snapshot of the resolution in flight: a provider keeps the resolver, not its runtime */

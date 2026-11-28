@@ -115,13 +115,13 @@ func NewLeaderGate(locker lockcontract.Locker, name string, config LeaderGateCon
             message = "an unlimited leader gate ttl needs a session-style locker"
         }
 
+        refusalContext := constructionRefusalContext(createErr, leaderGateTtlRule.Name)
+        refusalContext["name"] = name
+
         exception.Panic(
             exception.NewError(
                 message,
-                exceptioncontract.Context{
-                    "field": leaderGateTtlRule.Name,
-                    "name":  name,
-                },
+                refusalContext,
                 createErr,
             ),
         )
@@ -700,7 +700,7 @@ func nextCampaignBackoff(current time.Duration, retryInterval time.Duration, max
     return next
 }
 
-func sleepUnlessDone(runContext interface{ Done() <-chan struct{} }, delay time.Duration) bool {
+func sleepUnlessDone(runContext context.Context, delay time.Duration) bool {
     timer := time.NewTimer(delay)
     defer timer.Stop()
 

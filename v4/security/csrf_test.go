@@ -410,3 +410,17 @@ func TestRefuseForgedRequest_FieldRead_OnEveryMethodTheCheckGuards(t *testing.T)
         expectCsrfStatus(t, fixture.serve(t, csrfProbe{method: method, sessionId: sessionId, body: http.DefaultCsrfFieldName + "=" + token, contentType: "application/x-www-form-urlencoded"}), nethttp.StatusOK, method+" field")
     }
 }
+
+type requestWithoutHttpRequest struct {
+    httpcontract.Request
+}
+
+func (instance *requestWithoutHttpRequest) HttpRequest() *nethttp.Request {
+    return nil
+}
+
+func TestRequestIsCrossSite_ARequestWithoutAnHttpRequestIsNotCrossSite(t *testing.T) {
+    if true == RequestIsCrossSite(&requestWithoutHttpRequest{}) || true == RequestIsCrossSite(nil) {
+        t.Fatal("expected a request carrying no http request read as not cross-site")
+    }
+}

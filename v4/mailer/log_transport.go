@@ -3,31 +3,48 @@ package mailer
 import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
 )
 
-/* NewLogTransport answers a transport that writes the recipients (To, Cc, Bcc), the subject, both bodies and each attachment's metadata to the logger instead of delivering the message, so a development app never sends real mail. */
-func NewLogTransport(logger loggingcontract.Logger) *LogTransport {
-    return &LogTransport{logger: logger}
+/* LogTransportConfig configures the log transport; the zero value is the framework's. */
+type LogTransportConfig struct {
+    /* Logger is the logger the messages are written to: the runtime's logger when left out, the emergency logger when the runtime has none either; a typed nil is refused naming the field. */
+    Logger loggingcontract.Logger
+}
+
+/* NewLogTransport answers a transport that writes the recipients (To, Cc, Bcc), the subject, both bodies and each attachment's metadata to a logger instead of delivering the message, so a development app never sends real mail. */
+func NewLogTransport(config LogTransportConfig) *LogTransport {
+    if nil != config.Logger {
+        if _, loggerErr := logging.ResolveOptionalLogger(config.Logger, "mailer log transport", "LogTransportConfig.Logger"); nil != loggerErr {
+            exception.Panic(exception.FromError(loggerErr))
+        }
+    }
+
+    return &LogTransport{logger: config.Logger}
 }
 
 type LogTransport struct {
     logger loggingcontract.Logger
 }
 
-/* Send prefers the logger supplied at construction; when it is nil the runtime's logger is resolved quietly, and with neither the send is a no-op. It builds no wire message, so it answers the zero receipt. */
+/* Send writes to the logger configured, else to the runtime's, else to the emergency logger, so a message is never dropped behind a successful send. It builds no wire message, so it answers the zero receipt. */
 func (instance *LogTransport) Send(runtimeInstance containercontract.Runtime, message mailercontract.Message) (mailercontract.Receipt, error) {
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "mailer.LogTransport.Send"); nil != refuseErr {
+        return mailercontract.Receipt{}, refuseErr
+    }
+
     logger := instance.logger
-    if true == internal.IsNilInterface(logger) {
+    if nil == logger {
         resolved, _ := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
         logger = resolved
     }
 
     if true == internal.IsNilInterface(logger) {
-        return mailercontract.Receipt{}, nil
+        logger = logging.EmergencyLogger()
     }
 
     logger.Info(

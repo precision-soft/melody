@@ -15,61 +15,51 @@ MODE_STRING="all"
 SKIP_LIVE_BOOLEAN="false"
 FRESH_BOOLEAN="false"
 
-ARGUMENT_LIST=()
+MODE_FLAG_STRING=""
+
+# every argument is read, so a mistyped second flag is refused rather than ignored into a full run with live lanes
 for ARGUMENT_STRING in "$@"; do
-    if [[ "--fresh" = "${ARGUMENT_STRING}" ]]; then
-        FRESH_BOOLEAN="true"
-        continue
-    fi
-    ARGUMENT_LIST+=("${ARGUMENT_STRING}")
+    case "${ARGUMENT_STRING}" in
+        -h)
+            println "usage: all.sh [-h] [--all | --staged | --live | --e2e | --vulncheck | --compatibility | --apidiff | --defaults] [--skip-live] [--fresh]"
+            println ""
+            println "  -h               show this help and exit"
+            println "  --all            validate all modules, the live integration suites and the live e2e run (default)"
+            println "  --staged         validate only modules with staged changes (the vulnerability check runs only when a go.mod or go.sum is staged, the compatibility and api surface checks when any go source, go.mod or go.sum outside the example applications and the dev harness is)"
+            println "  --live           run only the live integration suites (mirrors the ci live job)"
+            println "  --e2e            run only the live e2e harness and stack checks (mirrors the ci e2e job)"
+            println "  --vulncheck      run only the govulncheck lane against the vulncheck baseline"
+            println "  --compatibility  run only the lane that builds every integration against the version its go.mod pins"
+            println "  --apidiff        run only the lane that compares the exported surface of every published module with its last tag"
+            println "  --defaults       run only the lane that checks v4/.documentation/DEFAULTS.md against the defaults of every v4-line module"
+            println "  --skip-live      leave the live suites and the e2e run out of --all, for a hand run with no backends"
+            println "  --fresh          run every unit of --all, ignoring the unit cache, and record them again"
+            println ""
+            println "--all skips a unit (a module of a lane, or a whole lane) whose inputs are unchanged since it last ran green,"
+            println "recorded under .temp/validate-cache/; the documentary lanes always run, and vulncheck is recorded per utc day"
+            exit 0
+            ;;
+        --fresh)
+            FRESH_BOOLEAN="true"
+            ;;
+        --skip-live)
+            SKIP_LIVE_BOOLEAN="true"
+            ;;
+        --staged | --all | --live | --e2e | --vulncheck | --compatibility | --apidiff | --defaults)
+            if [[ "" != "${MODE_FLAG_STRING}" && "${ARGUMENT_STRING}" != "${MODE_FLAG_STRING}" ]]; then
+                fail "two modes given: ${MODE_FLAG_STRING} and ${ARGUMENT_STRING}; a run takes one"
+            fi
+            MODE_FLAG_STRING="${ARGUMENT_STRING}"
+            MODE_STRING="${ARGUMENT_STRING#--}"
+            ;;
+        *)
+            fail "unknown flag: ${ARGUMENT_STRING}"
+            ;;
+    esac
 done
-set -- "${ARGUMENT_LIST[@]+"${ARGUMENT_LIST[@]}"}"
 
-if [[ "" = "${1-}" ]]; then
-    :
-elif [[ "-h" = "${1-}" ]]; then
-    println "usage: all.sh [-h] [--all | --staged | --live | --e2e | --vulncheck | --compatibility | --apidiff | --defaults] [--skip-live] [--fresh]"
-    println ""
-    println "  -h               show this help and exit"
-    println "  --all            validate all modules, the live integration suites and the live e2e run (default)"
-    println "  --staged         validate only modules with staged changes (the vulnerability check runs only when a go.mod or go.sum is staged, the compatibility and api surface checks when any go source, go.mod or go.sum outside the example applications and the dev harness is)"
-    println "  --live           run only the live integration suites (mirrors the ci live job)"
-    println "  --e2e            run only the live e2e harness and stack checks (mirrors the ci e2e job)"
-    println "  --vulncheck      run only the govulncheck lane against the vulncheck baseline"
-    println "  --compatibility  run only the lane that builds every integration against the version its go.mod pins"
-    println "  --apidiff        run only the lane that compares the exported surface of every published module with its last tag"
-    println "  --defaults       run only the lane that checks v4/.documentation/DEFAULTS.md against the defaults of every v4-line module"
-    println "  --skip-live      leave the live suites and the e2e run out of --all, for a hand run with no backends"
-    println "  --fresh          run every unit of --all, ignoring the unit cache, and record them again"
-    println ""
-    println "--all skips a unit (a module of a lane, or a whole lane) whose inputs are unchanged since it last ran green,"
-    println "recorded under .temp/validate-cache/; the documentary lanes always run, and vulncheck is recorded per utc day"
-    exit 0
-elif [[ "--staged" = "${1-}" ]]; then
-    MODE_STRING="staged"
-elif [[ "--all" = "${1-}" ]]; then
-    MODE_STRING="all"
-elif [[ "--live" = "${1-}" ]]; then
-    MODE_STRING="live"
-elif [[ "--e2e" = "${1-}" ]]; then
-    MODE_STRING="e2e"
-elif [[ "--vulncheck" = "${1-}" ]]; then
-    MODE_STRING="vulncheck"
-elif [[ "--compatibility" = "${1-}" ]]; then
-    MODE_STRING="compatibility"
-elif [[ "--apidiff" = "${1-}" ]]; then
-    MODE_STRING="apidiff"
-elif [[ "--defaults" = "${1-}" ]]; then
-    MODE_STRING="defaults"
-elif [[ "--skip-live" = "${1-}" ]]; then
-    MODE_STRING="all"
-    SKIP_LIVE_BOOLEAN="true"
-else
-    fail "unknown flag: ${1}"
-fi
-
-if [[ "--skip-live" = "${2-}" ]]; then
-    SKIP_LIVE_BOOLEAN="true"
+if [[ "true" = "${SKIP_LIVE_BOOLEAN}" && "all" != "${MODE_STRING}" ]]; then
+    fail "--skip-live goes with --all only: the other modes run no live suite to leave out"
 fi
 
 if [[ "true" = "${FRESH_BOOLEAN}" && "all" != "${MODE_STRING}" ]]; then
@@ -156,6 +146,9 @@ LIVE_SERVICE_NAME_STRING_LIST=(
 
 LIVE_ENVIRONMENT_EXPORT_STRING="export AMQP_DSN='amqp://guest:guest@rabbitmq:5672/' REDIS_ADDRESS='redis:6379' MYSQL_DSN='melody:melody@tcp(mysql:3306)/melody_example' PGSQL_HOST='postgres' PGSQL_PORT='5432' PGSQL_DATABASE='melody_test' PGSQL_USER='melody' PGSQL_PASSWORD='melody' POSTGRES_DSN='postgres://melody:melody@postgres:5432/melody_test?sslmode=disable' MINIO_ENDPOINT='localstack:4566' MINIO_ACCESS_KEY='test' MINIO_SECRET_KEY='test'"
 
+# the live job of .github/workflows/ci.yml names the same tests in the same order
+LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING="TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider TestRegisterServerSentEventHubService_ClosesTheHubBeforeTheRedisConnectionItsBackplaneCaptured TestOutboxSchema_EnsureSchemaAddsTheSendTimeOnMySql TestOutboxSchema_EnsureSchemaAddsTheHeadersAndTheTransportOnMySql TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue"
+
 
 # every integration module is discovered rather than listed, so a module added later joins this lane without
 # anyone remembering to register it — the list that had to be maintained by hand is exactly the one that gets
@@ -180,11 +173,17 @@ run_live_go_suites() {
 
     # the bookkeeping init of the examples whose journal lives on postgres (v1, v3 and v4; v2's is mysql-only) against a
     # live postgres: twelve connections creating the same bun tables at once, the race two replicas booting together
-    # run; the examples are not integration modules, so they are named
+    # run; the examples are not integration modules, so they are named. named-test.sh fails a unit whose named test
+    # skipped or matched nothing, which `go test -run` answers ok
     for LIVE_EXAMPLE_RELATIVE_PATH_STRING in .example v3/.example v4/.example; do
         UNIT_MODULE_LIST+=("${LIVE_EXAMPLE_RELATIVE_PATH_STRING}")
-        UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/${LIVE_EXAMPLE_RELATIVE_PATH_STRING} && go test -race -count=1 -run TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres ./migration")
+        UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/${LIVE_EXAMPLE_RELATIVE_PATH_STRING} && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./migration TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres")
     done
+
+    # the v4 example's tests gated on redis and mysql: the second factor budget's failed release, the namespaces over
+    # one client, the server-sent event backplane and its teardown edge, the outbox schema and the catalogue heal
+    UNIT_MODULE_LIST+=("v4/.example")
+    UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/v4/.example && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./config ${LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING}")
 
     local UNIT_KEY_LIST=()
     local BACKEND_NEEDED_BOOLEAN="false"
@@ -751,6 +750,7 @@ VALIDATION_CACHE_INFRASTRUCTURE_PATH_LIST=(
     ".dev/run-batch.sh"
     ".dev/utility.sh"
     ".dev/validate/all.sh"
+    ".dev/validate/named-test.sh"
     "go.work"
     "go.work.sum"
 )

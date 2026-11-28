@@ -1,13 +1,12 @@
 package http
 
 import (
-    "github.com/precision-soft/melody/v4/internal"
-
     "time"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 

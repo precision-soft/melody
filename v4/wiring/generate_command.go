@@ -7,8 +7,8 @@ import (
     "path/filepath"
     "sort"
     "strings"
-    "unicode"
 
+    "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     "github.com/precision-soft/melody/v4/config"
@@ -21,7 +21,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* NewGenerateCommand builds the command that renders the service registrations for a bind set into the target the config declares, the package config when it names none. It runs inside the application, so it checks every bind against the parameters the running configuration actually declares instead of against a copy of them. The output package must not be one the scanned constructors take types from: the generated file would import its own package. */
+/* NewGenerateCommand builds the command that renders the service registrations for a bind set into the target the config declares, Generate's defaults filling what it leaves out. It runs inside the application, so it checks every bind against the parameters the running configuration actually declares instead of against a copy of them. The output package must not be one the scanned constructors take types from: the generated file would import its own package. */
 func NewGenerateCommand(bindSet *BindSet, config GenerateConfig) *GenerateCommand {
     return &GenerateCommand{
         bindSet: bindSet,
@@ -91,20 +91,9 @@ func (instance *GenerateCommand) Run(
         declaredParameters[name] = true
     }
 
-    buildTags, buildTagsErr := splitBuildTags(strings.Join(instance.config.BuildTags, ","))
-    if nil != buildTagsErr {
-        return buildTagsErr
-    }
-
-    target := instance.config
-    target.BuildTags = buildTags
-    if "" == target.PackageName {
-        target.PackageName = "config"
-    }
-
     source, report, generateErr := Generate(&GenerateRequest{
         ProjectDirectory:   projectDirectory,
-        Config:             target,
+        Config:             instance.config,
         BindSet:            instance.bindSet,
         DeclaredParameters: declaredParameters,
     })
@@ -155,7 +144,9 @@ func (instance *GenerateCommand) Run(
 
     outputPath := commandContext.String("out")
     if "" == outputPath {
-        fmt.Fprint(commandContext.Writer, source)
+        if _, writeErr := fmt.Fprint(commandContext.Writer, source); nil != writeErr {
+            return refusedWithItsReason(commandContext, exception.NewError("could not write the generated wiring to the command's output", nil, writeErr))
+        }
 
         return nil
     }
@@ -165,7 +156,7 @@ func (instance *GenerateCommand) Run(
     }
 
     /* the scan walks what a symlink resolves to, so containment is read on the resolved paths: an --out reaching a scanned directory through a link, or a scanned directory named through one, is still inside it */
-    /* a generated file inside a scanned directory would be read back by the next scan with a package clause the sources there do not carry, and the package would stop compiling, so the output must not be inside a scanned directory. Containment is read on path components, as the static file server reads it, and a relative path the two cannot be related on is refused. */
+    /* a generated file inside a scanned directory would be read back by the next scan and break the package, so it is refused */
     for _, packageBinding := range instance.bindSet.Packages() {
         scannedDirectory := packageBinding.Directory()
         if false == filepath.IsAbs(scannedDirectory) {
@@ -420,53 +411,6 @@ func pluralConstructors(count int) string {
     return "constructors"
 }
 
-/* splitBuildTags parses the comma-separated tag list. A build context carries plain tag identifiers, so a negation or a space-separated pair is refused here: it would match no file, and the tagged services would silently stay missing while strict reports success. */
-func splitBuildTags(tags string) ([]string, error) {
-    if "" == tags {
-        return nil, nil
-    }
-
-    buildTags := make([]string, 0)
-    for _, tag := range strings.Split(tags, ",") {
-        trimmedTag := strings.TrimSpace(tag)
-        if "" == trimmedTag {
-            continue
-        }
-
-        if false == isBuildTagIdentifier(trimmedTag) {
-            return nil, exception.NewError(
-                "a build tag must be a plain tag identifier, not a constraint expression",
-                map[string]any{
-                    "tag":  trimmedTag,
-                    "tags": tags,
-                },
-                nil,
-            )
-        }
-
-        buildTags = append(buildTags, trimmedTag)
-    }
-
-    return buildTags, nil
-}
-
-/* isBuildTagIdentifier mirrors go/build's own isValidTag so a tag the go tool would accept is never rejected here: any unicode letter or digit, plus underscore and dot. */
-func isBuildTagIdentifier(tag string) bool {
-    for _, character := range tag {
-        if true == unicode.IsLetter(character) || true == unicode.IsDigit(character) {
-            continue
-        }
-
-        if '_' == character || '.' == character {
-            continue
-        }
-
-        return false
-    }
-
-    return true
-}
-
 /* refusedWithItsReason writes a refusal and the cause chain beneath it to the operator's terminal, since the process's exit line prints the refusal's message alone and the reason of a refused read or write — a permission, a missing directory — lives in its cause. The chain goes to the error stream, where the engine reports a failure, never to the command's writer, which a redirected run sends to a file and which carries the generated source, and it is escaped as the engine escapes its own banner, since a path is the operator's own text; the refusal is answered unchanged, so the journal records the refusal's own message */
 func refusedWithItsReason(commandContext *clicontract.CommandContext, refusalErr error) error {
     errorWriter := io.Writer(os.Stderr)
@@ -474,9 +418,18 @@ func refusedWithItsReason(commandContext *clicontract.CommandContext, refusalErr
         errorWriter = commandContext.ErrWriter
     }
 
-    _, _ = fmt.Fprintln(errorWriter, internal.EscapeControlCharacters(readableCauseChain(exception.BuildCauseChain(refusalErr, 8))))
+    _, _ = fmt.Fprintln(errorWriter, internal.EscapeControlCharacters(readableCauseChain(exception.BuildCauseChain(refusalErr, causeChainDepthOf(commandContext)))))
 
     return refusalErr
+}
+
+/* causeChainDepthOf answers the causes the run's [error] line carries, RootConfig.ErrorCauseChainDepth as NewRoot resolved it, the cli rule's default on a tree NewRoot did not build */
+func causeChainDepthOf(commandContext *clicontract.CommandContext) int {
+    if depth, isDepth := commandContext.Root().Metadata[cli.MetadataErrorCauseChainDepth].(int); true == isDepth {
+        return depth
+    }
+
+    return cli.ErrorCauseChainDepthRule().Default
 }
 
 /* readableCauseChain joins the chain's links for a terminal, leaving out a link the previous one already ends with, as an *fs.PathError ends with the errno it wraps */

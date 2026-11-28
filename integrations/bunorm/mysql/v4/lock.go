@@ -53,20 +53,27 @@ func newLocker(database *bun.DB, releaseTimeout time.Duration) *Locker {
     }
 
     return &Locker{
-        database:       database,
+        source:         &databaseSource{database: database},
+        releaseTimeout: releaseTimeout,
+    }
+}
+
+func newLockerFromFactory(databaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error), releaseTimeout time.Duration) *Locker {
+    return &Locker{
+        source:         &databaseSource{databaseFactory: databaseFactory},
         releaseTimeout: releaseTimeout,
     }
 }
 
 type Locker struct {
-    database       *bun.DB
+    source         *databaseSource
     releaseTimeout time.Duration
 }
 
 /* CreateLock answers a session lock, which holds until its connection drops and has no lease, so the options are ignored and every state of their ttl, unlimited included, is admitted: it answers no error. */
 func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
     return &mysqlLock{
-        database:       instance.database,
+        source:         instance.source,
         name:           name,
         lockName:       boundedLockName(name),
         releaseTimeout: instance.releaseTimeout,
@@ -75,7 +82,7 @@ func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockO
 
 /* mysqlLock carries the name the caller gave and the folded form the server was asked for, and every error context names both. */
 type mysqlLock struct {
-    database       *bun.DB
+    source         *databaseSource
     name           string
     lockName       string
     releaseTimeout time.Duration
@@ -85,6 +92,10 @@ type mysqlLock struct {
 }
 
 func (instance *mysqlLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "mysql.mysqlLock.Acquire"); nil != nilErr {
+        return false, nilErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -95,7 +106,12 @@ func (instance *mysqlLock) Acquire(runtimeInstance containercontract.Runtime) (b
         }
     }
 
-    connection, connectionErr := instance.database.DB.Conn(runtimeInstance.Context())
+    database, databaseErr := instance.source.resolve(runtimeInstance)
+    if nil != databaseErr {
+        return false, databaseErr
+    }
+
+    connection, connectionErr := database.DB.Conn(runtimeInstance.Context())
     if nil != connectionErr {
         return false, exception.NewError("mysql lock connection failed", map[string]any{"name": instance.name, "lockName": instance.lockName}, connectionErr)
     }

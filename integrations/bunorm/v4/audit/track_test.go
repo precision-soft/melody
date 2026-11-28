@@ -580,3 +580,44 @@ func TestTracker_UpdateReadsTheBeforeImageIntoAModelHoldingNothingOfTheNewOne(t 
         t.Fatalf("expected the added key recorded against the stored map alone, got %s", changes)
     }
 }
+
+func TestTracker_InsertOfASliceRecordsOneEntryPerRow(t *testing.T) {
+    tracker, _, storage := newScriptedTracker(nil)
+
+    rows := []*auditedAccount{{Id: 41, Name: "first"}, {Id: 42, Name: "second"}}
+    if insertErr := tracker.Insert(context.Background(), "user", "", &rows); nil != insertErr {
+        t.Fatalf("insert: %v", insertErr)
+    }
+
+    if 2 != len(storage.saves) {
+        t.Fatalf("expected one entry per row, got %d", len(storage.saves))
+    }
+
+    for index, expected := range []struct {
+        entityId string
+        name     string
+    }{{entityId: "41", name: "first"}, {entityId: "42", name: "second"}} {
+        entry := storage.saves[index].entries[0]
+        if expected.entityId != entry.EntityId || false == strings.Contains(entry.Changes, expected.name) {
+            t.Fatalf("row %d: expected entity %s carrying %s, got %q %s", index, expected.entityId, expected.name, entry.EntityId, entry.Changes)
+        }
+    }
+
+    values := []auditedAccount{{Id: 43, Name: "third"}}
+    if insertErr := tracker.Insert(context.Background(), "user", "", &values); nil != insertErr || 3 != len(storage.saves) || "43" != storage.saves[2].entries[0].EntityId {
+        t.Fatalf("expected a slice of values recorded per row, got %v", insertErr)
+    }
+}
+
+func TestTracker_InsertOfASliceRefusesACallerSuppliedIdentifier(t *testing.T) {
+    tracker, scripted, storage := newScriptedTracker(nil)
+
+    rows := []*auditedAccount{{Id: 41, Name: "first"}}
+    if insertErr := tracker.Insert(context.Background(), "user", "41", &rows); nil == insertErr {
+        t.Fatal("expected one identifier for several rows refused")
+    }
+
+    if 0 != len(storage.saves) || 0 != len(scripted.statements) {
+        t.Fatalf("expected nothing written, got %d entries and %q", len(storage.saves), scripted.statements)
+    }
+}

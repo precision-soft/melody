@@ -19,7 +19,7 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* CompiledFirewallConfig is everything a compiled firewall is built from, for a caller that compiles by hand; securityconfig.Compile builds it from a declaration. Name and Matcher are required; a nil Rules entry is refused by its index; a Source left empty reads as SourceNone. */
+/* CompiledFirewallConfig is everything a compiled firewall is built from, for a caller that compiles by hand; securityconfig.Compile builds it from a declaration. Name and Matcher are required; a nil Rules entry is refused by its index; a Source left empty reads as SourceNone; a TokenSource left out answers the anonymous token on every request, so nothing a rule protects is granted. */
 type CompiledFirewallConfig struct {
     Name               string
     Matcher            securitycontract.Matcher
@@ -102,6 +102,39 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         }
     }
 
+    tokenSource := config.TokenSource
+    if true == internal.IsNilInterface(tokenSource) {
+        tokenSource = NewAnonymousTokenSource()
+    }
+
+    if "" != config.LoginPath && true == internal.IsNilInterface(config.LoginHandler) {
+        exception.Panic(
+            exception.NewError(
+                "a security firewall door declares a path without a handler",
+                exceptioncontract.Context{
+                    "firewallName": config.Name,
+                    "field":        "CompiledFirewallConfig.LoginHandler",
+                    "path":         config.LoginPath,
+                },
+                nil,
+            ),
+        )
+    }
+
+    if "" != config.LogoutPath && true == internal.IsNilInterface(config.LogoutHandler) {
+        exception.Panic(
+            exception.NewError(
+                "a security firewall door declares a path without a handler",
+                exceptioncontract.Context{
+                    "firewallName": config.Name,
+                    "field":        "CompiledFirewallConfig.LogoutHandler",
+                    "path":         config.LogoutPath,
+                },
+                nil,
+            ),
+        )
+    }
+
     unavailableRetryAfter, retryAfterErr := melodyconfig.ResolveUnavailableRetryAfter(config.UnavailableRetryAfter, "CompiledFirewallConfig.UnavailableRetryAfter")
     if nil != retryAfterErr {
         refusal := exception.FromError(retryAfterErr)
@@ -118,7 +151,7 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         exception.Panic(refusal)
     }
 
-    stateless := false == internal.IsNilInterface(config.TokenSource) && true == config.TokenSource.Stateless()
+    stateless := tokenSource.Stateless()
 
     if "" != config.CsrfTokenPath && (CsrfModeDisabled == csrf.Mode || true == stateless) {
         cause := "stateless"
@@ -151,7 +184,7 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         matcherDescription:          config.MatcherDescription,
         rules:                       append([]securitycontract.Rule{}, config.Rules...),
         firewall:                    firewall,
-        tokenSource:                 config.TokenSource,
+        tokenSource:                 tokenSource,
         accessControl:               config.AccessControl,
         accessDecisionManager:       config.AccessDecisionManager,
         roleHierarchy:               config.RoleHierarchy,
@@ -300,13 +333,13 @@ func (instance *CompiledFirewall) LogoutPath() string {
     return instance.logoutPath
 }
 
-/* Login runs the firewall's login handler and leaves the session id as it was: the door rotates it first when it authenticated the credentials, and a handler behind a door with no authenticator that writes an identity into the session rotates the id itself, through http.RegenerateRequestSession, since only it knows when the privilege changes; a login that does not rotate is open to session fixation. A handler error raises security.login.failure only when it answers 401 or 403, a refused credential, and a failed dispatch of the event is filed at Error with the refusal kept. */
+/* Login runs the firewall's login handler and leaves the session id as it was: the door rotates it first when it authenticated the credentials, and a handler behind a door with no authenticator that writes an identity into the session rotates the id itself, through http.RegenerateRequestSession, since only it knows when the privilege changes; a login that does not rotate is open to session fixation. A handler error raises security.login.failure only when it answers 401 or 403, a refused credential, and a failed dispatch of the event is filed at Error with the refusal kept. A result with no token, or with a token that is not authenticated, is refused as an error naming the firewall, before security.login.success. */
 func (instance *CompiledFirewall) Login(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
     input securitycontract.LoginInput,
 ) (*securitycontract.LoginResult, error) {
-    /* IsNilInterface: the handler comes through NewCompiledFirewall unvalidated, so a typed nil must not reach the call below */
+    /* a firewall with no login path holds no handler, and Login is exported, so a typed nil must not reach the call below */
     if true == internal.IsNilInterface(instance.loginHandler) {
         return nil, exception.NewError(
             "firewall login handler is nil",
@@ -347,6 +380,18 @@ func (instance *CompiledFirewall) Login(
     if true == internal.IsNilInterface(result.Token) {
         return nil, exception.NewError(
             "firewall login handler returned nil token",
+            exceptioncontract.Context{
+                "firewallName": instance.name,
+            },
+            nil,
+        )
+    }
+
+    if false == result.Token.IsAuthenticated() {
+        http.CloseDiscardedResponseBody(result.Response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
+
+        return nil, exception.NewError(
+            "firewall login handler returned an unauthenticated token",
             exceptioncontract.Context{
                 "firewallName": instance.name,
             },

@@ -24,6 +24,8 @@ const RequestAttributeScheme = "_scheme"
 
 const requestAttributeSession = "_session"
 
+const requestAttributeSessionCookieName = "_session_cookie_name"
+
 /* RequestConfig is what a request is built with beyond its http request and its runtime; every zero value is the default. */
 type RequestConfig struct {
     /* RouteParameters are the parameters the matched route extracted from the path; nil is no parameter. */

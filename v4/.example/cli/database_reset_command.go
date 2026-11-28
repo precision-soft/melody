@@ -6,7 +6,9 @@ import (
     "io"
     "os"
 
+    "github.com/go-sql-driver/mysql"
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
+    "github.com/precision-soft/melody/integrations/outbox/v4"
     "github.com/precision-soft/melody/v4/.example/migration"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/repository"
@@ -21,7 +23,7 @@ import (
 
 const databaseResetFlagForce = "force"
 
-/* DatabaseResetCommand brings this example's databases back to the state a fresh volume would be in: the tables its migration sets own are dropped, the bun bookkeeping is recreated, the schema is applied again, the audit trail is emptied and the nomenclature reseeded. An example has one state and no migration that repairs its history, so an older volume is answered here, by a command an operator runs deliberately; it is the application's command because dropping a whole schema is no door a published module should grow. The audit rows are emptied because the identifier sequence is dropped with the schema and the reseed hands the identifiers out again, so a trail left standing would give the next user-4 the last one's history; the outbox is left alone, its rows being messages still to deliver. */
+/* DatabaseResetCommand brings the example's databases back to a fresh volume's state: the owned tables dropped, the bun bookkeeping and the schema recreated, the audit trail and the outbox emptied, since the reseed hands the identifiers out again, and the nomenclature reseeded. */
 type DatabaseResetCommand struct{}
 
 func NewDatabaseResetCommand() *DatabaseResetCommand {
@@ -55,7 +57,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         return resolveErr
     }
 
-    /* the archive is resolved BEFORE the plan is printed, not before it is used: the plan has to name the archive's tables when there is an archive, and a plan that named what it would not touch — or stayed silent about what it would — is the one thing this refusal exists to prevent. */
+    /* resolved before the plan is printed, since the plan names the archive's tables */
     archiveStorage, archiveResolveErr := melodyruntime.FromRuntime[*persistence.ArchiveStorage](
         runtimeInstance,
         persistence.ServiceArchiveStorage,
@@ -64,7 +66,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         return archiveResolveErr
     }
 
-    /* the command is registered whether or not a database is configured, so the command surface does not change between environments; without one it fails with the reason instead of being quietly absent. The two databases are two switches, so the refusal is for the environment that wired NEITHER: an archive wired alone is reset alone, the way a catalogue wired alone is. */
+    /* registered in every environment so the command surface is stable; refused only when neither database is wired */
     if false == storage.IsPersistent() && false == archiveStorage.IsPersistent() {
         return exception.NewError(
             "the example has no database configured, so there is nothing to reset",
@@ -90,7 +92,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         return nil
     }
 
-    /* the cache is resolved before the first drop, so a cache the reset cannot reach refuses it before anything is touched; and it is cleared on every exit from here on, a failed step included, since a reset that dropped rows and then failed leaves the cache holding entities the database does not hold. A failed clear is joined to the step's failure, which stays first. */
+    /* resolved before the first drop and cleared on every exit, since a failed reset leaves the cache holding rows the database lost */
     cacheInstance, cacheErr := resolveCache(runtimeInstance)
     if nil != cacheErr {
         return cacheErr
@@ -116,7 +118,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
     /* the runtime's context, not a background one: the drops run under the same signal every other command of this application honours, so an operator's interrupt is not the one thing a reset ignores */
     ctx := runtimeInstance.Context()
 
-    /* the catalogue is brought whole (dropped, recreated, its trail emptied and reseeded) before the archive is touched, so a refusal of the independent archive cannot leave an empty catalogue behind a non-zero exit. Each step reports itself as it completes, so after a failure the operator reads what happened, not only what was planned. */
+    /* the catalogue is reset whole before the archive, so an archive refusal cannot leave an empty catalogue behind */
     if true == storage.IsPersistent() {
         if resetErr := migration.Reset(ctx, storage.Database()); nil != resetErr {
             return databaseResetStepFailure("dropping and recreating the schema", "catalogue", databaseLocationLabel(storage.Location()), resetErr)
@@ -139,6 +141,12 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         }
 
         fmt.Fprintln(writer, "catalogue reset: the audit trail was emptied")
+
+        if outboxErr := clearOutbox(runtimeInstance, storage); nil != outboxErr {
+            return databaseResetStepFailure("emptying the outbox", "catalogue", databaseLocationLabel(storage.Location()), outboxErr)
+        }
+
+        fmt.Fprintln(writer, "catalogue reset: the outbox was emptied")
 
         /* the reseed is one audited operation: every seeded row's insert entry joins one audit transaction naming the console run as its actor and this command as what it ran, so the trail a reset leaves is the reseed and says who performed it */
         actor := service.ActorFromRuntime(runtimeInstance)
@@ -165,7 +173,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         }
     }
 
-    /* the archive is a set of its own on a database of its own, so it is reset through its own door — and it is SKIPPED rather than refused when this environment wired no archive, the way the catalogue half is skipped when only the archive is wired. An operator who never configured postgres is not told their reset failed over a database they never asked for. */
+    /* skipped, not refused, when no archive is wired */
     if true == archiveStorage.IsPersistent() {
         if archiveResetErr := migration.ResetArchive(ctx, archiveStorage.Database()); nil != archiveResetErr {
             return databaseResetStepFailure("dropping and recreating the reading archive", "archive", databaseLocationLabel(archiveStorage.Location()), archiveResetErr)
@@ -211,6 +219,7 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
             lineList,
             "  - the bun bookkeeping tables, so an older set's rows go with them",
             fmt.Sprintf("  - the rows of %s and %s, which this application wrote", persistence.AuditTable, melodyaudit.DefaultTransactionTable),
+            fmt.Sprintf("  - the rows of %s, the notices still waiting for the relay", outbox.DefaultTableName),
         )
 
         /* the accounts are removed with their table, so the tokens naming them are named too: on redis they are released, and in a server's own memory the plan says they stay, since a console command cannot reach them */
@@ -223,7 +232,7 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
         lineList = append(lineList, "  and then reseed the nomenclature and clear the cache")
     }
 
-    /* the archive's tables are read from the archive set's own list, the way the catalogue's are read from the catalogue's: a table added to either schema cannot be left out of the plan by a second copy nobody updated. They are named only when there is an archive, because a plan that promised to drop a table on a database this environment never wired would be a lie in the one direction that matters. */
+    /* read from the archive set's own list so a new table cannot be left out, and named only when this environment wires an archive */
     if true == archiveStorage.IsPersistent() {
         lineList = append(lineList, "on the archive database at "+databaseLocationLabel(archiveStorage.Location())+":")
 
@@ -270,5 +279,20 @@ func clearAuditTrail(runtimeInstance melodycontainercontract.Runtime, storage *p
 
     return nil
 }
+
+/* clearOutbox empties the outbox table the store's boot creates; a table the boot never created holds nothing to deliver */
+func clearOutbox(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) error {
+    _, execErr := storage.Database().ExecContext(runtimeInstance.Context(), "DELETE FROM `"+outbox.DefaultTableName+"`")
+
+    var mysqlErr *mysql.MySQLError
+    if true == errors.As(execErr, &mysqlErr) && mysqlTableMissingErrorNumber == mysqlErr.Number {
+        return nil
+    }
+
+    return execErr
+}
+
+/* mysqlTableMissingErrorNumber is ER_NO_SUCH_TABLE */
+const mysqlTableMissingErrorNumber = 1146
 
 var _ melodyclicontract.Command = (*DatabaseResetCommand)(nil)

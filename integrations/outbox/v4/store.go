@@ -15,6 +15,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
     bun "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect"
 )
 
 /* Message is the outbox table row. The relay-facing fields (status, attempts, delivery_attempts, available_at) drive retry scheduling; payload + type_name are what the codec needs to rebuild the message. Attempts counts send failures (drives backoff and the MaxAttempts dead-letter); delivery_attempts counts every delivery the relay actually attempts for this row (drives the MaxDeliveryAttempts crash-poison cap) — it is advanced per row at delivery time, not for the whole batch at claim time, so a batch-mate the relay never reached is never charged. claim_token is a fencing token rewritten on every claim: each transition write carries the token of the claim it belongs to, so a stale run whose claim has lapsed and been re-claimed by another instance matches no row and cannot clobber the new owner (guarding on status alone is not enough, because a re-claim returns the row to the in-flight state the stale run also holds). */
@@ -60,6 +61,10 @@ func NewStore(database *bun.DB, codec MessageCodec, config StoreConfig) *Store {
 
     if nil == codec {
         exception.Panic(exception.NewError("outbox store codec is nil", exceptioncontract.Context{"argument": "codec"}, nil))
+    }
+
+    if dialectName := database.Dialect().Name(); dialect.MySQL != dialectName && dialect.PG != dialectName {
+        exception.Panic(exception.NewError("outbox store supports mysql and postgresql only", exceptioncontract.Context{"argument": "database", "dialect": dialectName.String()}, nil))
     }
 
     tableName := config.TableName
@@ -136,7 +141,7 @@ func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) e
 
 /* PostgreSQL adds the column only when it is missing, in one statement; MySQL has no such form, so the column is looked up and, when a replica added it in between, the duplicate is read back as done */
 func (instance *Store) ensureColumn(ctx context.Context, name string, mysqlType string, pgsqlType string) error {
-    if "mysql" != instance.database.Dialect().Name().String() {
+    if dialect.MySQL != instance.database.Dialect().Name() {
         _, alterErr := instance.database.NewRaw("ALTER TABLE ? ADD COLUMN IF NOT EXISTS ? "+pgsqlType+" NULL", instance.table, bun.Ident(name)).Exec(ctx)
 
         return alterErr
@@ -420,7 +425,7 @@ func (instance *Store) Reschedule(
 
     ctx := runtimeInstance.Context()
 
-    /* a rescheduled row was claimed (in-flight); return it to pending so it is eligible again once available_at arrives, rather than waiting out the visibility timeout. Guarded on in-flight AND the claim token so a stale run whose claim already lapsed cannot revive a row another instance has since re-claimed, marked sent or dead. */
+    /* guarded on in-flight and the claim token, so a stale run cannot revive a row another instance re-claimed, sent or killed */
     _, updateErr := instance.database.NewUpdate().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).

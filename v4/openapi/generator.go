@@ -7,6 +7,7 @@ import (
     "strconv"
     "strings"
 
+    "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
@@ -39,12 +40,16 @@ func Generate(
     /* who holds each slot: the route the router would serve on that path, a mirror of an optional tail competing as the route it mirrors */
     slotOwners := make(map[string]slotOwner)
 
+    refuseDescriptionsOfNoRoute(routeDefinitions, registry)
+
     for _, routeDefinition := range routeDefinitions {
         descriptor := Descriptor{}
         hasDescriptor := false
-        if nil != registry {
+        if nil != registry && "" != routeDefinition.Name() {
             descriptor, hasDescriptor = registry.Get(routeDefinition.Name())
         }
+
+        requestType := resolveRequestType(routeDefinition, descriptor)
 
         methods := routeDefinition.Methods()
         if 0 == len(methods) {
@@ -84,7 +89,7 @@ func Generate(
                     }
                 }
 
-                operation := buildOperation(operationId, method, pathParameters, descriptor, hasDescriptor, components, componentNames)
+                operation := buildOperation(operationId, method, pathParameters, descriptor, hasDescriptor, requestType, components, componentNames)
                 assignOperation(&pathItem, method, operation)
                 slotOwners[slotKey] = candidate
             }
@@ -98,6 +103,66 @@ func Generate(
     }
 
     return document
+}
+
+/* refuseDescriptionsOfNoRoute panics on a descriptor filed under an empty name or a name no route carries: either describes nothing, silently. */
+func refuseDescriptionsOfNoRoute(routeDefinitions []httpcontract.RouteDefinition, registry *Registry) {
+    if nil == registry {
+        return
+    }
+
+    routeNames := make(map[string]struct{}, len(routeDefinitions))
+    for _, routeDefinition := range routeDefinitions {
+        if "" != routeDefinition.Name() {
+            routeNames[routeDefinition.Name()] = struct{}{}
+        }
+    }
+
+    for _, routeName := range registry.describedRouteNames() {
+        if _, exists := routeNames[routeName]; true == exists {
+            continue
+        }
+
+        message := "an openapi descriptor names a route the router does not carry"
+        if "" == routeName {
+            message = "an openapi descriptor is filed under an empty route name"
+        }
+
+        exception.Panic(
+            exception.NewError(
+                message,
+                map[string]any{
+                    "routeName": routeName,
+                },
+                nil,
+            ),
+        )
+    }
+}
+
+/* resolveRequestType reads the body type from the route when the descriptor names none, and refuses a descriptor naming another type than the route declares, so the body type has one source. */
+func resolveRequestType(routeDefinition httpcontract.RouteDefinition, descriptor Descriptor) reflect.Type {
+    routeRequestType := routeDefinition.RequestType()
+
+    if nil == descriptor.RequestType {
+        return routeRequestType
+    }
+
+    if nil != routeRequestType && routeRequestType != descriptor.RequestType {
+        exception.Panic(
+            exception.NewError(
+                "the openapi descriptor names another request type than the route declares",
+                map[string]any{
+                    "routeName": routeDefinition.Name(),
+                    "described": descriptor.RequestType.String(),
+                    "declared":  routeRequestType.String(),
+                },
+                nil,
+            ),
+        )
+    }
+
+    return descriptor.RequestType
 }
 
 /* slotOwner is what the generator remembers of the operation holding a slot */
@@ -155,6 +220,7 @@ func buildOperation(
     pathParameters []Parameter,
     descriptor Descriptor,
     hasDescriptor bool,
+    requestType reflect.Type,
     components map[string]*Schema,
     names map[reflect.Type]string,
 ) *Operation {
@@ -165,6 +231,15 @@ func buildOperation(
         Responses:   make(map[string]ResponseObject),
     }
 
+    if nil != requestType && true == methodAcceptsRequestBody(method) {
+        operation.RequestBody = &RequestBody{
+            Required: true,
+            Content: map[string]MediaType{
+                "application/json": {Schema: schemaFromType(requestType, components, names)},
+            },
+        }
+    }
+
     if true == hasDescriptor {
         operation.Summary = descriptor.Summary
         operation.Description = descriptor.Description
@@ -172,15 +247,6 @@ func buildOperation(
         /* each operation gets its own tag slice, so a post-processor writing a tag into one method does not rewrite its sibling's */
         if 0 < len(descriptor.Tags) {
             operation.Tags = append([]string(nil), descriptor.Tags...)
-        }
-
-        if nil != descriptor.RequestType && true == methodAcceptsRequestBody(method) {
-            operation.RequestBody = &RequestBody{
-                Required: true,
-                Content: map[string]MediaType{
-                    "application/json": {Schema: schemaFromType(descriptor.RequestType, components, names)},
-                },
-            }
         }
 
         /* the statuses are visited in sorted order: the first touch names a colliding component, so the order a descriptor lists its responses in never decides which type takes the bare name */

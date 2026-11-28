@@ -74,7 +74,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
 
     ctx := runtimeInstance.Context()
 
-    /* the routing takes the logger as handed, before the open's own records fall back to the emergency logger: a nil routes nothing, so an open given no journal leaves bun's channel where the last routing put it instead of moving it onto standard error; RouteDiagnostics installs nothing when the logger is already routed; an already-cancelled context routes nothing either, since open refuses it before the attempt */
+    /* routed before the emergency logger fallback: a nil logger leaves bun's channel where it is, and a cancelled context routes nothing since the open refuses it */
     if nil == ctx.Err() {
         bunorm.RouteDiagnostics(logger)
     }
@@ -139,7 +139,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
             return database, nil
         }
 
-        /* the caller's own cancellation is not an outage: it is recorded at warning under its own name and not retried. Whether the caller is done is read off its context, not the failure's class, since the ping budget's own DeadlineExceeded can be the database and is retried; a refusal the server gave just before the caller's deadline landed is journaled here too, with the refusal still returned */
+        /* the caller's cancellation is no outage and is not retried; it is read off the context, since the ping budget's own DeadlineExceeded may be the database */
         if nil != ctx.Err() || true == exception.ChainIs(openErr, context.Canceled) {
             cancelledErr := exception.FromError(openErr)
             logger.Warning(
@@ -205,7 +205,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
         case <-ctx.Done():
             delayTimer.Stop()
 
-            /* the same clean stop as the cancelled-open branch, reached while this attempt waits out its backoff: it is recorded and marked here, since an unmarked cancellation travelling up is filed at error by whichever writer meets it. The cause stays the cancellation, which the classification upstream reads, and the failure being retried travels structured beside it through LogContext. */
+            /* marked here, since an unmarked cancellation travelling up is filed at error by whichever writer meets it */
             cancelledErr := exception.NewError(
                 "database connection retry cancelled by the caller's context",
                 exception.LogContext(
@@ -254,9 +254,13 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
         )
     }
 
-    /* an empty host is refused before the driver sees it: the address ":port" is the local system to a dialer, so an unset host would connect to whatever listens there with the configured credentials. The database and the user are left to the server, and an empty password is legitimate. */
+    /* the address ":port" dials the local system, so an unset host would connect to whatever listens there with the configured credentials */
     if "" == parameters.Host {
         return nil, exception.NewError("mysql database open refused: the host is empty", parameters.SafeContext(), nil)
+    }
+
+    if portErr := bunorm.ValidatePort(parameters.Port); nil != portErr {
+        return nil, exception.NewError("mysql database open refused: the port is not a decimal port from 1 to 65535", parameters.SafeContext(), portErr)
     }
 
     address := dialAddressOf(parameters.Host, portOrDefault(parameters.Port))
@@ -308,7 +312,7 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     pingContext, pingCancel := context.WithTimeout(ctx, instance.timeout.connectTimeout)
     defer pingCancel()
 
-    /* the connection is established before bun is handed the pool: bun's mysql dialect queries the server version at construction with no context, so a peer that accepts the connection and never sends the greeting would hold that first dial for as long as the read deadline allows, which the migration pool lifts. The ping dials and completes the handshake under the connect timeout and the caller's context, and the dialect query then runs over the connection it left idle. */
+    /* pinged before bun gets the pool: bun's mysql dialect reads the server version with no context, so a peer that never greets would hold the dial past the connect timeout */
     pingErr := sqlDatabase.PingContext(pingContext)
     if nil != pingErr {
         _ = sqlDatabase.Close()
@@ -336,7 +340,7 @@ func (instance *Provider) toConnectionContext(
         "connection":    parameters.SafeContext(),
         "poolConfig":    instance.pool.context(),
         "timeoutConfig": instance.timeout.context(),
-        /* the endpoint the dial actually reached, which is not always the configured one: the connection config is built from the parameters BEFORE the post-build hook runs, and the hook may rewrite the address — it is handed the very field the hook tests read. Named separately rather than folded into the connection, so a record where the two differ says so. */
+        /* the post-build hook may rewrite the address, so the endpoint dialled is named apart from the configured one */
         "dialedAddress": dialedAddress,
     }
 }
@@ -396,9 +400,9 @@ func unreachable(openErr error) *exception.Error {
     return exception.NewError(failure.Message(), failure.Context(), bunorm.DatabaseUnreachable(failure.CauseErr()))
 }
 
-/* isTransientError answers whether an open failure is worth another attempt and, on the last attempt, whether it is filed as unreachable. A failure carrying the server's identity is classified on that identity before any message is read, since the server quotes operands such as a database named "timeout" in its message; without one, the net.Error checks and the markers decide. */
 const transientErrorLinkLimit = 64
 
+/* isTransientError answers whether an open failure is worth another attempt and, on the last attempt, whether it is filed as unreachable. A failure carrying the server's identity is classified on that identity before any message is read, since the server quotes operands such as a database named "timeout" in its message; without one, the net.Error checks and the markers decide. */
 func (instance *Provider) isTransientError(inputErr error) bool {
     if nil == inputErr {
         return false
@@ -448,10 +452,6 @@ func (instance *Provider) isTransientError(inputErr error) bool {
         message := strings.ToLower(link)
 
         for _, marker := range transientMarkers {
-            if "" == marker {
-                continue
-            }
-
             if true == containsTransientMarker(message, marker) {
                 return true
             }
@@ -519,3 +519,10 @@ func cancellationOf(ctx context.Context) error {
 
     return fmt.Errorf("%w (%w)", cause, ctxErr)
 }
+
+/* ValidateConnectionParameters names, before any open, the parameters this provider will never open with: a port that is not a decimal port from 1 to 65535; NewManagerRegistry asks it for every definition, so the refusal surfaces at construction. */
+func (instance *Provider) ValidateConnectionParameters(parameters bunorm.ConnectionParameters) error {
+    return bunorm.ValidatePort(parameters.Port)
+}
+
+var _ bunorm.ConnectionParametersValidator = (*Provider)(nil)

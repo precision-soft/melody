@@ -1,9 +1,10 @@
 package config
 
 import (
-    "context"
     "bufio"
     "bytes"
+    "context"
+    "errors"
     "io/fs"
     "path"
     "sort"
@@ -12,10 +13,11 @@ import (
     "unicode/utf8"
 
     "github.com/joho/godotenv"
+    "github.com/precision-soft/melody/v4/bound"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -24,22 +26,43 @@ const (
     dollarLiteralMarker   = "\x00melodyDotEnvLiteralDollar\x00"
 )
 
-/* EnvironmentSourceConfig names where the .env artifacts are read from: the filesystem, and the directory inside it, "" reading as its root. */
+/* DefaultEnvironmentSourceMaxLineBytes is the longest .env line EnvironmentSourceConfig.MaxLineBytes admits when left out. */
+const DefaultEnvironmentSourceMaxLineBytes = 1024 * 1024
+
+/* EnvironmentSourceMaxLineBytesRule is the rule of EnvironmentSourceConfig.MaxLineBytes: 1 MiB when left out, at least 1, unlimited refused. */
+func EnvironmentSourceMaxLineBytesRule() bound.Rule[int] {
+    return bound.Rule[int]{
+        Name:    "EnvironmentSourceConfig.MaxLineBytes",
+        Default: DefaultEnvironmentSourceMaxLineBytes,
+        Minimum: 1,
+    }
+}
+
+/* EnvironmentSourceConfig names where the .env artifacts are read from: the filesystem, and the directory inside it, "" reading as its root. MaxLineBytes bounds one .env line, EnvironmentSourceMaxLineBytesRule; a longer line refuses the load naming the field and the limit. */
 type EnvironmentSourceConfig struct {
     FileSystem    fs.FS
     BaseDirectory string
+    MaxLineBytes  bound.Count
 }
 
+/* NewEnvironmentSource panics naming the field when MaxLineBytes is outside its rule. */
 func NewEnvironmentSource(environmentSourceConfig EnvironmentSourceConfig) *EnvironmentSource {
+    maxLineBytes, maxLineBytesErr := bound.Resolve(environmentSourceConfig.MaxLineBytes, EnvironmentSourceMaxLineBytesRule())
+    if nil != maxLineBytesErr {
+        exception.Panic(exception.FromError(maxLineBytesErr))
+    }
+
     return &EnvironmentSource{
         fileSystem:    environmentSourceConfig.FileSystem,
         baseDirectory: environmentSourceConfig.BaseDirectory,
+        maxLineBytes:  maxLineBytes.Value,
     }
 }
 
 type EnvironmentSource struct {
     fileSystem    fs.FS
     baseDirectory string
+    maxLineBytes  int
     /* the keys each .env value was assembled from through ${KEY}, filled by Load, so a secret marking reaches a value no template names; held behind a pointer so the source stays comparable */
     provenance *dotEnvProvenance
 }
@@ -212,7 +235,7 @@ func (instance *EnvironmentSource) loadExistingDotEnvFile(values map[string]stri
         )
     }
 
-    preprocessed, preprocessDotEnvContentErr := preprocessDotEnvContent(string(data))
+    preprocessed, preprocessDotEnvContentErr := preprocessDotEnvContent(string(data), instance.maxLineBytes)
     if nil != preprocessDotEnvContentErr {
         return exception.NewError(
             "failed to preprocess env file",
@@ -223,7 +246,7 @@ func (instance *EnvironmentSource) loadExistingDotEnvFile(values map[string]stri
         )
     }
 
-    /* the parser is handed content that ends with a newline, as a file does: the preprocessor joins its lines without one, and the parser read a last line without a separator as the value of an empty key, whether the file ended with a newline or not, where on every other line it is the error it is, so the line vanished */
+    /* the parser takes a last line without a newline as an empty key's value, so the content ends with one */
     parsed, parseErr := godotenv.Parse(strings.NewReader(preprocessed + "\n"))
     if nil != parseErr {
         /* the parser's error is not the cause: godotenv quotes the file content it choked on, where the credentials live; only a content-free description travels, and the path names the file */
@@ -526,14 +549,14 @@ func isDotEnvKeyNameCharacter(character byte) bool {
     return true == isDotEnvKeyNameStartCharacter(character) || ('0' <= character && '9' >= character)
 }
 
-func preprocessDotEnvContent(content string) (string, error) {
+func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
     /* an editor saving UTF-8 with a byte order mark puts U+FEFF before the first key; it is not whitespace, and godotenv would reject the line */
     content = strings.TrimPrefix(content, "\ufeff")
 
     scanner := bufio.NewScanner(strings.NewReader(content))
     scanner.Buffer(
-        make([]byte, 0, 64*1024),
-        1024*1024,
+        make([]byte, 0, min(64*1024, maxLineBytes)),
+        maxLineBytes,
     )
 
     lines := make([]string, 0)
@@ -542,7 +565,7 @@ func preprocessDotEnvContent(content string) (string, error) {
     inQuotes := false
     var quoteChar byte = 0
 
-    for scanner.Scan() {
+    for true == scanner.Scan() {
         line := scanner.Text()
 
         /* the line is walked byte by byte, never through runes: a rune round-trip would rewrite bytes that are not valid UTF-8, a Latin-1 password among them. The line is collected into a slice, so the dollar handling below can take back a backslash that escaped the dollar. */
@@ -577,7 +600,7 @@ func preprocessDotEnvContent(content string) (string, error) {
             }
 
             if false == inQuotes {
-                /* a comment before any separator comments the whole line out; after it, godotenv's own countback decides where the value ends, except for an empty value, whose leading '#' the countback skips. That one is cut here, under the same rule, a '#' preceded by a space or by nothing, so "KEY=#glued" stays data. */
+                /* godotenv's countback skips the leading '#' of an empty value, so that one is cut here, under the same rule */
                 if '#' == character && (false == sawSeparator || false == valueStarted) {
                     if 0 == previousChar || true == isDotEnvSpaceByte(previousChar) {
                         break
@@ -626,6 +649,17 @@ func preprocessDotEnvContent(content string) (string, error) {
         }
 
         lines = append(lines, processed)
+    }
+
+    if true == errors.Is(scanner.Err(), bufio.ErrTooLong) {
+        return "", exception.NewError(
+            "an env line is longer than the limit",
+            exceptioncontract.Context{
+                "field": EnvironmentSourceMaxLineBytesRule().Name,
+                "limit": maxLineBytes,
+            },
+            nil,
+        )
     }
 
     if nil != scanner.Err() {

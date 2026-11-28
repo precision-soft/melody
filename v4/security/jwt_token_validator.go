@@ -208,7 +208,7 @@ func (instance *JwtTokenValidator) Validate(
         )
     }
 
-    /* domain separation from every other HS256 credential melody mints, the internal-auth envelope above all: an absent typ is accepted, as RFC 7519 makes it optional, and "JWT" is compared case-insensitively; any other typ is refused, so a credential of another type cannot be replayed here under a shared secret */
+    /* domain separation from melody's other HS256 credentials: an absent or "JWT" typ is accepted, any other refused */
     if "" != header.Type && false == strings.EqualFold("JWT", header.Type) {
         return securitycontract.Claims{}, exception.NewError(
             "jwt type is not accepted",
@@ -467,9 +467,9 @@ func audienceContains(rawClaims map[string]any, expected string) bool {
 }
 
 func signHmacSha256(signingInput string, secret []byte) []byte {
-    mac := hmac.New(sha256.New, secret)
-    mac.Write([]byte(signingInput))
-    return mac.Sum(nil)
+    hasher := hmac.New(sha256.New, secret)
+    hasher.Write([]byte(signingInput))
+    return hasher.Sum(nil)
 }
 
 func stringClaim(rawClaims map[string]any, name string) string {

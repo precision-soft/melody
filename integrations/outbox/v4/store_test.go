@@ -14,6 +14,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/messagebus"
     "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/pgdialect"
     "github.com/uptrace/bun/driver/pgdriver"
 )
@@ -229,7 +230,6 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
         t.Fatalf("first claim: %v (got %d)", firstErr, len(firstClaim))
     }
 
-    /* let the visibility window lapse so the row is due again, then re-claim it under a fresh token */
     time.Sleep(10 * time.Millisecond)
 
     secondClaim, secondErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
@@ -946,4 +946,33 @@ func TestStore_EnsureSchemaAddsTheTwoColumnsToAnOlderTable(t *testing.T) {
     if nilErr := store.EnsureSchema(nil); nil == nilErr || false == strings.Contains(nilErr.Error(), "the runtime is nil or carries no context") {
         t.Fatalf("expected a nil runtime refused, got %v", nilErr)
     }
+}
+
+type foreignDialect struct {
+    *pgdialect.Dialect
+}
+
+func (instance foreignDialect) Name() dialect.Name {
+    return dialect.SQLite
+}
+
+func TestNewStore_RefusesADialectOtherThanMysqlAndPostgresqlNamingIt(t *testing.T) {
+    sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN("postgres://nobody:nothing@127.0.0.1:1/nowhere?sslmode=disable")))
+    t.Cleanup(func() {
+        sqldb.Close()
+    })
+
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError {
+            t.Fatal("expected a refusal of the sqlite dialect")
+        }
+
+        logContext := exception.LogContext(recoveredErr, exception.LogContextOptions{})
+        if "database" != logContext["argument"] || "sqlite" != logContext["dialect"] {
+            t.Fatalf("expected the refusal to name the argument and the dialect, got %v", logContext)
+        }
+    }()
+
+    NewStore(bun.NewDB(sqldb, foreignDialect{Dialect: pgdialect.New()}), &stringCodec{}, StoreConfig{})
 }

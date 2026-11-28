@@ -96,8 +96,12 @@ func (instance *Application) MustRegister(
     }
 }
 
-/* ReservePhaseService reserves an application's own name for the phase that installs it; the framework's phase names are reserved by the application itself and refused here. */
+/* ReservePhaseService reserves an application's own name for the phase that installs it; the framework's phase names are reserved by the application itself and refused here, and a reservation once the registrations are sealed is refused by panic, as a registration is. */
 func (instance *Application) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    if true == instance.registrationClosed() {
+        exception.Panic(exception.NewError("may not reserve phase services after boot", exceptioncontract.Context{"serviceName": serviceName}, nil))
+    }
+
     if http.ServiceRequestContext == serviceName || securitycontract.ServiceSecurityContext == serviceName || ServiceProcessContext == serviceName {
         return exception.NewError("the framework reserves this phase service", exceptioncontract.Context{"serviceName": serviceName}, nil)
     }
@@ -176,6 +180,27 @@ func (instance *Application) reservePhaseServices() {
             exception.Panic(exception.NewError("could not reserve a phase service", exceptioncontract.Context{"serviceName": serviceName}, reserveErr))
         }
     }
+}
+
+/* frameworkServiceNames are the services bootContainer registers after every module boot hook ran */
+var frameworkServiceNames = []string{
+    logging.ServiceLogger,
+    config.ServiceConfig,
+    ServiceProcessRole,
+    http.ServiceRouteRegistry,
+    http.ServiceUrlGenerator,
+    http.ServiceRouter,
+    event.ServiceEventDispatcher,
+    serializer.ServiceSerializerManager,
+    serializer.ServiceSerializer,
+    validation.ServiceValidator,
+    clock.ServiceClock,
+    cache.ServiceCacheSerializer,
+    cache.ServiceCacheBackend,
+    cache.ServiceCache,
+    session.ServiceSessionStorage,
+    session.ServiceSessionManager,
+    security.ServiceFirewallManager,
 }
 
 func (instance *Application) bootContainer() {

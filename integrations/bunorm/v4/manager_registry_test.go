@@ -725,7 +725,7 @@ func TestManagerRegistry_MigrationDatabaseHandsTheCallersRuntimeToTheMigrationDo
         t.Fatalf("registry: %v", registryErr)
     }
 
-    database, migrationErr := registry.MigrationDatabase(testRuntimeUnder(context.WithValue(context.Background(), registryProbeContextKey{}, "caller")), "")
+    database, migrationErr := registry.MigrationDatabase(testRuntimeUnder(context.WithValue(context.Background(), registryProbeContextKey{}, "caller")), registry.DefaultProviderDefinitionName())
     if nil != migrationErr {
         t.Fatalf("migration database error: %v", migrationErr)
     }
@@ -758,7 +758,7 @@ func TestManagerRegistry_MigrationDatabasePrefersTheCapability(t *testing.T) {
         t.Fatalf("registry error: %v", registryErr)
     }
 
-    database, migrationDatabaseErr := registry.MigrationDatabase(testRuntime(), "")
+    database, migrationDatabaseErr := registry.MigrationDatabase(testRuntime(), registry.DefaultProviderDefinitionName())
     if nil != migrationDatabaseErr {
         t.Fatalf("migration database error: %v", migrationDatabaseErr)
     }
@@ -2333,11 +2333,11 @@ func TestManagerRegistry_CloseMigrationDatabaseReadsAnEmptyNameAsTheDefault(t *t
         t.Fatalf("registry error: %v", registryErr)
     }
 
-    if _, migrationErr := registry.MigrationDatabase(testRuntime(), ""); nil != migrationErr {
+    if _, migrationErr := registry.MigrationDatabase(testRuntime(), registry.DefaultProviderDefinitionName()); nil != migrationErr {
         t.Fatalf("unexpected migration database error: %v", migrationErr)
     }
 
-    if closeErr := registry.CloseMigrationDatabase(""); nil != closeErr {
+    if closeErr := registry.CloseMigrationDatabase(registry.DefaultProviderDefinitionName()); nil != closeErr {
         t.Fatalf("unexpected error: %v", closeErr)
     }
 
@@ -3924,5 +3924,69 @@ func TestManagerRegistry_MigrationDatabaseUnderADoneContextTakesNoHoldOnAKeptCon
     case <-closeSignal:
     case <-time.After(2 * time.Second):
         t.Fatal("expected the one release to close the kept connection")
+    }
+}
+
+func TestManagerRegistry_EveryDoorRefusesAnEmptyName(t *testing.T) {
+    registry, registryErr := NewManagerRegistry(
+        []ProviderDefinition{
+            ProviderDefinition{Name: "primary", Provider: &fakeProvider{}, Parameters: testConnectionParameters, IsDefault: true},
+        },
+        ManagerRegistryConfig{Logger: &fakeLogger{}},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry: %v", registryErr)
+    }
+    t.Cleanup(func() { _ = registry.CloseWithContext(context.Background()) })
+
+    if _, managerErr := registry.Manager(testRuntime(), ""); false == errors.Is(managerErr, ErrProviderDefinitionNameIsRequired) {
+        t.Fatalf("expected Manager to refuse the empty name, got %v", managerErr)
+    }
+
+    if _, migrationErr := registry.MigrationDatabase(testRuntime(), ""); false == errors.Is(migrationErr, ErrProviderDefinitionNameIsRequired) {
+        t.Fatalf("expected MigrationDatabase to refuse the empty name, got %v", migrationErr)
+    }
+
+    if closeErr := registry.CloseMigrationDatabase(""); false == errors.Is(closeErr, ErrProviderDefinitionNameIsRequired) {
+        t.Fatalf("expected CloseMigrationDatabase to refuse the empty name, got %v", closeErr)
+    }
+
+    if true == registry.HasProviderDefinition("") {
+        t.Fatal("expected HasProviderDefinition to answer false for the empty name")
+    }
+
+    if "primary" != registry.DefaultProviderDefinitionName() {
+        t.Fatalf("expected the default definition named, got %q", registry.DefaultProviderDefinitionName())
+    }
+}
+
+type validatingProvider struct {
+    fakeProvider
+}
+
+func (instance *validatingProvider) ValidateConnectionParameters(parameters ConnectionParameters) error {
+    if "" == parameters.User {
+        return errors.New("the user is empty")
+    }
+
+    return nil
+}
+
+func TestNewManagerRegistry_RefusesAnInvalidPortAndParametersItsProviderRefuses(t *testing.T) {
+    for _, port := range []string{"abc", "0", "65536", "+80", "08"} {
+        parameters := testConnectionParameters
+        parameters.Port = port
+        _, registryErr := NewManagerRegistry([]ProviderDefinition{ProviderDefinition{Name: "primary", Provider: &fakeProvider{}, Parameters: parameters}}, ManagerRegistryConfig{Logger: &fakeLogger{}})
+        if false == errors.Is(registryErr, ErrConnectionPortIsInvalid) || "ProviderDefinition.Parameters.Port" != exception.LogContext(registryErr, exception.LogContextOptions{})["field"] {
+            t.Fatalf("port %q: expected the refusal naming the field, got %v", port, registryErr)
+        }
+    }
+
+    parameters := testConnectionParameters
+    parameters.Port = "5432"
+    parameters.User = ""
+    _, registryErr := NewManagerRegistry([]ProviderDefinition{ProviderDefinition{Name: "primary", Provider: &validatingProvider{}, Parameters: parameters}}, ManagerRegistryConfig{Logger: &fakeLogger{}})
+    if false == errors.Is(registryErr, ErrConnectionParametersRefused) || false == strings.Contains(fmt.Sprint(registryErr, errors.Unwrap(registryErr)), "the user is empty") {
+        t.Fatalf("expected the provider's refusal at construction, got %v", registryErr)
     }
 }

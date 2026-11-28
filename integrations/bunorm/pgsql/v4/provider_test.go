@@ -20,6 +20,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/uptrace/bun/dialect/pgdialect"
     "github.com/uptrace/bun/driver/pgdriver"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/schema"
@@ -1776,4 +1777,56 @@ func captureStandardErrorOf(t *testing.T, action func()) {
     _ = writeEnd.Close()
     _, _ = io.ReadAll(readEnd)
     _ = readEnd.Close()
+}
+
+func TestProviderOpen_TheDatabaseCarriesThePgdialectItself(t *testing.T) {
+    host := os.Getenv("PGSQL_HOST")
+    if "" == host {
+        t.Skip("PGSQL_HOST not set; skipping pgsql provider integration test")
+    }
+
+    database, openErr := NewProvider(ProviderConfig{Insecure: true, Retry: singleAttemptRetry}).Open(
+        testRuntime(),
+        newTestParameters(host, os.Getenv("PGSQL_PORT"), os.Getenv("PGSQL_DATABASE"), os.Getenv("PGSQL_USER"), os.Getenv("PGSQL_PASSWORD")),
+        nil,
+    )
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer database.Close()
+
+    if _, isPgdialect := database.Dialect().(*pgdialect.Dialect); false == isPgdialect {
+        t.Fatalf("expected the *pgdialect.Dialect a userland assertion reads, got %T", database.Dialect())
+    }
+
+    if "public" != database.Dialect().DefaultSchema() {
+        t.Fatalf("expected the default schema public, got %q", database.Dialect().DefaultSchema())
+    }
+}
+
+func TestProvider_ValidateConnectionParametersRefusesAnEmptyUserAndAnInvalidPort(t *testing.T) {
+    provider := NewProvider(ProviderConfig{Insecure: true})
+
+    if validateErr := provider.ValidateConnectionParameters(bunorm.ConnectionParameters{Host: "postgres", Database: "melody", Port: "5432"}); nil == validateErr || "ConnectionParameters.User" != exception.LogContext(validateErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected the empty user refused naming the field, got %v", validateErr)
+    }
+
+    if validateErr := provider.ValidateConnectionParameters(bunorm.ConnectionParameters{Host: "postgres", Database: "melody", User: "melody", Port: "pg"}); false == errors.Is(validateErr, bunorm.ErrConnectionPortIsInvalid) {
+        t.Fatalf("expected the port refused, got %v", validateErr)
+    }
+
+    if validateErr := provider.ValidateConnectionParameters(bunorm.ConnectionParameters{Host: "postgres", Database: "melody", User: "melody"}); nil != validateErr {
+        t.Fatalf("expected the parameters admitted, got %v", validateErr)
+    }
+
+    if _, registryErr := bunorm.NewManagerRegistry([]bunorm.ProviderDefinition{bunorm.ProviderDefinition{Name: "primary", Provider: provider, Parameters: bunorm.ConnectionParameters{Host: "postgres", Database: "melody"}}}, bunorm.ManagerRegistryConfig{Logger: logging.NewNopLogger()}); false == errors.Is(registryErr, bunorm.ErrConnectionParametersRefused) {
+        t.Fatalf("expected the registry to refuse the empty user at construction, got %v", registryErr)
+    }
+}
+
+func TestProviderOpen_RefusesANonNumericPortWithoutFilingItUnreachable(t *testing.T) {
+    _, openErr := NewProvider(ProviderConfig{Insecure: true, Retry: singleAttemptRetry}).Open(testRuntime(), newTestParameters("postgres", "pg", "melody", "melody", ""), nil)
+    if false == errors.Is(openErr, bunorm.ErrConnectionPortIsInvalid) || true == errors.Is(openErr, bunorm.ErrDatabaseUnreachable) {
+        t.Fatalf("expected the port refused as a configuration error, got %v", openErr)
+    }
 }

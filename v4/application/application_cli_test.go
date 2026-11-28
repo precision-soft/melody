@@ -22,10 +22,12 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/messagebus"
+    messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
 type exitCodedProbeApplicationCommand struct{}
@@ -604,11 +606,62 @@ func TestNewApplication_HandsTheMessageBusRetryToTheConsumeCommandItRegisters(t 
     }
 }
 
+func TestNewApplication_HandsTheMessageBusShutdownTimeoutToTheConsumeCommandItRegisters(t *testing.T) {
+    shutdownTimeout := bound.Of(2 * time.Minute)
+
+    applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs(), MessageBus: MessageBusConfig{ShutdownTimeout: shutdownTimeout}})
+
+    if false == reflect.DeepEqual(messagebus.NewConsumeCommand(messagebus.ConsumeCommandConfig{ShutdownTimeout: shutdownTimeout}), applicationInstance.consumeCommand) {
+        t.Fatalf("expected the consume command built over the application's shutdown timeout")
+    }
+}
+
 func TestApplication_CliRootConfigCarriesTheCauseChainDepthField(t *testing.T) {
     applicationInstance := &Application{applicationConfig: ApplicationConfig{Version: "1.2.3", CliErrorCauseChainDepth: bound.Of(3)}}
 
     rootConfig := applicationInstance.cliRootConfig()
     if bound.Of(3) != rootConfig.ErrorCauseChainDepth || "1.2.3" != rootConfig.Version || os.Stderr != rootConfig.ErrorWriter {
         t.Fatalf("expected the tree built with the application's version, depth and streams, got %+v", rootConfig)
+    }
+}
+
+func bootWithTheApplicationsOwnConsumeCommand(t *testing.T, messageBusConfig MessageBusConfig, commandName string) []internal.BootWarning {
+    t.Helper()
+
+    applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs(), MessageBus: messageBusConfig})
+
+    messagebus.RegisterTransports(applicationInstance, map[string]messagebuscontract.Transport{"async": &recordingCloseTransport{}})
+    applicationInstance.RegisterService(
+        messagebus.ServiceBus,
+        func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
+            return &teardownOrderProbeBus{}, nil
+        },
+        containercontract.RegisterOptions{TypeRegistrationDisabled: true},
+    )
+    applicationInstance.RegisterCliCommand(&namedTestCommand{name: commandName})
+
+    serviceContainer := applicationInstance.Boot().ServiceContainer()
+    t.Cleanup(func() { _ = serviceContainer.CloseWithContext(context.Background()) })
+
+    warnings := make([]internal.BootWarning, 0)
+    for _, bootWarning := range applicationInstance.bootWarnings {
+        if internal.BootWarningNameMessageBusConfigIgnored == bootWarning.Name {
+            warnings = append(warnings, bootWarning)
+        }
+    }
+
+    return warnings
+}
+
+func TestBoot_AMessageBusConfigTheApplicationsOwnConsumeCommandShadowsIsNamedInABootWarning(t *testing.T) {
+    consumeCommandName := messagebus.NewConsumeCommand(messagebus.ConsumeCommandConfig{}).Name()
+
+    warnings := bootWithTheApplicationsOwnConsumeCommand(t, MessageBusConfig{Retry: messagebus.RetryPolicy{MaxRetries: bound.Of(7)}}, " "+consumeCommandName+" ")
+    if 1 != len(warnings) || "ApplicationConfig.MessageBus" != warnings[0].Context["field"] || consumeCommandName != warnings[0].Context["commandName"] {
+        t.Fatalf("expected one warning naming the field and the command, got %+v", warnings)
+    }
+
+    if warnings = bootWithTheApplicationsOwnConsumeCommand(t, MessageBusConfig{}, consumeCommandName); 0 != len(warnings) {
+        t.Fatalf("expected no warning for a message bus configuration left out, got %+v", warnings)
     }
 }

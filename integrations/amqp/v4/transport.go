@@ -10,6 +10,7 @@ import (
     "strconv"
     "strings"
     "sync"
+    "sync/atomic"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -27,15 +28,18 @@ import (
 /* ApplicationHeaderPrefix opens the AMQP header of every envelope header: "x-melody-header-<name>". */
 const ApplicationHeaderPrefix = "x-melody-header-"
 
+/* ConsumerTagPrefix opens the consumer tag of every broker consumer a Receive starts, numbered per transport. */
+const ConsumerTagPrefix = "melody-amqp-consumer-"
+
 /* HeaderNameMaximumLength is the longest envelope header name this transport writes: an amqp field-table key is a short string of at most 255 bytes, and the name rides behind ApplicationHeaderPrefix. */
 const HeaderNameMaximumLength = 255 - len(ApplicationHeaderPrefix)
 
 const transportHeadersField = "TransportConfig.Headers"
 
 const (
-    headerMessageType            = "x-message-type"
-    headerRedeliveryCount        = "x-redelivery-count"
-    headerDeadLetterAttemptCount = "x-dead-letter-attempt-count"
+    HeaderMessageType            = "x-message-type"
+    HeaderRedeliveryCount        = "x-redelivery-count"
+    HeaderDeadLetterAttemptCount = "x-dead-letter-attempt-count"
 
     defaultPrefetch = 10
 
@@ -48,6 +52,25 @@ var transportPrefetchRule = bound.Rule[int]{
     Default: defaultPrefetch,
     Minimum: 1,
     Maximum: maxPrefetch,
+}
+
+/* DefaultExchangeKind is the kind TransportConfig.Exchange is declared with when ExchangeKind is left out. */
+const DefaultExchangeKind = amqp091.ExchangeDirect
+
+const (
+    /* DefaultDeadLetterExchangeSuffix names the dead-letter exchange <queue><suffix> when QueueSuffixes.DeadLetterExchange is left out. */
+    DefaultDeadLetterExchangeSuffix = ".dlx"
+    /* DefaultDeadLetterQueueSuffix names the dead-letter queue <queue><suffix> when QueueSuffixes.DeadLetterQueue is left out. */
+    DefaultDeadLetterQueueSuffix = ".dlq"
+    /* DefaultDelaySuffix names the delay queue <queue><suffix> and opens each delay bucket's queue when QueueSuffixes.Delay is left out. */
+    DefaultDelaySuffix = ".delay"
+)
+
+/* only the re-publish carries the advanced counters, so a transient failure is worth another attempt */
+var transportRepublishAttemptsRule = bound.Rule[int]{
+    Name:    "TransportConfig.RepublishAttempts",
+    Default: 3,
+    Minimum: 1,
 }
 
 var transportPublishReturnBufferRule = bound.Rule[int]{
@@ -148,6 +171,21 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
 
     delayBuckets := resolveDelayBuckets(config.DelayBuckets)
 
+    exchangeKind, exchangeKindErr := resolveExchangeKind(config)
+    if nil != exchangeKindErr {
+        exception.Panic(exception.FromError(exchangeKindErr))
+    }
+
+    queueSuffixes, queueSuffixesErr := resolveQueueSuffixes(config.QueueSuffixes)
+    if nil != queueSuffixesErr {
+        exception.Panic(exception.FromError(queueSuffixesErr))
+    }
+
+    republishAttempts, republishAttemptsErr := bound.Resolve(config.RepublishAttempts, transportRepublishAttemptsRule)
+    if nil != republishAttemptsErr {
+        exception.Panic(exception.FromError(republishAttemptsErr))
+    }
+
     deadLetterQueueArguments, deadLetterQueueArgumentsErr := resolveDeadLetterQueueArguments(config)
     if nil != deadLetterQueueArgumentsErr {
         exception.Panic(exception.FromError(deadLetterQueueArgumentsErr))
@@ -159,6 +197,9 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
         dialer:              source.dialer,
         queue:               queue,
         exchange:            config.Exchange,
+        exchangeKind:        exchangeKind,
+        queueSuffixes:       queueSuffixes,
+        republishAttempts:   republishAttempts.Value,
         routingKey:          config.RoutingKey,
         prefetch:            prefetch.Value,
         registry:            registry,
@@ -187,10 +228,83 @@ func configuredHeaderLimit(limit bound.Count, defaultValue int) int {
     return defaultValue
 }
 
+/* resolveExchangeKind answers DefaultExchangeKind when left out and refuses, naming TransportConfig.ExchangeKind, a kind beside no Exchange or outside direct, fanout, topic and headers. */
+func resolveExchangeKind(config TransportConfig) (string, error) {
+    if "" == config.ExchangeKind {
+        return DefaultExchangeKind, nil
+    }
+
+    if "" == config.Exchange {
+        return "", exception.NewError(
+            "amqp transport exchange kind is set without an exchange",
+            exceptioncontract.Context{"field": "TransportConfig.ExchangeKind", "value": config.ExchangeKind},
+            nil,
+        )
+    }
+
+    switch config.ExchangeKind {
+    case amqp091.ExchangeDirect, amqp091.ExchangeFanout, amqp091.ExchangeTopic, amqp091.ExchangeHeaders:
+        return config.ExchangeKind, nil
+    }
+
+    return "", exception.NewError(
+        "amqp transport exchange kind is not one of direct, fanout, topic and headers",
+        exceptioncontract.Context{"field": "TransportConfig.ExchangeKind", "value": config.ExchangeKind},
+        nil,
+    )
+}
+
+/* QueueSuffixConfig names the queues and the exchange a transport declares beside its queue, each <queue><suffix>; a suffix left out takes its default. */
+type QueueSuffixConfig struct {
+    /* DeadLetterExchange suffixes the dead-letter exchange: DefaultDeadLetterExchangeSuffix when left out. */
+    DeadLetterExchange string
+    /* DeadLetterQueue suffixes the dead-letter queue: DefaultDeadLetterQueueSuffix when left out. */
+    DeadLetterQueue string
+    /* Delay suffixes the delay queue and opens each delay bucket's queue, <queue><suffix>.<milliseconds>ms: DefaultDelaySuffix when left out. */
+    Delay string
+}
+
+/* resolveQueueSuffixes fills each suffix left out and refuses, naming the field, a dead-letter queue suffix equal to the delay suffix, which would declare one queue twice with different arguments. */
+func resolveQueueSuffixes(config QueueSuffixConfig) (QueueSuffixConfig, error) {
+    resolved := QueueSuffixConfig{
+        DeadLetterExchange: DefaultDeadLetterExchangeSuffix,
+        DeadLetterQueue:    DefaultDeadLetterQueueSuffix,
+        Delay:              DefaultDelaySuffix,
+    }
+
+    if "" != config.DeadLetterExchange {
+        resolved.DeadLetterExchange = config.DeadLetterExchange
+    }
+
+    if "" != config.DeadLetterQueue {
+        resolved.DeadLetterQueue = config.DeadLetterQueue
+    }
+
+    if "" != config.Delay {
+        resolved.Delay = config.Delay
+    }
+
+    if resolved.DeadLetterQueue == resolved.Delay {
+        return QueueSuffixConfig{}, exception.NewError(
+            "amqp transport dead-letter queue suffix equals the delay suffix",
+            exceptioncontract.Context{"field": "TransportConfig.QueueSuffixes.DeadLetterQueue", "value": resolved.DeadLetterQueue},
+            nil,
+        )
+    }
+
+    return resolved, nil
+}
+
 /* TransportConfig declares one transport beside its queue, its registry and its connection source. */
 type TransportConfig struct {
     Exchange   string
+    /* ExchangeKind is the kind Exchange is declared with: DefaultExchangeKind, direct, when left out; one of direct, fanout, topic and headers, refused beside no Exchange. */
+    ExchangeKind string
     RoutingKey string
+    /* QueueSuffixes names the dead-letter exchange, the dead-letter queue and the delay queues declared beside the queue. */
+    QueueSuffixes QueueSuffixConfig
+    /* RepublishAttempts bounds the publishes of one requeue carrying its advanced counters: 3 by default, at least 1, unlimited refused. */
+    RepublishAttempts bound.Count
     /* Prefetch is the unacknowledged deliveries in flight: 10 by default, 1 to 65535, the range of the 16-bit prefetch count of basic.qos, unlimited refused. */
     Prefetch   bound.Count
     Serializer serializercontract.Serializer
@@ -220,6 +334,9 @@ type Transport struct {
     dialer        Dialer
     queue         string
     exchange      string
+    exchangeKind  string
+    queueSuffixes QueueSuffixConfig
+    republishAttempts int
     routingKey    string
     prefetch      int
     registry      *MessageRegistry
@@ -244,6 +361,7 @@ type Transport struct {
     publishConnection *amqp091.Connection
     consumeChannel    *amqp091.Channel
     consumeGeneration uint64
+    consumerSequence  atomic.Uint64
     closing           bool
     reconnecting      bool
     ownsConnection    bool
@@ -262,6 +380,10 @@ func (instance *Transport) Send(
     runtimeInstance containercontract.Runtime,
     envelopeInstance messagebuscontract.Envelope,
 ) error {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "amqp.Transport.Send"); nil != refusal {
+        return refusal
+    }
+
     instance.plaintextDial.remember(runtimeInstance)
 
     publishing, buildErr := instance.buildPublishing(envelopeInstance, "", false)
@@ -278,16 +400,20 @@ func (instance *Transport) Send(
 func (instance *Transport) Receive(
     runtimeInstance containercontract.Runtime,
 ) (messagebuscontract.Subscription, error) {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "amqp.Transport.Receive"); nil != refusal {
+        return nil, refusal
+    }
+
     instance.plaintextDial.remember(runtimeInstance)
 
-    channel, generation, deliveries, subscribeErr := instance.subscribeWithRetry(runtimeInstance)
+    channel, generation, consumerTag, deliveries, subscribeErr := instance.subscribeWithRetry(runtimeInstance)
     if nil != subscribeErr {
         return nil, subscribeErr
     }
 
     subscriptionInstance := &subscription{envelopes: make(chan messagebuscontract.Envelope)}
 
-    if false == instance.startConsumeLoop(runtimeInstance, channel, generation, deliveries, subscriptionInstance) {
+    if false == instance.startConsumeLoop(runtimeInstance, channel, generation, consumerTag, deliveries, subscriptionInstance) {
         channel.Close()
 
         return nil, exception.NewError("amqp transport is closing", nil, nil)
@@ -326,7 +452,7 @@ var _ messagebuscontract.Subscription = (*subscription)(nil)
 
 func (instance *Transport) subscribeWithRetry(
     runtimeInstance containercontract.Runtime,
-) (*amqp091.Channel, uint64, <-chan amqp091.Delivery, error) {
+) (*amqp091.Channel, uint64, string, <-chan amqp091.Delivery, error) {
     return instance.retrySubscribe(runtimeInstance, newReconnectAttempts(instance.reconnect), true, "amqp initial subscribe failed, retrying")
 }
 
@@ -334,6 +460,10 @@ func (instance *Transport) Ack(
     runtimeInstance containercontract.Runtime,
     envelopeInstance messagebuscontract.Envelope,
 ) error {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "amqp.Transport.Ack"); nil != refusal {
+        return refusal
+    }
+
     stamp, exists := melodymessagebus.LastStampOfType[DeliveryStamp](envelopeInstance)
     if false == exists {
         return exception.NewError("envelope has no amqp delivery stamp", nil, nil)
@@ -357,6 +487,10 @@ func (instance *Transport) Nack(
     envelopeInstance messagebuscontract.Envelope,
     options messagebuscontract.NackOptions,
 ) error {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "amqp.Transport.Nack"); nil != refusal {
+        return refusal
+    }
+
     stamp, exists := melodymessagebus.LastStampOfType[DeliveryStamp](envelopeInstance)
     if false == exists {
         return exception.NewError("envelope has no amqp delivery stamp", nil, nil)
@@ -457,8 +591,8 @@ func ignoringAlreadyClosed(closeErr error) error {
     return closeErr
 }
 
-func lockWithin(mutex *sync.Mutex, bound time.Duration) bool {
-    /* a free mutex is taken even at a zero bound, whose timer is ready before the goroutine runs */
+func lockWithin(mutex *sync.Mutex, limit time.Duration) bool {
+    /* a free mutex is taken even at a zero limit, whose timer is ready before the goroutine runs */
     if true == mutex.TryLock() {
         return true
     }
@@ -476,7 +610,7 @@ func lockWithin(mutex *sync.Mutex, bound time.Duration) bool {
         }
     }()
 
-    timer := time.NewTimer(bound)
+    timer := time.NewTimer(limit)
     defer timer.Stop()
 
     select {
@@ -504,8 +638,8 @@ func closeChannels(channels ...*amqp091.Channel) []error {
     return closeErrs
 }
 
-func closeChannelsWithin(bound time.Duration, channels ...*amqp091.Channel) []error {
-    /* counted here, not in the goroutine: a zero bound's timer is ready before the goroutine runs */
+func closeChannelsWithin(limit time.Duration, channels ...*amqp091.Channel) []error {
+    /* counted here, not in the goroutine: a zero limit's timer is ready before the goroutine runs */
     openChannels := 0
 
     for _, channel := range channels {
@@ -525,11 +659,11 @@ func closeChannelsWithin(bound time.Duration, channels ...*amqp091.Channel) []er
     }()
 
     /* a zero bound fires before the goroutine runs, so it is not reported; a positive one that ran out is */
-    if 0 >= bound {
+    if 0 >= limit {
         return nil
     }
 
-    timer := time.NewTimer(bound)
+    timer := time.NewTimer(limit)
     defer timer.Stop()
 
     select {
@@ -545,14 +679,14 @@ func closeChannelsWithin(bound time.Duration, channels ...*amqp091.Channel) []er
 
         return []error{exception.NewError(
             "amqp channel close did not return within the bound; the channels end with their connection",
-            map[string]any{"bound": bound.String()},
+            map[string]any{"bound": limit.String()},
             nil,
         )}
     }
 }
 
 /* the join runs with instance.mutex released: the consume goroutine's helpers take it */
-func (instance *Transport) awaitConsumeLoopWithin(bound time.Duration) {
+func (instance *Transport) awaitConsumeLoopWithin(limit time.Duration) {
     joined := make(chan struct{})
 
     go func() {
@@ -561,7 +695,7 @@ func (instance *Transport) awaitConsumeLoopWithin(bound time.Duration) {
         close(joined)
     }()
 
-    timer := time.NewTimer(bound)
+    timer := time.NewTimer(limit)
     defer timer.Stop()
 
     select {
@@ -736,9 +870,9 @@ func (instance *Transport) buildPublishing(
     }
 
     headers := amqp091.Table{
-        headerMessageType:            typeName,
-        headerRedeliveryCount:        int64(melodymessagebus.RedeliveryCount(envelopeInstance)),
-        headerDeadLetterAttemptCount: int64(melodymessagebus.DeadLetterAttemptCount(envelopeInstance)),
+        HeaderMessageType:            typeName,
+        HeaderRedeliveryCount:        int64(melodymessagebus.RedeliveryCount(envelopeInstance)),
+        HeaderDeadLetterAttemptCount: int64(melodymessagebus.DeadLetterAttemptCount(envelopeInstance)),
     }
 
     for name, value := range applicationHeaders {
@@ -1116,18 +1250,54 @@ func (instance *Transport) resetConsumeChannel(failed *amqp091.Channel) {
 }
 
 /* subscribe returns the channel even when Consume refuses, so the retry resets exactly that one. */
-func (instance *Transport) subscribe() (*amqp091.Channel, uint64, <-chan amqp091.Delivery, error) {
+func (instance *Transport) subscribe() (*amqp091.Channel, uint64, string, <-chan amqp091.Delivery, error) {
     channel, generation, channelErr := instance.ensureConsumeChannel()
     if nil != channelErr {
-        return nil, 0, nil, channelErr
+        return nil, 0, "", nil, channelErr
     }
 
-    deliveries, consumeErr := channel.Consume(instance.queue, "", false, false, false, false, nil)
+    consumerTag := ConsumerTagPrefix + strconv.FormatUint(instance.consumerSequence.Add(1), 10)
+
+    deliveries, consumeErr := channel.Consume(instance.queue, consumerTag, false, false, false, false, nil)
     if nil != consumeErr {
-        return channel, generation, nil, exception.NewError("amqp consume failed", map[string]any{"queue": instance.queue}, consumeErr)
+        return channel, generation, "", nil, exception.NewError("amqp consume failed", map[string]any{"queue": instance.queue}, consumeErr)
     }
 
-    return channel, generation, deliveries, nil
+    return channel, generation, consumerTag, deliveries, nil
+}
+
+/* releaseConsumer cancels the broker consumer of a subscription its runtime ended and requeues every delivery it pulled and never handed out, which the shared channel would otherwise hold unacked until the process exits. */
+func (instance *Transport) releaseConsumer(
+    runtimeInstance containercontract.Runtime,
+    channel *amqp091.Channel,
+    consumerTag string,
+    deliveries <-chan amqp091.Delivery,
+) {
+    if nil == channel || "" == consumerTag {
+        return
+    }
+
+    if cancelErr := channel.Cancel(consumerTag, false); nil != cancelErr {
+        instance.logError(runtimeInstance, "amqp consumer cancel failed, closing its channel so the broker requeues its deliveries", exception.NewError("amqp consumer cancel failed", map[string]any{"queue": instance.queue, "consumerTag": consumerTag}, cancelErr))
+
+        instance.resetConsumeChannel(channel)
+
+        return
+    }
+
+    for delivery := range deliveries {
+        instance.requeueWithheld(runtimeInstance, channel, delivery.DeliveryTag)
+    }
+}
+
+func (instance *Transport) requeueWithheld(runtimeInstance containercontract.Runtime, channel *amqp091.Channel, tag uint64) {
+    if nil == channel || true == instance.isClosing() {
+        return
+    }
+
+    if nackErr := instance.nackChannel(channel, tag, true); nil != nackErr {
+        instance.logError(runtimeInstance, "amqp requeue of a withheld delivery failed", nackErr)
+    }
 }
 
 /* the Add is taken under the mutex closing is set under, so no loop starts after the join counted */
@@ -1135,6 +1305,7 @@ func (instance *Transport) startConsumeLoop(
     runtimeInstance containercontract.Runtime,
     channel *amqp091.Channel,
     generation uint64,
+    consumerTag string,
     deliveries <-chan amqp091.Delivery,
     subscriptionInstance *subscription,
 ) bool {
@@ -1153,7 +1324,7 @@ func (instance *Transport) startConsumeLoop(
     go func() {
         defer instance.wait.Done()
 
-        instance.consumeLoop(runtimeInstance, channel, generation, deliveries, subscriptionInstance)
+        instance.consumeLoop(runtimeInstance, channel, generation, consumerTag, deliveries, subscriptionInstance)
     }()
 
     return true
@@ -1163,6 +1334,7 @@ func (instance *Transport) consumeLoop(
     runtimeInstance containercontract.Runtime,
     channel *amqp091.Channel,
     generation uint64,
+    consumerTag string,
     deliveries <-chan amqp091.Delivery,
     subscriptionInstance *subscription,
 ) {
@@ -1178,6 +1350,10 @@ func (instance *Transport) consumeLoop(
     for {
         startedAt := time.Now()
         if forwardDone == instance.forwardDeliveries(runtimeInstance, channel, generation, deliveries, out) {
+            if nil != runtimeInstance.Context().Err() && false == instance.isClosing() {
+                instance.releaseConsumer(runtimeInstance, channel, consumerTag, deliveries)
+            }
+
             return
         }
 
@@ -1212,7 +1388,7 @@ func (instance *Transport) consumeLoop(
             return
         }
 
-        reopenedChannel, reopenedGeneration, reopenedDeliveries, reopenErr := instance.reopenConsume(runtimeInstance, attempts)
+        reopenedChannel, reopenedGeneration, reopenedConsumerTag, reopenedDeliveries, reopenErr := instance.reopenConsume(runtimeInstance, attempts)
         if nil != reopenErr {
             if nil == runtimeInstance.Context().Err() && false == instance.isClosing() {
                 endErr = reopenErr
@@ -1225,6 +1401,7 @@ func (instance *Transport) consumeLoop(
 
         channel = reopenedChannel
         generation = reopenedGeneration
+        consumerTag = reopenedConsumerTag
         deliveries = reopenedDeliveries
     }
 }
@@ -1371,8 +1548,8 @@ func delayBucketFor(buckets []time.Duration, delay time.Duration) (time.Duration
     return selected, found
 }
 
-func delayBucketQueueName(queue string, bucket time.Duration) string {
-    return queue + ".delay." + strconv.FormatInt(bucket.Milliseconds(), 10) + "ms"
+func delayBucketQueueName(delayQueue string, bucket time.Duration) string {
+    return delayQueue + "." + strconv.FormatInt(bucket.Milliseconds(), 10) + "ms"
 }
 
 func delayExpirationMilliseconds(delay time.Duration) int64 {
@@ -1410,19 +1587,19 @@ func (instance *Transport) retrySubscribe(
     attempts *reconnectAttempts,
     resetEachAttempt bool,
     logMessage string,
-) (*amqp091.Channel, uint64, <-chan amqp091.Delivery, error) {
+) (*amqp091.Channel, uint64, string, <-chan amqp091.Delivery, error) {
     for {
-        channel, generation, deliveries, subscribeErr := instance.subscribe()
+        channel, generation, consumerTag, deliveries, subscribeErr := instance.subscribe()
         if nil == subscribeErr {
-            return channel, generation, deliveries, nil
+            return channel, generation, consumerTag, deliveries, nil
         }
 
         if nil != runtimeInstance.Context().Err() || true == instance.isClosing() {
-            return nil, 0, nil, subscribeErr
+            return nil, 0, "", nil, subscribeErr
         }
 
         if false == instance.subscribeRetryable() {
-            return nil, 0, nil, subscribeErr
+            return nil, 0, "", nil, subscribeErr
         }
 
         instance.logError(runtimeInstance, logMessage, subscribeErr)
@@ -1432,7 +1609,7 @@ func (instance *Transport) retrySubscribe(
         }
 
         if false == instance.waitForRetry(runtimeInstance, attempts.afterFailure()) {
-            return nil, 0, nil, subscribeErr
+            return nil, 0, "", nil, subscribeErr
         }
     }
 }
@@ -1440,7 +1617,7 @@ func (instance *Transport) retrySubscribe(
 func (instance *Transport) reopenConsume(
     runtimeInstance containercontract.Runtime,
     attempts *reconnectAttempts,
-) (*amqp091.Channel, uint64, <-chan amqp091.Delivery, error) {
+) (*amqp091.Channel, uint64, string, <-chan amqp091.Delivery, error) {
     return instance.retrySubscribe(runtimeInstance, attempts, true, "amqp reconnect attempt failed, backing off")
 }
 
@@ -1458,10 +1635,10 @@ func (instance *Transport) republish(
 
         if bucket, hasBucket := delayBucketFor(instance.delayBuckets, delayStamp.Delay); true == hasBucket {
             /* no per-message expiration: the bucket queue carries a queue-level ttl */
-            routingKey = delayBucketQueueName(instance.queue, bucket)
+            routingKey = delayBucketQueueName(instance.queue+instance.queueSuffixes.Delay, bucket)
         } else {
             expiration = strconv.FormatInt(delayExpirationMilliseconds(delayStamp.Delay), 10)
-            routingKey = instance.queue + ".delay"
+            routingKey = instance.queue + instance.queueSuffixes.Delay
         }
     }
 
@@ -1484,9 +1661,6 @@ func (instance *Transport) republish(
     return instance.ackChannel(channel, stamp.Tag)
 }
 
-/* only the re-publish carries the advanced counters, so a transient failure is worth another attempt */
-const republishAttemptCount = 3
-
 func (instance *Transport) publishRequeue(
     runtimeInstance containercontract.Runtime,
     exchange string,
@@ -1495,7 +1669,7 @@ func (instance *Transport) publishRequeue(
 ) error {
     var lastErr error
 
-    for attempt := 0; attempt < republishAttemptCount; attempt++ {
+    for attempt := 0; attempt < instance.republishAttempts; attempt++ {
         if 0 < attempt {
             if false == instance.waitForRetry(runtimeInstance, instance.reconnect.Delay(attempt)) {
                 return lastErr
@@ -1513,7 +1687,7 @@ func (instance *Transport) publishRequeue(
             return lastErr
         }
 
-        if attempt+1 < republishAttemptCount {
+        if attempt+1 < instance.republishAttempts {
             instance.logError(runtimeInstance, "amqp requeue re-publish failed, retrying with the advanced retry counters", publishErr)
         }
     }
@@ -1654,6 +1828,8 @@ func (instance *Transport) forwardDeliveries(
             select {
             case out <- envelopeInstance:
             case <-runtimeInstance.Context().Done():
+                instance.requeueWithheld(runtimeInstance, channel, delivery.DeliveryTag)
+
                 return forwardDone
             case <-instance.closeSignal:
                 return forwardDone
@@ -1664,7 +1840,7 @@ func (instance *Transport) forwardDeliveries(
 
 /* messageTypeHeader reads a long string or, from a foreign producer, a byte array. */
 func messageTypeHeader(headers amqp091.Table) string {
-    switch value := headers[headerMessageType].(type) {
+    switch value := headers[HeaderMessageType].(type) {
     case string:
         return value
     case []byte:
@@ -1691,7 +1867,7 @@ func (instance *Transport) decode(delivery amqp091.Delivery, generation uint64) 
     if "" == typeName {
         return nil, exception.NewError(
             "amqp delivery is missing the message type header",
-            map[string]any{"queue": instance.queue, "headerType": fmt.Sprintf("%T", delivery.Headers[headerMessageType])},
+            map[string]any{"queue": instance.queue, "headerType": fmt.Sprintf("%T", delivery.Headers[HeaderMessageType])},
             nil,
         )
     }
@@ -1804,11 +1980,11 @@ func (instance *Transport) warnSkippedApplicationHeaders(runtimeInstance contain
 }
 
 func redeliveryCountFromHeader(headers amqp091.Table) int {
-    return intFromHeader(headers, headerRedeliveryCount)
+    return intFromHeader(headers, HeaderRedeliveryCount)
 }
 
 func deadLetterAttemptCountFromHeader(headers amqp091.Table) int {
-    return intFromHeader(headers, headerDeadLetterAttemptCount)
+    return intFromHeader(headers, HeaderDeadLetterAttemptCount)
 }
 
 /* intFromHeader clamps rather than converts: a wrapped foreign count would read as zero and reset the retry accounting. */
@@ -2046,8 +2222,8 @@ func (instance *Transport) declareTopology(channel *amqp091.Channel) error {
     queueArgs := amqp091.Table{}
 
     if true == instance.deadLetter {
-        deadLetterExchange := instance.queue + ".dlx"
-        deadLetterQueue := instance.queue + ".dlq"
+        deadLetterExchange := instance.queue + instance.queueSuffixes.DeadLetterExchange
+        deadLetterQueue := instance.queue + instance.queueSuffixes.DeadLetterQueue
 
         exchangeErr := channel.ExchangeDeclare(deadLetterExchange, "fanout", true, false, false, false, nil)
         if nil != exchangeErr {
@@ -2075,7 +2251,7 @@ func (instance *Transport) declareTopology(channel *amqp091.Channel) error {
     }
 
     if "" != instance.exchange {
-        exchangeErr := channel.ExchangeDeclare(instance.exchange, "direct", true, false, false, false, nil)
+        exchangeErr := channel.ExchangeDeclare(instance.exchange, instance.exchangeKind, true, false, false, false, nil)
         if nil != exchangeErr {
             return exception.NewError("amqp exchange declare failed", map[string]any{"exchange": instance.exchange}, exchangeErr)
         }
@@ -2094,7 +2270,7 @@ func (instance *Transport) declareTopology(channel *amqp091.Channel) error {
         return exception.NewError("amqp queue declare failed", queueContext, queueErr)
     }
 
-    delayQueue := instance.queue + ".delay"
+    delayQueue := instance.queue + instance.queueSuffixes.Delay
     _, delayQueueErr := channel.QueueDeclare(delayQueue, true, false, false, false, amqp091.Table{
         "x-dead-letter-exchange":    "",
         "x-dead-letter-routing-key": instance.queue,
@@ -2105,7 +2281,7 @@ func (instance *Transport) declareTopology(channel *amqp091.Channel) error {
 
     /* one queue per bucket: RabbitMQ expires only a queue's head, so mixed ttls would stall short delays */
     for _, bucket := range instance.delayBuckets {
-        bucketQueue := delayBucketQueueName(instance.queue, bucket)
+        bucketQueue := delayBucketQueueName(instance.queue+instance.queueSuffixes.Delay, bucket)
 
         bucketTtl := delayExpirationMilliseconds(bucket)
 

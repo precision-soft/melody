@@ -143,6 +143,46 @@ func scopeBehind(scopeInstance containercontract.Scope) (*scope, bool) {
     return nil, false
 }
 
+/* scopeReadingSource is a resolver that answers the scope a handle over it resolves in, nil while it reads the container */
+type scopeReadingSource interface {
+    readScope() *scope
+}
+
+func (instance *scope) readScope() *scope {
+    return instance
+}
+
+func (instance *resolverContext) readScope() *scope {
+    if true == instance.scopeVisible() {
+        return instance.scopeInstance
+    }
+
+    return nil
+}
+
+func (instance *suspendedScope) readScope() *scope {
+    if reading, isReading := instance.resolver.(scopeReadingSource); true == isReading {
+        return reading.readScope()
+    }
+
+    return nil
+}
+
+/* refuseRuntimeOfAnotherScopeForSource is the refusal a memoized handle answers without resolving, under the same rule its first resolution applied */
+func refuseRuntimeOfAnotherScopeForSource(source any, runtimeInstance containercontract.Runtime, lookup string) error {
+    reading, isReading := source.(scopeReadingSource)
+    if false == isReading {
+        return nil
+    }
+
+    handleScope := reading.readScope()
+    if nil == handleScope {
+        return nil
+    }
+
+    return refuseRuntimeOfAnotherScope(runtimeInstance, handleScope, lookup)
+}
+
 /* a scoped handle resolves in its own scope, so a runtime of another scope is a request's handle used by another request */
 func refuseRuntimeOfAnotherScope(runtimeInstance containercontract.Runtime, handleScope *scope, lookup string) error {
     runtimeScope, known := scopeBehind(runtimeInstance.Scope())

@@ -17,7 +17,7 @@ import (
 func TestTwoFactorResetCommand_DeletesTheEnrollmentOfTheNamedAccount(t *testing.T) {
     fixture := newCommandFixture(t)
     connector := &recordingResetConnector{}
-    store := twofactor.NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()))
+    store := twofactor.NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()), twofactor.StoreConfig{})
 
     account, known, findErr := fixture.userService.FindByUsername(exampleTestRuntime(), "editor")
     if nil != findErr || false == known {
@@ -80,7 +80,7 @@ func TestTwoFactorResetCommandReadsThroughItsContext(t *testing.T) {
 func TestTwoFactorResetCommand_ReadsTheDirectoryPastTheCache(t *testing.T) {
     fixture := newCommandFixture(t)
     connector := &recordingResetConnector{}
-    store := twofactor.NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()))
+    store := twofactor.NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()), twofactor.StoreConfig{})
 
     account, known, findErr := fixture.userService.FindByUsername(exampleTestRuntime(), "editor")
     if nil != findErr || false == known {

@@ -5,12 +5,14 @@ import (
     "database/sql/driver"
     "encoding/json"
     "errors"
+    "fmt"
     "github.com/precision-soft/melody/v4/bound"
     "strings"
     "testing"
     "time"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/uptrace/bun/migrate"
 )
@@ -331,5 +333,106 @@ func TestRollbackCommand_ReleasesTheLockUnderItsUnlockTimeout(t *testing.T) {
 
     if *remaining <= time.Second || *remaining > 2*time.Second {
         t.Fatalf("expected the unlock to run under the 2s unlock timeout, got %s left", *remaining)
+    }
+}
+
+func standingMarkerHook(markers ...string) func(query string) ([]string, [][]driver.Value, error) {
+    applied := appliedMigrationRowsHook("20240101000000")
+
+    return func(query string) ([]string, [][]driver.Value, error) {
+        if true == strings.HasPrefix(query, "SELECT") && true == strings.Contains(query, "ranNotRecorded:") {
+            rows := make([][]driver.Value, 0, len(markers))
+            for _, marker := range markers {
+                rows = append(rows, []driver.Value{marker})
+            }
+
+            return []string{"table_name"}, rows, nil
+        }
+
+        return applied(query)
+    }
+}
+
+func TestRollbackCommand_AStandingMarkerRefusesTheRollbackUntilForce(t *testing.T) {
+    for _, force := range []bool{false, true} {
+        database, recorder := newFakeBunDatabase()
+        recorder.queryHook = standingMarkerHook("ranNotRecorded:bun_migrations:20240102000000")
+
+        downCalls := 0
+        arguments := []string{"--no-color"}
+        if true == force {
+            arguments = append(arguments, "--"+MigrateForceFlagName)
+        }
+
+        _, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls), resolvedDefaultOptions), arguments...)
+
+        if false == force {
+            var exceptionErr *exception.Error
+            if nil == runErr || 0 != downCalls || false == errors.As(runErr, &exceptionErr) || MigrateForceFlagName != exceptionErr.Context()["flag"] || "[20240102000000]" != fmt.Sprint(exceptionErr.Context()["migrations"]) {
+                t.Fatalf("expected the rollback refused before any Down naming the migration and the flag, got %v, %d Downs", runErr, downCalls)
+            }
+
+            if 0 > recorder.firstIndexMatching(isUnlockDelete) {
+                t.Fatalf("expected the lock released after the refusal: %v", recorder.recordedQueries())
+            }
+
+            continue
+        }
+
+        if nil != runErr || 1 != downCalls {
+            t.Fatalf("expected --force to clear the marker and roll back, got %v, %d Downs", runErr, downCalls)
+        }
+    }
+}
+
+func TestRollbackCommand_ADownWhoseUnmarkFailedLeavesItsMarker(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = appliedMigrationRowsHook("20240101000000")
+    recorder.execHook = func(query string) error {
+        if true == strings.HasPrefix(query, "DELETE") && true == mentionsMigrationsTable(query) {
+            return errors.New("Error 1205 (HY000): Lock wait timeout exceeded")
+        }
+
+        return nil
+    }
+
+    downCalls := 0
+    rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls), resolvedDefaultOptions), "--no-color")
+    if nil == runErr || 1 != downCalls {
+        t.Fatalf("expected the rollback to fail after its Down, got %v and %d Downs", runErr, downCalls)
+    }
+
+    if false == strings.Contains(rendered, "20240101000000 was rolled back but its row stayed in bun_migrations") {
+        t.Fatalf("expected the warning naming the migration, got %q", rendered)
+    }
+
+    if 0 > recorder.firstIndexMatching(func(query string) bool {
+        return true == isLockInsert(query) && true == strings.Contains(query, "rolledBackStillRecorded:bun_migrations:20240101000000")
+    }) {
+        t.Fatalf("expected the marker written, got %v", recorder.recordedQueries())
+    }
+}
+
+func TestRollbackCommand_AFailedDownWritesNoMarker(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = appliedMigrationRowsHook("20240101000000")
+
+    migrations := migrate.NewMigrations()
+    migrations.Add(migrate.Migration{
+        Name: "20240101000000",
+        Up: func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) error {
+            return nil
+        },
+        Down: func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) error {
+            return errors.New("the down failed")
+        },
+    })
+
+    if _, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(migrations, resolvedDefaultOptions), "--no-color"); nil == runErr {
+        t.Fatal("expected the failed Down to fail the rollback")
+    }
+
+    if 0 <= recorder.firstIndexMatching(func(query string) bool { return true == strings.Contains(query, "rolledBackStillRecorded:") && true == isLockInsert(query) }) {
+        t.Fatalf("expected no marker for a Down that failed, got %v", recorder.recordedQueries())
     }
 }

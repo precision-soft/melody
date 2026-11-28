@@ -17,6 +17,15 @@ import (
 type AsyncStorageConfig struct {
     BufferSize bound.Count
     Logger     loggingcontract.Logger
+
+    /* BatchSize caps the entries of one table the worker hands the delegate in one Save, taken from what the queue already holds so a lone entry is never held back waiting for company; 100 when left out, at least 1, unlimited refused. A refused batch dead-letters every entry it carried. */
+    BatchSize bound.Count
+}
+
+var asyncStorageBatchSizeRule = bound.Rule[int]{
+    Name:    "AsyncStorageConfig.BatchSize",
+    Default: 100,
+    Minimum: 1,
 }
 
 var asyncStorageBufferSizeRule = bound.Rule[int]{
@@ -47,8 +56,9 @@ func resolveAuditLogger(logger loggingcontract.Logger, component string, field s
 }
 
 type AsyncStorage struct {
-    delegate Storage
-    queue    chan asyncEntry
+    delegate  Storage
+    queue     chan asyncEntry
+    batchSize int
     logger   loggingcontract.Logger
     wait     sync.WaitGroup
     mutex    sync.RWMutex
@@ -57,7 +67,7 @@ type AsyncStorage struct {
     workerContext context.Context
     workerCancel  context.CancelFunc
 
-    /* outstanding counts what the queue accepted and the worker has not finished storing, the entry in hand included, so a close can tell whether anything is left to abandon without waiting on a goroutine. outstanding and failed are one state under counterMutex, read as one snapshot, so a save that fails between two reads is never counted in neither. */
+    /* outstanding includes the entry in hand, so a close knows whether anything is left without waiting on a goroutine; it and failed share counterMutex as one snapshot */
     counterMutex sync.Mutex
     outstanding  int64
     failed       uint64
@@ -106,6 +116,11 @@ func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage 
         exception.Panic(exception.FromError(bufferSizeErr))
     }
 
+    batchSize, batchSizeErr := bound.Resolve(config.BatchSize, asyncStorageBatchSizeRule)
+    if nil != batchSizeErr {
+        exception.Panic(exception.FromError(batchSizeErr))
+    }
+
     logger := resolveAuditLogger(config.Logger, "async audit storage", "AsyncStorageConfig.Logger")
 
     workerContext, workerCancel := context.WithCancel(context.Background())
@@ -113,6 +128,7 @@ func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage 
     instance := &AsyncStorage{
         delegate:      delegate,
         queue:         make(chan asyncEntry, bufferSize.Value),
+        batchSize:     batchSize.Value,
         logger:        logger,
         workerContext: workerContext,
         workerCancel:  workerCancel,
@@ -126,7 +142,7 @@ func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage 
 
 /* Save queues the entries for the worker and returns without waiting for the delegate, except on a context bound to a transaction the delegate rides (TransactionRider): there the entries go through the delegate synchronously, on the caller's context, and its error is returned as is. An entry the queue cannot take is dead-lettered and reported as ErrAsyncStorageQueueFull or ErrAsyncStorageClosed; every entry is attempted, and the first refusal names each dropped entry under "refused" with its position in the call, and the logger it was dead-lettered through, so a caller retries those alone and a Recorder journals the loss unless that logger is its own. */
 func (instance *AsyncStorage) Save(ctx context.Context, table string, entries []Entry) error {
-    /* a context carrying a database binding asks for the audit rows to ride that transaction, so where the delegate can ride it the save goes through the delegate synchronously on the caller's context; queued, it could be written after a rollback. A delegate that cannot ride it, a file or a database other than the transaction's, gains no atomicity from the inline write and would only put its latency and its failures on the business write, so its entries are queued like any other */
+    /* a bound context's rows ride its transaction synchronously, since queued they could land after a rollback; a delegate that cannot ride it is queued */
     if binding, isBound := ctx.Value(databaseContextKey{}).(*boundDatabase); true == isBound && nil != binding && nil != binding.handle {
         if rider, isRider := instance.delegate.(TransactionRider); true == isRider && true == rider.RidesTransactionOf(binding.origin) {
             return instance.delegate.Save(ctx, table, entries)
@@ -215,7 +231,7 @@ func (instance *AsyncStorage) closeGracesWithin(closeContext context.Context) (d
         return 0, 0, true
     }
 
-    /* a margin is kept back before the halves, so the cancellation stretch's own timer ends before the caller's deadline: with the halves summing to the deadline exactly, the two fired in one instant. A stretch that overran by more than the margin meets the deadline instead, which the close reads as the budget running out, never as the caller cancelling it */
+    /* a margin keeps the cancellation stretch's timer ahead of the caller's deadline, which would otherwise fire in the same instant */
     margin := max(bound.TimeoutMinimum, remaining/asyncStorageCloseMarginDivisor)
     grace := (remaining - margin) / 2
 
@@ -296,7 +312,7 @@ func (instance *AsyncStorage) CloseWithContext(closeContext context.Context) err
         return instance.cancelledWithoutAGraceVerdict(closeContext.Err(), "async audit storage reached its close deadline during the drain, its budget already spent before the save in hand could be given a grace to observe its reaction; the entries still outstanding were not confirmed stored")
     }
 
-    /* with a zero grace no reaction can be observed, so the answer names the spent budget and the entries not confirmed stored; this is decided before any timer, since a timer of zero is not "now". A context that has ended carries its own error as the cause; one its caller had cancelled at entry is answered as cancelled before the close began, and one its caller cancelled since as the caller's withdrawal with no grace left */
+    /* a zero grace observes no reaction and is decided before any timer, since a zero timer is not now */
     if 0 >= cancellationGrace {
         if true == errors.Is(entryErr, context.Canceled) {
             return instance.cancelledWithoutAGraceVerdict(entryErr, "async audit storage had its close cancelled by its caller before it began; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
@@ -418,13 +434,51 @@ func (instance *AsyncStorage) outstandingEntries() int64 {
 func (instance *AsyncStorage) run() {
     defer instance.wait.Done()
 
-    for item := range instance.queue {
-        instance.settleEntry(instance.saveItem(item))
+    var carried *asyncEntry
+    for {
+        var first asyncEntry
+        if nil != carried {
+            first = *carried
+            carried = nil
+        } else {
+            item, open := <-instance.queue
+            if false == open {
+                return
+            }
+            first = item
+        }
+
+        batch := []Entry{first.entry}
+
+    collecting:
+        for len(batch) < instance.batchSize {
+            select {
+            case item, open := <-instance.queue:
+                if false == open {
+                    break collecting
+                }
+
+                /* a batch is one table's, since the delegate writes one table per call; the entry of another opens the next batch */
+                if item.table != first.table {
+                    carried = &item
+                    break collecting
+                }
+
+                batch = append(batch, item.entry)
+            default:
+                break collecting
+            }
+        }
+
+        failed := instance.saveBatch(first.table, batch)
+        for range batch {
+            instance.settleEntry(failed)
+        }
     }
 }
 
-/* saveItem is one delegate write under a recovery boundary, answering whether the save failed: the worker is a bare goroutine, so a panicking delegate is dead-lettered like any failed save instead of crashing the process. */
-func (instance *AsyncStorage) saveItem(item asyncEntry) (failed bool) {
+/* saveBatch is one delegate write under a recovery boundary, answering whether the save failed: the worker is a bare goroutine, so a panicking delegate is dead-lettered like any failed save instead of crashing the process. */
+func (instance *AsyncStorage) saveBatch(table string, entries []Entry) (failed bool) {
     defer func() {
         recovered := recover()
         if nil == recovered {
@@ -432,15 +486,19 @@ func (instance *AsyncStorage) saveItem(item asyncEntry) (failed bool) {
         }
 
         failed = true
-        instance.deadLetter(item.table, item.entry, exception.NewError(
-            "audit storage panicked while saving the entry",
-            map[string]any{"panic": recovered},
-            exception.PanicCause(recovered),
-        ))
+        for _, entry := range entries {
+            instance.deadLetter(table, entry, exception.NewError(
+                "audit storage panicked while saving the entry",
+                map[string]any{"panic": recovered},
+                exception.PanicCause(recovered),
+            ))
+        }
     }()
 
-    if saveErr := instance.delegate.Save(instance.workerContext, item.table, []Entry{item.entry}); nil != saveErr {
-        instance.deadLetter(item.table, item.entry, saveErr)
+    if saveErr := instance.delegate.Save(instance.workerContext, table, entries); nil != saveErr {
+        for _, entry := range entries {
+            instance.deadLetter(table, entry, saveErr)
+        }
 
         return true
     }
@@ -462,14 +520,14 @@ func (instance *AsyncStorage) deadLetterThrough(logger loggingcontract.Logger, t
         return
     }
 
-    /* the record carries the failure's whole cause chain and context, not a flattened message, and the change-set as the trail would have stored it, already under the trail's redaction — see Recorder.deadLetter for both */
+    /* the record carries the whole cause chain and the change-set redacted with every encrypted column masked */
     logger.Error("async audit entry could not be stored; dead-lettering", exception.LogContext(saveErr, exception.LogContextOptions{
         Extra: map[string]any{
             "table":         table,
             "entity":        entry.Entity,
             "entityId":      entry.EntityId,
             "operation":     entry.Operation,
-            "changes":       entry.Changes,
+            "changes":       entry.deadLetterChanges(),
             "actor":         entry.Actor,
             "transactionId": entry.TransactionId,
             "createdAt":     entry.CreatedAt,

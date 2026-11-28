@@ -20,7 +20,7 @@ func (instance *Module) buildMailer() {
     }
 
     instance.mailer = melodymailer.NewManager(
-        melodymailer.NewLogTransport(nil),
+        melodymailer.NewLogTransport(melodymailer.LogTransportConfig{}),
         melodymailer.ManagerConfig{},
     )
 }

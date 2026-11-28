@@ -1057,3 +1057,83 @@ func TestNewTotpSecondFactorAuthenticator_LimitsAtTheirMinimum_Admitted(t *testi
         t.Fatalf("expected the second factor locked under a 1s window, got %v %v", locked, store.windows)
     }
 }
+
+type runtimeRecordingEnrollmentStore struct {
+    secret   string
+    runtimes []containercontract.Runtime
+}
+
+func (instance *runtimeRecordingEnrollmentStore) FindTotpSecret(runtimeInstance containercontract.Runtime, userIdentifier string) (string, bool, error) {
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    return instance.secret, true, nil
+}
+
+type runtimeRecordingNonceGuard struct {
+    runtimes []containercontract.Runtime
+}
+
+func (instance *runtimeRecordingNonceGuard) Remember(runtimeInstance containercontract.Runtime, nonce string, ttl bound.Duration) (bool, error) {
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    return false, nil
+}
+
+func TestTotpSecondFactorAuthenticator_ReadsItsStoresThroughTheRuntimeItWasHanded(t *testing.T) {
+    secret := "JBSWY3DPEHPK3PXP"
+    code, codeErr := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
+    if nil != codeErr {
+        t.Fatalf("generate: %v", codeErr)
+    }
+
+    store := &runtimeRecordingEnrollmentStore{secret: secret}
+    guard := &runtimeRecordingNonceGuard{}
+    primary := &runtimeRecordingAuthenticator{}
+    failedAttempts := newRecordingFailedAttemptStore()
+    authenticator := NewTotpSecondFactorAuthenticator(primary, store, TotpSecondFactorAuthenticatorConfig{ReplayGuard: guard, FailedAttemptStore: failedAttempts})
+
+    runtimeInstance := newTestRuntime()
+    token, err := authenticator.Authenticate(runtimeInstance, totpRequest(code))
+    if nil != err || false == token.IsAuthenticated() {
+        t.Fatalf("expected the second factor accepted, got %v, %v", token, err)
+    }
+
+    for name, runtimes := range map[string][]containercontract.Runtime{"primary": primary.runtimes, "enrollments": store.runtimes, "replay guard": guard.runtimes} {
+        if 1 != len(runtimes) || runtimeInstance != runtimes[0] {
+            t.Fatalf("expected the %s handed the runtime the authenticator was handed, on a request that carries none, got %v", name, runtimes)
+        }
+    }
+
+    if 2 != len(failedAttempts.runtimes) || runtimeInstance != failedAttempts.runtimes[0] || runtimeInstance != failedAttempts.runtimes[1] {
+        t.Fatalf("expected the failed attempt store's count and reset handed the runtime the authenticator was handed, got %v", failedAttempts.runtimes)
+    }
+}
+
+type runtimeRecordingRecoveryStore struct {
+    runtimes []containercontract.Runtime
+}
+
+func (instance *runtimeRecordingRecoveryStore) FindTotpSecret(runtimeInstance containercontract.Runtime, userIdentifier string) (string, bool, error) {
+    return "JBSWY3DPEHPK3PXP", true, nil
+}
+
+func (instance *runtimeRecordingRecoveryStore) RedeemRecoveryCode(runtimeInstance containercontract.Runtime, userIdentifier string, code string) (bool, error) {
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    return true, nil
+}
+
+func TestTotpSecondFactorAuthenticator_RedeemsARecoveryCodeThroughTheRuntimeItWasHanded(t *testing.T) {
+    store := &runtimeRecordingRecoveryStore{}
+    authenticator := totpAuthenticatorFor(store)
+
+    runtimeInstance := newTestRuntime()
+    token, err := authenticator.Authenticate(runtimeInstance, totpRecoveryRequest("abcde-fghij"))
+    if nil != err || false == token.IsAuthenticated() {
+        t.Fatalf("expected the recovery code accepted, got %v, %v", token, err)
+    }
+
+    if 1 != len(store.runtimes) || runtimeInstance != store.runtimes[0] {
+        t.Fatalf("expected the recovery store handed the authenticator's runtime, got %v", store.runtimes)
+    }
+}

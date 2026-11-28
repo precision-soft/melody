@@ -2,6 +2,9 @@ package rueidis
 
 import (
     "context"
+    "errors"
+    "fmt"
+    "strings"
     "testing"
     "time"
 
@@ -12,8 +15,12 @@ import (
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     melodylock "github.com/precision-soft/melody/v4/lock"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 type recordingRegistrar struct {
@@ -235,5 +242,132 @@ func TestRegisterServices_TheRegisteredLockerAndTokenStoreDeriveTheirNamesFromTh
     bareLock := mustCreateLock(melodylock.LockerMustFromResolver(t.Context(), disabledContainer).CreateLock("x", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
     if key := bareLock.(*redisLock).key; "x" != key {
         t.Fatalf("expected the registered locker with its prefix disabled to key the bare name, got %q", key)
+    }
+}
+
+type twinClient struct{ rueidis.Client }
+
+type twinContextKey struct{}
+
+func TestClientMustFromRuntime_AnswersTheSiblingsInstanceThroughTheRuntimesScope(t *testing.T) {
+    first := &twinClient{}
+    second := &twinClient{}
+
+    seen := any(nil)
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[*Connection](serviceContainer, ServiceConnection, func(resolver containercontract.Resolver) (*Connection, error) {
+        seen = resolver.Runtime().Context().Value(twinContextKey{})
+
+        return NewConnection(first, "melody"), nil
+    }, containercontract.RegisterOptions{})
+
+    runtimeInstance := runtime.NewRequest(context.WithValue(t.Context(), twinContextKey{}, "the caller's"), serviceContainer.NewScope())
+    if first != ClientMustFromRuntime(runtimeInstance) || first != ClientMustFromResolver(runtimeInstance.Context(), runtimeInstance.Scope()) {
+        t.Fatalf("expected the runtime form to answer the resolver form's instance")
+    }
+
+    if "the caller's" != seen {
+        t.Fatalf("expected the provider to run under the runtime's context, read %v", seen)
+    }
+
+    overridden := serviceContainer.NewScope()
+    overridden.MustOverrideProtectedInstance(ServiceConnection, NewConnection(second, "melody"), containercontract.OverrideOptions{})
+
+    if second != ClientMustFromRuntime(runtime.NewRun(t.Context(), overridden)) {
+        t.Fatalf("expected the runtime form to resolve through the runtime's scope")
+    }
+}
+
+func TestClientMustFromRuntime_PanicsOnANilRuntimeAndAnUnregisteredService(t *testing.T) {
+    for _, probe := range []struct {
+        name     string
+        runtime  containercontract.Runtime
+        expected string
+    }{
+        {"nil runtime", nil, "runtime may not be nil"},
+        {"unregistered", runtime.NewRequest(t.Context(), container.NewContainer(container.ContainerConfig{}).NewScope()), "service is not registered"},
+        {"unregistered names the service", runtime.NewRequest(t.Context(), container.NewContainer(container.ContainerConfig{}).NewScope()), ServiceConnection},
+    } {
+        func() {
+            defer func() {
+                recovered := recover()
+                if nil == recovered {
+                    t.Fatalf("%s: expected a panic", probe.name)
+                }
+
+                if _, isError := recovered.(error); false == isError || false == strings.Contains(twinRecoveredText(recovered), probe.expected) {
+                    t.Fatalf("%s: expected a panic naming %q, got %v", probe.name, probe.expected, recovered)
+                }
+            }()
+
+            _ = ClientMustFromRuntime(probe.runtime)
+        }()
+    }
+}
+
+func twinRecoveredText(value any) string {
+    builder := strings.Builder{}
+
+    current, isError := value.(error)
+    if false == isError {
+        return fmt.Sprint(value)
+    }
+
+    for nil != current {
+        builder.WriteString(current.Error())
+
+        if contextual, ok := current.(interface{ Context() exceptioncontract.Context }); true == ok {
+            builder.WriteString(fmt.Sprint(contextual.Context()))
+        }
+
+        builder.WriteString("\n")
+        current = errors.Unwrap(current)
+    }
+
+    return builder.String()
+}
+
+func TestRegisterTokenStoreService_RefusesAContainerClockThatFailsToResolve(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        melodyclock.ServiceClock,
+        func(containercontract.Resolver) (clockcontract.Clock, error) {
+            return nil, errors.New("the clock could not be built")
+        },
+        container.RegisterOptions{},
+    )
+
+    NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), TokenStore: &TokenStoreConfig{}}).RegisterServices(&containerRegistrar{target: serviceContainer})
+
+    if _, resolveErr := container.FromResolver[securitycontract.RevocableTokenStore](t.Context(), serviceContainer, ServiceTokenStore); nil == resolveErr || false == strings.Contains(fmt.Sprintf("%v", exception.LogContext(resolveErr, exception.LogContextOptions{})), "the clock could not be built") {
+        t.Fatalf("expected the clock's failure to refuse the token store, got %v", resolveErr)
+    }
+}
+
+func TestRegisterTokenStoreService_AContainerWithNoClockLeavesTheStoresDefault(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), TokenStore: &TokenStoreConfig{}}).RegisterServices(&containerRegistrar{target: serviceContainer})
+
+    if store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore); nil == store.clock {
+        t.Fatal("expected the store's own default clock with no container clock registered")
+    }
+}
+
+func TestConnectionMustFromResolver_AnswersTheRegisteredConnection(t *testing.T) {
+    connection := NewConnection(fakeClient{}, "melody")
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    registerConnectionService(&containerRegistrar{target: serviceContainer}, func(containercontract.Resolver) (*Connection, error) {
+        return connection, nil
+    }, containercontract.RegisterOptions{})
+
+    if connection != ConnectionMustFromResolver(t.Context(), serviceContainer) {
+        t.Fatal("expected the registered connection from the resolver")
+    }
+
+    if connection != ConnectionMustFromRuntime(runtime.NewRun(t.Context(), serviceContainer.NewScope())) {
+        t.Fatal("expected the registered connection through the runtime's scope")
     }
 }

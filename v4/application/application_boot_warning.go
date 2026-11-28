@@ -22,7 +22,7 @@ func (instance *Application) bootModuleBootWarnings() {
     registry := instance.bootWarningRegistryOf()
 
     for _, moduleInstance := range instance.modules {
-        if bootWarningModule, ok := moduleInstance.(applicationcontract.BootWarningModule); true == ok {
+        if bootWarningModule, isBootWarningModule := moduleInstance.(applicationcontract.BootWarningModule); true == isBootWarningModule {
             bootWarningModule.RegisterBootWarnings(&moduleBootWarningRegistrar{
                 application: instance,
                 registry:    registry,
@@ -30,6 +30,8 @@ func (instance *Application) bootModuleBootWarnings() {
             })
         }
     }
+
+    instance.bootWarningRegistrarsSealed = true
 }
 
 type moduleBootWarningRegistrar struct {
@@ -38,7 +40,20 @@ type moduleBootWarningRegistrar struct {
     moduleName  string
 }
 
+/* refuseSealed refuses a registrar a module kept past RegisterBootWarnings: a code declared later escapes the judgement of MELODY_BOOT_WARNINGS_IGNORED, and a warning added later is never written */
+func (instance *moduleBootWarningRegistrar) refuseSealed(door string) {
+    if true == instance.application.bootWarningRegistrarsSealed {
+        exception.Panic(exception.NewError(
+            "a module used its boot warning registrar after RegisterBootWarnings returned",
+            exceptioncontract.Context{"module": instance.moduleName, "door": door},
+            nil,
+        ))
+    }
+}
+
 func (instance *moduleBootWarningRegistrar) DeclareBootWarning(name string, config applicationcontract.BootWarningConfig) {
+    instance.refuseSealed("DeclareBootWarning")
+
     if "" == name {
         exception.Panic(exception.NewError(
             "a module declared a boot warning with an empty name",
@@ -70,6 +85,8 @@ func (instance *moduleBootWarningRegistrar) DeclareBootWarning(name string, conf
 }
 
 func (instance *moduleBootWarningRegistrar) AddBootWarning(warning applicationcontract.BootWarning) {
+    instance.refuseSealed("AddBootWarning")
+
     if owner, declaredByModule := instance.application.bootWarningOwners[warning.Name]; false == declaredByModule || owner != instance.moduleName {
         exception.Panic(exception.NewError(
             "a module added a boot warning under a name it did not declare",

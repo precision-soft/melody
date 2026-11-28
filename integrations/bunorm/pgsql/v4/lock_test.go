@@ -444,3 +444,15 @@ func TestLocker_DoesNotAnswerTheSharedLeaseMark(t *testing.T) {
         t.Fatalf("expected a session locker not to answer a lease shared by the replicas")
     }
 }
+
+func TestLock_AcquireRefusesANilRuntimeNamingTheDoor(t *testing.T) {
+    lock := mustCreateLock(NewLocker(newUndialedDatabase(), LockerConfig{}).CreateLock("session", lockcontract.CreateLockOptions{}))
+
+    var typedNil *scopelessRuntime
+    for _, runtimeInstance := range []containercontract.Runtime{nil, typedNil} {
+        acquired, acquireErr := lock.Acquire(runtimeInstance)
+        if true == acquired || nil == acquireErr || "pgsql.pgsqlLock.Acquire" != exception.LogContext(acquireErr, exception.LogContextOptions{})["door"] {
+            t.Fatalf("expected a refusal naming the door, got %v %v", acquired, acquireErr)
+        }
+    }
+}

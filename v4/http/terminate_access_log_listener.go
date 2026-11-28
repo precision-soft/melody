@@ -95,23 +95,14 @@ func RegisterKernelTerminateAccessLogListener(eventDispatcher eventcontract.Even
             }
 
             statusCode := 0
-            if nil != terminateEvent.Response() {
+            if false == internal.IsNilInterface(terminateEvent.Response()) {
                 statusCode = terminateEvent.Response().StatusCode()
             }
 
-            duration := time.Duration(0)
+            duration := time.Since(requestContextInstance.StartedAt())
 
-            if nil != terminateEvent.Request().RequestContext() {
-                duration = time.Since(terminateEvent.Request().RequestContext().StartedAt())
-            }
-
-            routeName := ""
-            routePattern := ""
-
-            if false == internal.IsNilInterface(terminateEvent.Request()) {
-                routeName = terminateEvent.Request().RouteName()
-                routePattern = terminateEvent.Request().RoutePattern()
-            }
+            routeName := terminateEvent.Request().RouteName()
+            routePattern := terminateEvent.Request().RoutePattern()
 
             scheme := ""
             host := ""
@@ -120,9 +111,11 @@ func RegisterKernelTerminateAccessLogListener(eventDispatcher eventcontract.Even
             userAgent := ""
             referer := ""
 
-            if schemeValue, exists := terminateEvent.Request().Attributes().Get(RequestAttributeScheme); true == exists {
-                if schemeString, isString := schemeValue.(string); true == isString {
-                    scheme = schemeString
+            if attributes := terminateEvent.Request().Attributes(); false == internal.IsNilInterface(attributes) {
+                if schemeValue, exists := attributes.Get(RequestAttributeScheme); true == exists {
+                    if schemeString, isString := schemeValue.(string); true == isString {
+                        scheme = schemeString
+                    }
                 }
             }
 

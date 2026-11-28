@@ -174,6 +174,53 @@ func environmentFilesWithAmqpDsn(t *testing.T, dsn string) fs.FS {
     return fstest.MapFS{".env": &fstest.MapFile{Data: []byte(strings.Join(lines, "\n"))}}
 }
 
+/* the file server answers ahead of routing, so every door, each locale of a localized one expanded, must sit under an entry of MELODY_STATIC_EXCLUDED_PATHS, matched as the file server matches it */
+func requireEveryDoorExcludedFromStaticFiles(t *testing.T, definitions []httpcontract.RouteDefinition, excludedPathList []string) {
+    t.Helper()
+
+    covered := func(path string) bool {
+        for _, excludedPath := range excludedPathList {
+            if true == strings.HasPrefix(path, excludedPath) {
+                return true
+            }
+
+            trimmedExcludedPath := strings.TrimRight(excludedPath, "/")
+            if "" != trimmedExcludedPath && path == trimmedExcludedPath {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    const localePrefix = "/:_locale"
+
+    uncovered := []string{}
+    for _, definition := range definitions {
+        pathList := []string{definition.Pattern()}
+        if true == strings.HasPrefix(definition.Pattern(), localePrefix) {
+            pathList = []string{}
+            for _, locale := range definition.Locales() {
+                pathList = append(pathList, "/"+locale+strings.TrimPrefix(definition.Pattern(), localePrefix))
+            }
+        }
+
+        for _, path := range pathList {
+            if false == covered(path) {
+                uncovered = append(uncovered, path)
+            }
+        }
+    }
+
+    if 40 > len(definitions) {
+        t.Fatalf("expected the whole route table, got %d doors", len(definitions))
+    }
+
+    if 0 != len(uncovered) {
+        t.Fatalf("expected every door claimed by MELODY_STATIC_EXCLUDED_PATHS, a file under public/ could shadow %v", uncovered)
+    }
+}
+
 func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testing.T) {
     /* the test binary's own flags would read as a cli command; without them the process runs the .env's default mode, http */
     originalArguments := os.Args
@@ -203,6 +250,8 @@ func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testin
     if websocketRoute, found := applicationInstance.Boot().HttpRouter().RouteDefinition("example.websocket"); false == found || "/ws" != websocketRoute.Pattern() {
         t.Fatalf("expected the websocket module to register /ws, got %v %v", websocketRoute, found)
     }
+
+    requireEveryDoorExcludedFromStaticFiles(t, applicationInstance.Boot().HttpRouter().RouteDefinitions(), applicationInstance.Configuration().Http().StaticExcludedPaths())
 
     amqpDsn := applicationInstance.Configuration().MustGet("app.amqp.dsn").String()
     if ("" != amqpDsn) != applicationInstance.Boot().ServiceContainer().Has(melodyamqp.ServiceConnection) {

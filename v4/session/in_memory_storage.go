@@ -66,7 +66,6 @@ func NewInMemoryStorage(config InMemoryStorageConfig) *InMemoryStorage {
         sessions:        make(map[string]inMemorySessionEntry),
         cleanupInterval: cleanupInterval.Value,
         maxSessions:     maxSessions,
-        stopCleanup:     make(chan struct{}),
         cleanupDone:     make(chan struct{}),
         cleanupCancel:   cleanupCancel,
         clock:           clockInstance,
@@ -85,9 +84,7 @@ type InMemoryStorage struct {
     sessions        map[string]inMemorySessionEntry
     closed          bool
     cleanupInterval time.Duration
-    stopCleanup     chan struct{}
     cleanupDone     chan struct{}
-    stopCleanupOnce sync.Once
     cleanupCancel   context.CancelFunc
     clock           clockcontract.Clock
 }
@@ -265,12 +262,6 @@ func (instance *InMemoryStorage) CloseWithContext(closeContext context.Context) 
         instance.cleanupCancel()
     }
 
-    instance.stopCleanupOnce.Do(
-        func() {
-            close(instance.stopCleanup)
-        },
-    )
-
     return awaitCleanupLoop(closeContext, instance.cleanupDone)
 }
 
@@ -301,8 +292,6 @@ func (instance *InMemoryStorage) cleanupLoop(ctx context.Context) {
         select {
         case <-ticker.Channel():
             instance.cleanupExpired()
-        case <-instance.stopCleanup:
-            return
         case <-ctx.Done():
             return
         }

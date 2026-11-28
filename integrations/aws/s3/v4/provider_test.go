@@ -391,3 +391,21 @@ func TestEnsureBucket_EachOfItsThreeCallsEndsWithTheRuntimesContext(t *testing.T
         server.Close()
     }
 }
+
+func TestEnsureBucket_RefusesANilClientAndAnEmptyBucketNamingTheArgument(t *testing.T) {
+    runtimeInstance := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+
+    client, clientErr := NewClient("127.0.0.1:1", Config{AccessKey: "test", SecretKey: "test", Insecure: true, Region: "us-east-1"})
+    if nil != clientErr {
+        t.Fatalf("client: %v", clientErr)
+    }
+
+    for argument, ensure := range map[string]func() error{
+        "client": func() error { return EnsureBucket(runtimeInstance, nil, "any-bucket", EnsureBucketOptions{}) },
+        "bucket": func() error { return EnsureBucket(runtimeInstance, client, "", EnsureBucketOptions{}) },
+    } {
+        if ensureErr := ensure(); nil == ensureErr || argument != exception.LogContext(ensureErr, exception.LogContextOptions{})["argument"] {
+            t.Fatalf("expected the %s refused by name, got %v", argument, ensureErr)
+        }
+    }
+}

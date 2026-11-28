@@ -68,7 +68,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
         return "", exception.NewError(
             "cron: the k8s template requires a container image; pass --image or set the MELODY_CRON_K8S_IMAGE key",
             exceptioncontract.Context{
-                "flag":      flagNameImage,
+                "flag":      ImageFlagName,
                 "parameter": ParameterImage,
             },
             ErrK8sImageMissing,
@@ -83,7 +83,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
     if false == utf8.ValidString(options.Image) {
         return "", exception.NewError(
             "cron: the k8s container image is not valid UTF-8; the manifest would silently rewrite it",
-            exceptioncontract.Context{"flag": flagNameImage, "parameter": ParameterImage},
+            exceptioncontract.Context{"flag": ImageFlagName, "parameter": ParameterImage},
             nil,
         )
     }
@@ -95,7 +95,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
                 fmt.Sprintf("cron: k8s namespace %q is not a valid RFC 1123 label (lowercase alphanumerics and '-', starting and ending alphanumeric, at most 63 characters)", options.Namespace),
                 exceptioncontract.Context{
                     "namespace": options.Namespace,
-                    "flag":      flagNameNamespace,
+                    "flag":      NamespaceFlagName,
                     "parameter": ParameterNamespace,
                 },
                 ErrK8sInvalidNamespace,
@@ -118,7 +118,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
             fmt.Sprintf("cron: k8s restartPolicy %q is invalid; use OnFailure or Never", restartPolicy),
             exceptioncontract.Context{
                 "restartPolicy": restartPolicy,
-                "flag":          flagNameRestartPolicy,
+                "flag":          RestartPolicyFlagName,
                 "parameter":     ParameterRestartPolicy,
             },
             ErrK8sInvalidRestartPolicy,

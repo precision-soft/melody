@@ -2127,3 +2127,76 @@ func TestContainerCommand_TheZeroValueRefusesThroughTheEnvelope(t *testing.T) {
         t.Fatalf("expected the refusal in the document, got %s", rendered)
     }
 }
+
+func TestContainerCommand_BuildSweepListsAScopedServiceNeedingARequestAsNotBuiltAndExitsZero(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "sweep.healthy.service",
+        func(resolver containercontract.Resolver) (*sweepHealthyService, error) {
+            return &sweepHealthyService{}, nil
+        },
+        container.RegisterOptions{},
+    )
+    serviceContainer.MustRegisterScoped(
+        "sweep.request.service",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            return nil, exception.NewError("the request context is asked of a run", nil, containercontract.ErrRuntimeKindRefused)
+        },
+        container.RegisterOptions{},
+    )
+
+    rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer),
+        []string{"--format=json", "--build"},
+    )
+    if nil != runErr {
+        t.Fatalf("expected a scoped service needing a request to fail no run, got %v with %q", runErr, rendered)
+    }
+
+    decoded := struct {
+        Data struct {
+            Items []struct {
+                Name     string `json:"name"`
+                Error    string `json:"error"`
+                NotBuilt string `json:"notBuilt"`
+            } `json:"items"`
+        } `json:"data"`
+    }{}
+    if decodeErr := json.Unmarshal([]byte(rendered), &decoded); nil != decodeErr {
+        t.Fatalf("failed to decode the rendered envelope: %v, rendered %q", decodeErr, rendered)
+    }
+
+    found := false
+    for _, item := range decoded.Data.Items {
+        if "sweep.request.service" == item.Name {
+            found = true
+
+            if ContainerSweepNotBuiltNeedsRequest != item.NotBuilt || "" != item.Error {
+                t.Fatalf("expected the scoped service listed as not built, got %+v", item)
+            }
+        }
+    }
+
+    if false == found {
+        t.Fatalf("expected the scoped service listed, got %q", rendered)
+    }
+
+    table, tableErr := runContainerCommand(newTestRuntime(serviceContainer), []string{"--build"})
+    if nil != tableErr || false == strings.Contains(table, "1 not built") || false == strings.Contains(table, ContainerSweepNotBuiltNeedsRequest) {
+        t.Fatalf("expected the table to list the service as not built, got %v with %q", tableErr, table)
+    }
+}
+
+func TestContainerCommand_BuildSweepStillFailsAContainerServiceRefusedByTheRunKind(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "sweep.singleton.service",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            return nil, exception.NewError("the request context is asked of a run", nil, containercontract.ErrRuntimeKindRefused)
+        },
+        container.RegisterOptions{},
+    )
+
+    if _, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{"--format=json", "--build"}); nil == runErr {
+        t.Fatalf("expected a container service refused by the run kind to fail the sweep")
+    }
+}

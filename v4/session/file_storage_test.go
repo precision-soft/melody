@@ -2180,3 +2180,32 @@ func TestFileStorage_SaveRecreatesARemovedDirectoryAtTheConfiguredMode(t *testin
 
     requirePermission(t, directory, 0o750)
 }
+
+func TestNewFileStorage_LeavesANeighbouringStoragesTemporaryFiles(t *testing.T) {
+    directory := t.TempDir()
+    path := filepath.Join(directory, "session")
+
+    neighbourPaths := []string{
+        filepath.Join(directory, "session.json.123456.tmp"),
+        filepath.Join(directory, "session.backup.tmp"),
+    }
+    for _, neighbourPath := range neighbourPaths {
+        if writeErr := os.WriteFile(neighbourPath, []byte("{}"), 0600); nil != writeErr {
+            t.Fatalf("could not plant %s: %v", filepath.Base(neighbourPath), writeErr)
+        }
+    }
+
+    storage, storageErr := NewFileStorage(path, FileStorageConfig{})
+    if nil != storageErr {
+        t.Fatalf("unexpected construction error: %v", storageErr)
+    }
+    defer func() {
+        _ = storage.CloseWithContext(context.Background())
+    }()
+
+    for _, neighbourPath := range neighbourPaths {
+        if _, statErr := os.Stat(neighbourPath); nil != statErr {
+            t.Fatalf("%s, a temporary file of another name's shape, was swept: %v", filepath.Base(neighbourPath), statErr)
+        }
+    }
+}

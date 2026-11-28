@@ -6,9 +6,13 @@ import (
     "sort"
     "strconv"
     "strings"
+    "unicode"
 
     "github.com/precision-soft/melody/v4/exception"
 )
+
+/* DefaultGeneratePackageName is the package clause of a generated file whose GenerateConfig.PackageName is empty. */
+const DefaultGeneratePackageName = "config"
 
 const (
     indent            = "    "
@@ -28,12 +32,13 @@ const (
 
 /* GenerateConfig is the target of a generation, declared once in Go beside the bind set, so the command and a bootstrap program write the same file. */
 type GenerateConfig struct {
+    /* PackageName is the generated file's package clause; DefaultGeneratePackageName when empty. */
     PackageName string
     /* FunctionName names the registration function; RegisterGeneratedServices when empty. */
     FunctionName string
     /* ScopedFunctionName names the function the scope-owned registrations are emitted into. It defaults to the container function's name with Scoped appended, and the function is only emitted when something carries the scoped directive. */
     ScopedFunctionName string
-    /* BuildTags are the build tags the target binary carries, so a constructor gated on one of them is scanned rather than dropped; the generated file is then specific to those tags and must be built with them. */
+    /* BuildTags are the build tags the target binary carries, so a constructor gated on one of them is scanned rather than dropped; the generated file is then specific to those tags and must be built with them. Each is trimmed and an empty one dropped; a constraint expression, a negation or a pair, is refused, since it would match no file and the services it gates would stay missing while strict reports success. */
     BuildTags []string
 }
 
@@ -121,14 +126,24 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
         )
     }
 
-    if false == token.IsIdentifier(request.Config.PackageName) || "_" == request.Config.PackageName {
+    packageName := request.Config.PackageName
+    if "" == packageName {
+        packageName = DefaultGeneratePackageName
+    }
+
+    if false == token.IsIdentifier(packageName) || "_" == packageName {
         return "", nil, exception.NewError(
             "the generated package name is not a usable Go package name",
             map[string]any{
-                "package": request.Config.PackageName,
+                "package": packageName,
             },
             nil,
         )
+    }
+
+    buildTags, buildTagsErr := normalizeBuildTags(request.Config.BuildTags)
+    if nil != buildTagsErr {
+        return "", nil, buildTagsErr
     }
 
     /* the generated function shares its file with the fixed import aliases and the identifiers the provider bodies spell, so a name claiming one of them cannot compile */
@@ -174,7 +189,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
     scopedProviderBlocks := make([]string, 0)
     unusedDirectiveBinds := make([]string, 0)
 
-    /* two constructors registering under one container key would panic at the first boot of the generated file, so the collision is keyed as the emitted registration keys it, a named registration claiming its constant and the returned type, and fails at generation naming both sites. A constant's value is not read, so two constants holding one value stay out of reach. */
+    /* two constructors under one container key would panic at boot, so the collision is refused at generation naming both sites */
     registrationSites := make(map[string]*Constructor)
 
     /* every identity of every container registration, so a scoped registration that shares one is emitted with ReplacesContainerService, which the container requires for a deliberate scoped shadow; the scoped render is deferred until the whole set is known */
@@ -194,7 +209,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
             )
         }
 
-        scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: request.ProjectDirectory, PackageBinding: packageBinding, BuildTags: request.Config.BuildTags})
+        scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: request.ProjectDirectory, PackageBinding: packageBinding, BuildTags: buildTags})
         if nil != scanErr {
             return "", nil, scanErr
         }
@@ -287,7 +302,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
     report.UnusedBinds = collectUnusedBinds(request.BindSet, usedBinds, unusedDirectiveBinds)
 
     source := renderFile(
-        request.Config.PackageName,
+        packageName,
         functionName,
         scopedFunctionName,
         importAliases,
@@ -295,7 +310,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
         scopedProviderBlocks,
     )
 
-    /* the file lands in the consumer's project, whose tools read Go in gofmt's form: the rendered source goes through it before anyone sees it, so the file written, the source printed and the source a staleness check regenerates in memory are one and the same, and a consumer that formats the file finds nothing to change */
+    /* the rendered source goes through gofmt so the file written, printed and regenerated for the staleness check are identical */
     formatted, formatErr := format.Source([]byte(source))
     if nil != formatErr {
         return "", nil, exception.NewError(
@@ -641,4 +656,49 @@ func collectUnusedBinds(bindSet *BindSet, usedBinds map[string]bool, unusedDirec
     sort.Strings(unused)
 
     return unused
+}
+
+/* normalizeBuildTags trims each tag and drops an empty one. A build context carries plain tag identifiers, so a negation or a space-separated pair is refused: it would match no file, and the tagged services would silently stay missing while strict reports success. */
+func normalizeBuildTags(tags []string) ([]string, error) {
+    buildTags := make([]string, 0, len(tags))
+
+    for index, tag := range tags {
+        trimmedTag := strings.TrimSpace(tag)
+        if "" == trimmedTag {
+            continue
+        }
+
+        if false == isBuildTagIdentifier(trimmedTag) {
+            return nil, exception.NewError(
+                "a build tag must be a plain tag identifier, not a constraint expression",
+                map[string]any{
+                    "field": "GenerateConfig.BuildTags",
+                    "index": index,
+                    "tag":   trimmedTag,
+                },
+                nil,
+            )
+        }
+
+        buildTags = append(buildTags, trimmedTag)
+    }
+
+    return buildTags, nil
+}
+
+/* isBuildTagIdentifier mirrors go/build's own isValidTag so a tag the go tool would accept is never rejected here: any unicode letter or digit, plus underscore and dot. */
+func isBuildTagIdentifier(tag string) bool {
+    for _, character := range tag {
+        if true == unicode.IsLetter(character) || true == unicode.IsDigit(character) {
+            continue
+        }
+
+        if '_' == character || '.' == character {
+            continue
+        }
+
+        return false
+    }
+
+    return true
 }

@@ -2,6 +2,7 @@ package static
 
 import (
     "io/fs"
+    "strings"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
@@ -29,9 +30,10 @@ type Config struct {
     /* PublicDirectory is the directory served, relative to Root in the filesystem mode and inside FileSystem in the embedded mode; "" reads as "public" in the filesystem mode and as the filesystem's root in the embedded mode. */
     PublicDirectory string
 
-    /* IndexFile answers a directory request; "" reads as "index.html". */
+    /* IndexFile answers a request for the mount root alone, a request naming any other directory being declined; "" reads as "index.html". */
     IndexFile string
 
+    /* StripPrefix is the leading path cut from a request before the file is looked up; it must start with a slash, refused otherwise naming the field, and "" strips nothing. */
     StripPrefix string
 
     /* CacheDisabled sends no Cache-Control, ETag or Last-Modified, so no conditional request can be answered 304. */
@@ -138,9 +140,23 @@ func resolveFileServerConfig(config Config) *fileServerConfig {
         indexFile = "index.html"
     }
 
+    /* a prefix without its leading slash never prefixes a request path, so the server would serve nothing */
+    if "" != config.StripPrefix && false == strings.HasPrefix(config.StripPrefix, "/") {
+        exception.Panic(
+            exception.NewError(
+                "the static strip prefix must start with a slash",
+                exceptioncontract.Context{
+                    "field":       "Config.StripPrefix",
+                    "stripPrefix": config.StripPrefix,
+                },
+                nil,
+            ),
+        )
+    }
+
     return &fileServerConfig{
         mode:                 mode,
-        publicDirectory:      config.PublicDirectory,
+        publicDirectory:      strings.TrimSpace(config.PublicDirectory),
         indexFile:            indexFile,
         stripPrefix:          config.StripPrefix,
         enableCache:          false == config.CacheDisabled,

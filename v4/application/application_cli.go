@@ -26,6 +26,7 @@ import (
     "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/messagebus"
     "github.com/precision-soft/melody/v4/openapi"
     "github.com/precision-soft/melody/v4/security"
@@ -125,18 +126,33 @@ func (instance *Application) registerCoreCliCommands() {
 
     hasBus := true == serviceContainer.Has(messagebus.ServiceConsumeBus) || true == serviceContainer.Has(messagebus.ServiceBus)
     if true == serviceContainer.Has(messagebus.ServiceTransports) && true == hasBus {
-        instance.registerCoreCliCommandIfAbsent(instance.consumeCommand)
+        registered := instance.registerCoreCliCommandIfAbsent(instance.consumeCommand)
+        if false == registered && (MessageBusConfig{}) != instance.applicationConfig.MessageBus {
+            instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+                Name:    internal.BootWarningNameMessageBusConfigIgnored,
+                Message: "the application registers its own consume command, so ApplicationConfig.MessageBus, which only the framework's consume command reads, changes nothing",
+                Context: loggingcontract.Context{
+                    "commandName": strings.TrimSpace(instance.consumeCommand.Name()),
+                    "field":       "ApplicationConfig.MessageBus",
+                },
+            })
+        }
     }
 }
 
-func (instance *Application) registerCoreCliCommandIfAbsent(command clicontract.Command) {
+/* registerCoreCliCommandIfAbsent answers false when a command the application registered already holds the name, judged trimmed as the cli dispatches it */
+func (instance *Application) registerCoreCliCommandIfAbsent(command clicontract.Command) bool {
+    commandName := strings.TrimSpace(command.Name())
+
     for _, existingCommand := range instance.cliCommands {
-        if existingCommand.Name() == command.Name() {
-            return
+        if strings.TrimSpace(existingCommand.Name()) == commandName {
+            return false
         }
     }
 
     instance.RegisterCliCommand(command)
+
+    return true
 }
 
 /* servingProcessListeners feeds debug:events with the listeners only the serving process wires, so a console dispatcher names them instead of rendering an absence: the http kernel's built-in exception listener, and the security pair when a security configuration is compiled. The serving process declares nothing, since it has them registered for real. */

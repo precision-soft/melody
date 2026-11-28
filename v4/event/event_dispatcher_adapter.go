@@ -167,7 +167,7 @@ func (instance *EventDispatcherAdapter) InstallFloorListener(
     return registration, true
 }
 
-/* RegisteredEvents reports a point-in-time view, which a concurrent registration or removal is observed mid-step in; dispatch never depends on it. It lists what was registered or declared through the adapter, a listener added directly on the wrapped dispatcher being live but absent here; a declaration is read from the wrapped dispatcher, which dispatch reads it from, so one made there directly is reported too. */
+/* RegisteredEvents reports a point-in-time view, which a concurrent registration or removal is observed mid-step in; dispatch never depends on it. It lists what was registered or declared through the adapter, a listener added directly on the wrapped dispatcher being live but absent here; a declaration is read from the wrapped dispatcher, which dispatch reads it from, so an event declared there directly is reported too, with the listeners registered through the adapter. */
 func (instance *EventDispatcherAdapter) RegisteredEvents() []eventcontract.RegisteredEvent {
     /* read before the adapter's lock, so a wrapped adapter's own lock is never taken under this one */
     wrappedDeclarations := make(map[string][]string)
@@ -180,15 +180,22 @@ func (instance *EventDispatcherAdapter) RegisteredEvents() []eventcontract.Regis
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
-    eventNameList := make([]string, 0, len(instance.listenerRegistrations)+len(instance.eventConfigs))
+    listedEventNames := make(map[string]struct{}, len(instance.listenerRegistrations)+len(instance.eventConfigs)+len(wrappedDeclarations))
     for eventName := range instance.listenerRegistrations {
-        eventNameList = append(eventNameList, eventName)
+        listedEventNames[eventName] = struct{}{}
     }
 
     for eventName := range instance.eventConfigs {
-        if _, hasListeners := instance.listenerRegistrations[eventName]; false == hasListeners {
-            eventNameList = append(eventNameList, eventName)
-        }
+        listedEventNames[eventName] = struct{}{}
+    }
+
+    for eventName := range wrappedDeclarations {
+        listedEventNames[eventName] = struct{}{}
+    }
+
+    eventNameList := make([]string, 0, len(listedEventNames))
+    for eventName := range listedEventNames {
+        eventNameList = append(eventNameList, eventName)
     }
 
     sort.Strings(eventNameList)

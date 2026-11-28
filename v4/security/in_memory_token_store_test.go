@@ -5,6 +5,7 @@ import (
     "strconv"
     "strings"
     "sync"
+    "sync/atomic"
     "testing"
     "time"
 
@@ -19,8 +20,8 @@ import (
 )
 
 func tokenStoreRuntime() containercontract.Runtime {
-    c := container.NewContainer(container.ContainerConfig{})
-    return runtime.NewRequest(context.Background(), c.NewScope())
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    return runtime.NewRequest(context.Background(), serviceContainer.NewScope())
 }
 
 func TestInMemoryTokenStore_PreservesOriginatingActor(t *testing.T) {
@@ -134,7 +135,7 @@ func TestInMemoryTokenStore_LookupReturnsIsolatedClaims(t *testing.T) {
 
 func TestInMemoryTokenStore_LookupDeepCopiesNestedAttributeMap(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{
         UserIdentifier: "u1",
@@ -143,22 +144,22 @@ func TestInMemoryTokenStore_LookupDeepCopiesNestedAttributeMap(t *testing.T) {
         },
     }, bound.UnlimitedDuration())
 
-    c1, found, err := store.Lookup(rt, "tok")
+    firstClaims, found, err := store.Lookup(runtimeInstance, "tok")
     if nil != err || false == found {
         t.Fatalf("lookup failed: found=%v err=%v", found, err)
     }
 
-    c1.Attributes["meta"].(map[string]any)["x"] = 99
+    firstClaims.Attributes["meta"].(map[string]any)["x"] = 99
 
-    c2, _, _ := store.Lookup(rt, "tok")
-    if 99 == c2.Attributes["meta"].(map[string]any)["x"] {
+    secondClaims, _, _ := store.Lookup(runtimeInstance, "tok")
+    if 99 == secondClaims.Attributes["meta"].(map[string]any)["x"] {
         t.Fatalf("mutating a nested map returned by Lookup corrupted the stored entry")
     }
 }
 
 func TestInMemoryTokenStore_LookupDeepCopiesImpersonatorSubtree(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok-imp", securitycontract.Claims{
         UserIdentifier: "billing-service",
@@ -174,7 +175,7 @@ func TestInMemoryTokenStore_LookupDeepCopiesImpersonatorSubtree(t *testing.T) {
         },
     }, bound.UnlimitedDuration())
 
-    first, found, err := store.Lookup(rt, "tok-imp")
+    first, found, err := store.Lookup(runtimeInstance, "tok-imp")
     if nil != err || false == found {
         t.Fatalf("lookup failed: found=%v err=%v", found, err)
     }
@@ -182,7 +183,7 @@ func TestInMemoryTokenStore_LookupDeepCopiesImpersonatorSubtree(t *testing.T) {
     first.OriginatingActor.Impersonator.Roles[0] = "ROLE_PWNED"
     first.OriginatingActor.Impersonator.Attributes["region"] = "evil"
 
-    second, _, _ := store.Lookup(rt, "tok-imp")
+    second, _, _ := store.Lookup(runtimeInstance, "tok-imp")
     if "ROLE_ADMIN" != second.OriginatingActor.Impersonator.Roles[0] {
         t.Fatalf("mutating a returned impersonator role corrupted the stored entry, got %v", second.OriginatingActor.Impersonator.Roles)
     }
@@ -193,7 +194,7 @@ func TestInMemoryTokenStore_LookupDeepCopiesImpersonatorSubtree(t *testing.T) {
 
 func TestInMemoryTokenStore_PutDeepCopiesImpersonatorSubtree(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     original := securitycontract.Claims{
         UserIdentifier: "billing-service",
@@ -212,7 +213,7 @@ func TestInMemoryTokenStore_PutDeepCopiesImpersonatorSubtree(t *testing.T) {
 
     original.OriginatingActor.Impersonator.Roles[0] = "ROLE_PWNED"
 
-    stored, found, err := store.Lookup(rt, "tok-imp-put")
+    stored, found, err := store.Lookup(runtimeInstance, "tok-imp-put")
     if nil != err || false == found {
         t.Fatalf("lookup failed: found=%v err=%v", found, err)
     }
@@ -224,7 +225,7 @@ func TestInMemoryTokenStore_PutDeepCopiesImpersonatorSubtree(t *testing.T) {
 
 func TestInMemoryTokenStore_CyclicImpersonatorChainTerminates(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     actor := &securitycontract.ActorData{
         Identifier: "client-42",
@@ -238,7 +239,7 @@ func TestInMemoryTokenStore_CyclicImpersonatorChainTerminates(t *testing.T) {
         OriginatingActor: actor,
     }, bound.UnlimitedDuration())
 
-    stored, found, err := store.Lookup(rt, "tok-cycle")
+    stored, found, err := store.Lookup(runtimeInstance, "tok-cycle")
     if nil != err || false == found {
         t.Fatalf("lookup failed: found=%v err=%v", found, err)
     }
@@ -250,7 +251,7 @@ func TestInMemoryTokenStore_CyclicImpersonatorChainTerminates(t *testing.T) {
 
 func TestInMemoryTokenStore_PutDeepCopiesNestedScopeMap(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     original := securitycontract.Claims{
         UserIdentifier: "u1",
@@ -263,12 +264,12 @@ func TestInMemoryTokenStore_PutDeepCopiesNestedScopeMap(t *testing.T) {
 
     original.Scope["ns"].(map[string]any)["read"] = false
 
-    c, found, err := store.Lookup(rt, "tok")
+    claims, found, err := store.Lookup(runtimeInstance, "tok")
     if nil != err || false == found {
         t.Fatalf("lookup failed: found=%v err=%v", found, err)
     }
 
-    if false == c.Scope["ns"].(map[string]any)["read"].(bool) {
+    if false == claims.Scope["ns"].(map[string]any)["read"].(bool) {
         t.Fatalf("mutating the caller's Scope map after Put corrupted the stored entry")
     }
 }
@@ -276,11 +277,11 @@ func TestInMemoryTokenStore_PutDeepCopiesNestedScopeMap(t *testing.T) {
 func TestInMemoryTokenStore_ClonedClaimsCarryEveryField(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
 
-    claims, found, err := store.Lookup(rt, "tok")
+    claims, found, err := store.Lookup(runtimeInstance, "tok")
     if nil != err || false == found {
         t.Fatalf("lookup failed: found=%v err=%v", found, err)
     }
@@ -297,14 +298,14 @@ func TestInMemoryTokenStore_ClonedClaimsCarryEveryField(t *testing.T) {
 func TestInMemoryTokenStore_RevokeBeforeRejectsAnOlderTokenWithoutDeletingIt(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
 
     frozen.Advance(time.Minute)
     store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
 
-    if _, found, err := store.Lookup(rt, "tok"); true == found || nil != err {
+    if _, found, err := store.Lookup(runtimeInstance, "tok"); true == found || nil != err {
         t.Fatalf("expected the revoked token to stop resolving, got found=%v err=%v", found, err)
     }
 
@@ -316,13 +317,13 @@ func TestInMemoryTokenStore_RevokeBeforeRejectsAnOlderTokenWithoutDeletingIt(t *
 func TestInMemoryTokenStore_RevocationEpochOnlyEverMovesForward(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     later := time.Unix(5000, 0)
     store.RevokeBefore(newTestRuntime(), "u1", later, securitycontract.RevocationOptions{})
     store.RevokeBefore(newTestRuntime(), "u1", later.Add(-time.Minute), securitycontract.RevocationOptions{})
 
-    published, err := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{})
+    published, err := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
     if nil != err {
         t.Fatalf("revocation epoch: %v", err)
     }
@@ -335,7 +336,7 @@ func TestInMemoryTokenStore_RevocationEpochOnlyEverMovesForward(t *testing.T) {
 func TestInMemoryTokenStore_DeviceRevocationSparesAnotherDeviceOfTheSameUser(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok-phone", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
     store.Put(newTestRuntime(), "tok-laptop", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "laptop"}, bound.UnlimitedDuration())
@@ -343,11 +344,11 @@ func TestInMemoryTokenStore_DeviceRevocationSparesAnotherDeviceOfTheSameUser(t *
     frozen.Advance(time.Minute)
     store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
 
-    if _, found, _ := store.Lookup(rt, "tok-phone"); true == found {
+    if _, found, _ := store.Lookup(runtimeInstance, "tok-phone"); true == found {
         t.Fatalf("expected the revoked device's token to stop resolving")
     }
 
-    if _, found, err := store.Lookup(rt, "tok-laptop"); false == found || nil != err {
+    if _, found, err := store.Lookup(runtimeInstance, "tok-laptop"); false == found || nil != err {
         t.Fatalf("revoking one device ended another device's token, got found=%v err=%v", found, err)
     }
 }
@@ -376,7 +377,7 @@ func TestInMemoryTokenStore_RevocationEpochReadsTheLaterOfTheUserAndTheDevice(t 
 func TestInMemoryTokenStore_UserRevocationCoversEveryDevice(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok-phone", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
     store.Put(newTestRuntime(), "tok-laptop", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "laptop"}, bound.UnlimitedDuration())
@@ -385,7 +386,7 @@ func TestInMemoryTokenStore_UserRevocationCoversEveryDevice(t *testing.T) {
     store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
 
     for _, tokenString := range []string{"tok-phone", "tok-laptop"} {
-        if _, found, _ := store.Lookup(rt, tokenString); true == found {
+        if _, found, _ := store.Lookup(runtimeInstance, tokenString); true == found {
             t.Fatalf("a user-wide revocation left %q alive", tokenString)
         }
     }
@@ -394,12 +395,12 @@ func TestInMemoryTokenStore_UserRevocationCoversEveryDevice(t *testing.T) {
 func TestInMemoryTokenStore_PutAlwaysStampsTheIssueInstant(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.RevokeBefore(newTestRuntime(), "u1", time.Unix(900, 0), securitycontract.RevocationOptions{})
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1", IssuedAt: time.Unix(500, 0)}, bound.UnlimitedDuration())
 
-    claims, found, err := store.Lookup(rt, "tok")
+    claims, found, err := store.Lookup(runtimeInstance, "tok")
     if false == found || nil != err {
         t.Fatalf("the caller's stale issue instant was kept, so the refreshed token was born already revoked: found=%v err=%v", found, err)
     }
@@ -412,7 +413,7 @@ func TestInMemoryTokenStore_PutAlwaysStampsTheIssueInstant(t *testing.T) {
 func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryWhileATokenRemains(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok-short", securitycontract.Claims{UserIdentifier: "u1"}, bound.Of(time.Second))
     store.Put(newTestRuntime(), "tok-long", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
@@ -422,7 +423,7 @@ func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryWhileATokenRemains(t *te
 
     store.PurgeExpired(newTestRuntime())
 
-    published, err := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{})
+    published, err := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
     if nil != err {
         t.Fatalf("revocation epoch: %v", err)
     }
@@ -435,7 +436,7 @@ func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryWhileATokenRemains(t *te
 func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryOfAUserWithNoStoredTokens(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1"}, bound.Of(time.Second))
 
@@ -445,7 +446,7 @@ func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryOfAUserWithNoStoredToken
     frozen.Advance(time.Minute)
     store.PurgeExpired(newTestRuntime())
 
-    published, err := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{})
+    published, err := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
     if nil != err {
         t.Fatalf("revocation epoch: %v", err)
     }
@@ -458,7 +459,7 @@ func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryOfAUserWithNoStoredToken
 func TestInMemoryTokenStore_PurgeExpiredHonorsTheRevocationEpochRetentionWindow(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen, RevocationEpochRetention: bound.Of(time.Hour)})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
 
@@ -468,7 +469,7 @@ func TestInMemoryTokenStore_PurgeExpiredHonorsTheRevocationEpochRetentionWindow(
     frozen.Advance(45 * time.Minute)
     store.PurgeExpired(newTestRuntime())
 
-    userBoundary, userErr := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{})
+    userBoundary, userErr := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
     if nil != userErr {
         t.Fatalf("revocation epoch: %v", userErr)
     }
@@ -477,7 +478,7 @@ func TestInMemoryTokenStore_PurgeExpiredHonorsTheRevocationEpochRetentionWindow(
         t.Fatalf("expected the user boundary published beyond the retention window to be purged, got %v", userBoundary)
     }
 
-    deviceBoundary, deviceErr := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
+    deviceBoundary, deviceErr := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
     if nil != deviceErr {
         t.Fatalf("revocation epoch: %v", deviceErr)
     }
@@ -490,21 +491,21 @@ func TestInMemoryTokenStore_PurgeExpiredHonorsTheRevocationEpochRetentionWindow(
 func TestInMemoryTokenStore_KeepsARevocationBoundarySevenDaysByDefault(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
 
     frozen.Advance(7*24*time.Hour - time.Minute)
     store.PurgeExpired(newTestRuntime())
 
-    if kept, _ := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{}); true == kept.IsZero() {
+    if kept, _ := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{}); true == kept.IsZero() {
         t.Fatal("the default retention dropped a boundary younger than seven days")
     }
 
     frozen.Advance(2 * time.Minute)
     store.PurgeExpired(newTestRuntime())
 
-    if dropped, _ := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{}); false == dropped.IsZero() {
+    if dropped, _ := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{}); false == dropped.IsZero() {
         t.Fatalf("expected the default retention to drop a boundary older than seven days, got %v", dropped)
     }
 }
@@ -512,14 +513,14 @@ func TestInMemoryTokenStore_KeepsARevocationBoundarySevenDaysByDefault(t *testin
 func TestInMemoryTokenStore_AnUnlimitedRetentionKeepsTheBoundary(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen, RevocationEpochRetention: bound.UnlimitedDuration()})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
 
     frozen.Advance(365 * 24 * time.Hour)
     store.PurgeExpired(newTestRuntime())
 
-    if kept, _ := store.RevocationEpoch(rt, "u1", securitycontract.RevocationOptions{}); true == kept.IsZero() {
+    if kept, _ := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{}); true == kept.IsZero() {
         t.Fatal("an unlimited retention dropped the boundary")
     }
 }
@@ -609,11 +610,12 @@ func TestInMemoryTokenStore_PutStampsAndInsertsAtomicallyAgainstRevokeBefore(t *
 
 func TestInMemoryTokenStore_ConcurrentRevokeAndLookupIsRaceFree(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
 
     waitGroup := sync.WaitGroup{}
+    failures := atomic.Int64{}
 
     for worker := 0; worker < 8; worker++ {
         waitGroup.Add(2)
@@ -622,7 +624,9 @@ func TestInMemoryTokenStore_ConcurrentRevokeAndLookupIsRaceFree(t *testing.T) {
             defer waitGroup.Done()
 
             for round := 0; round < 200; round++ {
-                store.RevokeBefore(newTestRuntime(), "u1", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
+                if revokeErr := store.RevokeBefore(newTestRuntime(), "u1", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone"}); nil != revokeErr {
+                    failures.Add(1)
+                }
             }
         }()
 
@@ -630,32 +634,42 @@ func TestInMemoryTokenStore_ConcurrentRevokeAndLookupIsRaceFree(t *testing.T) {
             defer waitGroup.Done()
 
             for round := 0; round < 200; round++ {
-                _, _, _ = store.Lookup(rt, "tok")
+                if _, _, lookupErr := store.Lookup(runtimeInstance, "tok"); nil != lookupErr {
+                    failures.Add(1)
+                }
             }
         }()
     }
 
     waitGroup.Wait()
+
+    if 0 != failures.Load() {
+        t.Fatalf("expected every concurrent revoke and lookup answered without an error, got %d errors", failures.Load())
+    }
+
+    if _, found, lookupErr := store.Lookup(runtimeInstance, "tok"); true == found || nil != lookupErr {
+        t.Fatalf("expected the token revoked once the revocations settled, found %v, error %v", found, lookupErr)
+    }
 }
 
 /* stamped exactly at the boundary: a minute away, a comparison written either way answers the same */
 func TestInMemoryTokenStore_ATokenIssuedExactlyAtTheRevocationBoundaryIsRevoked(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    rt := tokenStoreRuntime()
+    runtimeInstance := tokenStoreRuntime()
 
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
 
     store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
 
-    if _, found, err := store.Lookup(rt, "tok"); true == found || nil != err {
+    if _, found, err := store.Lookup(runtimeInstance, "tok"); true == found || nil != err {
         t.Fatalf("expected a token stamped at the boundary instant to be revoked, got found=%v err=%v", found, err)
     }
 
     frozen.Advance(time.Nanosecond)
     store.Put(newTestRuntime(), "fresh", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
 
-    if _, found, err := store.Lookup(rt, "fresh"); false == found || nil != err {
+    if _, found, err := store.Lookup(runtimeInstance, "fresh"); false == found || nil != err {
         t.Fatalf("expected a token stamped one unit after the boundary to survive it, got found=%v err=%v", found, err)
     }
 }

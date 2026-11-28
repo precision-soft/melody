@@ -458,7 +458,7 @@ func parseValidationTagUncached(tag string) ([]validationRule, error) {
             continue
         }
 
-        if strings.Contains(part, "=") {
+        if true == strings.Contains(part, "=") {
             /* the first = splits the name from the value, which keeps every later = as written, so regex=a=b carries the pattern a=b */
             keyValue := strings.SplitN(part, "=", 2)
 

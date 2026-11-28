@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** — `service_resolver.go`: `StoreMustFromContainer` and `RelayMustFromContainer` are removed, their `…FromResolver` forms taking the container as they take a scope.
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog, and the third-major fixes released after it are listed below as carried.
 - `relay.go`, `relay_config.go`: `RelayConfig.LockReleaseTimeout` bounds the lease release and `RelayConfig.ResolutionTimeout` one resolution write, each on its detached context, 5s when left out as the constants were, at least 1ms, unlimited refused.
+- `relay_command.go`, `module.go`: `RelayCommandName` and `ModuleName` export the names the relay command and the module register under.
 
 ### Changed
 
@@ -49,6 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `relay.go` and `relay_command.go`: the log records are built through `exception.LogContext(err, exception.LogContextOptions{...})`, the fourth major's form, which takes the extra context in a struct; nothing of this module's own surface changes.
 - **Breaking** — `relay.go`, `relay_config.go`, `relay_command.go`: `RelayConfig.InitialBackoff`, `MaxBackoff` and `BackoffFactor` are one `RelayConfig.Backoff bound.Backoff` (15s, 10m, 2); `RelayConfig.UnavailableBackoff` and `UnavailableBackoffMax` are one `RelayConfig.UnavailableBackoff bound.Backoff` (15s, 1m) with its own `Factor` (2), where the outage wait borrowed `BackoffFactor`; `RelayCommandConfig.MaxErrorBackoff` is `RelayCommandConfig.ErrorBackoff bound.Backoff`, its `Initial` left out the run's `--interval` capped at its `Max` (1m), so a poll interval above the cap starts the error backoff at the cap; every refusal names `<Struct>.<Field>.Initial`, `.Max` or `.Factor`, and the relay, outage and command waits are `ResolvedBackoff.Delay`, the sequences on the defaults unchanged.
 - `relay_command.go`: `--interval` declares its 1s as the flag's `Value`, so `--help` prints `(default: 1s)` where it printed `(default: 0s)` beside a usage text stating 1s, and `--idle-backoff`, whose default is the interval read at the run, hides the zero default; `RelayLimitFlagName`, `"limit"`, joins `RelayIntervalFlagName` and `RelayIdleBackoffFlagName`.
+- `service_resolver_twin_test.go` is folded into `service_resolver_test.go`, and the tests of `repository.go` move to its own test file.
 
 ### Fixed
 
@@ -59,6 +61,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Once the broker is back, the held rows wait out the failed row's current backoff, at most `MaxBackoff`, and a message the broker refuses holds the rows behind it for its own backoff each time it is due. When the failed send dead-letters its row, the held rows still wait the backoff that row would have had, `MaxBackoff` at the default settings.
 - `relay.go` — carried from the third major (v3.2.1): a failed send writes one `outbox message send failed` ERROR record with the row's id, its type, the attempt it was charged, `MaxAttempts`, when it is tried again or that it was dead-lettered, and the transport's cause, written once the row's reschedule or dead-letter write succeeded, where a rescheduled row left no trace in the process log, `RunOnce` answering no error for it and the cause reaching only `last_error`; the batch ends at the failed send, so a pass writes at most one such record, and a contained send panic keeps its own `outbox delivery panicked` record instead.
 - relay: a batch failure whose `Unwrap` chain reaches itself no longer holds the relay command that classifies it during a shutdown.
+- `relay.go`: the record of a failed lease release runs contained, so a logger that panics there no longer takes the run down.
+- **Behavioural change** — `store.go`: `NewStore` refuses a database whose dialect is neither MySQL nor PostgreSQL, naming the argument and the dialect, where it built PostgreSQL statements for it.
 
 ### Security
 

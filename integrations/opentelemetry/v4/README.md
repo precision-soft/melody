@@ -112,7 +112,7 @@ app.RegisterModule(opentelemetry.NewModule(opentelemetry.ModuleConfig{
 }))
 ```
 
-The metrics route serves `Prometheus.Handler()` when both `Prometheus` and `MetricsPath` are set and is absent when both are left out; a half-declared one (a path with no `Prometheus`, a `Prometheus` with no path, or a `MetricsRouteName` with neither) fails the boot naming the field.
+The metrics route serves `Prometheus.Handler()` when both `Prometheus` and `MetricsPath` are set and is absent when both are left out; a half-declared one (a path with no `Prometheus`, a `Prometheus` with no path, or a `MetricsRouteName` with neither) fails the boot naming the field. The route is named `MetricsRouteName`, `opentelemetry.DefaultMetricsRouteName` (`melody.metrics`) when left out, and the module registers it with no access rule: it answers every client that reaches the listener, so the application must cover `MetricsPath` with a firewall or an access-control rule (or serve it only on a listener scrapers alone reach) before exposing the process; the metric names are `opentelemetry.RequestDurationMetricName` and `opentelemetry.LifecycleDurationMetricName`.
 
 ## Footguns & caveats
 

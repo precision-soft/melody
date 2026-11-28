@@ -7,6 +7,7 @@ import (
     "strings"
     "testing"
 
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
@@ -121,4 +122,35 @@ func TestBeginTransaction_WithoutOptionsRecordsAnEmptyActorAndNoExtras(t *testin
     if false == strings.Contains(statement, "DEFAULT, '', '', '") {
         t.Fatalf("expected an empty actor and no extras, got %s", statement)
     }
+}
+
+func TestRegistry_BeginTransactionAndEnsureSchemaUseTheConfiguredTransactionTable(t *testing.T) {
+    registry := NewRegistry(RegistryConfig{TransactionTable: "billing_audit_transaction"})
+
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+
+    if _, _, beginErr := registry.BeginTransaction(context.Background(), database, TransactionOptions{Actor: "alice"}); nil != beginErr {
+        t.Fatalf("begin: %v", beginErr)
+    }
+
+    if 1 != len(scripted.statements) || false == strings.Contains(scripted.statements[0], "INSERT INTO `billing_audit_transaction`") {
+        t.Fatalf("expected the insert into the configured table, got %q", scripted.statements)
+    }
+
+    schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), newTestDatabase())
+    if "billing_audit_transaction" != exception.LogContext(schemaErr, exception.LogContextOptions{})["table"] {
+        t.Fatalf("expected EnsureSchema to create the configured table, got %v", schemaErr)
+    }
+}
+
+func TestNewRegistry_RefusesATransactionTableThatIsNotAnIdentifierNamingTheField(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || "RegistryConfig.TransactionTable" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected the refusal naming RegistryConfig.TransactionTable, got %v", recoveredErr)
+        }
+    }()
+
+    NewRegistry(RegistryConfig{TransactionTable: "audit; DROP TABLE users"})
 }

@@ -2,12 +2,16 @@ package pgsql
 
 import (
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
 )
 
+/* ModuleConfig wires the pgsql module. With Locker set, Database or DatabaseFactory, exactly one, is the locker's database: Database a pool built before RegisterModule, DatabaseFactory one resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm ManagerRegistry opens; a pool the factory opens is not closed by the container. Neither and both are refused at registration, naming the fields. */
 type ModuleConfig struct {
     Database *bun.DB
+
+    DatabaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
 
     /* Locker registers the session locker built from it under the framework's locker service name; nil registers none. */
     Locker *LockerConfig
@@ -35,15 +39,23 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
         return
     }
 
-    if nil == instance.config.Database {
+    if nil != instance.config.Database && nil != instance.config.DatabaseFactory {
         exception.Panic(exception.NewError(
-            "the pgsql module is asked for the locker and has no database",
-            map[string]any{"field": "ModuleConfig.Locker", "requires": "ModuleConfig.Database"},
+            "the pgsql module is handed both a database and a database factory",
+            map[string]any{"field": "ModuleConfig.DatabaseFactory", "fields": []string{"ModuleConfig.Database", "ModuleConfig.DatabaseFactory"}},
             nil,
         ))
     }
 
-    registerLockerService(registrar, instance.config.Database, *instance.config.Locker)
+    if nil == instance.config.Database && nil == instance.config.DatabaseFactory {
+        exception.Panic(exception.NewError(
+            "the pgsql module is asked for the locker and has no database",
+            map[string]any{"field": "ModuleConfig.Locker", "requires": "ModuleConfig.Database or ModuleConfig.DatabaseFactory"},
+            nil,
+        ))
+    }
+
+    registerLockerService(registrar, instance.config.Database, instance.config.DatabaseFactory, *instance.config.Locker)
 }
 
 var (

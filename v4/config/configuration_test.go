@@ -18,6 +18,7 @@ import (
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/configseam"
+    "github.com/precision-soft/melody/v4/logging"
     "reflect"
 )
 
@@ -1386,5 +1387,47 @@ func TestMarkServing_IsNotCallableWithoutTheSeamToken(t *testing.T) {
         if 2 > candidate.Type.NumIn() || reflect.TypeOf(configseam.Token{}) != candidate.Type.In(1) {
             t.Errorf("Configuration.%s reaches the serving state without the seam token", candidate.Name)
         }
+    }
+}
+
+func TestNewConfiguration_CleanStartWritesNothingToTheEmergencyLogger(t *testing.T) {
+    reader, writer, pipeErr := os.Pipe()
+    if nil != pipeErr {
+        t.Fatalf("pipe error: %v", pipeErr)
+    }
+
+    originalStderr := os.Stderr
+    logging.CloseEmergencyLogger()
+    os.Stderr = writer
+    defer func() {
+        os.Stderr = originalStderr
+        logging.CloseEmergencyLogger()
+    }()
+
+    captured := make(chan string, 1)
+    go func() {
+        content, _ := io.ReadAll(reader)
+        captured <- string(content)
+    }()
+
+    source := &testEnvironmentSource{values: map[string]string{EnvironmentNameKey: EnvironmentDevelopment}}
+    environment, environmentErr := NewEnvironment(context.Background(), source)
+    if nil != environmentErr {
+        t.Fatalf("new environment error: %v", environmentErr)
+    }
+
+    _, configurationErr := NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{})
+
+    logging.CloseEmergencyLogger()
+    os.Stderr = originalStderr
+    _ = writer.Close()
+    output := <-captured
+
+    if nil != configurationErr {
+        t.Fatalf("new configuration error: %v", configurationErr)
+    }
+
+    if "" != output {
+        t.Fatalf("expected no emergency logger record on a clean start, got %q", output)
     }
 }

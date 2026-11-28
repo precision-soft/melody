@@ -31,7 +31,7 @@ type ConfigurationConfig struct {
     /* ParameterOverrides are the application's parameter overrides, by parameter name: a kernel.* one applied at construction, any other held for the module that declares the key feeding it. */
     ParameterOverrides map[string]string
 
-    /* HttpPublicUrl is the application's public base, ApplicationConfig.HttpPublicUrl: HttpConfiguration.PublicUrl answers it when MELODY_HTTP_PUBLIC_URL is unset, judged as the key is and refused naming the field. */
+    /* HttpPublicUrl is the application's public base, ApplicationConfig.HttpPublicUrl: HttpConfiguration.PublicUrl answers it when MELODY_HTTP_PUBLIC_URL is unset; it is judged as the key is, whether the key is set or not, and refused naming the field. */
     HttpPublicUrl string
 
     /* Namespace is the application's namespace, ApplicationConfig.Namespace: KernelConfiguration.Namespace answers it when MELODY_NAMESPACE is unset and DefaultNamespace when both are empty, judged by ValidateNamespace and refused naming the field. */
@@ -102,7 +102,7 @@ func NewConfiguration(
         return nil, buildHttpConfigurationErr
     }
 
-    logger.Info("configuration validated", nil)
+    logger.Debug("configuration validated", nil)
 
     return configuration, nil
 }
@@ -535,7 +535,7 @@ func (instance *Configuration) Names() []string {
 func (instance *Configuration) applyDefaults(projectDirectory string) error {
     instance.registerDefaultParameters(projectDirectory)
 
-    instance.logger.Info(
+    instance.logger.Debug(
         "configuration defaults applied",
         loggingcontract.Context{
             "projectDirectory": projectDirectory,
@@ -560,7 +560,7 @@ func (instance *Configuration) applyEnvironmentOverrides() error {
         )
     }
 
-    instance.logger.Info(
+    instance.logger.Debug(
         "configuration environment overrides applied",
         loggingcontract.Context{
             "environmentKeys": len(instance.environment.All()),
@@ -588,7 +588,7 @@ func (instance *Configuration) resolvePlaceholders() error {
 
     instance.resolved = false
 
-    instance.logger.Info("configuration parameters resolved", nil)
+    instance.logger.Debug("configuration parameters resolved", nil)
 
     return nil
 }
@@ -604,7 +604,7 @@ func (instance *Configuration) buildCliConfiguration() error {
 
     instance.cli = cliConfigurationInstance
 
-    instance.logger.Info("configuration cli initialized", nil)
+    instance.logger.Debug("configuration cli initialized", nil)
 
     return nil
 }
@@ -644,7 +644,11 @@ func (instance *Configuration) buildKernelConfiguration() error {
         containerCreationWaiters,
     )
     if nil != newKernelConfigurationErr {
-        return exception.NewError("could not initialize the kernel configuration", nil, newKernelConfigurationErr)
+        return exception.NewError(
+            "could not initialize the kernel configuration",
+            nil,
+            instance.secretRefusal(newKernelConfigurationErr, KernelDefaultMode, KernelProcessRole, KernelEnvironment, KernelProjectDirectory, KernelLogsDirectory, KernelLogPath, KernelLogLevel, KernelCacheDirectory),
+        )
     }
 
     kernelConfigurationInstance.containerTeardownSequential = containerTeardownSequential
@@ -677,14 +681,14 @@ func (instance *Configuration) buildKernelConfiguration() error {
 
     bootWarningsIgnored, bootWarningsIgnoredErr := checkedBootWarningsIgnored(splitConfigurationList(instance.MustGet(KernelBootWarningsIgnored).MustString()))
     if nil != bootWarningsIgnoredErr {
-        return bootWarningsIgnoredErr
+        return instance.secretRefusal(bootWarningsIgnoredErr, KernelBootWarningsIgnored)
     }
 
     kernelConfigurationInstance.bootWarningsIgnored = bootWarningsIgnored
 
     instance.kernel = kernelConfigurationInstance
 
-    instance.logger.Info("configuration kernel initialized", nil)
+    instance.logger.Debug("configuration kernel initialized", nil)
 
     return nil
 }
@@ -707,7 +711,7 @@ func (instance *Configuration) resolveNamespace() (string, error) {
     }
 
     if refusal := namespaceRefusal(namespace, "key", NamespaceKey); nil != refusal {
-        return "", refusal
+        return "", instance.secretRefusal(refusal, KernelNamespace)
     }
 
     return namespace, nil
@@ -806,18 +810,18 @@ func (instance *Configuration) buildHttpConfiguration() error {
         return serverLimitErr
     }
 
+    normalizedFieldPublicUrl, fieldPublicUrlRefusal := internal.NormalizePublicUrl(instance.httpPublicUrl)
+    if "" != fieldPublicUrlRefusal {
+        return exception.NewError(
+            "the public url is refused",
+            exceptioncontract.Context{"field": "ApplicationConfig.HttpPublicUrl", "key": HttpPublicUrlKey, "value": internal.RedactUrlUserInfoForDiagnostics(instance.httpPublicUrl), "reason": fieldPublicUrlRefusal},
+            nil,
+        )
+    }
+
     publicUrl := instance.MustGet(KernelHttpPublicUrl).MustString()
     if "" == publicUrl {
-        normalizedPublicUrl, publicUrlRefusal := internal.NormalizePublicUrl(instance.httpPublicUrl)
-        if "" != publicUrlRefusal {
-            return exception.NewError(
-                "the public url is refused",
-                exceptioncontract.Context{"field": "ApplicationConfig.HttpPublicUrl", "key": HttpPublicUrlKey, "value": instance.httpPublicUrl, "reason": publicUrlRefusal},
-                nil,
-            )
-        }
-
-        publicUrl = normalizedPublicUrl
+        publicUrl = normalizedFieldPublicUrl
     }
 
     httpConfigurationInstance, newHttpConfigurationErr := newHttpConfiguration(
@@ -838,12 +842,16 @@ func (instance *Configuration) buildHttpConfiguration() error {
         serverLimits,
     )
     if nil != newHttpConfigurationErr {
-        return exception.NewError("could not initialize the http configuration", nil, newHttpConfigurationErr)
+        return exception.NewError(
+            "could not initialize the http configuration",
+            nil,
+            instance.secretRefusal(newHttpConfigurationErr, KernelHttpAddress, KernelHttpPublicUrl, KernelDefaultLocale, KernelPublicDirectory, KernelStaticIndexFile),
+        )
     }
 
     instance.http = httpConfigurationInstance
 
-    instance.logger.Info("configuration http initialized", nil)
+    instance.logger.Debug("configuration http initialized", nil)
 
     return nil
 }

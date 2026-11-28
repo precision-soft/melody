@@ -32,7 +32,7 @@ type commandOutput struct {
     migrations map[string][]string
     files      []string
 
-    /* lostReportJournal is set by a command whose result is not its report, db:create, whose result is the file it wrote: finish records a report the writer lost there instead of failing the run, since a re-run would create a second migration. Every other command keeps the refusal. */
+    /* lostReportJournal is set by a command whose result is the file or the change it made, not its report: a lost report is journaled instead of failing a run whose re-run would act twice */
     lostReportJournal loggingcontract.Logger
 
     /* resultPath is where that command's result went — the migration file — named in the warning beside the loss, since a cut document on stdout is the one place the operator cannot read it from */
@@ -245,7 +245,7 @@ func errorDetailsOf(runErr error) map[string]any {
 
 /* errorCauseOf answers the first link under the failure with the whole chain beneath it, and nothing when the failure has no cause. */
 func errorCauseOf(runErr error) *output.ErrorCause {
-    causeChain := exception.BuildCauseChain(errors.Unwrap(runErr), 8)
+    causeChain := exception.BuildCauseChain(errors.Unwrap(runErr), exception.DefaultCauseChainDepth)
     if 0 == len(causeChain) {
         return nil
     }
@@ -320,20 +320,20 @@ func (instance *commandOutput) printWarning(message string) {
     }
 }
 
-func (instance *commandOutput) printError(err error) {
-    if nil == err {
+func (instance *commandOutput) printError(failure error) {
+    if nil == failure {
         return
     }
 
     /* under json the side-report joins the document as a warning: the main failure travels through finish, and a raw text line would make the one document unparseable from that byte on */
     if true == instance.isJson() {
-        instance.warnings = append(instance.warnings, err.Error())
+        instance.warnings = append(instance.warnings, failure.Error())
 
         return
     }
 
-    /* the message came off the wire, so its control characters are escaped before the terminal sees them; the json branch above hands it to the document, whose printer escapes the C1 block the encoder leaves raw and writes a byte that is not valid UTF-8 as U+FFFD, the encoder's documented answer */
-    escapedMessage := escapeControlCharacters(err.Error(), false)
+    /* the message came off the wire, so its control characters are escaped before the terminal sees them */
+    escapedMessage := escapeControlCharacters(failure.Error(), false)
 
     if false == instance.options.NoColor {
         _, _ = fmt.Fprintf(instance.writer, "%s%sERROR: %s%s\n", cli.AnsiRed, cli.AnsiBold, escapedMessage, cli.AnsiReset)

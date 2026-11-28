@@ -63,6 +63,62 @@ func TestStaticMiddleware_DoesNotDuplicateContentType(t *testing.T) {
     }
 }
 
+func TestStaticMiddleware_ServesTheFilesTypeAndNeverThePresetTextPlain(t *testing.T) {
+    directory := t.TempDir()
+
+    for _, name := range []string{"clip.melodyunknown", "clip.mp4", "report.csv"} {
+        if writeErr := os.WriteFile(directory+"/"+name, []byte("payload"), 0o640); nil != writeErr {
+            t.Fatalf("write file error: %v", writeErr)
+        }
+    }
+
+    handler := StaticMiddleware(static.Config{PublicDirectory: directory})(
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            t.Fatalf("static middleware should have served the file, not called next")
+
+            return nil, nil
+        },
+    )
+
+    serve := func(method string, name string, ifNoneMatch string) httpcontract.Response {
+        httpRequest := httptest.NewRequest(method, "http://example.com/"+name, nil)
+        if "" != ifNoneMatch {
+            httpRequest.Header.Set("If-None-Match", ifNoneMatch)
+        }
+
+        response, err := handler(newStaticTestRuntime(), httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(httpRequest))
+        if nil != err {
+            t.Fatalf("expected nil error, got: %v", err)
+        }
+
+        if nil == response {
+            t.Fatalf("expected a served response for %s %s", method, name)
+        }
+
+        return response
+    }
+
+    for name, expectedContentType := range map[string]string{
+        "clip.melodyunknown": "application/octet-stream",
+        "clip.mp4":           "video/mp4",
+        "report.csv":         "text/csv; charset=utf-8",
+    } {
+        getResponse := serve(nethttp.MethodGet, name, "")
+        headResponse := serve(nethttp.MethodHead, name, "")
+        notModifiedResponse := serve(nethttp.MethodGet, name, getResponse.Headers().Get("ETag"))
+
+        if nethttp.StatusNotModified != notModifiedResponse.StatusCode() {
+            t.Fatalf("%s: expected 304 for a matching entity tag, got %d", name, notModifiedResponse.StatusCode())
+        }
+
+        for label, response := range map[string]httpcontract.Response{"200": getResponse, "HEAD": headResponse, "304": notModifiedResponse} {
+            if expectedContentType != response.Headers().Get("Content-Type") {
+                t.Fatalf("%s %s: expected Content-Type %q, got %q", name, label, expectedContentType, response.Headers().Get("Content-Type"))
+            }
+        }
+    }
+}
+
 func TestStaticMiddleware_ReportsOnTheRuntimesLogger(t *testing.T) {
     config := static.Config{PublicDirectory: t.TempDir(), CacheDisabled: true}
 

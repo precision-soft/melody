@@ -163,7 +163,7 @@ func TestBootModuleBootWarnings_AdmitsTheSameModuleRegisteredTwice(t *testing.T)
         t.Fatalf("expected a second instance of one module admitted, got %v", refusal)
     }
 
-    if names := applicationInstance.bootWarningRegistryOf().Names(); 8 != len(names) || "test.module.hazard" != names[7] {
+    if names := applicationInstance.bootWarningRegistryOf().Names(); 9 != len(names) || "test.module.hazard" != names[8] {
         t.Fatalf("expected the code declared once, got %v", names)
     }
 }
@@ -557,4 +557,42 @@ func TestWriteBootWarningsBeforeExit_AFailingWriteGivesWayToTheExitRecord(t *tes
     applicationInstance.bootWarnings = []internal.BootWarning{{Name: internal.BootWarningNameProcessEnvironmentVariableIgnored, Message: "a process environment variable is ignored"}}
 
     applicationInstance.writeBootWarningsBeforeExit(&panickingWarningLogger{})
+}
+
+type bootWarningKeepingModule struct {
+    bootWarningTestModule
+    kept applicationcontract.BootWarningRegistrar
+}
+
+func (instance *bootWarningKeepingModule) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
+    instance.bootWarningTestModule.RegisterBootWarnings(registrar)
+    instance.kept = registrar
+}
+
+func TestBootModuleBootWarnings_ARegistrarKeptPastItsPhaseIsRefused(t *testing.T) {
+    applicationInstance := newCacheWarningTestApplication(t, config.ModeCli, &warningRecordingLogger{})
+    module := &bootWarningKeepingModule{bootWarningTestModule: bootWarningTestModule{name: "storage", declarations: []bootWarningDeclaration{{name: "test.module.hazard"}}}}
+    applicationInstance.modules = []applicationcontract.Module{module}
+
+    if refusal := refusalOf(t, applicationInstance.bootModuleBootWarnings); nil != refusal {
+        t.Fatalf("unexpected refusal: %v", refusal)
+    }
+
+    for door, call := range map[string]func(){
+        "DeclareBootWarning": func() {
+            module.kept.DeclareBootWarning("test.module.late", applicationcontract.BootWarningConfig{})
+        },
+        "AddBootWarning": func() {
+            module.kept.AddBootWarning(applicationcontract.BootWarning{Name: "test.module.hazard", Message: "late"})
+        },
+    } {
+        refusal := refusalOf(t, call)
+        if nil == refusal || "a module used its boot warning registrar after RegisterBootWarnings returned" != refusal.Message() || door != refusal.Context()["door"] || "storage" != refusal.Context()["module"] {
+            t.Fatalf("%s: expected the sealed registrar refused naming the module and the door, got %v", door, refusal)
+        }
+    }
+
+    if 0 != len(applicationInstance.bootWarnings) || true == applicationInstance.bootWarningRegistryOf().Known("test.module.late") {
+        t.Fatalf("expected nothing collected or declared late, got %v", applicationInstance.bootWarnings)
+    }
 }

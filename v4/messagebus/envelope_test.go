@@ -95,3 +95,24 @@ func TestEnvelope_WithStampsAppendsInOrder(t *testing.T) {
         t.Fatalf("expected the stamps in the order they were added, got %q", names)
     }
 }
+
+func TestEnvelope_StampsAnswersACopy(t *testing.T) {
+    envelopeInstance := NewEnvelope("payload", []messagebuscontract.Stamp{SentStamp{TransportName: "amqp"}})
+
+    stamps := envelopeInstance.Stamps()
+    stamps[0] = SentStamp{TransportName: "changed"}
+
+    if (SentStamp{TransportName: "amqp"}) != envelopeInstance.Stamps()[0] {
+        t.Fatalf("expected the envelope's stamps unchanged by a write to the answered slice, got %v", envelopeInstance.Stamps())
+    }
+}
+
+func TestWithoutStamps_DropsTheNamedStampsAndKeepsTheRest(t *testing.T) {
+    envelopeInstance := NewEnvelope("payload", []messagebuscontract.Stamp{RedeliveryStamp{Count: 2}, MessageIdStamp{MessageId: "id"}, DelayStamp{}})
+
+    stripped := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay)
+
+    if "payload" != stripped.Message() || 1 != len(stripped.Stamps()) || (MessageIdStamp{MessageId: "id"}) != stripped.Stamps()[0] {
+        t.Fatalf("expected only the message id stamp kept, got %v", stripped.Stamps())
+    }
+}

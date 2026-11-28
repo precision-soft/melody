@@ -1,6 +1,7 @@
 package openapi
 
 import (
+    "encoding"
     "encoding/json"
     "reflect"
     "regexp"
@@ -12,6 +13,7 @@ import (
 
 var timeType = reflect.TypeOf(time.Time{})
 var jsonMarshalerInterfaceType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+var textMarshalerInterfaceType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
 
 /* maximumSchemaDepth bounds the descent into a type. Generate runs inside the spec handler and a stack overflow is fatal and cannot be recovered, so reaching the bound degrades to an undescribed position instead; a stack backstop, not a figure a deployment tunes: a type nested sixty-four levels deep is not one a client reads from a document. */
 const maximumSchemaDepth = 64
@@ -68,6 +70,14 @@ func buildSchemaAtDepth(
 
     if targetType == timeType {
         return withNullable(&Schema{Type: "string", Format: "date-time"}, nullable)
+    }
+
+    /* encoding/json writes such a type through its codec, so the Go kind says nothing of the wire form: MarshalJSON may write anything, MarshalText writes a string */
+    if true == declaresOwnCodec(targetType, jsonMarshalerInterfaceType) {
+        return withNullable(&Schema{}, nullable)
+    }
+    if true == declaresOwnCodec(targetType, textMarshalerInterfaceType) && false == targetType.Implements(jsonMarshalerInterfaceType) {
+        return withNullable(&Schema{Type: "string"}, nullable)
     }
 
     switch targetType.Kind() {
@@ -467,7 +477,7 @@ func addFieldProperty(
         markFieldUnsatisfiable(propertySchema)
     }
 
-    /* the required and validation decisions read the bare scalar schema, since the validator sees the decoded value and the quoted form only changes the spelling. A rule set that rejects every value rejects the absent field too, since it decodes to the zero value, so the field is listed required; so is a non-pointer field of an unsatisfiable component, while a pointer field stays optional. */
+    /* decided on the bare scalar schema, before quoting, since the validator sees the decoded value; a rule set rejecting every value rejects the absent field too, its zero value */
     fieldRequired := true == isRequired(field, propertySchema) ||
         true == pointerBoundRequiresPresence(field) ||
         true == zeroValueRejectsAbsentProperty(field, propertySchema) ||
@@ -817,8 +827,27 @@ func promotesEmbeddedTimeCodec(structType reflect.Type) bool {
     return 0 < depth && timeType == origin
 }
 
+/* declaresOwnCodec reports whether targetType's value method set carries the codec and declares it itself; a codec promoted from an embed keeps the rules of promotesEmbeddedTimeCodec and the object schema. */
+func declaresOwnCodec(targetType reflect.Type, codecInterfaceType reflect.Type) bool {
+    if false == targetType.Implements(codecInterfaceType) {
+        return false
+    }
+
+    if reflect.Struct != targetType.Kind() {
+        return true
+    }
+
+    origin, depth, resolved := promotedCodecOrigin(targetType, codecInterfaceType, make(map[reflect.Type]bool))
+
+    return true == resolved && 0 == depth && targetType == origin
+}
+
 /* promotedMarshalerOrigin reports which type declares the MarshalJSON in the value method set and at what depth: the shallowest wins and a tie promotes nothing. It answers false where reflection cannot settle the question, and the caller keeps the object schema. */
 func promotedMarshalerOrigin(targetType reflect.Type, path map[reflect.Type]bool) (reflect.Type, int, bool) {
+    return promotedCodecOrigin(targetType, jsonMarshalerInterfaceType, path)
+}
+
+func promotedCodecOrigin(targetType reflect.Type, codecInterfaceType reflect.Type, path map[reflect.Type]bool) (reflect.Type, int, bool) {
     if timeType == targetType {
         return timeType, 0, true
     }
@@ -843,7 +872,7 @@ func promotedMarshalerOrigin(targetType reflect.Type, path map[reflect.Type]bool
             continue
         }
 
-        if false == field.Type.Implements(jsonMarshalerInterfaceType) {
+        if false == field.Type.Implements(codecInterfaceType) {
             continue
         }
 
@@ -852,12 +881,12 @@ func promotedMarshalerOrigin(targetType reflect.Type, path map[reflect.Type]bool
             embedded = dereferencedType(embedded)
 
             /* a pointer-receiver codec cannot be followed through the embed, so the origin is unresolved */
-            if false == embedded.Implements(jsonMarshalerInterfaceType) {
+            if false == embedded.Implements(codecInterfaceType) {
                 return nil, 0, false
             }
         }
 
-        origin, originDepth, resolved := promotedMarshalerOrigin(embedded, path)
+        origin, originDepth, resolved := promotedCodecOrigin(embedded, codecInterfaceType, path)
         if false == resolved {
             return nil, 0, false
         }

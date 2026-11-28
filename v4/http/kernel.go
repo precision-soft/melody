@@ -39,7 +39,7 @@ type KernelConfig struct {
     /* ForwardedHeadersPolicy decides whether the direct peer's forwarded headers are believed; an unparsable trusted-proxy entry is refused by name, and the list is copied. */
     ForwardedHeadersPolicy httpcontract.ForwardedHeadersPolicy
 
-    /* SessionCookiePolicy is the session cookie's path, domain, SameSite and Secure; SameSite=None with Secure never is refused, since every current browser drops such a cookie. */
+    /* SessionCookiePolicy is the session cookie's name, path, domain, SameSite and Secure; a name that is not a cookie token is refused, and SameSite=None with Secure never, since every current browser drops such a cookie. */
     SessionCookiePolicy httpcontract.SessionCookiePolicy
 
     /* SessionPolicy decides how a session its storage cannot answer is served. */
@@ -108,6 +108,21 @@ func (instance *Kernel) applyKernelConfig(kernelConfig KernelConfig) {
                 nil,
             ),
         )
+    }
+
+    if "" != kernelConfig.SessionCookiePolicy.Name {
+        if nameErr := (&nethttp.Cookie{Name: kernelConfig.SessionCookiePolicy.Name}).Valid(); nil != nameErr {
+            exception.Panic(
+                exception.NewError(
+                    "the session cookie policy names the cookie with a name that is not a cookie token",
+                    exceptioncontract.Context{
+                        "field": "SessionCookiePolicy.Name",
+                        "name":  internal.BoundDiagnosticText(kernelConfig.SessionCookiePolicy.Name),
+                    },
+                    nameErr,
+                ),
+            )
+        }
     }
 
     unavailableRetryAfter, resolveErr := config.ResolveUnavailableRetryAfter(kernelConfig.UnavailableRetryAfter, "KernelConfig.UnavailableRetryAfter")
@@ -372,6 +387,9 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
         routeName := melodyRequest.RouteName()
 
+        /* recorded when the kernel answers its 404, so a path a middleware serves leaves no warning */
+        noRouteMatched := false
+
         if nil != handler {
             requestLogger.Info(
                 "route matched",
@@ -413,28 +431,10 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
                         )
                     }
                 } else {
-                    requestLogger.Warning(
-                        "no route matched",
-                        loggingcontract.Context{
-                            "method": internal.BoundDiagnosticText(request.Method),
-                            "path":   internal.BoundDiagnosticText(request.URL.Path),
-                            "query":  internal.BoundDiagnosticText(internal.RedactQueryValuesForDiagnostics(request.URL.RawQuery)),
-                            "scheme": scheme,
-                            "host":   internal.BoundDiagnosticText(request.Host),
-                        },
-                    )
+                    noRouteMatched = true
                 }
             } else {
-                requestLogger.Warning(
-                    "no route matched",
-                    loggingcontract.Context{
-                        "method": internal.BoundDiagnosticText(request.Method),
-                        "path":   internal.BoundDiagnosticText(request.URL.Path),
-                        "query":  internal.BoundDiagnosticText(internal.RedactQueryValuesForDiagnostics(request.URL.RawQuery)),
-                        "scheme": scheme,
-                        "host":   internal.BoundDiagnosticText(request.Host),
-                    },
-                )
+                noRouteMatched = true
             }
         }
 
@@ -535,11 +535,15 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         /* resolved below the recovery defer, since a replaceable container may panic */
         sessionManager = session.SessionMustFromRuntime(runtimeInstance)
 
+        sessionCookieName := resolveSessionCookieName(instance.policies.sessionCookiePolicy)
+
         cookieValue := ""
-        cookie, _ := request.Cookie(session.SessionCookieName)
+        cookie, _ := request.Cookie(sessionCookieName)
         if nil != cookie {
             cookieValue = cookie.Value
         }
+
+        melodyRequest.Attributes().Set(requestAttributeSessionCookieName, sessionCookieName)
 
         melodyRequest.Attributes().Set(requestAttributeSession, newRequestSession(runtimeInstance, sessionManager, melodyRequest, requestLogger, cookieValue, nil != cookie, instance.policies.sessionPolicy))
 
@@ -683,6 +687,20 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
                         setResponseHeader(response, "Allow", strings.Join(normalizedAllowedMethods, ", "))
                         return response, nil
                     }
+                }
+
+                if true == noRouteMatched {
+                    httpRequest := request.HttpRequest()
+                    requestLogger.Warning(
+                        "no route matched",
+                        loggingcontract.Context{
+                            "method": internal.BoundDiagnosticText(httpRequest.Method),
+                            "path":   internal.BoundDiagnosticText(httpRequest.URL.Path),
+                            "query":  internal.BoundDiagnosticText(internal.RedactQueryValuesForDiagnostics(httpRequest.URL.RawQuery)),
+                            "scheme": scheme,
+                            "host":   internal.BoundDiagnosticText(httpRequest.Host),
+                        },
+                    )
                 }
 
                 if nil != instance.notFoundHandler {

@@ -15,7 +15,7 @@ func TestLoginFailureEvent_CarriesTheRequestAndTheError(t *testing.T) {
         t.Fatalf("expected the request to be carried")
     }
 
-    if false == errors.Is(eventValue.Error(), failureErr) {
-        t.Fatalf("expected the failure reason to be carried, got %v", eventValue.Error())
+    if false == errors.Is(eventValue.Err(), failureErr) {
+        t.Fatalf("expected the failure reason to be carried, got %v", eventValue.Err())
     }
 }

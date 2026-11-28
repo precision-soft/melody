@@ -33,6 +33,8 @@ type ApplicationConfig struct {
     Version string
     /* EnvironmentFiles is the embedded filesystem the .env artifacts are read from under melody_env_embedded. */
     EnvironmentFiles fs.FS
+    /* EnvironmentMaxLineBytes bounds one .env line, handed to config.EnvironmentSourceConfig.MaxLineBytes: 1 MiB when left out, at least 1, unlimited refused, refused naming this field. */
+    EnvironmentMaxLineBytes bound.Count
     /* PublicFiles is the embedded filesystem the file server serves under melody_static_embedded. */
     PublicFiles fs.FS
     /* HttpPublicUrl is the public base an absolute url is generated behind, the default of MELODY_HTTP_PUBLIC_URL, which wins when a deployment sets it: an http or https url with a host name and no user info, query, fragment or empty, "." or ".." path segment, its path joined before every route's; Http().PublicUrl() answers the key, then this field; empty is none. */
@@ -79,6 +81,9 @@ type ApplicationConfig struct {
     /* MessageBus is what the framework hands the melody:messagebus:consume command it registers. */
     MessageBus MessageBusConfig
 
+    /* RuntimeFlags is the mode and the role the process runs as, from NewRuntimeFlags or ParseRuntimeFlags, for a process whose arguments are not the application's, a test binary or a host; nil reads them from os.Args through ParseRuntimeFlags. A mode other than http or cli, or a role other than web, worker or all, refuses NewApplication naming the field. */
+    RuntimeFlags *RuntimeFlags
+
     /* ParameterOverrides rewrites, by parameter name, the template of a framework (kernel.*) parameter or of a parameter a module's key feeds: "%env(APP_Y)%", "%app.param%", a literal, or any mix. The override is the parameter's one source: the key that would feed it is not read, and a .env artifact that still sets that key refuses the boot naming the override, unless the override itself reads it. kernel.environment and kernel.project_directory are refused. An override of a kernel.* parameter is resolved when the application is built, so it reads keys, literals and other kernel.* parameters only; a name no framework or module key feeds refuses the boot. */
     ParameterOverrides map[string]string
 }
@@ -103,6 +108,8 @@ type HttpServerConfig struct {
 type MessageBusConfig struct {
     /* Retry is the retry policy of the consume command the framework registers, its one source; a field outside its rule refuses NewApplication by name. */
     Retry messagebus.RetryPolicy
+    /* ShutdownTimeout is how long an in-flight handler of the framework's consume command and its ack may run after the stop signal; 30s when left out, at least 1ms, unlimited refused. */
+    ShutdownTimeout bound.Duration
 }
 
 func NewApplication(
@@ -126,9 +133,16 @@ func NewApplication(
         exception.Panic(exception.NewError("failed to compute project directory", nil, projectDirectoryErr))
     }
 
+    environmentMaxLineBytesRule := config.EnvironmentSourceMaxLineBytesRule()
+    environmentMaxLineBytesRule.Name = "ApplicationConfig.EnvironmentMaxLineBytes"
+    if _, environmentMaxLineBytesErr := bound.Resolve(applicationConfig.EnvironmentMaxLineBytes, environmentMaxLineBytesRule); nil != environmentMaxLineBytesErr {
+        exception.Panic(exception.FromError(environmentMaxLineBytesErr))
+    }
+
     environmentSource := newEnvironmentSource(
         projectDirectory,
         embeddedEnvironmentFiles,
+        applicationConfig.EnvironmentMaxLineBytes,
     )
 
     environment, newEnvironmentErr := config.NewEnvironment(ctx, environmentSource)
@@ -239,15 +253,22 @@ func NewApplication(
         httpMiddleware.securityHeaders = securityHeaders
     }
 
+    runtimeFlags := applicationConfig.RuntimeFlags
+    if nil == runtimeFlags {
+        runtimeFlags = ParseRuntimeFlags(RuntimeFlagsConfig{Mode: configuration.Kernel().DefaultMode(), Role: configuration.Kernel().ProcessRole()})
+    } else if runtimeFlagsErr := validateRuntimeFlags(runtimeFlags, "ApplicationConfig.RuntimeFlags"); nil != runtimeFlagsErr {
+        exception.Panic(exception.FromError(runtimeFlagsErr))
+    }
+
     /* built here, so a retry policy outside its rule refuses the application before anything boots */
-    consumeCommand := messagebus.NewConsumeCommand(messagebus.ConsumeCommandConfig{Retry: applicationConfig.MessageBus.Retry})
+    consumeCommand := messagebus.NewConsumeCommand(messagebus.ConsumeCommandConfig{Retry: applicationConfig.MessageBus.Retry, ShutdownTimeout: applicationConfig.MessageBus.ShutdownTimeout})
 
     application := &Application{
         consumeCommand:       consumeCommand,
         ctx:                  ctx,
         applicationConfig:    applicationConfig,
         configuration:        configuration,
-        runtimeFlags:         ParseRuntimeFlags(RuntimeFlagsConfig{Mode: configuration.Kernel().DefaultMode(), Role: configuration.Kernel().ProcessRole()}),
+        runtimeFlags:         runtimeFlags,
         kernel:               kernelInstance,
         httpKernel:           httpKernel,
         embeddedPublicFiles:  embeddedPublicFiles,
@@ -399,8 +420,8 @@ func findProjectRootStartingFrom(startDirectory string) (string, error) {
 
     for {
         goModPath := filepath.Join(currentDirectory, "go.mod")
-        fileInfo, err := os.Stat(goModPath)
-        if nil == err && false == fileInfo.IsDir() {
+        fileInfo, statErr := os.Stat(goModPath)
+        if nil == statErr && false == fileInfo.IsDir() {
             return currentDirectory, nil
         }
 

@@ -752,7 +752,7 @@ func wedgedCallbackReleaseAfterTeardown(t *testing.T, closeHandshakeGrace bound.
         time.Sleep(time.Millisecond)
     }
 
-    /* the client never reads again, so an unfixed graceful close ends only at coder/websocket's five-second timeout */
+    /* the client never reads again, so a close that does not wait ends only at coder/websocket's five-second timeout */
     if writeErr := connection.Write(ctx, coderwebsocket.MessageText, []byte("wedge")); nil != writeErr {
         t.Fatalf("write: %v", writeErr)
     }
@@ -2187,5 +2187,49 @@ func TestStreamConnection_AStreamClosedWhileASendWaitedForTheLockRefusesItBefore
 
     if sendErr := awaitSend(t, sendDone); false == errors.Is(sendErr, ErrStreamConnectionClosed) {
         t.Fatalf("expected ErrStreamConnectionClosed after the lock, before the write, got %v", sendErr)
+    }
+}
+
+type levelCapturingLogger struct {
+    messageCapturingLogger
+    warnings []string
+    errors   []string
+}
+
+func (instance *levelCapturingLogger) Warning(message string, context loggingcontract.Context) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.warnings = append(instance.warnings, message)
+}
+
+func (instance *levelCapturingLogger) Error(message string, context loggingcontract.Context) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.errors = append(instance.errors, message)
+}
+
+func TestStreamHandler_ARefusedUpgradeIsLoggedAtWarning(t *testing.T) {
+    logger := &levelCapturingLogger{}
+    handler := NewStreamHandler(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), StreamHandlerConfig{})
+
+    server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        runtimeInstance := runtimeWithLogger(request.Context(), logger)
+        handler(runtimeInstance, writer, melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{}))
+    }))
+    defer server.Close()
+
+    response, getErr := nethttp.Get(server.URL)
+    if nil != getErr {
+        t.Fatalf("get: %v", getErr)
+    }
+    response.Body.Close()
+
+    logger.mutex.Lock()
+    defer logger.mutex.Unlock()
+
+    if 1 != len(logger.warnings) || 0 != len(logger.errors) {
+        t.Fatalf("expected the refused upgrade at warning and nothing at error, got warnings %v errors %v", logger.warnings, logger.errors)
     }
 }

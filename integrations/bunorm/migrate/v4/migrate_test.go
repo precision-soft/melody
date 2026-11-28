@@ -111,8 +111,8 @@ func TestRunQueries_StopsOnFailureAndReportsQuery(t *testing.T) {
         t.Fatalf("missing ERROR line in %q", rendered)
     }
 
-    if false == strings.Contains(rendered, "QUERY:\n       CREATE INDEX users_id\n       ON users (id)") {
-        t.Fatalf("failing query not rendered indented in %q", rendered)
+    if true == strings.Contains(rendered, "QUERY") || true == strings.Contains(rendered, "CREATE INDEX") {
+        t.Fatalf("expected the failing statement left out of the output, since it may carry a secret, got %q", rendered)
     }
 }
 
@@ -162,7 +162,7 @@ func TestMigrationPrinter_ColoredOutput(t *testing.T) {
 
     printer.printExecuting("[migration:up] add_users [1/1]", "create table")
     printer.printCompleted("[migration:up] add_users [1/1]", "create table")
-    printer.printFailed("[migration:up] add_users [1/1]", "create table", errors.New("boom"), "CREATE TABLE users")
+    printer.printFailed("[migration:up] add_users [1/1]", "create table", errors.New("boom"))
     printer.printSuccess("up", "add_users", 1)
 
     rendered := buffer.String()
@@ -185,15 +185,6 @@ func TestMigrationPrinter_ColoredOutput(t *testing.T) {
 
     if false == strings.Contains(rendered, cli.AnsiGreen+cli.AnsiBold+"[migration:up] add_users: all 1 queries executed successfully"+cli.AnsiReset) {
         t.Fatalf("missing colored success summary in %q", rendered)
-    }
-}
-
-func TestFormatQueryForLog(t *testing.T) {
-    formatted := formatQueryForLog("\n  CREATE TABLE users (\n      id INTEGER\n  )  \n")
-
-    expected := "       CREATE TABLE users (\n       id INTEGER\n       )"
-    if expected != formatted {
-        t.Fatalf("formatted query = %q, want %q", formatted, expected)
     }
 }
 
@@ -227,7 +218,7 @@ func TestRunQueries_EmptySetWarnsInsteadOfReportingSuccess(t *testing.T) {
     }
 }
 
-func TestMigrationPrinter_PrintFailedEscapesForeignTextButKeepsTheQueryLines(t *testing.T) {
+func TestMigrationPrinter_PrintFailedEscapesForeignText(t *testing.T) {
     buffer := &bytes.Buffer{}
     printer := &migrationPrinter{writer: buffer, noColor: true}
 
@@ -235,7 +226,6 @@ func TestMigrationPrinter_PrintFailedEscapesForeignTextButKeepsTheQueryLines(t *
         "[migration:up] add_users [1/1]",
         "create\rtable",
         errors.New("server said\x1b[2J"),
-        "CREATE TABLE users (\n    id INT\x07\n)",
     )
 
     rendered := buffer.String()
@@ -248,15 +238,7 @@ func TestMigrationPrinter_PrintFailedEscapesForeignTextButKeepsTheQueryLines(t *
         t.Fatalf("expected the error text escaped, got:\n%s", rendered)
     }
 
-    if false == strings.Contains(rendered, `INT\x07`) {
-        t.Fatalf("expected the statement's control byte escaped, got:\n%s", rendered)
-    }
-
-    if false == strings.Contains(rendered, "       CREATE TABLE users (\n") {
-        t.Fatalf("expected the statement to keep its real line breaks, got:\n%s", rendered)
-    }
-
-    if true == strings.Contains(rendered, "\x1b") || true == strings.Contains(rendered, "\x07") {
+    if true == strings.Contains(rendered, "\x1b") {
         t.Fatalf("a raw control byte reached the terminal:\n%s", rendered)
     }
 }
@@ -320,7 +302,7 @@ func TestRunQueries_EscapesTheMigrationNameInsideThePrefixOfEveryPerQueryLine(t 
 
         prefixedLines := 4
         if true == noColor {
-            prefixedLines = 6
+            prefixedLines = 5
         }
 
         if prefixedLines != strings.Count(rendered, `[migration:up] m\x1b[31mred [`) {

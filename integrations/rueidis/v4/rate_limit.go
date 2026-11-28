@@ -25,6 +25,7 @@ if count ~= 1 then
 end
 if count == 1 or ttl < 0 then
     redis.call("pexpire", KEYS[1], tonumber(ARGV[1]))
+    ttl = tonumber(ARGV[1])
 end
 return {count, ttl}`)
 

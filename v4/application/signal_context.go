@@ -87,7 +87,7 @@ func watchSignals(
             }
 
             exitCode := 130
-            if signalNumber, ok := secondSignal.(syscall.Signal); true == ok {
+            if signalNumber, isSignalNumber := secondSignal.(syscall.Signal); true == isSignalNumber {
                 exitCode = 128 + int(signalNumber)
             }
 

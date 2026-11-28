@@ -82,8 +82,11 @@ func (instance *RelayCommand) resolveRelay(runtimeInstance containercontract.Run
     return relay, nil
 }
 
+/* RelayCommandName is the name the relay command registers under. */
+const RelayCommandName = "melody:outbox:relay"
+
 func (instance *RelayCommand) Name() string {
-    return "melody:outbox:relay"
+    return RelayCommandName
 }
 
 func (instance *RelayCommand) Description() string {
@@ -120,7 +123,7 @@ func (instance *RelayCommand) Run(
 
     limit := commandContext.Int(RelayLimitFlagName)
 
-    /* stop on SIGINT/SIGTERM: the cancelled context aborts an in-flight batch mid-drain (RunOnce threads it through every repository and transport call), and whatever stayed claimed re-surfaces once its VisibilityTimeout lapses; a signal that lands between batches exits before the next claim. */
+    /* a cancelled batch leaves its claimed rows to re-surface after the VisibilityTimeout */
     runContext, stop := signal.NotifyContext(runtimeInstance.Context(), os.Interrupt, syscall.SIGTERM)
     defer stop()
 
@@ -149,7 +152,7 @@ func (instance *RelayCommand) Run(
 
         if nil != runErr {
             if nil != runContext.Err() {
-                /* a cancellation interrupted the batch mid-drain and the visibility timeout re-surfaces what stayed claimed, so the command exits cleanly; only an error the cancellation explains is swallowed, so a repository failure that coincides with a lapsing deadline is still reported */
+                /* only an error the cancellation explains is swallowed, so a repository failure beside a lapsing deadline is still reported */
                 if true == exception.ChainIs(runErr, context.Canceled) || true == exception.ChainIs(runErr, context.DeadlineExceeded) {
                     return nil
                 }

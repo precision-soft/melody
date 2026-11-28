@@ -540,6 +540,7 @@ func TestNewApplication_TheContainerWalkStackCliDepthAndAccessLogFieldsAreRefuse
         "stack":     {ApplicationConfig{ContainerCloseFailureStackBytes: bound.Of(3)}, "ContainerConfig.CloseFailureStackBytes"},
         "causes":    {ApplicationConfig{CliErrorCauseChainDepth: bound.UnlimitedCount()}, "RootConfig.ErrorCauseChainDepth"},
         "accessLog": {ApplicationConfig{AccessLog: http.AccessLogConfig{Disabled: true, MaxFieldBytes: bound.Of(0)}}, "AccessLogConfig.MaxFieldBytes"},
+        "envLine":   {ApplicationConfig{EnvironmentMaxLineBytes: bound.UnlimitedCount()}, "ApplicationConfig.EnvironmentMaxLineBytes"},
     }
 
     if name := os.Getenv(newApplicationRefusalProbeMarker); "" != name {
@@ -589,4 +590,35 @@ func TestNewApplication_TheContainerWalkFieldReachesTheContainer(t *testing.T) {
     if reported := serviceContainer.(interface{ TeardownWalkBudgetEnded() []string }).TeardownWalkBudgetEnded(); 1 != len(reported) {
         t.Fatalf("expected the walk budget of the field to reach the container and end the holder's walk, got %v", reported)
     }
+}
+
+func TestNewApplication_RuntimeFlagsServeAnHttpHandlerInABinaryWithForeignArguments(t *testing.T) {
+    if 2 > len(os.Args) {
+        t.Fatalf("expected the test binary to carry its own arguments, got %v", os.Args)
+    }
+
+    applicationInstance := bootServingTestApplication(
+        t,
+        config.EnvironmentDevelopment,
+        ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp, Role: config.RoleWeb})},
+        nil,
+    )
+
+    if config.ModeHttp != applicationInstance.runtimeFlags.Mode() || config.RoleWeb != applicationInstance.ProcessRole() {
+        t.Fatalf("expected the configured flags, got mode %q role %q", applicationInstance.runtimeFlags.Mode(), applicationInstance.ProcessRole())
+    }
+
+    if _, handlerErr := applicationInstance.HttpHandler(); nil != handlerErr {
+        t.Fatalf("unexpected error: %v", handlerErr)
+    }
+}
+
+func TestNewApplication_RuntimeFlagsOutsideTheirRuleAreRefusedNamingTheField(t *testing.T) {
+    expectNewApplicationRefused(
+        t,
+        t.Name(),
+        ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: "daemon"})},
+        "the runtime flags name an unknown mode",
+        "ApplicationConfig.RuntimeFlags",
+    )
 }

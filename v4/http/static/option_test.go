@@ -1,8 +1,12 @@
 package static
 
 import (
+    "net/http"
     "testing"
     "testing/fstest"
+
+    "github.com/precision-soft/melody/v4/internal/testhelper"
+    "github.com/precision-soft/melody/v4/logging"
 )
 
 func newTestEmbeddedServer(config Config) *FileServer {
@@ -81,4 +85,29 @@ func TestConfig_TheAllowAllEntryAdmitsEveryDotPrefixedElementAtAnyDepth(t *testi
     if false == hasDotPrefixedPathElement("/assets/.github/workflow.yml", narrowServer.config.allowedDotPrefixList) {
         t.Fatalf("expected a named entry to stay a first-element allowance")
     }
+}
+
+func TestConfig_AnEmbeddedPublicDirectoryWithSpacesServesTheTrimmedDirectory(t *testing.T) {
+    server := NewFileServer(Config{
+        Mode:            ModeEmbedded,
+        PublicDirectory: " public ",
+        FileSystem: fstest.MapFS{
+            "public/a.txt": &fstest.MapFile{Data: []byte("a")},
+        },
+    })
+
+    statusCode, _, body, served := server.Serve(
+        testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
+        ServeOptions{Logger: logging.NewNopLogger()},
+    )
+
+    if false == served || 200 != statusCode || "a" != string(body) {
+        t.Fatalf("expected the file under the trimmed directory served, got %v %d %q", served, statusCode, body)
+    }
+}
+
+func TestConfig_AStripPrefixWithoutItsLeadingSlashIsRefused(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        newTestEmbeddedServer(Config{StripPrefix: "static"})
+    }, "the static strip prefix must start with a slash")
 }

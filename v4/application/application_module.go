@@ -84,7 +84,7 @@ func (instance *Application) registerModuleAtDepth(moduleInstance applicationcon
 func (instance *Application) appendModule(moduleInstance applicationcontract.Module, depth int) {
     instance.modules = append(instance.modules, moduleInstance)
 
-    if moduleProvider, ok := moduleInstance.(applicationcontract.ModuleProvider); true == ok {
+    if moduleProvider, isModuleProvider := moduleInstance.(applicationcontract.ModuleProvider); true == isModuleProvider {
         for _, providedModule := range moduleProvider.Modules() {
             instance.registerModuleAtDepth(providedModule, depth+1)
         }
@@ -134,35 +134,38 @@ func (instance *Application) refuseModuleRegistrationDuringBoot() {
 
 func (instance *Application) bootModulesPreConfigurationResolve() {
     for _, moduleInstance := range instance.modules {
-        if configModule, ok := moduleInstance.(applicationcontract.ConfigModule); true == ok {
+        if configModule, isConfigModule := moduleInstance.(applicationcontract.ConfigModule); true == isConfigModule {
             configModule.RegisterConfigurations(instance)
         }
     }
 
     for _, moduleInstance := range instance.modules {
-        if parameterModule, ok := moduleInstance.(applicationcontract.ParameterModule); true == ok {
+        if parameterModule, isParameterModule := moduleInstance.(applicationcontract.ParameterModule); true == isParameterModule {
             parameterModule.RegisterParameters(instance)
         }
     }
 }
 
 func (instance *Application) bootModulesPostConfigurationResolve() {
+    instance.bootHookPhase = "RegisterServices"
     for _, moduleInstance := range instance.modules {
-        if serviceModule, ok := moduleInstance.(applicationcontract.ServiceModule); true == ok {
+        if serviceModule, isServiceModule := moduleInstance.(applicationcontract.ServiceModule); true == isServiceModule {
             serviceModule.RegisterServices(instance)
         }
     }
 
     /* the scoped registrations come after the process-lifetime ones and before the framework's own, so a module scoping a name the framework registers later lands in the aggregated boot report */
+    instance.bootHookPhase = "RegisterScopedServices"
     for _, moduleInstance := range instance.modules {
-        if scopedServiceModule, ok := moduleInstance.(applicationcontract.ScopedServiceModule); true == ok {
+        if scopedServiceModule, isScopedServiceModule := moduleInstance.(applicationcontract.ScopedServiceModule); true == isScopedServiceModule {
             scopedServiceModule.RegisterScopedServices(instance)
         }
     }
 
     securityBuilder := securityconfig.NewBuilder()
+    instance.bootHookPhase = "RegisterSecurity"
     for _, moduleInstance := range instance.modules {
-        if securityModule, ok := moduleInstance.(SecurityModule); true == ok {
+        if securityModule, isSecurityModule := moduleInstance.(SecurityModule); true == isSecurityModule {
             securityModule.RegisterSecurity(securityBuilder)
         }
     }
@@ -175,31 +178,43 @@ func (instance *Application) bootModulesPostConfigurationResolve() {
     instance.declareFirewallDoorRoutes()
 
     /* one loop per hook: each hook runs across every module before the next begins, the granularity the contracts document, so a module may rely on every sibling's listeners before any middleware registers */
+    instance.bootHookPhase = "RegisterEventSubscribers"
     for _, moduleInstance := range instance.modules {
-        if eventsModule, ok := moduleInstance.(applicationcontract.EventModule); true == ok {
+        if eventsModule, isEventsModule := moduleInstance.(applicationcontract.EventModule); true == isEventsModule {
             eventsModule.RegisterEventSubscribers(instance.kernel)
         }
     }
 
+    instance.bootHookPhase = "RegisterHttpMiddlewares"
     for _, moduleInstance := range instance.modules {
-        if httpMiddlewareModule, ok := moduleInstance.(applicationcontract.HttpMiddlewareModule); true == ok {
+        if httpMiddlewareModule, isHttpMiddlewareModule := moduleInstance.(applicationcontract.HttpMiddlewareModule); true == isHttpMiddlewareModule {
             httpMiddlewareModule.RegisterHttpMiddlewares(instance.kernel, instance.httpMiddlewares.forModule(moduleInstance.Name()))
         }
     }
 
     instance.collectModuleHttpHandlerDecorators()
 
+    instance.bootHookPhase = "RegisterHttpRoutes"
     for _, moduleInstance := range instance.modules {
-        if httpModule, ok := moduleInstance.(applicationcontract.HttpModule); true == ok {
+        if httpModule, isHttpModule := moduleInstance.(applicationcontract.HttpModule); true == isHttpModule {
             httpModule.RegisterHttpRoutes(instance.kernel)
         }
     }
 
+    instance.bootHookPhase = "RegisterCliCommands"
     for _, moduleInstance := range instance.modules {
-        if cliModule, ok := moduleInstance.(applicationcontract.CliModule); true == ok {
+        if cliModule, isCliModule := moduleInstance.(applicationcontract.CliModule); true == isCliModule {
             commands := cliModule.RegisterCliCommands(instance.kernel)
 
-            for _, command := range commands {
+            for index, command := range commands {
+                if true == internal.IsNilInterface(command) {
+                    exception.Panic(exception.NewError(
+                        "a module answered a nil cli command",
+                        exceptioncontract.Context{"module": moduleInstance.Name(), "index": index},
+                        nil,
+                    ))
+                }
+
                 instance.RegisterCliCommand(command)
             }
         }
@@ -207,8 +222,9 @@ func (instance *Application) bootModulesPostConfigurationResolve() {
 }
 
 func (instance *Application) collectModuleHttpHandlerDecorators() {
+    instance.bootHookPhase = "RegisterHttpHandlerDecorators"
     for _, moduleInstance := range instance.modules {
-        if decoratorModule, ok := moduleInstance.(applicationcontract.HttpHandlerDecoratorModule); true == ok {
+        if decoratorModule, isDecoratorModule := moduleInstance.(applicationcontract.HttpHandlerDecoratorModule); true == isDecoratorModule {
             for index, decorator := range decoratorModule.RegisterHttpHandlerDecorators(instance.kernel) {
                 if nil == decorator {
                     exception.Panic(exception.NewError(

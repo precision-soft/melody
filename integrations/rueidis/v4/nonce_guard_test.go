@@ -178,3 +178,10 @@ func TestNonceGuard_AStoreFailureNamesNeitherTheNonceNorItsKey(t *testing.T) {
         }
     }
 }
+
+func TestNonceGuard_RefusesANilRuntime(t *testing.T) {
+    guard := NewNonceGuard(newTestConnection(fakeClient{}), NonceGuardConfig{})
+
+    _, rememberErr := guard.Remember(nil, "nonce", bound.Of(time.Minute))
+    expectRefusalNamingDoor(t, rememberErr, "rueidis.NonceGuard.Remember")
+}

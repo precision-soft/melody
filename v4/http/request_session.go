@@ -230,15 +230,27 @@ func RequestSession(request httpcontract.Request) (sessioncontract.Session, erro
     return nil, exception.NewError("the request carries no session", nil, nil)
 }
 
-/* RequestCarriesSessionCookie answers whether the client presented the session cookie, whatever the storage holds under it. */
+/* RequestCarriesSessionCookie answers whether the client presented the session cookie, under the name the kernel's SessionCookiePolicy gives it, whatever the storage holds under it; a request no kernel served is read under session.DefaultSessionCookieName. */
 func RequestCarriesSessionCookie(request httpcontract.Request) bool {
     if true == internal.IsNilInterface(request) || nil == request.HttpRequest() {
         return false
     }
 
-    _, cookieErr := request.HttpRequest().Cookie(session.SessionCookieName)
+    _, cookieErr := request.HttpRequest().Cookie(requestSessionCookieName(request))
 
     return nil == cookieErr
+}
+
+func requestSessionCookieName(request httpcontract.Request) string {
+    if attributes := request.Attributes(); false == internal.IsNilInterface(attributes) {
+        if value, exists := attributes.Get(requestAttributeSessionCookieName); true == exists {
+            if name, isName := value.(string); true == isName && "" != name {
+                return name
+            }
+        }
+    }
+
+    return session.DefaultSessionCookieName
 }
 
 /* SetRequestSession publishes a session on the request, saved and given its cookie by the response path; a nil session is refused. */

@@ -1316,12 +1316,12 @@ func TestSizeCheckedReader_ReturnsOnACyclicChainFromTheBody(t *testing.T) {
 }
 
 func TestPutObjectOptions_NamesThePartSizeOfABodyOfUnknownSize(t *testing.T) {
-    if unknown := putObjectOptions(-1, "text/plain"); minioPartSize != unknown.PartSize || "text/plain" != unknown.ContentType {
+    if unknown := putObjectOptions(-1, "text/plain", minioPartSize); minioPartSize != unknown.PartSize || "text/plain" != unknown.ContentType {
         t.Fatalf("expected a body of unknown size put in parts of %d, got %d (%q)", minioPartSize, unknown.PartSize, unknown.ContentType)
     }
 
     for _, size := range []int64{0, 1, minioPartSize, 10 * minioPartSize} {
-        if known := putObjectOptions(size, ""); 0 != known.PartSize {
+        if known := putObjectOptions(size, "", minioPartSize); 0 != known.PartSize {
             t.Fatalf("expected the part size of a body of %d bytes left to minio, got %d", size, known.PartSize)
         }
     }
@@ -1779,5 +1779,37 @@ func TestStorage_EveryDoorRefusesANilRuntimeFirst(t *testing.T) {
     defer recorder.mutex.Unlock()
     if 0 != len(recorder.requestList) {
         t.Fatalf("expected no request sent, got %d", len(recorder.requestList))
+    }
+}
+
+func TestNewStorage_ResolvesTheUnknownSizePartSize(t *testing.T) {
+    client, clientErr := NewClient("127.0.0.1:1", Config{AccessKey: "test", SecretKey: "test", Insecure: true, Region: "us-east-1"})
+    if nil != clientErr {
+        t.Fatalf("client: %v", clientErr)
+    }
+
+    if uint64(minioPartSize) != NewStorage(client, "bucket", StorageConfig{}).config.unknownSizePartSize {
+        t.Fatal("expected the unknown-size part size to default to minio's part size")
+    }
+
+    if uint64(8*1024*1024) != NewStorage(client, "bucket", StorageConfig{UnknownSizePartSize: bound.Of(8 * 1024 * 1024)}).config.unknownSizePartSize {
+        t.Fatal("expected the configured part size kept")
+    }
+
+    if unknown := putObjectOptions(-1, "", 8*1024*1024); uint64(8*1024*1024) != unknown.PartSize {
+        t.Fatalf("expected the configured part size on a body of unknown size, got %d", unknown.PartSize)
+    }
+
+    for _, size := range []int{1024, 6 * 1024 * 1024 * 1024} {
+        func() {
+            defer func() {
+                recoveredErr, isError := recover().(error)
+                if false == isError || "StorageConfig.UnknownSizePartSize" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["field"] {
+                    t.Fatalf("expected %d refused naming the field, got %v", size, recoveredErr)
+                }
+            }()
+
+            NewStorage(client, "bucket", StorageConfig{UnknownSizePartSize: bound.Of(size)})
+        }()
     }
 }

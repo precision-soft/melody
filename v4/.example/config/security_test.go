@@ -67,6 +67,16 @@ func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) 
     }
 }
 
+func TestRegisterSecurity_TheCipherProbeCarriesTheReaderRole(t *testing.T) {
+    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+
+    attributes, matched := control.Match("/encrypt/roundtrip")
+
+    if false == matched || 1 != len(attributes) || entity.RoleUser != attributes[0] {
+        t.Fatalf("expected the cipher probe to require %s, got matched=%v attributes=%v", entity.RoleUser, matched, attributes)
+    }
+}
+
 func TestRegisterSecurity_TheCurrencyWritesRequireTheEditor(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
@@ -119,7 +129,7 @@ func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testi
         }
     }
 
-    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "^/assets", "^/favicon", "^/(en|ro|ro-RO)/i18n(/|$)", "/health", "/metrics", "/openapi.json", "/encrypt/roundtrip"}
+    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "^/assets", "^/favicon", "^/(en|ro|ro-RO)/i18n(/|$)", "/health", "/metrics", "/openapi.json"}
 
     if len(expected) != len(public) {
         t.Fatalf("expected %d public rules, got %d: %s", len(expected), len(public), strings.Join(public, ", "))

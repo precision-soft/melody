@@ -32,7 +32,7 @@ func TestResolveClient_TheZeroValueIsTheDefault(t *testing.T) {
 }
 
 func TestResolveClient_KeepsTheConfiguredValues(t *testing.T) {
-    tlsConfig := &tls.Config{}
+    tlsConfig := &tls.Config{ServerName: "redis.internal"}
 
     resolved, resolveErr := resolveClient(ClientConfig{
         ClientName:             "melody",
@@ -48,8 +48,13 @@ func TestResolveClient_KeepsTheConfiguredValues(t *testing.T) {
         t.Fatalf("expected the client config to resolve, got %v", resolveErr)
     }
 
-    if "melody" != resolved.clientName || 3 != resolved.selectDatabase || tlsConfig != resolved.tlsConfig {
+    if "melody" != resolved.clientName || 3 != resolved.selectDatabase || "redis.internal" != resolved.tlsConfig.ServerName {
         t.Fatalf("expected the plain fields kept, got %+v", resolved)
+    }
+
+    tlsConfig.ServerName = "changed.after.resolve"
+    if tlsConfig == resolved.tlsConfig || "redis.internal" != resolved.tlsConfig.ServerName {
+        t.Fatal("expected the tls config cloned at resolve, so a later change of the caller's leaves it")
     }
 
     if time.Millisecond != resolved.dialTimeout || 2*time.Second != resolved.connectionWriteTimeout {

@@ -21,6 +21,6 @@ func (instance *LogoutFailureEvent) Request() httpcontract.Request {
     return instance.request
 }
 
-func (instance *LogoutFailureEvent) Error() error {
+func (instance *LogoutFailureEvent) Err() error {
     return instance.err
 }

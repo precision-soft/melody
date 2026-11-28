@@ -26,7 +26,7 @@ func deleteEnrollmentStatementsAfter(t *testing.T, eventName string, payload any
     t.Helper()
 
     database, recorder := newRecordingDatabase()
-    subscriberInstance := NewTwoFactorEnrollmentSubscriber(fixedTwoFactorStore(twofactor.NewStore(database)))
+    subscriberInstance := NewTwoFactorEnrollmentSubscriber(fixedTwoFactorStore(twofactor.NewStore(database, twofactor.StoreConfig{})))
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
@@ -77,7 +77,7 @@ func (instance *refusingCache) Delete(runtimeInstance melodycontainercontract.Ru
 
 func TestTwoFactorEnrollmentSubscriber_ReleasesTheEnrollmentBeforeTheCacheListenerRuns(t *testing.T) {
     database, recorder := newRecordingDatabase()
-    enrollmentSubscriber := NewTwoFactorEnrollmentSubscriber(fixedTwoFactorStore(twofactor.NewStore(database)))
+    enrollmentSubscriber := NewTwoFactorEnrollmentSubscriber(fixedTwoFactorStore(twofactor.NewStore(database, twofactor.StoreConfig{})))
     cacheSubscriber := NewUserEventSubscriber()
 
     releasePriority := enrollmentSubscriber.SubscribedEvents()[event.EventUserDeleted][0].Config().Priority

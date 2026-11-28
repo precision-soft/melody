@@ -585,3 +585,20 @@ func TestNewImpersonationTokenSource_RefusesANilRequiredArgumentByName(t *testin
         })
     }
 }
+
+func TestImpersonation_AGrantedSwitchIsRecordedNamingBothPrincipals(t *testing.T) {
+    runtimeInstance, logger := runtimeWithRecordingLogger()
+
+    admin := NewAuthenticatedToken("admin-1", []string{"ROLE_ADMIN", securitycontract.RoleAllowedToSwitch}, nil)
+    if _, resolveErr := impersonationSource(admin).Resolve(runtimeInstance, switchRequest("user-7")); nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    for _, record := range logger.records {
+        if loggingcontract.LevelInfo == record.level && "switch-user granted" == record.message && "admin-1" == record.context["impersonator"] && "user-7" == record.context["target"] {
+            return
+        }
+    }
+
+    t.Fatalf("expected the granted switch recorded at info naming the impersonator and the target, got %v", logger.records)
+}

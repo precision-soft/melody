@@ -928,6 +928,36 @@ func TestRouterAddRoute_ADeclinedDuplicateDoesNotEnterTheMatchingTree(t *testing
     }
 }
 
+func TestRouterAddRoute_SchemesAndHostAreTrimmedAndLowered(t *testing.T) {
+    router := NewRouter()
+
+    handler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        return nil, nil
+    }
+
+    recordedCollisions := []string{}
+    router.routeRegistry.InstallBootCollisionRecorder(routeseam.NewToken(), func(kind string, name string) {
+        recordedCollisions = append(recordedCollisions, name)
+    })
+
+    router.Handle("/alpha", handler, RouteOptions{Methods: []string{nethttp.MethodGet}, Host: " Example.COM ", Schemes: []string{" HTTPS"}})
+    router.Handle("/alpha", handler, RouteOptions{Methods: []string{nethttp.MethodGet}, Host: "example.com", Schemes: []string{"https"}})
+
+    if 1 != len(recordedCollisions) {
+        t.Fatalf("expected the duplicate differing in case and spaces to be recorded, got %v", recordedCollisions)
+    }
+
+    matchResult, _ := router.Match(nethttp.MethodGet, "/alpha", "example.com", "https")
+    if nil == matchResult {
+        t.Fatal("expected a scheme written with a leading space to match")
+    }
+
+    definition := router.RouteDefinitions()[0]
+    if "example.com" != definition.Host() || "https" != definition.Schemes()[0] {
+        t.Fatalf("expected the host and the scheme stored normalized, got %q %v", definition.Host(), definition.Schemes())
+    }
+}
+
 func TestRouter_CatchAllKeepsAnEncodedSeparatorInsideItsSegment(t *testing.T) {
     router := NewRouter()
 

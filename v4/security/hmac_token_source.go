@@ -2,6 +2,7 @@ package security
 
 import (
     "bytes"
+    "fmt"
     "io"
     nethttp "net/http"
     "strconv"
@@ -201,6 +202,11 @@ func (instance *HmacTokenSource) Resolve(
     }
 
     if checkErr := instance.guardNonceAndBody(runtimeInstance, request, keyId, envelope); nil != checkErr {
+        /* a signed caller's body past the cap is its own 413, not a forged envelope */
+        if true == exception.ChainIs(checkErr, http.ErrRequestBodyTooLarge) {
+            return nil, checkErr
+        }
+
         return instance.reject(runtimeInstance, checkErr)
     }
 
@@ -319,6 +325,17 @@ func (instance *HmacTokenSource) verifyBody(envelope hmacEnvelope, request httpc
 
     bodyBytes, readErr := readAndRestoreBody(httpRequest)
     if nil != readErr {
+        var maxBytesError *nethttp.MaxBytesError
+        if true == exception.ChainAs(readErr, &maxBytesError) {
+            refusal := exception.NewHttpError(
+                nethttp.StatusRequestEntityTooLarge,
+                exception.HttpErrorConfig{Message: "payload too large", Cause: fmt.Errorf("%w: %w", http.ErrRequestBodyTooLarge, readErr)},
+            )
+            refusal.SetContextValue("maxBodyBytes", maxBytesError.Limit)
+
+            return refusal
+        }
+
         return readErr
     }
 

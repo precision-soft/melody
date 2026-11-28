@@ -138,18 +138,18 @@ func TestNewChildRun_RefusesAClosedParentScopeAndAForeignScope(t *testing.T) {
         t.Fatalf("expected a scope of another implementation to be refused")
     }
 
-    testhelper.AssertPanicsWithError(t, func() {
-        _, _ = NewChildRun(nil, context.Background())
-    }, "parent runtime may not be nil on child run")
+    if child, childErr := NewChildRun(nil, context.Background()); nil != child || nil == childErr || "parent runtime may not be nil on child run" != childErr.Error() {
+        t.Fatalf("expected a nil parent answered as an error, got %v / %v", child, childErr)
+    }
 }
 
 func TestNewChildRun_RefusesANilContextBeforeOpeningTheChildScope(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     countingScope := &spawnCountingScope{Scope: serviceContainer.NewScope()}
 
-    testhelper.AssertPanicsWithError(t, func() {
-        _, _ = NewChildRun(NewRun(context.Background(), countingScope), nil)
-    }, "context may not be nil on runtime")
+    if child, childErr := NewChildRun(NewRun(context.Background(), countingScope), nil); nil != child || nil == childErr || "context may not be nil on child run" != childErr.Error() {
+        t.Fatalf("expected a nil context answered as an error, got %v / %v", child, childErr)
+    }
 
     if 0 != countingScope.spawned {
         t.Fatalf("expected no child scope opened for a nil context, opened %d", countingScope.spawned)
@@ -181,7 +181,7 @@ func TestRuntime_ScopeCloseReturnsErrorOnGet(t *testing.T) {
 
     testhelper.AssertPanicsWithError(t, func() {
         _ = runtimeInstance.Scope().MustGet(runtimeInstance.Context(), "x")
-    }, "failed to get service from scope")
+    }, "scope is closed")
 }
 
 /* nilableScope embeds the interface so a nil pointer of this type is a typed nil that still satisfies containercontract.Scope */

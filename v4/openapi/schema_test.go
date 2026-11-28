@@ -3844,3 +3844,63 @@ func TestBuildSchema_AKnownRuleLeavesTheDescriptionUntouched(t *testing.T) {
         t.Fatalf("expected no description for known rules, got %+v", property)
     }
 }
+
+type textCodecIdentifier [16]byte
+
+func (instance textCodecIdentifier) MarshalText() ([]byte, error) {
+    return []byte("00000000-0000-0000-0000-000000000000"), nil
+}
+
+type jsonCodecPayload []byte
+
+func (instance jsonCodecPayload) MarshalJSON() ([]byte, error) {
+    return []byte("{}"), nil
+}
+
+type jsonCodecAmount struct {
+    cents int64
+}
+
+func (instance jsonCodecAmount) MarshalJSON() ([]byte, error) {
+    return []byte(`"0.00"`), nil
+}
+
+type codecFieldHolder struct {
+    Identifier textCodecIdentifier `json:"identifier"`
+    Payload    jsonCodecPayload    `json:"payload"`
+    Amount     jsonCodecAmount     `json:"amount"`
+}
+
+func TestBuildSchema_ATypeWithItsOwnCodecIsDescribedByTheCodecNotItsKind(t *testing.T) {
+    components := map[string]*Schema{}
+    names := map[reflect.Type]string{}
+
+    identifierSchema := schemaFromType(reflect.TypeOf(textCodecIdentifier{}), components, names)
+    if "string" != identifierSchema.Type || nil != identifierSchema.Items {
+        t.Fatalf("expected a text codec published as a string, got %+v", identifierSchema)
+    }
+
+    for label, targetType := range map[string]reflect.Type{
+        "payload": reflect.TypeOf(jsonCodecPayload{}),
+        "amount":  reflect.TypeOf(jsonCodecAmount{}),
+    } {
+        schema := schemaFromType(targetType, components, names)
+        if "" != schema.Type || "" != schema.Format || "" != schema.Reference || nil != schema.Properties {
+            t.Fatalf("%s: expected a json codec published as an unconstrained schema, got %+v", label, schema)
+        }
+    }
+
+    holderSchema := schemaFromType(reflect.TypeOf(codecFieldHolder{}), components, names)
+    holder := components[strings.TrimPrefix(holderSchema.Reference, "#/components/schemas/")]
+    if nil == holder {
+        t.Fatalf("expected the holder in components, got %+v", holderSchema)
+    }
+
+    if identifier := holder.Properties["identifier"]; nil == identifier || "string" != identifier.Type {
+        t.Fatalf("expected the identifier field published as a string, got %+v", identifier)
+    }
+
+    if payload := holder.Properties["payload"]; nil == payload || "" != payload.Type {
+        t.Fatalf("expected the payload field published unconstrained, got %+v", payload)
+    }
+}

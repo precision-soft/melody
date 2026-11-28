@@ -17,7 +17,6 @@ import (
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
-    "github.com/precision-soft/melody/v4/session"
 )
 
 /* maxConsecutiveEmptyPeekReads bounds the (0, nil) reads the peek loop accepts before declaring the reader stuck, the bound bufio uses. */
@@ -112,14 +111,12 @@ func resolveCompressionConfig(config CompressionConfig) compressionSettings {
     }
 }
 
-func requestCarriesCredentials(httpRequest *nethttp.Request) bool {
+func requestCarriesCredentials(request httpcontract.Request, httpRequest *nethttp.Request) bool {
     if "" != httpRequest.Header.Get("Authorization") {
         return true
     }
 
-    _, cookieErr := httpRequest.Cookie(session.SessionCookieName)
-
-    return nil == cookieErr
+    return http.RequestCarriesSessionCookie(request)
 }
 
 /* CompressionMiddleware gzips a response the client accepts, past the threshold and outside the exclusions; the configuration is resolved when the middleware is built. */
@@ -159,7 +156,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
                 }
             }
 
-            if false == settings.compressAuthenticatedResponses && true == requestCarriesCredentials(httpRequest) {
+            if false == settings.compressAuthenticatedResponses && true == requestCarriesCredentials(request, httpRequest) {
                 return response, nil
             }
 
@@ -173,6 +170,11 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
 
             /* a partial response names byte positions of the identity representation */
             if "" != response.Headers().Get("Content-Range") {
+                return response, nil
+            }
+
+            /* RFC 9111 forbids an intermediary to change the coding of a no-transform response */
+            if true == cacheControlForbidsTransform(response.Headers().Values("Cache-Control")) {
                 return response, nil
             }
 
@@ -537,4 +539,17 @@ func streamGzipCompressInto(pipeWriter *io.PipeWriter, source io.Reader, sourceC
     }
 
     _ = pipeWriter.Close()
+}
+
+func cacheControlForbidsTransform(cacheControlLines []string) bool {
+    for _, cacheControlLine := range cacheControlLines {
+        for _, directive := range strings.Split(cacheControlLine, ",") {
+            directiveName, _, _ := strings.Cut(directive, "=")
+            if true == strings.EqualFold("no-transform", strings.TrimSpace(directiveName)) {
+                return true
+            }
+        }
+    }
+
+    return false
 }

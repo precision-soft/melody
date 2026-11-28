@@ -243,3 +243,16 @@ func TestJsonDirectoryLoader_StopsBetweenTwoFilesWhenTheContextEnds(t *testing.T
         t.Fatalf("expected the context judged before the directory and before each file, got %d calls", ctx.calls)
     }
 }
+
+type jsonLoaderTypedNilContext struct {
+    context.Context
+}
+
+func TestJsonDirectoryLoader_RefusesATypedNilContext(t *testing.T) {
+    var typedNil *jsonLoaderTypedNilContext
+
+    _, loadErr := NewJsonDirectoryLoader(t.TempDir()).Load(typedNil)
+    if nil == loadErr || false == strings.Contains(loadErr.Error(), "the load context is nil") {
+        t.Fatalf("expected a typed-nil context refused, got %v", loadErr)
+    }
+}

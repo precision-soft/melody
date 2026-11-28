@@ -11,7 +11,8 @@ import (
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
-const defaultMetricsRouteName = "melody.metrics"
+/* DefaultMetricsRouteName names the metrics route when ModuleConfig.MetricsRouteName is left out. */
+const DefaultMetricsRouteName = "melody.metrics"
 
 /* ServicePrometheusMetrics is the container name ModuleConfig.Prometheus is registered under. */
 const ServicePrometheusMetrics = "service.opentelemetry.prometheus_metrics"
@@ -116,7 +117,7 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance kernelcontract.Kernel)
 
     routeName := instance.config.MetricsRouteName
     if "" == routeName {
-        routeName = defaultMetricsRouteName
+        routeName = DefaultMetricsRouteName
     }
 
     /* the resolution builds the service, so the container tracks it for its teardown */

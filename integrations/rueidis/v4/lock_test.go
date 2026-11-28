@@ -869,3 +869,12 @@ func TestLocker_AnswersTheSharedLeaseMark(t *testing.T) {
         t.Fatalf("expected the rueidis locker to answer a lease shared by the replicas, got %v and %v", shared, err)
     }
 }
+
+func TestRedisLock_RefusesANilRuntimeAtEveryDoor(t *testing.T) {
+    lock := mustCreateLock(NewLocker(newTestConnection(fakeClient{}), LockerConfig{}).CreateLock("melody:lock:nil-runtime", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
+
+    _, acquireErr := lock.Acquire(nil)
+    expectRefusalNamingDoor(t, acquireErr, "rueidis.redisLock.Acquire")
+    expectRefusalNamingDoor(t, lock.Release(nil), "rueidis.redisLock.Release")
+    expectRefusalNamingDoor(t, lock.Refresh(nil, lockcontract.RefreshOptions{}), "rueidis.redisLock.Refresh")
+}

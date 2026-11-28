@@ -94,7 +94,7 @@ func textValueHoldsACycle(value reflect.Value, depth int, path map[textVisitKey]
         defer delete(path, key)
 
         iterator := value.MapRange()
-        for iterator.Next() {
+        for true == iterator.Next() {
             if true == textValueHoldsACycle(iterator.Key(), depth+1, path) || true == textValueHoldsACycle(iterator.Value(), depth+1, path) {
                 return true
             }
@@ -190,7 +190,7 @@ func textSafeValue(value reflect.Value, depth int, path map[textVisitKey]struct{
 
         rebuilt := make(map[any]any, value.Len())
         iterator := value.MapRange()
-        for iterator.Next() {
+        for true == iterator.Next() {
             rebuilt[iterator.Key().Interface()] = textSafeValue(iterator.Value(), depth+1, path)
         }
 

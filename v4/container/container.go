@@ -45,11 +45,26 @@ func CreationWaitersRule() bound.Rule[int] {
     }
 }
 
+/* ProtectedServicePrefix opens the names of the framework's own services: OverrideInstance and every scoped registration refuse a name under it, and OverrideProtectedInstance is the one door that replaces such a service. */
+const ProtectedServicePrefix = "service."
+
+/* DefaultTeardownWalkDepth is how deep the teardown walk descends when ContainerConfig.TeardownWalk.Depth is left out. */
+const DefaultTeardownWalkDepth = 12
+
+/* DefaultTeardownWalkElements is how many fields or elements of one value the teardown walk enters when ContainerConfig.TeardownWalk.Elements is left out. */
+const DefaultTeardownWalkElements = 256
+
+/* DefaultTeardownWalkNodes is how many items one teardown walk queues when ContainerConfig.TeardownWalk.Nodes is left out. */
+const DefaultTeardownWalkNodes = 65_536
+
+/* DefaultCloseFailureStackBytes is how many bytes of a stack or a recovered value one failure keeps when ContainerConfig.CloseFailureStackBytes is left out. */
+const DefaultCloseFailureStackBytes = 2048
+
 /* TeardownWalkDepthRule resolves ContainerConfig.TeardownWalk.Depth: 12 when left out, at least 1, unlimited refused, since the walk descends a service's value by reflection and a bound is what keeps a deep value from costing the creation unbounded time. */
 func TeardownWalkDepthRule() bound.Rule[int] {
     return bound.Rule[int]{
         Name:    "ContainerConfig.TeardownWalk.Depth",
-        Default: 12,
+        Default: DefaultTeardownWalkDepth,
         Minimum: 1,
     }
 }
@@ -58,7 +73,7 @@ func TeardownWalkDepthRule() bound.Rule[int] {
 func TeardownWalkElementsRule() bound.Rule[int] {
     return bound.Rule[int]{
         Name:    "ContainerConfig.TeardownWalk.Elements",
-        Default: 256,
+        Default: DefaultTeardownWalkElements,
         Minimum: 1,
     }
 }
@@ -67,7 +82,7 @@ func TeardownWalkElementsRule() bound.Rule[int] {
 func TeardownWalkNodesRule() bound.Rule[int] {
     return bound.Rule[int]{
         Name:    "ContainerConfig.TeardownWalk.Nodes",
-        Default: 65_536,
+        Default: DefaultTeardownWalkNodes,
         Minimum: 1,
     }
 }
@@ -76,7 +91,7 @@ func TeardownWalkNodesRule() bound.Rule[int] {
 func CloseFailureStackBytesRule() bound.Rule[int] {
     return bound.Rule[int]{
         Name:              "ContainerConfig.CloseFailureStackBytes",
-        Default:           2048,
+        Default:           DefaultCloseFailureStackBytes,
         Minimum:           utf8.UTFMax,
         UnlimitedAdmitted: true,
     }
@@ -102,7 +117,7 @@ type ContainerConfig struct {
     TeardownSequential bool
     /* TeardownWalk bounds the walk that infers the teardown edges under the waves. */
     TeardownWalk TeardownWalkConfig
-    /* CloseFailureStackBytes bounds the bytes of the stack and of the recovered value one failed close contributes to the teardown error, cut on a rune boundary and the cut named: 2,048 when left out, at least 4, unlimited admitted. */
+    /* CloseFailureStackBytes bounds the bytes of the stack and of the recovered value one failed close contributes to the teardown error, and one panicking provider to its resolution's failure, cut on a rune boundary and the cut named: 2,048 when left out, at least 4, unlimited admitted. */
     CloseFailureStackBytes bound.Count
 }
 
@@ -150,7 +165,6 @@ func NewContainer(config ContainerConfig) containercontract.Container {
         typeProviders:               make(map[reflect.Type]providerAny),
         typeInstances:               make(map[reflect.Type]any),
         creatingByName:              make(map[string]*creationState),
-        creatingByType:              make(map[string]*creationState),
         resolverWaitGraph:           make(map[uint64]map[uint64]struct{}),
         typeRegistrationNamesByType: make(map[reflect.Type][]string),
         collectionPriorityByName:    make(map[string]int),
@@ -183,7 +197,6 @@ type container struct {
     typeProviders               map[reflect.Type]providerAny
     typeInstances               map[reflect.Type]any
     creatingByName              map[string]*creationState
-    creatingByType              map[string]*creationState
     resolverContextIdCounter    atomic.Uint64
     resolverWaitGraph           map[uint64]map[uint64]struct{}
     typeRegistrationNamesByType map[reflect.Type][]string
@@ -222,6 +235,8 @@ type container struct {
     scopeTeardownTimeout bound.Resolved[time.Duration]
     /* afterCreationWaitReleased is a test seam: it runs once a waiter left its wait on a release, before it re-takes the lock */
     afterCreationWaitReleased func()
+    /* afterCreationStored is a test seam: it runs under the lock once a built value was kept, before the creation settles */
+    afterCreationStored func()
     /* the hand-declared edges, kept beside the graph they were written into so a refusal can quote them */
     declaredTeardownEdges []declaredTeardownEdge
     /* what each built service was seen to hold, recorded at construction under the waves; heldIdentitiesByValue keys the same record by the value walked */
@@ -396,7 +411,7 @@ func (instance *container) OverrideInstance(serviceName string, value any, optio
         )
     }
 
-    if true == strings.HasPrefix(serviceName, "service.") {
+    if true == strings.HasPrefix(serviceName, ProtectedServicePrefix) {
         return exception.NewError(
             "service is protected and cannot be overridden",
             map[string]any{
@@ -522,7 +537,7 @@ func (instance *container) OverrideProtectedInstance(serviceName string, value a
     /* what the installed value holds is recorded under the same node, replacing the evicted value's record */
     instance.recordHeldIdentitiesLocked(containerNameNodeKey(serviceName), value)
 
-    /* the override reaches only the types this name is registered under, and a free type is left out because a value-type service under a second node would close twice; a type registered relaxed under several names takes the last override among them: nothing resolves through it, since GetByType refuses a type with several names, but the teardown plan reads it, the type node collapsing onto the first name built */
+    /* a free type is left out, since a value-type service under a second node would close twice; a type under several names takes the last override, read only by the teardown plan */
     for registeredType, registeredServiceNames := range instance.typeRegistrationNamesByType {
         for _, registeredServiceName := range registeredServiceNames {
             if serviceName == registeredServiceName {

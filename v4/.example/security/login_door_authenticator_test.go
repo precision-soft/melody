@@ -326,7 +326,7 @@ func registerLoginFailureRecorder(t *testing.T, containerInstance melodycontaine
         melodysecuritycontract.EventSecurityLoginFailure,
         func(runtimeInstance melodycontainercontract.Runtime, eventValue melodyeventcontract.Event) error {
             if failure, isFailure := eventValue.Payload().(*melodysecurity.LoginFailureEvent); true == isFailure {
-                failureList = append(failureList, failure.Error())
+                failureList = append(failureList, failure.Err())
             }
 
             return listenerErr

@@ -7,6 +7,7 @@ import (
     "errors"
     "fmt"
     "io"
+    nethttp "net/http"
     "net/http/httptest"
     "strings"
     "testing"
@@ -616,7 +617,9 @@ func hmacE2EFirewall(source securitycontract.TokenSource) *FirewallRegistry {
             []securitycontract.Voter{NewRoleHierarchyVoter(NewRoleHierarchy(map[string][]string{}), NewRoleVoter())}, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
         LoginPath:                   "/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -1402,5 +1405,25 @@ func TestHmacTokenSource_UrlEncodedBody_HashedFromTheRawBytes_ThenStillParsable(
         if nil != formErr || false == postBag.Has("sku") {
             t.Fatalf("expected the form parsable after the check (form read first: %t), got %v", formFirst, formErr)
         }
+    }
+}
+
+func TestHmacTokenSource_ASignedBodyOverTheCapAnswers413(t *testing.T) {
+    signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
+    body := []byte(`{"sku":"X-1","note":"over the cap"}`)
+    headerValue, _ := signer.Sign(newTestRuntime(), "POST", "/internal/orders", body, SignOptions{})
+
+    request := hmacRequest("POST", "/internal/orders", body, signer.HeaderName(), headerValue)
+    request.HttpRequest().Body = nethttp.MaxBytesReader(httptest.NewRecorder(), request.HttpRequest().Body, 8)
+
+    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    token, resolveErr := source.Resolve(testRuntime(), request)
+
+    if nil != token || nil == resolveErr || nethttp.StatusRequestEntityTooLarge != exception.AsHttpException(resolveErr).StatusCode() {
+        t.Fatalf("expected a body over the cap refused 413, got token %v, error %v", token, resolveErr)
+    }
+
+    if false == exception.ChainIs(resolveErr, melodyhttp.ErrRequestBodyTooLarge) {
+        t.Fatalf("expected the refusal to carry melodyhttp.ErrRequestBodyTooLarge, got %v", resolveErr)
     }
 }

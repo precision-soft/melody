@@ -134,7 +134,7 @@ func (instance *Module) RegisterServices(registrar melodyapplicationcontract.Ser
     instance.registerDatabaseServices(registrar)
     instance.registerTwoFactorStoreService(registrar)
 
-    /* the repositories, the domain services and the reporting services are not registered here: melody:wiring:generate scans the packages declared in NewWiringBindSet, resolves every constructor argument that is a service from the container and every scalar from the parameter it is bound to, and renders the registrations below. Adding one is a matter of writing the constructor and regenerating. The file is generated, not committed: regenerate with `go generate ./generated`, which .dev/generate.sh runs at the dev container's start and before every gate; once it exists, `go run . melody:wiring:generate --package generated --function RegisterGeneratedServices --out generated/wiring_gen.go` renders the same file from inside the application. */
+    /* the repositories and the domain and reporting services are registered by the generated wiring, rendered by `go generate ./generated` */
     generated.RegisterGeneratedServices(registrar)
 }
 
@@ -191,7 +191,7 @@ func (instance *Module) registerSessionStorage(registrar melodyapplicationcontra
     )
 }
 
-/* resolvedSessionFilePath keeps the empty value empty — the switch that says "in-memory" — and anchors a relative path to the project directory rather than the working directory, so a console run and the http process read the same file. */
+/* resolvedSessionFilePath keeps the empty value empty, the switch that says "in-memory", and anchors a relative path to the project directory, so the file does not move with the directory the serving process starts in; the file is that process's alone, since the storage rewrites what it holds on each save. */
 func resolvedSessionFilePath(sessionFilePath string, projectDirectory string) string {
     if "" == sessionFilePath {
         return ""

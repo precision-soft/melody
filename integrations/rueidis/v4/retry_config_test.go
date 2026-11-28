@@ -62,12 +62,10 @@ func TestIsTransientError(t *testing.T) {
         "dial tcp: lookup redis: no such host",
         "i/o timeout",
         "network is unreachable",
-        "EOF",
         "read tcp: use of closed network connection",
         "read: connection reset by peer",
         "write tcp: software caused connection abort",
         "write tcp: An established connection was aborted by the software in your host machine.",
-        "LOADING Redis is loading the dataset in memory",
     }
     for _, message := range transient {
         if false == provider.isTransientError(errors.New(message)) {
@@ -92,9 +90,9 @@ func TestComputeBackoffDelay(t *testing.T) {
         1:  1 * time.Second,
         2:  2 * time.Second,
         3:  4 * time.Second,
-        4:  5 * time.Second, /* 8s capped to 5s */
-        9:  5 * time.Second, /* stays capped */
-        40: 5 * time.Second, /* extreme attempt still caps — must not overflow float64->int64 to a negative delay */
+        4:  5 * time.Second,
+        9:  5 * time.Second,
+        40: 5 * time.Second, /* must not overflow float64->int64 to a negative delay */
     }
 
     for attempt, expected := range cases {

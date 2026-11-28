@@ -57,7 +57,6 @@ type InMemoryLocker struct {
     mutex   sync.Mutex
     holders map[string]inMemoryHolder
 
-    /* atomic.Uint64 rather than a bare uint64: this field is not 8-byte aligned on a 32-bit build, where atomic.AddUint64 on a bare field panics, and the wrapper type carries its own alignment */
     counter    atomic.Uint64
     purgeTicks int
 
@@ -183,6 +182,10 @@ type inMemoryLock struct {
 }
 
 func (instance *inMemoryLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    if refuseErr := refuseEndedRuntime(runtimeInstance, "lock.inMemoryLock.Acquire"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     ttl, ttlErr := lockcontract.ResolveLeaseTtl(instance.ttl)
     if nil != ttlErr {
         return false, ttlErr
@@ -192,11 +195,19 @@ func (instance *inMemoryLock) Acquire(runtimeInstance containercontract.Runtime)
 }
 
 func (instance *inMemoryLock) Release(runtimeInstance containercontract.Runtime) error {
+    if refuseErr := refuseEndedRuntime(runtimeInstance, "lock.inMemoryLock.Release"); nil != refuseErr {
+        return refuseErr
+    }
+
     instance.locker.release(instance.name, instance.token)
     return nil
 }
 
 func (instance *inMemoryLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
+    if refuseErr := refuseEndedRuntime(runtimeInstance, "lock.inMemoryLock.Refresh"); nil != refuseErr {
+        return refuseErr
+    }
+
     ttl := options.Ttl
     if true == ttl.IsAbsent() {
         ttl = instance.ttl
@@ -209,6 +220,19 @@ func (instance *inMemoryLock) Refresh(runtimeInstance containercontract.Runtime,
 
     if false == instance.locker.refresh(instance.name, instance.token, resolvedTtl) {
         return exception.NewError("in-memory lock is no longer held", map[string]any{"name": instance.name}, nil)
+    }
+
+    return nil
+}
+
+/* refuseEndedRuntime refuses a nil runtime and one whose context is done, as a store locker whose call runs under that context does */
+func refuseEndedRuntime(runtimeInstance containercontract.Runtime, door string) error {
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, door); nil != refuseErr {
+        return refuseErr
+    }
+
+    if doneErr := runtimeInstance.Context().Err(); nil != doneErr {
+        return exception.NewError("the runtime's context is done", map[string]any{"door": door}, doneErr)
     }
 
     return nil

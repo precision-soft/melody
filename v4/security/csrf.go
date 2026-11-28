@@ -136,7 +136,7 @@ func isOriginForm(origin string) bool {
     return "" != parsed.Scheme && "" != parsed.Host && nil == parsed.User && "" == parsed.Path && "" == parsed.RawQuery && "" == parsed.Fragment && "" == parsed.Opaque && false == parsed.ForceQuery
 }
 
-/* RequestIsCrossSite reads what a browser states about the request's origin: Sec-Fetch-Site when it sent one, where only same-origin and a user-initiated none pass, so a sibling subdomain is refused, else Origin against the request's scheme and host, so a plain http page cannot post to its https twin. A request stating neither is not read as cross-site. */
+/* RequestIsCrossSite reads what a browser states about the request's origin: Sec-Fetch-Site when it sent one, where only same-origin and a user-initiated none pass, so a sibling subdomain is refused, else Origin against the request's scheme and host, so a plain http page cannot post to its https twin. A request stating neither, or carrying no http request, is not read as cross-site. */
 func RequestIsCrossSite(request httpcontract.Request) bool {
     _, crossSite := requestOriginStatement(request, nil)
 
@@ -145,7 +145,14 @@ func RequestIsCrossSite(request httpcontract.Request) bool {
 
 /* requestOriginStatement answers whether the browser stated an origin and whether it is another one than the request's own or a trusted one */
 func requestOriginStatement(request httpcontract.Request, trustedOrigins []string) (bool, bool) {
+    if true == internal.IsNilInterface(request) {
+        return false, false
+    }
+
     httpRequest := request.HttpRequest()
+    if nil == httpRequest {
+        return false, false
+    }
 
     origin := strings.TrimSpace(httpRequest.Header.Get("Origin"))
     fetchSite := strings.ToLower(strings.TrimSpace(httpRequest.Header.Get("Sec-Fetch-Site")))

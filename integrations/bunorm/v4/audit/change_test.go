@@ -1067,3 +1067,34 @@ func TestChangeSet_UnmaskedKeepsAnEncryptedColumnTaggedRedactMasked(t *testing.T
         t.Fatalf("expected the redact-tagged encrypted column masked under the unmasked registry, got %+v", numberChange)
     }
 }
+
+func TestChangeSet_AnOptionFirstTagRecordsTheGoNameAndHonoursItsIgnore(t *testing.T) {
+    type optionFirst struct {
+        Id       int64  `bun:"id,pk"`
+        Document string `bun:"type:jsonb"`
+        Counter  int64  `bun:"default:0"`
+    }
+
+    before := optionFirst{Id: 1, Document: "{\"a\":1}", Counter: 1}
+    after := optionFirst{Id: 1, Document: "{\"a\":2}", Counter: 2}
+
+    changes := changeSetWithIgnore(before, after, nil, false)
+    if 2 != len(changes) {
+        t.Fatalf("expected two changes, got %+v", changes)
+    }
+    for _, name := range []string{"Document", "Counter"} {
+        if _, found := findChange(changes, name); false == found {
+            t.Fatalf("expected a change recorded under %s, got %+v", name, changes)
+        }
+    }
+
+    ignored := changeSetWithIgnore(before, after, map[string]struct{}{"Document": {}}, false)
+    if _, found := findChange(ignored, "Document"); true == found {
+        t.Fatalf("expected Document ignored by its Go name, got %+v", ignored)
+    }
+    for _, change := range ignored {
+        if "{\"a\":2}" == change.New {
+            t.Fatalf("expected the ignored value absent from the trail, got %+v", ignored)
+        }
+    }
+}

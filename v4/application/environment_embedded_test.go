@@ -5,6 +5,8 @@ package application
 import (
     "io/fs"
     "testing"
+
+    "github.com/precision-soft/melody/v4/bound"
 )
 
 type testTypedNilFs struct{}
@@ -22,5 +24,5 @@ func TestNewEnvironmentSource_RefusesATypedNilFs(t *testing.T) {
 
     var typedNilFs *testTypedNilFs
 
-    _ = newEnvironmentSource("/tmp/melody", typedNilFs)
+    _ = newEnvironmentSource("/tmp/melody", typedNilFs, bound.Count{})
 }

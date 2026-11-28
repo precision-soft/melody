@@ -560,7 +560,7 @@ func TestConnect_DialFailureIsWrapped(t *testing.T) {
 func TestSubscribeWithRetry_NoDialerDoesNotLoop(t *testing.T) {
     instance := &Transport{queue: "orders", closeSignal: make(chan struct{})}
 
-    _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(context.Background()))
+    _, _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(context.Background()))
     if nil == subscribeErr {
         t.Fatalf("expected an error when no connection and no dialer are configured")
     }
@@ -584,7 +584,7 @@ func TestSubscribeWithRetry_RetriesThenStopsOnContextCancel(t *testing.T) {
         },
     }
 
-    _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(ctx))
+    _, _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(ctx))
     if nil == subscribeErr {
         t.Fatalf("expected an error after the context is cancelled")
     }
@@ -614,7 +614,7 @@ func TestSubscribeWithRetry_ZeroBackoffDoesNotBusyLoop(t *testing.T) {
         cancel()
     }()
 
-    _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(ctx))
+    _, _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(ctx))
     if nil == subscribeErr {
         t.Fatalf("expected an error after the context is cancelled")
     }
@@ -646,7 +646,7 @@ func TestConsumeLoop_ZeroBackoffDoesNotBusyLoop(t *testing.T) {
     done := make(chan struct{})
 
     go func() {
-        instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, deliveries, &subscription{envelopes: out})
+        instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, "", deliveries, &subscription{envelopes: out})
         close(done)
     }()
 
@@ -726,7 +726,7 @@ func TestConsumeLoop_NoDialerClosesOut(t *testing.T) {
     instance := &Transport{queue: "orders"}
     out := make(chan messagebuscontract.Envelope)
 
-    go instance.consumeLoop(newReconnectRuntime(context.Background()), nil, 0, deliveries, &subscription{envelopes: out})
+    go instance.consumeLoop(newReconnectRuntime(context.Background()), nil, 0, "", deliveries, &subscription{envelopes: out})
 
     select {
     case _, open := <-out:
@@ -747,7 +747,7 @@ func TestConsumeLoop_NoDialerLogsWhyTheConsumerStops(t *testing.T) {
     instance := &Transport{queue: "orders"}
     out := make(chan messagebuscontract.Envelope)
 
-    go instance.consumeLoop(runtimeInstance, nil, 0, deliveries, &subscription{envelopes: out})
+    go instance.consumeLoop(runtimeInstance, nil, 0, "", deliveries, &subscription{envelopes: out})
 
     awaitClosedOutput(t, out)
 
@@ -768,7 +768,7 @@ func TestConsumeLoop_NoDialerEndsTheSubscriptionWithItsReason(t *testing.T) {
     instance := &Transport{queue: "orders"}
     subscriptionInstance := &subscription{envelopes: make(chan messagebuscontract.Envelope)}
 
-    go instance.consumeLoop(newReconnectRuntime(context.Background()), nil, 0, deliveries, subscriptionInstance)
+    go instance.consumeLoop(newReconnectRuntime(context.Background()), nil, 0, "", deliveries, subscriptionInstance)
 
     awaitClosedOutput(t, subscriptionInstance.Envelopes())
 
@@ -795,7 +795,7 @@ func TestConsumeLoop_AStopThroughTheRuntimeOrTheCloseEndsTheSubscriptionWithNoRe
 
         subscriptionInstance := &subscription{envelopes: make(chan messagebuscontract.Envelope)}
 
-        go instance.consumeLoop(newReconnectRuntime(runtimeContext), nil, 0, deliveries, subscriptionInstance)
+        go instance.consumeLoop(newReconnectRuntime(runtimeContext), nil, 0, "", deliveries, subscriptionInstance)
 
         awaitClosedOutput(t, subscriptionInstance.Envelopes())
 
@@ -814,7 +814,7 @@ func TestConsumeLoop_ClosingTransportStopsWithoutLogging(t *testing.T) {
     instance := &Transport{queue: "orders", closing: true, closeSignal: make(chan struct{})}
     out := make(chan messagebuscontract.Envelope)
 
-    go instance.consumeLoop(runtimeInstance, nil, 0, deliveries, &subscription{envelopes: out})
+    go instance.consumeLoop(runtimeInstance, nil, 0, "", deliveries, &subscription{envelopes: out})
 
     awaitClosedOutput(t, out)
 
@@ -835,7 +835,7 @@ func TestConsumeLoop_CancelledContextStopsWithoutLogging(t *testing.T) {
     instance := &Transport{queue: "orders", closeSignal: make(chan struct{})}
     out := make(chan messagebuscontract.Envelope)
 
-    go instance.consumeLoop(runtimeInstance, nil, 0, deliveries, &subscription{envelopes: out})
+    go instance.consumeLoop(runtimeInstance, nil, 0, "", deliveries, &subscription{envelopes: out})
 
     awaitClosedOutput(t, out)
 
@@ -918,7 +918,7 @@ func TestConsumeLoop_StaticLiveConnectionRecoversFromChannelOnlyLoss(t *testing.
     done := make(chan struct{})
 
     go func() {
-        instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, deliveries, &subscription{envelopes: out})
+        instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, "", deliveries, &subscription{envelopes: out})
         close(done)
     }()
 
@@ -956,7 +956,7 @@ func TestDecode_StampsCurrentGeneration(t *testing.T) {
     }
 
     delivery := amqp091.Delivery{
-        Headers:     amqp091.Table{headerMessageType: "amqp.test.gen"},
+        Headers:     amqp091.Table{HeaderMessageType: "amqp.test.gen"},
         DeliveryTag: 5,
         Body:        body,
     }
@@ -1111,7 +1111,7 @@ func TestConsumeLoop_ContextDoneClosesOut(t *testing.T) {
     deliveries := make(chan amqp091.Delivery)
     out := make(chan messagebuscontract.Envelope)
 
-    go instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, deliveries, &subscription{envelopes: out})
+    go instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, "", deliveries, &subscription{envelopes: out})
 
     cancel()
 
@@ -1145,7 +1145,7 @@ func TestForwardDeliveries_CloseUnblocksGoroutineParkedOnOutput(t *testing.T) {
 
     deliveries := make(chan amqp091.Delivery, 1)
     deliveries <- amqp091.Delivery{
-        Headers:     amqp091.Table{headerMessageType: "amqp.test.close-unblock"},
+        Headers:     amqp091.Table{HeaderMessageType: "amqp.test.close-unblock"},
         Body:        body,
         DeliveryTag: 1,
     }
@@ -1185,7 +1185,7 @@ func TestReopenConsume_CloseUnblocksGoroutineParkedOnBackoff(t *testing.T) {
     done := make(chan error, 1)
 
     go func() {
-        _, _, _, reopenErr := transport.reopenConsume(runtimeInstance, attempts)
+        _, _, _, _, reopenErr := transport.reopenConsume(runtimeInstance, attempts)
         done <- reopenErr
     }()
 
@@ -1225,7 +1225,7 @@ func TestClose_WaitsForTheConsumeGoroutine(t *testing.T) {
 
     deliveries := make(chan amqp091.Delivery, 1)
     deliveries <- amqp091.Delivery{
-        Headers:     amqp091.Table{headerMessageType: "amqp.test.close-join"},
+        Headers:     amqp091.Table{HeaderMessageType: "amqp.test.close-join"},
         Body:        body,
         DeliveryTag: 1,
     }
@@ -1233,7 +1233,7 @@ func TestClose_WaitsForTheConsumeGoroutine(t *testing.T) {
     runtimeInstance := newReconnectRuntime(context.Background())
     out := make(chan messagebuscontract.Envelope)
 
-    instance.startConsumeLoop(runtimeInstance, nil, 0, deliveries, &subscription{envelopes: out})
+    instance.startConsumeLoop(runtimeInstance, nil, 0, "", deliveries, &subscription{envelopes: out})
 
     select {
     case <-serializer.entered:
@@ -1300,7 +1300,7 @@ func TestClose_ReturnsPromptlyWhileALoopIsStuckInTheDialer(t *testing.T) {
     runtimeInstance := newReconnectRuntime(context.Background())
     out := make(chan messagebuscontract.Envelope)
 
-    instance.startConsumeLoop(runtimeInstance, nil, 0, deliveries, &subscription{envelopes: out})
+    instance.startConsumeLoop(runtimeInstance, nil, 0, "", deliveries, &subscription{envelopes: out})
 
     select {
     case <-dialing:
@@ -1605,15 +1605,15 @@ func TestRedeliveryCountFromHeader(t *testing.T) {
         expected int
     }{
         {name: "missing", headers: amqp091.Table{}, expected: 0},
-        {name: "int64", headers: amqp091.Table{headerRedeliveryCount: int64(3)}, expected: 3},
-        {name: "int32", headers: amqp091.Table{headerRedeliveryCount: int32(2)}, expected: 2},
-        {name: "int", headers: amqp091.Table{headerRedeliveryCount: 5}, expected: 5},
-        {name: "float64", headers: amqp091.Table{headerRedeliveryCount: float64(4)}, expected: 4},
-        {name: "float32", headers: amqp091.Table{headerRedeliveryCount: float32(6)}, expected: 6},
-        {name: "uint", headers: amqp091.Table{headerRedeliveryCount: uint(8)}, expected: 8},
-        {name: "uint32", headers: amqp091.Table{headerRedeliveryCount: uint32(9)}, expected: 9},
-        {name: "text", headers: amqp091.Table{headerRedeliveryCount: "7"}, expected: 7},
-        {name: "wrong type", headers: amqp091.Table{headerRedeliveryCount: true}, expected: math.MaxInt},
+        {name: "int64", headers: amqp091.Table{HeaderRedeliveryCount: int64(3)}, expected: 3},
+        {name: "int32", headers: amqp091.Table{HeaderRedeliveryCount: int32(2)}, expected: 2},
+        {name: "int", headers: amqp091.Table{HeaderRedeliveryCount: 5}, expected: 5},
+        {name: "float64", headers: amqp091.Table{HeaderRedeliveryCount: float64(4)}, expected: 4},
+        {name: "float32", headers: amqp091.Table{HeaderRedeliveryCount: float32(6)}, expected: 6},
+        {name: "uint", headers: amqp091.Table{HeaderRedeliveryCount: uint(8)}, expected: 8},
+        {name: "uint32", headers: amqp091.Table{HeaderRedeliveryCount: uint32(9)}, expected: 9},
+        {name: "text", headers: amqp091.Table{HeaderRedeliveryCount: "7"}, expected: 7},
+        {name: "wrong type", headers: amqp091.Table{HeaderRedeliveryCount: true}, expected: math.MaxInt},
     }
 
     for _, testCase := range cases {
@@ -1731,8 +1731,8 @@ func TestDelayBucketFor_SelectsLargestNotExceeding(t *testing.T) {
 }
 
 func TestDelayBucketQueueName_IsDeterministic(t *testing.T) {
-    if "orders.delay.60000ms" != delayBucketQueueName("orders", time.Minute) {
-        t.Fatalf("unexpected bucket queue name: %s", delayBucketQueueName("orders", time.Minute))
+    if "orders.delay.60000ms" != delayBucketQueueName("orders.delay", time.Minute) {
+        t.Fatalf("unexpected bucket queue name: %s", delayBucketQueueName("orders.delay", time.Minute))
     }
 }
 
@@ -1856,7 +1856,7 @@ func TestStartConsumeLoop_RefusesOnceCloseHasBegun(t *testing.T) {
     deliveries := make(chan amqp091.Delivery)
     out := make(chan messagebuscontract.Envelope)
 
-    if true == instance.startConsumeLoop(runtimeInstance, nil, 0, deliveries, &subscription{envelopes: out}) {
+    if true == instance.startConsumeLoop(runtimeInstance, nil, 0, "", deliveries, &subscription{envelopes: out}) {
         t.Fatalf("expected a closing transport to refuse a new consume loop")
     }
 
@@ -1881,6 +1881,7 @@ func TestPublishRequeue_RetriesABoundedNumberOfTimesBeforeGivingUp(t *testing.T)
         queue:       "orders",
         closeSignal: make(chan struct{}),
         reconnect:   bound.ResolvedBackoff{Initial: time.Millisecond, Max: time.Millisecond, Factor: 1},
+        republishAttempts: transportRepublishAttemptsRule.Default,
         dialer: func(dialContext context.Context) (*Connection, error) {
             dialCount++
 
@@ -1898,8 +1899,8 @@ func TestPublishRequeue_RetriesABoundedNumberOfTimesBeforeGivingUp(t *testing.T)
         t.Fatalf("expected the re-publish to fail once every attempt is spent")
     }
 
-    if 2*republishAttemptCount != dialCount {
-        t.Fatalf("expected %d dial attempts across %d re-publish attempts, got %d", 2*republishAttemptCount, republishAttemptCount, dialCount)
+    if 2*transportRepublishAttemptsRule.Default != dialCount {
+        t.Fatalf("expected %d dial attempts across %d re-publish attempts, got %d", 2*transportRepublishAttemptsRule.Default, transportRepublishAttemptsRule.Default, dialCount)
     }
 }
 
@@ -1910,6 +1911,7 @@ func TestPublishRequeue_ClosingTransportStopsWithoutRetrying(t *testing.T) {
         queue:       "orders",
         closeSignal: make(chan struct{}),
         reconnect:   bound.ResolvedBackoff{Initial: time.Millisecond, Max: time.Millisecond, Factor: 1},
+        republishAttempts: transportRepublishAttemptsRule.Default,
         closing:     true,
         dialer: func(dialContext context.Context) (*Connection, error) {
             dialCount++
@@ -2158,7 +2160,7 @@ func TestClose_DrainsAConnectionTheDialYieldsAfterTheInterrupt(t *testing.T) {
     runtimeInstance := newReconnectRuntime(context.Background())
     out := make(chan messagebuscontract.Envelope)
 
-    instance.startConsumeLoop(runtimeInstance, nil, 0, deliveries, &subscription{envelopes: out})
+    instance.startConsumeLoop(runtimeInstance, nil, 0, "", deliveries, &subscription{envelopes: out})
 
     <-dialing
 
@@ -2211,7 +2213,7 @@ func TestForwardDeliveries_StampsTheGenerationOfItsOwnChannelNotTheTransportCoun
 
     deliveries := make(chan amqp091.Delivery, 1)
     deliveries <- amqp091.Delivery{
-        Headers:     amqp091.Table{headerMessageType: "amqp.test.paired-generation"},
+        Headers:     amqp091.Table{HeaderMessageType: "amqp.test.paired-generation"},
         Body:        body,
         DeliveryTag: 7,
     }
@@ -2528,7 +2530,7 @@ func TestDecode_ReadsAByteArrayMessageTypeHeader(t *testing.T) {
     }
 
     envelopeInstance, decodeErr := instance.decode(amqp091.Delivery{
-        Headers:     amqp091.Table{headerMessageType: []byte("amqp.test.message")},
+        Headers:     amqp091.Table{HeaderMessageType: []byte("amqp.test.message")},
         Body:        body,
         DeliveryTag: 1,
     }, 1)
@@ -2542,7 +2544,7 @@ func TestDecode_ReadsAByteArrayMessageTypeHeader(t *testing.T) {
     }
 
     _, untypedErr := instance.decode(amqp091.Delivery{
-        Headers: amqp091.Table{headerMessageType: int32(7)},
+        Headers: amqp091.Table{HeaderMessageType: int32(7)},
         Body:    body,
     }, 1)
     if nil == untypedErr || false == strings.Contains(untypedErr.Error(), "missing the message type header") {
@@ -3154,7 +3156,7 @@ func TestTransport_SendRoutesThroughTheConfiguredExchangeAndRoutingKey(t *testin
         _, _ = channel.QueueDelete(queueName, false, false, false)
         _, _ = channel.QueueDelete(queueName+".delay", false, false, false)
         for _, bucket := range transport.delayBuckets {
-            _, _ = channel.QueueDelete(delayBucketQueueName(queueName, bucket), false, false, false)
+            _, _ = channel.QueueDelete(delayBucketQueueName(queueName+".delay", bucket), false, false, false)
         }
         _ = channel.ExchangeDelete(exchangeName, false, false)
     }()
@@ -3614,7 +3616,7 @@ func TestDecode_APanickingSerializerIsAnsweredAsADecodeError(t *testing.T) {
 
     instance := &Transport{queue: "orders", registry: registry, serializer: panickingDecodeSerializer{}}
 
-    _, decodeErr := instance.decode(amqp091.Delivery{Headers: amqp091.Table{headerMessageType: "amqp.test.panic"}, Body: []byte("{}")}, 1)
+    _, decodeErr := instance.decode(amqp091.Delivery{Headers: amqp091.Table{HeaderMessageType: "amqp.test.panic"}, Body: []byte("{}")}, 1)
     refusal, isRefusal := decodeErr.(*exception.Error)
     if false == isRefusal || "amqp message decode panicked" != refusal.Message() || "amqp.test.panic" != refusal.Context()["messageType"] {
         t.Fatalf("expected the serializer's panic answered as a decode error, got %v", decodeErr)
@@ -3834,11 +3836,11 @@ func TestTransport_ARequeueRepublishKeepsTryingThroughANack(t *testing.T) {
         }
     }
 
-    if republishAttemptCount-1 != retryCount {
-        t.Fatalf("expected %d publishes through the nack, %d of them retried, got %d retries", republishAttemptCount, republishAttemptCount-1, retryCount)
+    if transportRepublishAttemptsRule.Default-1 != retryCount {
+        t.Fatalf("expected %d publishes through the nack, %d of them retried, got %d retries", transportRepublishAttemptsRule.Default, transportRepublishAttemptsRule.Default-1, retryCount)
     }
 
-    if time.Duration(republishAttemptCount-1)*retryBackoff > elapsed {
+    if time.Duration(transportRepublishAttemptsRule.Default-1)*retryBackoff > elapsed {
         t.Fatalf("expected a backoff between the attempts, the re-publish took %s", elapsed)
     }
 
@@ -3905,7 +3907,7 @@ func TestSubscribeWithRetry_TheWaitGrowsByTheFactorOverConsecutiveFailures(t *te
         },
     }
 
-    if _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(ctx)); nil == subscribeErr {
+    if _, _, _, _, subscribeErr := instance.subscribeWithRetry(newReconnectRuntime(ctx)); nil == subscribeErr {
         t.Fatal("expected an error after the context is cancelled")
     }
 
@@ -3948,7 +3950,7 @@ func TestConsumeLoop_TheReopenWaitGrowsFromTheWaitAfterTheLostChannel(t *testing
 
     done := make(chan struct{})
     go func() {
-        instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, deliveries, &subscription{envelopes: make(chan messagebuscontract.Envelope)})
+        instance.consumeLoop(newReconnectRuntime(ctx), nil, 0, "", deliveries, &subscription{envelopes: make(chan messagebuscontract.Envelope)})
         close(done)
     }()
 
@@ -4634,7 +4636,7 @@ func TestTransport_APrefixedHeaderOfAnotherTypeIsSkippedWithAWarning(t *testing.
     deliveries := make(chan amqp091.Delivery, 1)
     deliveries <- amqp091.Delivery{
         Headers: amqp091.Table{
-            headerMessageType:             "amqp.test.headers.foreign",
+            HeaderMessageType:             "amqp.test.headers.foreign",
             "x-melody-header-request-id":  "request-7",
             "x-melody-header-count":       secret,
             "x-other":                     int64(1),
@@ -4730,7 +4732,7 @@ func TestTransport_ARequeueIsBoundedByTheLargerOfTheLimitsAndWhatItArrivedWith(t
     }
 
     decodeWith := func(headerCount int, valueLength int) messagebuscontract.Envelope {
-        headers := amqp091.Table{headerMessageType: "amqp.test.headers.requeuebound"}
+        headers := amqp091.Table{HeaderMessageType: "amqp.test.headers.requeuebound"}
         for index := 0; index < headerCount; index++ {
             headers[ApplicationHeaderPrefix+"h"+strconv.Itoa(index)] = strings.Repeat("v", valueLength)
         }
@@ -4794,7 +4796,7 @@ func TestTransport_ARequeueKeepsANameAsLongAsItArrivedWithAndDropsALongerOneTheH
 
     arrivedName := strings.Repeat("r", melodymessagebus.DefaultHeaderMaxNameLength+16)
     decoded, decodeErr := instance.decode(amqp091.Delivery{
-        Headers: amqp091.Table{headerMessageType: "amqp.test.headers.namelength", ApplicationHeaderPrefix + arrivedName: "kept"},
+        Headers: amqp091.Table{HeaderMessageType: "amqp.test.headers.namelength", ApplicationHeaderPrefix + arrivedName: "kept"},
         Body:    body,
     }, 1)
     if nil != decodeErr {
@@ -4836,7 +4838,7 @@ func TestTransport_AHeaderTheHandlerAddsThatFailsTheRuleIsDroppedWithAWarningNam
     }
 
     decoded, decodeErr := instance.decode(amqp091.Delivery{
-        Headers: amqp091.Table{headerMessageType: "amqp.test.headers.handlerdropped", "x-melody-header-request-id": "request-7"},
+        Headers: amqp091.Table{HeaderMessageType: "amqp.test.headers.handlerdropped", "x-melody-header-request-id": "request-7"},
         Body:    body,
     }, 1)
     if nil != decodeErr {
@@ -4887,7 +4889,7 @@ func TestTransport_AHeaderFailingTheWriteRuleIsSkippedWithAWarningNamingIt(t *te
     deliveries := make(chan amqp091.Delivery, 1)
     deliveries <- amqp091.Delivery{
         Headers: amqp091.Table{
-            headerMessageType:            "amqp.test.headers.unwritable",
+            HeaderMessageType:            "amqp.test.headers.unwritable",
             "x-melody-header-request-id": "request-7",
             "x-melody-header-tabbed":     "secret\tvalue",
         },
@@ -4949,4 +4951,218 @@ func TestNewTransport_RefusesUnlimitedHeaderLimitsNamingTheField(t *testing.T) {
     expectPanicNamingField(t, "TransportConfig.Headers.MaxBytes", func() {
         NewTransport("melody.amqp.v4.headers.limits", NewMessageRegistry(), refusingSource(), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxBytes: bound.UnlimitedCount()}})
     })
+}
+
+func TestTransport_ReceiveEndedByItsContextHandsItsWithheldDeliveriesToTheNextReceive(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+
+    provider := NewProvider("melody", ProviderConfig{})
+    connectionOwner, openErr := provider.Open(newReconnectRuntime(t.Context()), dsn)
+    if nil != openErr {
+        t.Fatalf("open connection: %v", openErr)
+    }
+    connection := connectionOwner.Raw()
+    defer connectionOwner.CloseWithContext(context.Background())
+
+    queueName := "melody.amqp.v4.test.withheld." + strconv.FormatInt(time.Now().UnixNano(), 10)
+
+    registry := NewMessageRegistry()
+    RegisterMessage[testMessage](registry, "amqp.test.message")
+
+    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+        Prefetch: bound.Of(5),
+    })
+    defer transport.CloseWithContext(context.Background())
+    defer func() {
+        channel, channelErr := connection.Channel()
+        if nil != channelErr {
+            return
+        }
+        defer channel.Close()
+
+        _, _ = channel.QueueDelete(queueName, false, false, false)
+        _, _ = channel.QueueDelete(queueName+".delay", false, false, false)
+        _, _ = channel.QueueDelete(queueName+".dlq", false, false, false)
+        _ = channel.ExchangeDelete(queueName+".dlx", false, false)
+    }()
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    firstContext, cancelFirst := context.WithCancel(context.Background())
+    defer cancelFirst()
+    firstRuntime := runtime.NewRun(firstContext, serviceContainer.NewScope())
+
+    for index := 1; index <= 5; index++ {
+        if sendErr := transport.Send(firstRuntime, melodymessagebus.NewEnvelope(testMessage{Id: index, Name: "withheld"}, nil)); nil != sendErr {
+            t.Fatalf("send: %v", sendErr)
+        }
+    }
+
+    firstSubscription, firstErr := transport.Receive(firstRuntime)
+    if nil != firstErr {
+        t.Fatalf("first receive: %v", firstErr)
+    }
+
+    select {
+    case envelopeInstance := <-firstSubscription.Envelopes():
+        if ackErr := transport.Ack(firstRuntime, envelopeInstance); nil != ackErr {
+            t.Fatalf("ack: %v", ackErr)
+        }
+    case <-time.After(10 * time.Second):
+        t.Fatal("timed out waiting for the first delivery")
+    }
+
+    cancelFirst()
+
+    /* a delivery handed out after the cancel returns to the queue only once nacked, so the next receive sees all four */
+    drainRuntime := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+    for envelopeInstance := range firstSubscription.Envelopes() {
+        if nackErr := transport.Nack(drainRuntime, envelopeInstance, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+            t.Fatalf("nack: %v", nackErr)
+        }
+    }
+
+    secondContext, cancelSecond := context.WithCancel(context.Background())
+    defer cancelSecond()
+    secondRuntime := runtime.NewRun(secondContext, serviceContainer.NewScope())
+
+    secondSubscription, secondErr := transport.Receive(secondRuntime)
+    if nil != secondErr {
+        t.Fatalf("second receive: %v", secondErr)
+    }
+
+    received := 0
+    timeout := time.After(5 * time.Second)
+    for received < 4 {
+        select {
+        case envelopeInstance := <-secondSubscription.Envelopes():
+            if ackErr := transport.Ack(secondRuntime, envelopeInstance); nil != ackErr {
+                t.Fatalf("ack: %v", ackErr)
+            }
+            received++
+        case <-timeout:
+            t.Fatalf("expected the four deliveries the ended receive withheld to reach the next receive, got %d", received)
+        }
+    }
+}
+
+func TestTransport_DeclaresTheConfiguredExchangeKindAndQueueSuffixes(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+
+    provider := NewProvider("melody", ProviderConfig{})
+    connectionOwner, openErr := provider.Open(newReconnectRuntime(t.Context()), dsn)
+    if nil != openErr {
+        t.Fatalf("open connection: %v", openErr)
+    }
+    connection := connectionOwner.Raw()
+    defer connectionOwner.CloseWithContext(context.Background())
+
+    queueName := "melody.amqp.v4.test.suffixes." + strconv.FormatInt(time.Now().UnixNano(), 10)
+    exchangeName := queueName + ".exchange"
+    defer func() {
+        channel, channelErr := connection.Channel()
+        if nil != channelErr {
+            return
+        }
+        defer channel.Close()
+
+        for _, name := range []string{queueName, queueName + "-parked", queueName + "-dead"} {
+            _, _ = channel.QueueDelete(name, false, false, false)
+        }
+        _ = channel.ExchangeDelete(queueName+"-dead-exchange", false, false)
+        _ = channel.ExchangeDelete(exchangeName, false, false)
+    }()
+
+    sendErr := openTopologyWith(t, connection, queueName, TransportConfig{
+        Exchange:     exchangeName,
+        ExchangeKind: amqp091.ExchangeTopic,
+        RoutingKey:   "orders.created",
+        QueueSuffixes: QueueSuffixConfig{
+            DeadLetterExchange: "-dead-exchange",
+            DeadLetterQueue:    "-dead",
+            Delay:              "-parked",
+        },
+    })
+    if nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    for _, name := range []string{queueName + "-dead", queueName + "-parked"} {
+        if false == queueExists(t, connection, name) {
+            t.Fatalf("expected the queue %q declared under its configured suffix", name)
+        }
+    }
+
+    if true == queueExists(t, connection, queueName+".dlq") {
+        t.Fatal("expected no queue under the default dead-letter suffix")
+    }
+
+    channel, channelErr := connection.Channel()
+    if nil != channelErr {
+        t.Fatalf("channel: %v", channelErr)
+    }
+    defer channel.Close()
+
+    if passiveErr := channel.ExchangeDeclarePassive(exchangeName, amqp091.ExchangeTopic, true, false, false, false, nil); nil != passiveErr {
+        t.Fatalf("expected the exchange declared as a topic exchange: %v", passiveErr)
+    }
+}
+
+func TestNewTransport_ResolvesTheTopologyDefaults(t *testing.T) {
+    transport := NewTransport("melody.amqp.v4.topology.defaults", NewMessageRegistry(), refusingSource(), TransportConfig{})
+
+    if DefaultExchangeKind != transport.exchangeKind {
+        t.Fatalf("expected the default exchange kind, got %q", transport.exchangeKind)
+    }
+
+    if (QueueSuffixConfig{DeadLetterExchange: ".dlx", DeadLetterQueue: ".dlq", Delay: ".delay"}) != transport.queueSuffixes {
+        t.Fatalf("expected the default suffixes, got %+v", transport.queueSuffixes)
+    }
+
+    if 3 != transport.republishAttempts {
+        t.Fatalf("expected 3 republish attempts, got %d", transport.republishAttempts)
+    }
+}
+
+func TestNewTransport_RefusesATopologyConfigurationNamingTheField(t *testing.T) {
+    expectPanicNamingField(t, "TransportConfig.ExchangeKind", func() {
+        NewTransport("melody.amqp.v4.topology.kind", NewMessageRegistry(), refusingSource(), TransportConfig{ExchangeKind: amqp091.ExchangeTopic})
+    })
+
+    expectPanicNamingField(t, "TransportConfig.ExchangeKind", func() {
+        NewTransport("melody.amqp.v4.topology.kind", NewMessageRegistry(), refusingSource(), TransportConfig{Exchange: "orders", ExchangeKind: "x-consistent-hash"})
+    })
+
+    expectPanicNamingField(t, "TransportConfig.QueueSuffixes.DeadLetterQueue", func() {
+        NewTransport("melody.amqp.v4.topology.suffix", NewMessageRegistry(), refusingSource(), TransportConfig{QueueSuffixes: QueueSuffixConfig{DeadLetterQueue: ".delay"}})
+    })
+
+    expectPanicNamingField(t, "TransportConfig.RepublishAttempts", func() {
+        NewTransport("melody.amqp.v4.topology.attempts", NewMessageRegistry(), refusingSource(), TransportConfig{RepublishAttempts: bound.Of(0)})
+    })
+
+    expectPanicNamingField(t, "TransportConfig.RepublishAttempts", func() {
+        NewTransport("melody.amqp.v4.topology.attempts", NewMessageRegistry(), refusingSource(), TransportConfig{RepublishAttempts: bound.UnlimitedCount()})
+    })
+}
+
+func TestTransport_RefusesANilRuntimeAtEveryDoor(t *testing.T) {
+    transport := NewTransport("melody.amqp.v4.nil-runtime", NewMessageRegistry(), refusingSource(), TransportConfig{})
+    envelopeInstance := melodymessagebus.NewEnvelope(testMessage{Id: 1}, nil)
+
+    expectErrorNamingDoor := func(door string, refusal error) {
+        t.Helper()
+
+        if nil == refusal || door != exception.LogContext(refusal, exception.LogContextOptions{})["door"] {
+            t.Fatalf("expected a nil-runtime refusal naming %s, got %v", door, refusal)
+        }
+    }
+
+    expectErrorNamingDoor("amqp.Transport.Send", transport.Send(nil, envelopeInstance))
+
+    _, receiveErr := transport.Receive(nil)
+    expectErrorNamingDoor("amqp.Transport.Receive", receiveErr)
+
+    expectErrorNamingDoor("amqp.Transport.Ack", transport.Ack(nil, envelopeInstance))
+    expectErrorNamingDoor("amqp.Transport.Nack", transport.Nack(nil, envelopeInstance, messagebuscontract.NackOptions{}))
 }

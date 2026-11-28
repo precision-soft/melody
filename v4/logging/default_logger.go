@@ -4,6 +4,7 @@ import (
     "fmt"
     "log"
     "sort"
+    "strings"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
@@ -91,18 +92,7 @@ func (instance *defaultLogger) formatContext(context loggingcontract.Context) st
         pairs = append(pairs, key+"="+renderTextValue(context[key]))
     }
 
-    return fmt.Sprintf("{%s}", instance.joinPairs(pairs))
-}
-
-func (instance *defaultLogger) joinPairs(values []string) string {
-    result := ""
-    for index, value := range values {
-        if 0 < index {
-            result += " "
-        }
-        result += value
-    }
-    return result
+    return fmt.Sprintf("{%s}", strings.Join(pairs, " "))
 }
 
 /* Enabled answers true for every level: the default logger has no threshold. */

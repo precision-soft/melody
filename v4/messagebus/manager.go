@@ -44,6 +44,10 @@ func (instance *Manager) Dispatch(
     message any,
     options messagebuscontract.DispatchOptions,
 ) (messagebuscontract.Envelope, error) {
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "messagebus.Manager.Dispatch"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     if nil == message {
         return nil, exception.NewError("cannot dispatch a nil message", nil, nil)
     }

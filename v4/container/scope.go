@@ -137,15 +137,7 @@ func (instance *scope) Get(ctx context.Context, serviceName string) (any, error)
 func (instance *scope) MustGet(ctx context.Context, serviceName string) any {
     value, getErr := instance.Get(ctx, serviceName)
     if nil != getErr {
-        exception.Panic(
-            exception.NewError(
-                "failed to get service from scope",
-                map[string]any{
-                    "serviceName": serviceName,
-                },
-                getErr,
-            ),
-        )
+        panicNamingService(getErr, serviceName)
     }
 
     return value
@@ -178,21 +170,7 @@ func (instance *scope) GetByType(ctx context.Context, targetType reflect.Type) (
 func (instance *scope) MustGetByType(ctx context.Context, targetType reflect.Type) any {
     value, getByTypeErr := instance.GetByType(ctx, targetType)
     if nil != getByTypeErr {
-        /* a nil targetType answers a clean error rather than a nil reflect.Type panic */
-        targetTypeString := ""
-        if nil != targetType {
-            targetTypeString = targetType.String()
-        }
-
-        exception.Panic(
-            exception.NewError(
-                "failed to get service from scope by type",
-                map[string]any{
-                    "targetType": targetTypeString,
-                },
-                getByTypeErr,
-            ),
-        )
+        panicNamingServiceType(getByTypeErr, targetType)
     }
 
     return value
@@ -209,7 +187,7 @@ func (instance *scope) scopedMembersRefusal(interfaceType reflect.Type) error {
     }
 
     for scopedType := range containerInstance.scopePlanForNewScope().typeProviders {
-        if true == scopedType.Implements(interfaceType) || (reflect.Interface != scopedType.Kind() && reflect.PointerTo(scopedType).Implements(interfaceType)) {
+        if true == scopedType.Implements(interfaceType) {
             return exception.NewError(
                 "a scoped service is not built at boot",
                 exceptioncontract.Context{"interface": interfaceType.String(), "type": scopedType.String()},
@@ -313,7 +291,7 @@ func (instance *scope) OverrideInstance(serviceName string, value any, options c
         )
     }
 
-    if true == strings.HasPrefix(serviceName, "service.") {
+    if true == strings.HasPrefix(serviceName, ProtectedServicePrefix) {
         return exception.NewError(
             "service is protected and cannot be overridden",
             map[string]any{
@@ -468,9 +446,11 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
     instance.instances[serviceName] = value
 
     /* an override closed with the scope is filed into the created maps, which the teardown walks; a created instance it evicts goes to the graveyard */
+    evictedByName, nameEvicted := any(nil), false
     if true == options.ClosedWithScope {
         if evictedValue, evicted := instance.createdInstances[serviceName]; true == evicted {
             instance.evictedCreatedInstances = append(instance.evictedCreatedInstances, evictedValue)
+            evictedByName, nameEvicted = evictedValue, true
         }
 
         instance.createdInstances[serviceName] = value
@@ -499,7 +479,9 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
         instance.typeInstances[overriddenType] = value
 
         if true == options.ClosedWithScope {
-            if evictedValue, evicted := instance.createdTypeInstances[overriddenType]; true == evicted {
+            /* a type filing aliasing the name's evicted filing is the same instance, sent to the graveyard once */
+            aliasesEvictedName := true == nameEvicted && scopedNameNodeKey(serviceName) == instance.createdAliasNodeKeys[scopedTypeNodeKey(typeIdentityKey(overriddenType))]
+            if evictedValue, evicted := instance.createdTypeInstances[overriddenType]; true == evicted && (false == aliasesEvictedName || false == sameServiceValue(evictedByName, evictedValue)) {
                 instance.evictedCreatedInstances = append(instance.evictedCreatedInstances, evictedValue)
             }
 
@@ -595,6 +577,12 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     instance.createdAliasNodeKeys = nil
     instance.evictedCreatedInstances = nil
     instance.creationOrderByNodeKey = nil
+    /* a closed scope is still reachable from a singleton's retained resolver, so the providers it registered, and what they capture, go with the close */
+    instance.ownProviders = nil
+    instance.ownTypeProviders = nil
+    instance.ownTypeRegistrationNamesByType = nil
+    instance.ownReplacesContainerService = nil
+    instance.ownCollectionPriorityByName = nil
     instance.container.Store(nil)
     instance.doneOnce.Do(func() {
         close(instance.doneChannel)

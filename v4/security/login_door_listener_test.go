@@ -57,12 +57,17 @@ func (instance *doorLoginHandler) Login(
         }
     }
 
-    if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
-        instance.sessionWrittenTo = sessionInstance.Id()
-        sessionInstance.Set("identity", input.Token.UserIdentifier())
+    token := input.Token
+    if false == token.IsAuthenticated() {
+        token = NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)
     }
 
-    return &securitycontract.LoginResult{Token: input.Token, Response: instance.response}, nil
+    if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
+        instance.sessionWrittenTo = sessionInstance.Id()
+        sessionInstance.Set("identity", token.UserIdentifier())
+    }
+
+    return &securitycontract.LoginResult{Token: token, Response: instance.response}, nil
 }
 
 type doorLogoutHandler struct {
@@ -565,7 +570,7 @@ func TestLogoutDoor_EndsTheSessionEvenWhenTheHandlerDidNot(t *testing.T) {
 
     request := httptest.NewRequest(nethttp.MethodPost, doorLogoutPath, nil)
     request.Header.Set("Accept", "text/html")
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: live.Id()})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: live.Id()})
     /* the browser states its own origin, so the forgery check passes the request in its default mode */
     request.Header.Set("Sec-Fetch-Site", "same-origin")
 
@@ -626,7 +631,7 @@ func TestLogoutDoor_AFailedSuccessListenerStillEndsTheSession(t *testing.T) {
 
     request := httptest.NewRequest(nethttp.MethodPost, doorLogoutPath, nil)
     request.Header.Set("Accept", "application/json")
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: live.Id()})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: live.Id()})
     /* the browser states its own origin, so the forgery check passes the request in its default mode */
     request.Header.Set("Sec-Fetch-Site", "same-origin")
 
@@ -783,7 +788,7 @@ func TestDoor_AServedDoorIsNotJournaledAsNoRoute(t *testing.T) {
 
 func doorSessionCookie(recorder *httptest.ResponseRecorder) *nethttp.Cookie {
     for _, cookie := range recorder.Result().Cookies() {
-        if session.SessionCookieName == cookie.Name {
+        if session.DefaultSessionCookieName == cookie.Name {
             return cookie
         }
     }
@@ -1035,7 +1040,7 @@ func serveDoorUnderRequestContext(t *testing.T, requestContext context.Context, 
 
     request := httptest.NewRequest(method, target, strings.NewReader("")).WithContext(requestContext)
     request.Header.Set("Accept", "application/json")
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: cookieValue})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: cookieValue})
 
     recorder := httptest.NewRecorder()
     fixture.kernel.httpKernel.ServeHttp(serviceContainer).ServeHTTP(recorder, request)
@@ -1305,7 +1310,7 @@ func TestLogoutDoor_EndsTheSessionItsHandlerRotated(t *testing.T) {
 
     request := httptest.NewRequest(nethttp.MethodPost, doorLogoutPath, strings.NewReader(""))
     request.Header.Set("Accept", "application/json")
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: stored.Id()})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: stored.Id()})
     /* the browser states its own origin, so the forgery check passes the request in its default mode */
     request.Header.Set("Sec-Fetch-Site", "same-origin")
 
@@ -1317,11 +1322,11 @@ func TestLogoutDoor_EndsTheSessionItsHandlerRotated(t *testing.T) {
     }
 
     for _, cookie := range recorder.Result().Cookies() {
-        if session.SessionCookieName == cookie.Name && -1 != cookie.MaxAge {
+        if session.DefaultSessionCookieName == cookie.Name && -1 != cookie.MaxAge {
             t.Fatalf("expected no live session cookie after the sign-out, got %v", cookie)
         }
 
-        if session.SessionCookieName == cookie.Name && "" != cookie.Value {
+        if session.DefaultSessionCookieName == cookie.Name && "" != cookie.Value {
             if rotated, loadErr := manager.Session(sessionRuntime(), cookie.Value); nil == loadErr && nil != rotated && true == rotated.Has("identity") {
                 t.Fatalf("expected the rotated session ended, it still carries the identity")
             }
@@ -1365,7 +1370,7 @@ func (instance *unmarkedRotationFailingSessionManager) RegenerateSession(runtime
 
 func TestNewSessionUnavailableRefusal_CarriesItsReasonAndTheCause(t *testing.T) {
     cause := exception.MarkInfrastructureFailure(errors.New("session store is down"))
-    firewall := NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: bound.Of(doorFirewallRetryAfter)})
+    firewall := NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: bound.Of(doorFirewallRetryAfter)})
 
     refusal := newSessionUnavailableRefusal(firewall, cause)
 
@@ -1530,7 +1535,7 @@ func recordLogoutEvents(fixture *doorFixture, sessionManager sessioncontract.Man
 
     fixture.kernel.eventDispatcher.AddListener(securitycontract.EventSecurityLogoutFailure, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
         if failureEvent, isFailureEvent := eventValue.Payload().(*LogoutFailureEvent); true == isFailureEvent {
-            record.failures = append(record.failures, failureEvent.Error())
+            record.failures = append(record.failures, failureEvent.Err())
         }
 
         return nil
@@ -1568,7 +1573,7 @@ func newStoredLogoutSession(t *testing.T, fixture *doorFixture, failures int) *s
 func (instance *storedLogoutSession) serve(fixture *doorFixture) *httptest.ResponseRecorder {
     request := httptest.NewRequest(nethttp.MethodPost, doorLogoutPath, nil)
     request.Header.Set("Accept", "application/json")
-    request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: instance.sessionId})
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: instance.sessionId})
     /* the browser states its own origin, so the forgery check passes the request in its default mode */
     request.Header.Set("Sec-Fetch-Site", "same-origin")
 
@@ -1876,7 +1881,7 @@ func lockedDoorFixture(t *testing.T) (*doorFixture, *[]error) {
     failureErrors := []error{}
     fixture.kernel.eventDispatcher.AddListener(securitycontract.EventSecurityLoginFailure, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
         if failureEvent, isFailureEvent := eventValue.Payload().(*LoginFailureEvent); true == isFailureEvent {
-            failureErrors = append(failureErrors, failureEvent.Error())
+            failureErrors = append(failureErrors, failureEvent.Err())
         }
 
         return nil
@@ -1931,5 +1936,79 @@ func TestLoginDoor_RejectedSecondFactor_Still401(t *testing.T) {
     recorder := fixture.serve(t, nethttp.MethodPost, doorLoginPath, nil)
     if nethttp.StatusUnauthorized != recorder.Code || "" != recorder.Header().Get("Retry-After") {
         t.Fatalf("expected a plain 401 for a rejected, unlocked factor, got %d %q", recorder.Code, recorder.Header().Get("Retry-After"))
+    }
+}
+
+type statelessDoorLoginHandler struct {
+    calls int
+    token securitycontract.Token
+}
+
+func (instance *statelessDoorLoginHandler) Login(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+    input securitycontract.LoginInput,
+) (*securitycontract.LoginResult, error) {
+    instance.calls++
+
+    token := input.Token
+    if nil != instance.token {
+        token = instance.token
+    }
+
+    return &securitycontract.LoginResult{Token: token}, nil
+}
+
+func TestLoginDoor_AStatelessFirewallSignsInWithoutTouchingTheSession(t *testing.T) {
+    handler := &statelessDoorLoginHandler{}
+
+    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+        config.TokenSource = &csrfStatelessTokenSource{}
+        config.LoginAuthenticator = &doorAuthenticator{token: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}
+        config.LoginHandler = handler
+    })
+
+    recorder := serveDoorOverSessionManager(t, fixture, nethttp.MethodPost, doorLoginPath, func(manager sessioncontract.Manager) sessioncontract.Manager {
+        return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
+    })
+
+    if nethttp.StatusOK != recorder.Code || 1 != handler.calls || 1 != *fixture.successes {
+        t.Fatalf("expected a stateless sign-in served without the session storage, got %d, %d calls, %d successes", recorder.Code, handler.calls, *fixture.successes)
+    }
+
+    if cookie := doorSessionCookie(recorder); nil != cookie {
+        t.Fatalf("expected no session cookie on a stateless sign-in, got %+v", cookie)
+    }
+}
+
+func TestLogoutDoor_AStatelessFirewallSignsOutWithoutTouchingTheSession(t *testing.T) {
+    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+        config.TokenSource = &csrfStatelessTokenSource{}
+    })
+
+    recorder := serveDoorOverSessionManager(t, fixture, nethttp.MethodPost, doorLogoutPath, func(manager sessioncontract.Manager) sessioncontract.Manager {
+        return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
+    })
+
+    if nethttp.StatusNoContent != recorder.Code || 1 != fixture.logout.calls {
+        t.Fatalf("expected a stateless sign-out served without the session storage, got %d, %d calls", recorder.Code, fixture.logout.calls)
+    }
+
+    if cookie := doorSessionCookie(recorder); nil != cookie {
+        t.Fatalf("expected no session cookie on a stateless sign-out, got %+v", cookie)
+    }
+}
+
+func TestLoginDoor_AHandlerAnsweringAnUnauthenticatedTokenIsRefused(t *testing.T) {
+    handler := &statelessDoorLoginHandler{token: NewAnonymousToken()}
+
+    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+        config.LoginHandler = handler
+    })
+
+    recorder := fixture.serve(t, nethttp.MethodPost, doorLoginPath, nil)
+
+    if nethttp.StatusOK == recorder.Code || 1 != handler.calls || 0 != *fixture.successes {
+        t.Fatalf("expected an unauthenticated token from the handler refused with no success raised, got %d, %d calls, %d successes", recorder.Code, handler.calls, *fixture.successes)
     }
 }

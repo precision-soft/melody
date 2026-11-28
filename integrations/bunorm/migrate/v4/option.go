@@ -14,10 +14,13 @@ const (
     DefaultCommandPrefix            = "db"
 )
 
-/* MigrateForceFlagName is the migrate flag that runs past the marker of a migration that ran but was not recorded, clearing it. */
+/* MigrateForceFlagName is the migrate and rollback flag that runs past the marker of a migration that ran but was not recorded, or was rolled back but stayed recorded, clearing it. */
 const MigrateForceFlagName = "force"
 
-const ranNotRecordedMarkerNamePrefix = "ranNotRecorded:"
+const (
+    ranNotRecordedMarkerNamePrefix          = "ranNotRecorded:"
+    rolledBackStillRecordedMarkerNamePrefix = "rolledBackStillRecorded:"
+)
 
 type CommandConfig struct {
     ManagerRegistryServiceId string

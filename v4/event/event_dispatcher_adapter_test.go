@@ -822,3 +822,15 @@ func TestEventDispatcherAdapter_DeclareEventReachesTheWrappedDispatcher(t *testi
         t.Fatalf("expected the wrapped dispatcher to hold the declaration, got %v", refusal.Context())
     }
 }
+
+func TestEventDispatcherAdapter_RegisteredEventsReportsAnEventDeclaredOnlyOnTheWrappedDispatcher(t *testing.T) {
+    dispatcher, _ := testNewEventDispatcher()
+    adapter := NewEventDispatcherAdapter(dispatcher)
+
+    dispatcher.DeclareEvent("declared.directly", eventcontract.EventConfig{TagsToRunAfterFailure: []string{"cleanup"}})
+
+    registeredEvents := adapter.RegisteredEvents()
+    if 1 != len(registeredEvents) || "declared.directly" != registeredEvents[0].EventName || false == registeredEvents[0].Declared || 0 != len(registeredEvents[0].Listeners) {
+        t.Fatalf("expected the event declared on the wrapped dispatcher reported, got %+v", registeredEvents)
+    }
+}

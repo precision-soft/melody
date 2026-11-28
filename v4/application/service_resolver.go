@@ -34,9 +34,9 @@ func ProcessContextFromRuntime(runtimeInstance containercontract.Runtime) (appli
 }
 
 func ProcessContextMustFromRuntime(runtimeInstance containercontract.Runtime) applicationcontract.ProcessContext {
-    processContext, err := ProcessContextFromRuntime(runtimeInstance)
-    if nil != err {
-        exception.Panic(exception.NewError("could not resolve the process context", nil, err))
+    processContext, resolveErr := ProcessContextFromRuntime(runtimeInstance)
+    if nil != resolveErr {
+        exception.Panic(exception.NewError("could not resolve the process context", nil, resolveErr))
     }
 
     return processContext

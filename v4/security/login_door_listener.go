@@ -251,16 +251,20 @@ func serveLoginDoor(
     }
 
     previousSessionId := ""
+    sessionIdAtDoor := ""
 
-    /* read before the authenticator and the handler, so a sign-in the session storage cannot complete checks no credential, spends no second factor and writes no identity to a session nothing stores */
-    sessionInstance, sessionErr := requestSessionAtFirewallDoor(request)
-    if nil != sessionErr {
-        requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, sessionErr))
+    /* a stateless firewall's identity rides the credential, so its doors neither read nor rotate a session nothing reads */
+    if false == firewall.stateless {
+        /* read before the authenticator and the handler, so a sign-in the session storage cannot complete checks no credential, spends no second factor and writes no identity to a session nothing stores */
+        sessionInstance, sessionErr := requestSessionAtFirewallDoor(request)
+        if nil != sessionErr {
+            requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, sessionErr))
 
-        return
+            return
+        }
+
+        sessionIdAtDoor = sessionInstance.Id()
     }
-
-    sessionIdAtDoor := sessionInstance.Id()
 
     if false == internal.IsNilInterface(firewall.loginAuthenticator) {
         authenticatedToken, refusal := authenticateAtLoginDoor(runtimeInstance, requestEvent, firewall)
@@ -272,21 +276,25 @@ func serveLoginDoor(
 
         token = authenticatedToken
 
-        /* rotated before the handler writes the identity: an id the client held before signing in must not carry it */
-        previousSessionId = sessionIdAtDoor
+        if false == firewall.stateless {
+            /* rotated before the handler writes the identity: an id the client held before signing in must not carry it */
+            previousSessionId = sessionIdAtDoor
 
-        if _, regenerateErr := http.RegenerateRequestSession(request); nil != regenerateErr {
-            requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, regenerateErr))
+            if _, regenerateErr := http.RegenerateRequestSession(request); nil != regenerateErr {
+                requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, regenerateErr))
 
-            return
+                return
+            }
         }
     }
 
     result, loginErr := firewall.Login(runtimeInstance, request, securitycontract.LoginInput{Token: token, PreviousSessionId: previousSessionId})
     if nil != loginErr {
         /* a session rotated since the door read it, by the door or by the handler, may carry the identity, and a refused sign-in must not leave it usable */
-        if currentSession, currentSessionErr := http.RequestSession(request); nil == currentSessionErr && sessionIdAtDoor != currentSession.Id() {
-            currentSession.Clear()
+        if false == firewall.stateless {
+            if currentSession, currentSessionErr := http.RequestSession(request); nil == currentSessionErr && sessionIdAtDoor != currentSession.Id() {
+                currentSession.Clear()
+            }
         }
 
         /* a handler that rotated the session itself, the door without an authenticator, meets a session outage under its own reason */
@@ -490,12 +498,17 @@ func serveLogoutDoor(
         return
     }
 
-    /* read before the handler: a session the storage cannot answer cannot be ended, so nothing is cleared and the client is told to come back */
-    sessionInstance, sessionErr := requestSessionAtFirewallDoor(request)
-    if nil != sessionErr {
-        requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.logoutDoor.name, sessionErr))
+    var sessionInstance sessioncontract.Session
 
-        return
+    if false == firewall.stateless {
+        /* read before the handler: a session the storage cannot answer cannot be ended, so nothing is cleared and the client is told to come back */
+        var sessionErr error
+        sessionInstance, sessionErr = requestSessionAtFirewallDoor(request)
+        if nil != sessionErr {
+            requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.logoutDoor.name, sessionErr))
+
+            return
+        }
     }
 
     result, logoutErr := firewall.runLogoutHandler(runtimeInstance, request, securitycontract.LogoutInput{Token: token})
@@ -505,11 +518,13 @@ func serveLogoutDoor(
         return
     }
 
-    /* the session ends, the one a handler rotated or published included: Clear routes the response path to deleting the entry and expiring the cookie */
-    sessionInstance.Clear()
+    if false == firewall.stateless {
+        /* the session ends, the one a handler rotated or published included: Clear routes the response path to deleting the entry and expiring the cookie */
+        sessionInstance.Clear()
 
-    if publishedSession, publishedErr := http.RequestSession(request); nil == publishedErr && publishedSession != sessionInstance {
-        publishedSession.Clear()
+        if publishedSession, publishedErr := http.RequestSession(request); nil == publishedErr && publishedSession != sessionInstance {
+            publishedSession.Clear()
+        }
     }
 
     setSecurityContextOnRuntime(runtimeInstance, firewall, NewAnonymousToken())

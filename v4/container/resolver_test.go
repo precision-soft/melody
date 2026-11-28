@@ -284,6 +284,19 @@ func TestFromResolverByType_TypeMismatch(t *testing.T) {
     }
 }
 
+func TestFromResolverByType_TypeMismatchCarriesTheMismatchSentinel(t *testing.T) {
+    resolver := &resolverTestResolver{
+        servicesByName: map[string]any{},
+        servicesByType: map[reflect.Type]any{
+            reflect.TypeOf(&resolverTestService{}): "not a service",
+        },
+    }
+
+    if _, err := FromResolverByType[*resolverTestService](t.Context(), resolver); false == errors.Is(err, ErrServiceTypeMismatch) {
+        t.Fatalf("expected the by-type mismatch under ErrServiceTypeMismatch, as the name-keyed twin answers, got %v", err)
+    }
+}
+
 func TestContainer_MustFromResolver_PanicsWhenMissing(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 

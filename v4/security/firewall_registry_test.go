@@ -20,19 +20,25 @@ var _ securitycontract.Matcher = (*registryTestMatcher)(nil)
 
 func TestFirewallRegistry_Match_ReturnsFirstMatchedFirewallInOrder(t *testing.T) {
     firewallA := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "a",
         Matcher:            &registryTestMatcher{matches: true},
         MatcherDescription: "a",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     firewallB := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "b",
         Matcher:            &registryTestMatcher{matches: true},
         MatcherDescription: "b",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     configuration := NewCompiledConfiguration([]*CompiledFirewall{firewallA, firewallB}, nil)
@@ -56,11 +62,14 @@ func TestFirewallRegistry_Match_IgnoresNilFirewallOrNilMatcher(t *testing.T) {
     firewallWithNilMatcher := &CompiledFirewall{name: "nilMatcher"}
 
     firewallGood := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "good",
         Matcher:            &registryTestMatcher{matches: true},
         MatcherDescription: "good",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     configuration := NewCompiledConfiguration([]*CompiledFirewall{nil, firewallWithNilMatcher, firewallGood}, nil)
@@ -82,11 +91,14 @@ func TestFirewallRegistry_Match_IgnoresNilFirewallOrNilMatcher(t *testing.T) {
 
 func TestFirewallRegistry_Match_ATypedNilRequestSelectsNoFirewall(t *testing.T) {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "a",
         Matcher:            &registryTestMatcher{matches: true},
         MatcherDescription: "always",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     configuration := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)

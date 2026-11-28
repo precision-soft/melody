@@ -413,7 +413,7 @@ func TestAuthenticatorTokenSource_ARejectedSecondFactorIsAnnouncedAsAFailure(t *
                 t.Fatalf("expected a login failure event, got %T", eventValue.Payload())
             }
 
-            failureMessageList = append(failureMessageList, failureEvent.Error().Error())
+            failureMessageList = append(failureMessageList, failureEvent.Err().Error())
 
             return nil
         },
@@ -640,7 +640,7 @@ func TestAuthenticatorTokenSource_AFailedRejectedCredentialsDispatchKeepsTheReje
         securitycontract.EventSecurityLoginFailure,
         func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
             if failureEvent, ok := eventValue.Payload().(*LoginFailureEvent); true == ok {
-                announcedErr = failureEvent.Error()
+                announcedErr = failureEvent.Err()
             }
 
             return listenerErr
@@ -813,7 +813,7 @@ func TestAuthenticatorTokenSource_LockedSecondFactor_Answers429OnEveryRoute(t *t
         securitycontract.EventSecurityLoginFailure,
         func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
             if failureEvent, isFailureEvent := eventValue.Payload().(*LoginFailureEvent); true == isFailureEvent {
-                failureErrors = append(failureErrors, failureEvent.Error())
+                failureErrors = append(failureErrors, failureEvent.Err())
             }
 
             return nil
@@ -849,5 +849,63 @@ func TestAuthenticatorTokenSource_LockedSecondFactor_Answers429OnEveryRoute(t *t
     recorder := fixture.serve(t, nethttp.MethodGet, "/public", nil)
     if nethttp.StatusTooManyRequests != recorder.Code || "9" != recorder.Header().Get("Retry-After") {
         t.Fatalf("expected a public route refused 429 with Retry-After 9, got %d %q", recorder.Code, recorder.Header().Get("Retry-After"))
+    }
+}
+
+func TestResolverTokenSource_ResolveHandsTheRuntimeToTheResolver(t *testing.T) {
+    runtimeInstance := newTestRuntime()
+    var seen containercontract.Runtime
+
+    source := NewResolverTokenSource(func(resolverRuntime containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+        seen = resolverRuntime
+
+        return nil, nil
+    }, ResolverTokenSourceConfig{})
+
+    if _, err := source.Resolve(runtimeInstance, newFirewallTestRequest("/x")); nil != err || runtimeInstance != seen {
+        t.Fatalf("expected the resolver handed the source's runtime, got %v (%v)", seen, err)
+    }
+}
+
+func TestResolverTokenSource_ResolveAnswersTheResolversErrorAndNoToken(t *testing.T) {
+    resolveErr := errors.New("the session store is down")
+    source := NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+        return NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil), resolveErr
+    }, ResolverTokenSourceConfig{})
+
+    token, err := source.Resolve(newTestRuntime(), newFirewallTestRequest("/x"))
+    if nil != token || false == errors.Is(err, resolveErr) {
+        t.Fatalf("expected no token beside the resolver's error, got %v, %v", token, err)
+    }
+}
+
+type typedNilResolverError struct{}
+
+func (instance *typedNilResolverError) Error() string { return "never rendered" }
+
+func TestResolverTokenSource_ATypedNilResolverErrorIsNoError(t *testing.T) {
+    var typedNil *typedNilResolverError
+    source := NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+        return NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil), typedNil
+    }, ResolverTokenSourceConfig{})
+
+    token, err := source.Resolve(newTestRuntime(), newFirewallTestRequest("/x"))
+    if nil != err || nil == token || false == token.IsAuthenticated() {
+        t.Fatalf("expected the token answered beside a typed nil error, got %v, %v", token, err)
+    }
+}
+
+
+func TestAuthenticatorTokenSource_ResolveHandsItsRuntimeToTheAuthenticator(t *testing.T) {
+    authenticator := &runtimeRecordingAuthenticator{}
+    runtimeInstance, _ := newTokenSourceTestRuntime(t)
+
+    source := NewAuthenticatorTokenSource(NewAuthenticatorManager([]securitycontract.Authenticator{authenticator}), AuthenticatorTokenSourceConfig{})
+    if _, err := source.Resolve(runtimeInstance, newSecurityTestRequest("GET", "/x", nil, newTestRuntime())); nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if 1 != len(authenticator.runtimes) || runtimeInstance != authenticator.runtimes[0] {
+        t.Fatalf("expected the authenticator handed the source's runtime, not the request's, got %v", authenticator.runtimes)
     }
 }

@@ -240,26 +240,40 @@ func (instance *container) serviceWithCreationGuardLocked(
 
     instance.mutex.Unlock()
 
-    /* a container-owned provider resolves from the container alone, so a process singleton never holds one request's values; a scoped provider reads both levels. Both ride on the view handed to the provider, which carries the waiting context of the call that started the creation for Runtime() */
+    /* a container-owned provider resolves from the container alone, so a process singleton never holds one request's values */
     providerResolver := resolver.childOwnedBy(creation.waitContext, creation.ownerNodeKey, creation.suspendsScope)
 
-    /* runtime.Goexit passes the recover below, a t.Fatal inside a provider among its callers: without this the mutex stays unlocked and the waiters parked */
+    /* runtime.Goexit and a panic after the provider returned skip the settling below, so the creation settles here and the waiters are released */
     providerLeft := false
+    creationSettled := false
+    mutexHeld := false
     defer func() {
-        if true == providerLeft {
+        if true == creationSettled {
             return
         }
 
-        instance.mutex.Lock()
+        if false == mutexHeld {
+            instance.mutex.Lock()
+        }
+
+        leftMessage := "service provider left through runtime.Goexit"
+        if true == providerLeft {
+            leftMessage = "service creation left before it settled"
+        }
 
         newState.lastCreationErr = exception.NewError(
-            "service provider left through runtime.Goexit",
+            leftMessage,
             exceptioncontract.Context{
                 "requestedKey": requestedKey,
                 "creatingKey":  creatingKey,
             },
             nil,
         )
+
+        for waiterContextId := range newState.waiterContextIds {
+            instance.clearResolverWaitLocked(waiterContextId, newState.ownerContextId)
+        }
+
         creation.clearCreatingState()
         close(newState.waitChannel)
     }()
@@ -286,9 +300,9 @@ func (instance *container) serviceWithCreationGuardLocked(
                 "requestedKey":   requestedKey,
                 "creatingKey":    creatingKey,
                 "recoveredType":  recoveredTypeString,
-                "recoveredValue": recoveredValueString,
+                "recoveredValue": boundedCloseFailureDetail(recoveredValueString, instance.closeFailureStackBytes),
                 "stack":          resolver.stackStringWithRepeat(creatingKey),
-                "panicStack":     string(debug.Stack()),
+                "panicStack":     boundedCloseFailureDetail(string(debug.Stack()), instance.closeFailureStackBytes),
             }
 
             if nil != recoveredErr {
@@ -361,25 +375,34 @@ func (instance *container) serviceWithCreationGuardLocked(
     }()
     providerLeft = true
 
-    instance.mutex.Lock()
+    lockCreation := func() {
+        instance.mutex.Lock()
+        mutexHeld = true
+    }
+    unlockCreation := func() {
+        mutexHeld = false
+        instance.mutex.Unlock()
+    }
+
+    lockCreation()
 
     /* the closer the registration declared, read under the lock for the best-effort closes below */
     createdCloser := instance.closerByNodeKey[creation.ownerNodeKey]
 
     /* behind a provider declaring an interface the type was unknown at the registration, so a value carrying Close alone is refused here, closed once */
     if nil == err && true == closeOnlyValueRefused(createdValue, createdCloser) {
-        instance.mutex.Unlock()
+        unlockCreation()
         refusal := refuseCloseOnlyValue(creatingKey, createdValue)
-        instance.mutex.Lock()
+        lockCreation()
 
         err = refusal
     }
 
     /* a value created while Close ran would never be closed, so it is closed best-effort and the resolution fails, carrying the failure of that close */
     if nil == err && true == instance.isClosed {
-        instance.mutex.Unlock()
+        unlockCreation()
         closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser)
-        instance.mutex.Lock()
+        lockCreation()
 
         err = refusalWithCloseFailure(newContainerClosedError(creatingKey), closeErr)
     }
@@ -387,18 +410,22 @@ func (instance *container) serviceWithCreationGuardLocked(
     if nil == err {
         keptValue, overrideWins, keepErr := creation.store.keep(createdValue)
 
+        if nil != instance.afterCreationStored {
+            instance.afterCreationStored()
+        }
+
         if nil != keepErr {
             /* the scope this value was built for closed while the provider ran, so it is closed best-effort and the resolution fails, carrying the failure of that close */
-            instance.mutex.Unlock()
+            unlockCreation()
             closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser)
-            instance.mutex.Lock()
+            lockCreation()
 
             err = refusalWithCloseFailure(keepErr, closeErr)
         } else if true == overrideWins {
-            instance.mutex.Unlock()
+            unlockCreation()
             /* the resolution answers the override, so a failure closing the discarded value has no carrier */
             _ = closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser)
-            instance.mutex.Lock()
+            lockCreation()
 
             createdValue = keptValue
         }
@@ -415,6 +442,7 @@ func (instance *container) serviceWithCreationGuardLocked(
 
     creation.clearCreatingState()
     close(newState.waitChannel)
+    creationSettled = true
 
     if nil != err {
         return nil, err
@@ -539,7 +567,7 @@ func (instance *container) ownsCreationInFlightLocked(
     contextId uint64,
     scopeInstance *scope,
 ) bool {
-    creationMaps := []map[string]*creationState{instance.creatingByName, instance.creatingByType}
+    creationMaps := []map[string]*creationState{instance.creatingByName}
     if nil != scopeInstance {
         creationMaps = append(creationMaps, scopeInstance.creatingByName, scopeInstance.creatingByType)
     }

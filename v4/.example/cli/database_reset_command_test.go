@@ -13,6 +13,7 @@ import (
     "testing"
 
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
+    "github.com/precision-soft/melody/integrations/outbox/v4"
     "github.com/precision-soft/melody/v4/.example/migration"
     "github.com/precision-soft/melody/v4/.example/persistence"
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
@@ -595,5 +596,41 @@ func TestDatabaseResetPlanNamesWhatHappensToTheDeviceTokens(t *testing.T) {
     local := strings.Join(databaseResetPlanLineList(catalogue, persistence.NewArchiveStorage(nil), nil), "\n")
     if false == strings.Contains(local, "they stay valid there until it restarts") || true == strings.Contains(local, "every device token and revocation epoch") {
         t.Fatalf("expected the plan to say the device tokens stay in the server's memory, got %q", local)
+    }
+}
+
+func TestDatabaseResetCommandWithForceEmptiesTheOutboxBeforeTheReseed(t *testing.T) {
+    storage, recorder := newRecordingResetStorage("mysql:3306/melody_example_v4")
+    runtimeInstance, _ := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorage(nil))
+
+    if runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, &bytes.Buffer{})); nil != runErr {
+        t.Fatalf("expected the reset over the recording handle to complete, got %v", runErr)
+    }
+
+    lastDrop, outboxDelete, firstSeed := -1, -1, -1
+    for index, statement := range recorder.recorded() {
+        if true == strings.HasPrefix(strings.ToUpper(statement), "DROP TABLE") {
+            lastDrop = index
+        }
+
+        if -1 == outboxDelete && "DELETE FROM `"+outbox.DefaultTableName+"`" == statement {
+            outboxDelete = index
+        }
+
+        if -1 == firstSeed && true == strings.HasPrefix(strings.ToUpper(statement), "INSERT") && true == strings.Contains(statement, "melody_example_v4_user") {
+            firstSeed = index
+        }
+    }
+
+    if -1 == outboxDelete || false == (lastDrop < outboxDelete && outboxDelete < firstSeed) {
+        t.Fatalf("expected the outbox emptied after the drop and before the reseed, got drop %d, outbox %d, seed %d", lastDrop, outboxDelete, firstSeed)
+    }
+}
+
+func TestDatabaseResetPlanNamesTheOutbox(t *testing.T) {
+    plan := strings.Join(databaseResetPlanLineList(newUndialedResetStorage(), persistence.NewArchiveStorage(nil), nil), "\n")
+
+    if false == strings.Contains(plan, outbox.DefaultTableName) {
+        t.Fatalf("expected the plan to name %s, got %q", outbox.DefaultTableName, plan)
     }
 }

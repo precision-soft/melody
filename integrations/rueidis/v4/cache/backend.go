@@ -392,17 +392,22 @@ func (instance *Backend) Clear(runtimeInstance containercontract.Runtime) error 
     return instance.deleteMatching(instance.walkRoundTrip(ctx, "Clear"), escapeRedisGlobMeta(instance.prefix)+"*")
 }
 
+/* deleteMatching deletes page by page as the scan walks, so memory holds one delete batch whatever the key count; a failure leaves the keys deleted so far deleted and names how many. */
 func (instance *Backend) deleteMatching(roundTrip roundTripContext, pattern string) error {
-    keys, scanErr := instance.scanKeys(roundTrip, pattern)
-    if nil != scanErr {
-        return scanErr
+    deleter := instance.newBatchDeleter(roundTrip)
+
+    for _, node := range instance.client.Nodes() {
+        if scanErr := scanNodeKeys(roundTrip, node, pattern, instance.scanCount, deleter.add); nil != scanErr {
+            /* a failed batch reaches here already answered by its flush, so only the scan's own failure is wrapped */
+            if true == deleter.failed {
+                return scanErr
+            }
+
+            return deleter.failure(scanErr)
+        }
     }
 
-    if 0 == len(keys) {
-        return nil
-    }
-
-    return instance.deleteKeysInBatches(roundTrip, keys)
+    return deleter.flush()
 }
 
 /* ClearByPrefix refuses the empty prefix; Clear is the door for the whole namespace. */
@@ -801,26 +806,9 @@ func escapeRedisGlobMeta(value string) string {
     return builder.String()
 }
 
-/* every node is scanned: on a cluster one node holds only its slice of the keyspace */
-func (instance *Backend) scanKeys(roundTrip roundTripContext, pattern string) ([]string, error) {
-    keys := make([]string, 0)
-
-    nodes := instance.client.Nodes()
-    for _, node := range nodes {
-        nodeKeys, nodeErr := scanNodeKeys(roundTrip, node, pattern, instance.scanCount)
-        if nil != nodeErr {
-            return nil, nodeErr
-        }
-
-        keys = append(keys, nodeKeys...)
-    }
-
-    return keys, nil
-}
-
-func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern string, scanCount int) ([]string, error) {
+/* every node is scanned by the caller: on a cluster one node holds only its slice of the keyspace */
+func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern string, scanCount int, visit func(key string) error) error {
     cursor := uint64(0)
-    keys := make([]string, 0)
 
     for {
         ctx, cancel, name := roundTrip()
@@ -832,16 +820,16 @@ func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern strin
         cancel()
 
         if nil != responseErr {
-            return nil, responseErr
+            return responseErr
         }
 
         array, arrayErr := response.ToArray()
         if nil != arrayErr {
-            return nil, arrayErr
+            return arrayErr
         }
 
         if 2 != len(array) {
-            return nil, exception.NewError(
+            return exception.NewError(
                 "unexpected scan response length",
                 exceptioncontract.Context{
                     "length": len(array),
@@ -852,30 +840,32 @@ func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern strin
 
         cursorString, cursorErr := array[0].ToString()
         if nil != cursorErr {
-            return nil, cursorErr
+            return cursorErr
         }
 
         parsedCursor, parseErr := strconv.ParseUint(cursorString, 10, 64)
         if nil != parseErr {
-            return nil, parseErr
+            return parseErr
         }
         cursor = parsedCursor
 
         keysArray, keysArrayErr := array[1].ToArray()
         if nil != keysArrayErr {
-            return nil, keysArrayErr
+            return keysArrayErr
         }
 
         for _, keyMessage := range keysArray {
             keyString, keyErr := keyMessage.ToString()
             if nil != keyErr {
-                return nil, keyErr
+                return keyErr
             }
             if "" == keyString {
                 continue
             }
 
-            keys = append(keys, keyString)
+            if visitErr := visit(keyString); nil != visitErr {
+                return visitErr
+            }
         }
 
         if 0 == cursor {
@@ -883,44 +873,77 @@ func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern strin
         }
     }
 
-    return keys, nil
+    return nil
 }
 
 func (instance *Backend) deleteKeysInBatches(roundTrip roundTripContext, keys []string) error {
-    if 0 == len(keys) {
+    deleter := instance.newBatchDeleter(roundTrip)
+
+    for _, key := range keys {
+        if addErr := deleter.add(key); nil != addErr {
+            return addErr
+        }
+    }
+
+    return deleter.flush()
+}
+
+/* batchDeleter deletes keys DeleteBatch at a time as they are added, counting what it deleted so a failure after a batch names the extent */
+type batchDeleter struct {
+    backend   *Backend
+    roundTrip roundTripContext
+    pending   []string
+    deleted   int
+    failed    bool
+}
+
+func (instance *Backend) newBatchDeleter(roundTrip roundTripContext) *batchDeleter {
+    return &batchDeleter{backend: instance, roundTrip: roundTrip, pending: make([]string, 0, instance.deleteBatch)}
+}
+
+func (instance *batchDeleter) add(key string) error {
+    instance.pending = append(instance.pending, key)
+    if len(instance.pending) < instance.backend.deleteBatch {
         return nil
     }
 
-    for startIndex := 0; startIndex < len(keys); startIndex += instance.deleteBatch {
-        endIndex := startIndex + instance.deleteBatch
-        if endIndex > len(keys) {
-            endIndex = len(keys)
-        }
+    return instance.flush()
+}
 
-        batch := keys[startIndex:endIndex]
-
-        ctx, cancel, name := roundTrip()
-        batchErr := instance.firstDeleteFailure(namedEachError(name, rueidis.MDel(instance.client, ctx, batch)))
-        cancel()
-
-        if nil != batchErr {
-            /* a multi-batch wipe failing part-way reports the operation's extent, as earlier batches are gone */
-            if len(keys) <= instance.deleteBatch {
-                return batchErr
-            }
-
-            return exception.NewError(
-                "cache clear failed part-way through its batches",
-                exceptioncontract.Context{
-                    "deletedBeforeFailure": startIndex,
-                    "requestedTotal":       len(keys),
-                },
-                batchErr,
-            )
-        }
+func (instance *batchDeleter) flush() error {
+    if 0 == len(instance.pending) {
+        return nil
     }
 
+    ctx, cancel, name := instance.roundTrip()
+    batchErr := instance.backend.firstDeleteFailure(namedEachError(name, rueidis.MDel(instance.backend.client, ctx, instance.pending)))
+    cancel()
+
+    if nil != batchErr {
+        instance.failed = true
+
+        return instance.failure(batchErr)
+    }
+
+    instance.deleted += len(instance.pending)
+    instance.pending = instance.pending[:0]
+
     return nil
+}
+
+/* failure answers a failure as it is before any batch was deleted, and otherwise with the count already gone */
+func (instance *batchDeleter) failure(cause error) error {
+    if 0 == instance.deleted {
+        return cause
+    }
+
+    return exception.NewError(
+        "cache clear failed part-way through its batches",
+        exceptioncontract.Context{
+            "deletedBeforeFailure": instance.deleted,
+        },
+        cause,
+    )
 }
 
 func (instance *Backend) namedDeleteErrors(commandContext context.Context, operation string, deleteErrors map[string]error) map[string]error {

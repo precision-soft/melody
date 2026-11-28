@@ -6,7 +6,7 @@ Import path: `github.com/precision-soft/melody/integrations/bunorm/pgsql/v4`
 
 ## Provider
 
-[`pgsql.NewProvider`](./provider.go) builds a [`pgsql.Provider`](./provider.go) from one [`ProviderConfig`](./provider_config.go). Connection details (`Host`, `Port`, `Database`, `User`, `Password`) are supplied at open time through the [`bunorm.ConnectionParameters`](../../v4/connection_parameters.go) the manager registry passes to `Open`, an empty `Port` dialling `5432` — the provider itself holds only dialect, transport and driver tuning. Because the provider is given values rather than the configuration keys they came from, arming the framework's credential redaction is the application's call: declare the parameter with the parameter registrar's `RegisterSecretParameter`, or declare the `.env` key `Secret` in `ApplicationConfig.EnvironmentKeys`, which marks the parameter it feeds; `MarkParameterSecret` takes a parameter name, never a key.
+[`pgsql.NewProvider`](./provider.go) builds a [`pgsql.Provider`](./provider.go) from one [`ProviderConfig`](./provider_config.go). Connection details (`Host`, `Port`, `Database`, `User`, `Password`) are supplied at open time through the [`bunorm.ConnectionParameters`](../../v4/connection_parameters.go) the manager registry passes to `Open`, an empty `Port` dialling `5432` — the provider itself holds only dialect, transport and driver tuning. The provider implements `bunorm.ConnectionParametersValidator`, so `NewManagerRegistry` refuses an empty `User`, which the driver cannot open with, and a `Port` that is not a decimal port from 1 to 65535 at construction; `Open` refuses such a port as a configuration error, never as an outage. The database it opens carries `*pgdialect.Dialect` itself. Because the provider is given values rather than the configuration keys they came from, arming the framework's credential redaction is the application's call: declare the parameter with the parameter registrar's `RegisterSecretParameter`, or declare the `.env` key `Secret` in `ApplicationConfig.EnvironmentKeys`, which marks the parameter it feeds; `MarkParameterSecret` takes a parameter name, never a key.
 
 ```go
 provider := pgsql.NewProvider(pgsql.ProviderConfig{})
@@ -110,10 +110,19 @@ defer namedLock.Release(runtime)
 
 ### Registering it
 
-The module publishes the locker under the core locker service name, so handlers resolve it through `lock.LockerMustFromResolver` without naming this package. `ModuleConfig.Locker` is the locker's configuration: nil registers none, a pointer registers it, and one handed with a nil database is refused at boot naming the field:
+The module publishes the locker under the core locker service name, so handlers resolve it through `lock.LockerMustFromResolver` without naming this package. `ModuleConfig.Locker` is the locker's configuration: nil registers none, a pointer registers it, and one handed with neither `Database` nor `DatabaseFactory`, or with both, is refused at boot naming the field. `Database` is a pool built before the module registers; `DatabaseFactory` is resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens, which the container does not close. A lock's `Acquire` refuses a nil runtime naming `Lock.Acquire`:
 
 ```go
 app.RegisterModule(pgsql.NewModule(pgsql.ModuleConfig{Database: database, Locker: &pgsql.LockerConfig{}}))
+```
+
+```go
+app.RegisterModule(pgsql.NewModule(pgsql.ModuleConfig{
+    DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        return registry.Database(runtimeInstance, "primary")
+    },
+    Locker: &pgsql.LockerConfig{},
+}))
 ```
 
 The configuration is resolved at the registration, so a refused `ReleaseTimeout` panics at the wiring, not at the first lock. A process that wires two lock backends registers the second under a name of its own: the module claims the framework's one locker name, and the point of that name is that an application asks for "the locker" and receives whichever backend it configured.

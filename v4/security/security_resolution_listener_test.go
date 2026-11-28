@@ -90,7 +90,9 @@ func TestSecurityResolutionListener_SetsSecurityContextOnRuntime_OnSuccess(t *te
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -151,7 +153,9 @@ func TestSecurityResolutionListener_WhenFirewallRuleFails_SetsSecurityContextWit
             resolveErr:   nil,
         },
         LoginPath:  "/admin/login",
+        LoginHandler: &doorLoginHandler{},
         LogoutPath: "/admin/logout",
+        LogoutHandler: &doorLogoutHandler{},
     })
 
     registry := NewFirewallRegistry(
@@ -201,7 +205,9 @@ func TestSecurityResolutionListener_WhenTokenSourceErrors_SetsSecurityContextWit
             resolveErr:   errors.New("token error"),
         },
         LoginPath:  "/admin/login",
+        LoginHandler: &doorLoginHandler{},
         LogoutPath: "/admin/logout",
+        LogoutHandler: &doorLogoutHandler{},
     })
 
     registry := NewFirewallRegistry(
@@ -248,7 +254,9 @@ func TestSecurityResolutionListener_WhenTokenSourcePanics_SetsSecurityContextWit
         MatcherDescription: "matcher:main",
         TokenSource:        &resolutionListenerTestPanickingTokenSource{},
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     registry := NewFirewallRegistry(
@@ -298,7 +306,9 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsNilToken_SetsAnonymous
             resolveErr:   nil,
         },
         LoginPath:  "/admin/login",
+        LoginHandler: &doorLoginHandler{},
         LogoutPath: "/admin/logout",
+        LogoutHandler: &doorLogoutHandler{},
     })
 
     registry := NewFirewallRegistry(
@@ -448,7 +458,9 @@ func dispatchResolutionFailureWithSourceAtPath(t *testing.T, tokenSourceErr erro
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -549,7 +561,9 @@ func TestSecurityResolutionListener_MarksTheRecordItWrites(t *testing.T) {
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -597,7 +611,9 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsATypedNilToken_SetsAno
             resolveErr:   nil,
         },
         LoginPath:  "/admin/login",
+        LoginHandler: &doorLoginHandler{},
         LogoutPath: "/admin/logout",
+        LogoutHandler: &doorLogoutHandler{},
     })
 
     registry := NewFirewallRegistry(
@@ -653,7 +669,9 @@ func TestSecurityResolutionListener_AnAbsoluteFormTargetIsResolvedByTheRootFirew
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
         LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
         RoleHierarchySource:         SourceFirewall,
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
@@ -725,7 +743,9 @@ func TestSecurityResolutionListener_AnAsteriskFormTargetIsResolvedByTheRootFirew
                 }, AccessDecisionManagerConfig{}),
             RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
             LoginPath:                   "/admin/login",
+            LoginHandler:                &doorLoginHandler{},
             LogoutPath:                  "/admin/logout",
+            LogoutHandler:               &doorLogoutHandler{},
             RoleHierarchySource:         SourceFirewall,
             AccessDecisionManagerSource: SourceFirewall,
             AccessControlSource:         SourceFirewall,
@@ -916,7 +936,9 @@ func TestSecurityResolutionListener_HandsItsRuntimeToTheFirewallRules(t *testing
         Rules:              []securitycontract.Rule{rule},
         TokenSource:        &resolutionListenerTestTokenSource{resolveToken: NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil)},
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     RegisterKernelSecurityResolutionListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))

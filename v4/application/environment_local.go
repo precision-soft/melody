@@ -6,6 +6,7 @@ import (
     "io/fs"
     "os"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
 )
@@ -13,12 +14,13 @@ import (
 func newEnvironmentSource(
     projectDirectory string,
     embeddedEnvironmentFiles fs.FS,
+    maxLineBytes bound.Count,
 ) configcontract.EnvironmentSource {
     _ = embeddedEnvironmentFiles
 
     fileSystem := os.DirFS(projectDirectory)
 
-    return config.NewEnvironmentSource(config.EnvironmentSourceConfig{FileSystem: fileSystem, BaseDirectory: "."})
+    return config.NewEnvironmentSource(config.EnvironmentSourceConfig{FileSystem: fileSystem, BaseDirectory: ".", MaxLineBytes: maxLineBytes})
 }
 
 /* missingEnvironmentFileHint returns a remedy when the project directory holds no environment file the source would load, and the empty string otherwise. Boot appends it to a configuration-resolution failure, so "undefined environment key" names the real cause; a missing file is never a failure in itself. */

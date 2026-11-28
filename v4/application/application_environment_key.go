@@ -13,8 +13,8 @@ import (
 /* first, so a hand registration of a declared parameter is the duplicate of the aggregated report */
 func (instance *Application) bootModuleEnvironmentKeys() {
     for _, moduleInstance := range instance.modules {
-        environmentKeyModule, ok := moduleInstance.(applicationcontract.EnvironmentKeyModule)
-        if false == ok {
+        environmentKeyModule, isEnvironmentKeyModule := moduleInstance.(applicationcontract.EnvironmentKeyModule)
+        if false == isEnvironmentKeyModule {
             continue
         }
 

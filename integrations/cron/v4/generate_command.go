@@ -14,6 +14,7 @@ import (
     "strings"
     "time"
 
+    melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -24,23 +25,34 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* PruneFlagName and LogsDirectoryFlagName are the generator's flags a deployment names in its scripts: the opt-in emptying of stale destinations, and the directory every entry's log is confined to */
+/* the generator's flags, named as a deployment's scripts spell them */
 const (
-    flagNameOutput               = "out"
+    OutputFlagName               = "out"
     LogsDirectoryFlagName        = "logs-directory"
-    flagNameBinary               = "binary"
-    flagNameDefaultUser          = "user"
-    flagNameHeartbeatPath        = "heartbeat-path"
-    flagNameHeartbeatCommand     = "heartbeat-command"
-    flagNameHeartbeatDestination = "heartbeat-destination"
-    flagNameTemplate             = "template"
+    BinaryFlagName               = "binary"
+    DefaultUserFlagName          = "user"
+    HeartbeatPathFlagName        = "heartbeat-path"
+    HeartbeatCommandFlagName     = "heartbeat-command"
+    HeartbeatDestinationFlagName = "heartbeat-destination"
+    TemplateFlagName             = "template"
     PruneFlagName                = "prune"
-    flagNameImage                = "image"
-    flagNameNamespace            = "namespace"
-    flagNameRestartPolicy        = "restart-policy"
+    ImageFlagName                = "image"
+    NamespaceFlagName            = "namespace"
+    RestartPolicyFlagName        = "restart-policy"
 )
 
 const heartbeatDestinationDefault = "default"
+
+/* GenerateCommandName is the name the generator registers under. */
+const GenerateCommandName = "melody:cron:generate"
+
+/* the codes of the generator's envelope, which a deployment reading the json output matches on */
+const (
+    HeartbeatIgnoredWarningCode         = "cron.heartbeatIgnored"
+    LogDirectoryOwnerUnknownWarningCode = "cron.logDirectoryOwnerUnknown"
+    NothingToWriteWarningCode           = "cron.nothingToWrite"
+    GenerateFailedErrorCode             = "cron.generateFailed"
+)
 
 /* DefaultGeneratorDirectoryMode is the permission the generator creates its directories with when GeneratorConfig.DirectoryMode is left out. */
 const DefaultGeneratorDirectoryMode os.FileMode = 0o755
@@ -110,7 +122,7 @@ func (instance *GenerateCommand) installTemplate(template Template) {
 }
 
 func (instance *GenerateCommand) Name() string {
-    return "melody:cron:generate"
+    return GenerateCommandName
 }
 
 func (instance *GenerateCommand) Description() string {
@@ -125,7 +137,7 @@ func (instance *GenerateCommand) Flags() []clicontract.Flag {
 func (instance *GenerateCommand) ownFlags() []clicontract.Flag {
     return []clicontract.Flag{
         &clicontract.StringFlag{
-            Name:  flagNameOutput,
+            Name:  OutputFlagName,
             Usage: "path where the crontab will be written; overrides the melody.cron.destination_file parameter",
         },
         &clicontract.StringFlag{
@@ -133,27 +145,27 @@ func (instance *GenerateCommand) ownFlags() []clicontract.Flag {
             Usage: "directory used in the log redirection of generated entries; overrides the melody.cron.logs_directory parameter",
         },
         &clicontract.StringFlag{
-            Name:  flagNameBinary,
+            Name:  BinaryFlagName,
             Usage: "absolute path of the binary referenced in crontab entries; overrides the melody.cron.binary parameter; defaults to the running binary when both are empty",
         },
         &clicontract.StringFlag{
-            Name:  flagNameDefaultUser,
+            Name:  DefaultUserFlagName,
             Usage: "system user that runs each entry when the command does not specify one; overrides the melody.cron.user parameter",
         },
         &clicontract.StringFlag{
-            Name:  flagNameHeartbeatPath,
+            Name:  HeartbeatPathFlagName,
             Usage: "if set, a 'touch <path>' entry runs every minute as the default user; overrides the melody.cron.heartbeat_path parameter and the melody.cron.heartbeat.enabled opt-in (which auto-derives <logs-directory>/heartbeat.crontab when neither is set)",
         },
         &clicontract.StringSliceFlag{
-            Name:  flagNameHeartbeatCommand,
+            Name:  HeartbeatCommandFlagName,
             Usage: "argv tokens for a custom heartbeat command (repeat to add tokens). When set, overrides --heartbeat-path",
         },
         &clicontract.StringSliceFlag{
-            Name:  flagNameHeartbeatDestination,
+            Name:  HeartbeatDestinationFlagName,
             Usage: "restrict the heartbeat to the listed destinations (repeat for multiple). Use 'default' for the --out destination, an absolute path for an explicit file, or a relative path matched against dir(--out). When unset, the heartbeat goes to every destination",
         },
         &clicontract.StringFlag{
-            Name:  flagNameTemplate,
+            Name:  TemplateFlagName,
             Usage: "name of the registered template that will render the entries; overrides the melody.cron.template parameter (default: crontab). Built-in templates: crontab, crontab-no-user, k8s",
         },
         &clicontract.BoolFlag{
@@ -161,15 +173,15 @@ func (instance *GenerateCommand) ownFlags() []clicontract.Flag {
             Usage: "empty the destinations in dir(--out) that this generator wrote earlier for this application and this run no longer produces, so an entry retired or moved between versions stops running. Only files carrying the current template's ownership line for this application are touched — a file another application wrote, or one written before the line named the application, is left alone — and destinations outside dir(--out) are never swept",
         },
         &clicontract.StringFlag{
-            Name:  flagNameImage,
+            Name:  ImageFlagName,
             Usage: "container image used by the k8s template; overrides the melody.cron.k8s.image parameter (required by the k8s template)",
         },
         &clicontract.StringFlag{
-            Name:  flagNameNamespace,
+            Name:  NamespaceFlagName,
             Usage: "namespace set on the k8s CronJob manifests; overrides the melody.cron.k8s.namespace parameter (omitted when empty)",
         },
         &clicontract.StringFlag{
-            Name:  flagNameRestartPolicy,
+            Name:  RestartPolicyFlagName,
             Usage: "restartPolicy set on the k8s CronJob pod template; overrides the melody.cron.k8s.restart_policy parameter (default: OnFailure)",
         },
     }
@@ -268,7 +280,7 @@ func (instance *GenerateCommand) runWithConfiguration(
     /* the k8s template ignores the heartbeat, so an explicitly requested one is reported as dropped rather than swallowed or refused */
     if true == options.heartbeatEnabled && true == options.rendersK8s() {
         warnings = append(warnings, reportWarning{
-            code:    "cron.heartbeatIgnored",
+            code:    HeartbeatIgnoredWarningCode,
             message: "cron: heartbeat options are set but the k8s template ignores them; no liveness CronJob will be generated — model cluster liveness with a dedicated scheduled command instead",
         })
     }
@@ -280,7 +292,7 @@ func (instance *GenerateCommand) runWithConfiguration(
 
     for _, unowned := range options.logDirectoryOwnership.unowned {
         warnings = append(warnings, reportWarning{
-            code:    "cron.logDirectoryOwnerUnknown",
+            code:    LogDirectoryOwnerUnknownWarningCode,
             message: unowned.warningMessage(),
         })
     }
@@ -297,7 +309,7 @@ func (instance *GenerateCommand) resolveRunOptions(
 ) (*runOptions, error) {
     options := &runOptions{directoryMode: instance.generator.directoryMode, logsDirectoryCheckOff: instance.generator.logsDirectoryCheckDisabled}
 
-    templateName := resolveDefault(commandContext, configuration, flagNameTemplate, ParameterTemplate)
+    templateName := resolveDefault(commandContext, configuration, TemplateFlagName, ParameterTemplate)
     if "" == templateName {
         templateName = TemplateNameCrontab
     }
@@ -321,12 +333,12 @@ func (instance *GenerateCommand) resolveRunOptions(
     /* a dialect that renders no user column never needs a user to place the heartbeat line */
     rendersUserColumn := template.RendersUserColumn()
 
-    outputPath := resolveDefaultPath(commandContext, configuration, flagNameOutput, ParameterDestinationFile)
+    outputPath := resolveDefaultPath(commandContext, configuration, OutputFlagName, ParameterDestinationFile)
     if "" == outputPath {
         return nil, exception.NewError(
             "cron: no output path configured; set the cli flag or the MELODY_CRON_DESTINATION_FILE key",
             exceptioncontract.Context{
-                "flag":      flagNameOutput,
+                "flag":      OutputFlagName,
                 "parameter": ParameterDestinationFile,
             },
             ErrNoOutputPath,
@@ -358,10 +370,10 @@ func (instance *GenerateCommand) resolveRunOptions(
     options.logsDirectory = logsDirectory
 
     /* a relative melody.cron.binary is anchored under the project like its three sibling paths, while a relative --binary keeps the shell's convention */
-    options.binary = resolveDefaultPath(commandContext, configuration, flagNameBinary, ParameterBinary)
-    options.defaultUserName = resolveDefault(commandContext, configuration, flagNameDefaultUser, ParameterUser)
+    options.binary = resolveDefaultPath(commandContext, configuration, BinaryFlagName, ParameterBinary)
+    options.defaultUserName = resolveDefault(commandContext, configuration, DefaultUserFlagName, ParameterUser)
 
-    heartbeatPath := resolveDefaultPath(commandContext, configuration, flagNameHeartbeatPath, ParameterHeartbeatPath)
+    heartbeatPath := resolveDefaultPath(commandContext, configuration, HeartbeatPathFlagName, ParameterHeartbeatPath)
     if "" == heartbeatPath && "" != logsDirectory {
         autoEnabled, autoEnabledErr := isHeartbeatAutoEnabled(configuration)
         if nil != autoEnabledErr {
@@ -386,20 +398,20 @@ func (instance *GenerateCommand) resolveRunOptions(
     }
     options.heartbeatPath = heartbeatPath
 
-    options.heartbeatCommand = commandContext.StringSlice(flagNameHeartbeatCommand)
-    options.heartbeatRequested = commandContext.StringSlice(flagNameHeartbeatDestination)
+    options.heartbeatCommand = commandContext.StringSlice(HeartbeatCommandFlagName)
+    options.heartbeatRequested = commandContext.StringSlice(HeartbeatDestinationFlagName)
     options.heartbeatEnabled = 0 < len(options.heartbeatCommand) || "" != options.heartbeatPath
     options.prune = commandContext.Bool(PruneFlagName)
 
-    options.image = resolveDefault(commandContext, configuration, flagNameImage, ParameterImage)
-    options.namespace = resolveDefault(commandContext, configuration, flagNameNamespace, ParameterNamespace)
-    options.restartPolicy = resolveDefault(commandContext, configuration, flagNameRestartPolicy, ParameterRestartPolicy)
+    options.image = resolveDefault(commandContext, configuration, ImageFlagName, ParameterImage)
+    options.namespace = resolveDefault(commandContext, configuration, NamespaceFlagName, ParameterNamespace)
+    options.restartPolicy = resolveDefault(commandContext, configuration, RestartPolicyFlagName, ParameterRestartPolicy)
 
     if true == options.heartbeatEnabled && true == rendersUserColumn && "" == options.defaultUserName {
         return nil, exception.NewError(
             "cron: heartbeat is configured but no user is set; pass --user, set the MELODY_CRON_USER key, or remove the heartbeat",
             exceptioncontract.Context{
-                "flag":      flagNameDefaultUser,
+                "flag":      DefaultUserFlagName,
                 "parameter": ParameterUser,
                 "template":  template.Name(),
             },
@@ -752,13 +764,13 @@ func (instance *GenerateCommand) reportWrites(
         }
 
         if "" != emptyMessage {
-            envelope.Warnings = append(envelope.Warnings, output.NewWarning("cron.nothingToWrite", emptyMessage, nil))
+            envelope.Warnings = append(envelope.Warnings, output.NewWarning(NothingToWriteWarningCode, emptyMessage, nil))
         }
 
         if nil != runErr {
             /* the envelope carries the failure's details and cause, and details stays an object when the failure carries no context, so the field keeps its json type on every failure */
             envelope.SetError(
-                "cron.generateFailed",
+                GenerateFailedErrorCode,
                 "the cron manifest generation failed",
                 output.ErrorConfig{
                     Details: errorDetailsOf(runErr),
@@ -1076,7 +1088,7 @@ func resolveHeartbeatDestinations(
 
         if false == destinationSet[candidate] {
             return nil, exception.NewError(
-                fmt.Sprintf("cron: --%s=%q resolves to %q, which is not among the destinations being written (%s)", flagNameHeartbeatDestination, value, candidate, strings.Join(destinationPaths, ", ")),
+                fmt.Sprintf("cron: --%s=%q resolves to %q, which is not among the destinations being written (%s)", HeartbeatDestinationFlagName, value, candidate, strings.Join(destinationPaths, ", ")),
                 exceptioncontract.Context{
                     "requested":         value,
                     "resolved":          candidate,
@@ -1145,8 +1157,8 @@ func expandEntriesForCommand(
             arguments := []string{commandName}
             if 1 < instances {
                 arguments = append(arguments,
-                    fmt.Sprintf("--max-instances=%d", instances),
-                    fmt.Sprintf("--instance-index=%d", index),
+                    fmt.Sprintf("--%s=%d", melodycli.MaxInstancesFlagName, instances),
+                    fmt.Sprintf("--%s=%d", melodycli.InstanceIndexFlagName, index),
                 )
             }
 
@@ -1510,7 +1522,7 @@ func createTheLogsRoot(scheduledCommands []*ScheduledCommand, options *runOption
     }
 
     if false == options.logsDirectoryCheckOff && 0 == logDirectoryEffectiveUserId() && true == requiresLogPath && true == options.logDirectoryOwnership.rendersUserColumn {
-        if refusalErr := judgeTheLogsRoot(root, logsRootWriters(root, scheduledCommands, options, requiresLogPath)); nil != refusalErr {
+        if refusalErr := judgeTheLogsRoot(root, logsRootWriters(root, scheduledCommands, options, requiresLogPath), options.directoryMode&^logDirectoryUmask()); nil != refusalErr {
             return refusalErr
         }
     }
@@ -1602,15 +1614,40 @@ var (
     logDirectoryStat                 = os.Stat
     logDirectoryGroupIds             = func(account *user.User) ([]string, error) { return account.GroupIds() }
     logDirectoryHasAccessControlList = hasAccessControlList
+    logDirectoryUmask                = processUmask
 )
+
+/* processUmask reads the umask from /proc/self/status, since setting it to read it races every file the process creates meanwhile; where it cannot be read it answers none, judging the mode as configured. */
+func processUmask() os.FileMode {
+    status, readErr := os.ReadFile("/proc/self/status")
+    if nil != readErr {
+        return 0
+    }
+
+    for _, line := range strings.Split(string(status), "\n") {
+        value, found := strings.CutPrefix(line, "Umask:")
+        if false == found {
+            continue
+        }
+
+        umask, parseErr := strconv.ParseUint(strings.TrimSpace(value), 8, 32)
+        if nil != parseErr {
+            return 0
+        }
+
+        return os.FileMode(umask).Perm()
+    }
+
+    return 0
+}
 
 const (
     accessWrite  = 0o2
     accessSearch = 0o1
 )
 
-/* judgeTheLogsRoot refuses a root a user an entry runs as could not use: a missing one, which root would create as its own, for a user that writes a file directly in it; an existing one that user cannot write and enter, or, for a user logging in a subdirectory, cannot enter. A user the host does not know, uid 0 under any name, a user whose groups cannot be read and a directory carrying an access control list are not judged, since its mode bits do not tell; a direct writer whose log file exists already is judged on that file. */
-func judgeTheLogsRoot(root string, writers []logsRootWriter) error {
+/* judgeTheLogsRoot refuses a root a user an entry runs as could not use: a missing one, which root would create as its own under createMode, for a user that writes a file directly in it or that logs in a subdirectory and could not enter it; an existing one that user cannot write and enter, or, for a user logging in a subdirectory, cannot enter. A user the host does not know, uid 0 under any name, a user whose groups cannot be read and a directory carrying an access control list are not judged, since its mode bits do not tell; a direct writer whose log file exists already is judged on that file. */
+func judgeTheLogsRoot(root string, writers []logsRootWriter, createMode os.FileMode) error {
     known := make([]logsRootWriter, 0, len(writers))
     accounts := map[string]*user.User{}
     for _, writer := range writers {
@@ -1634,15 +1671,32 @@ func judgeTheLogsRoot(root string, writers []logsRootWriter) error {
         }
 
         missingUsers, missingCommands := make([]string, 0), make([]string, 0)
+        unenterableUsers, unenterableCommands := make([]string, 0), make([]string, 0)
         for _, writer := range known {
             if 0 < len(writer.directFiles) {
                 missingUsers = append(missingUsers, writer.user)
                 missingCommands = append(missingCommands, writer.commands...)
+
+                continue
+            }
+
+            if false == writer.throughRoot {
+                continue
+            }
+
+            groups, groupsKnown := accountGroups(accounts[writer.user])
+            if true == groupsKnown && false == holdsAccess(createMode, "0", "0", accounts[writer.user], groups, accessSearch) {
+                unenterableUsers = append(unenterableUsers, writer.user)
+                unenterableCommands = append(unenterableCommands, writer.commands...)
             }
         }
 
         if 0 == len(missingUsers) {
-            return nil
+            if 0 == len(unenterableUsers) {
+                return nil
+            }
+
+            return logsRootRefusal("cron: the logs directory "+root+" does not exist, and created by a generator running as root it would be root's with the mode "+createMode.String()+", which "+strings.Join(unenterableUsers, ", ")+" could not enter to reach their log subdirectories; create it beforehand with an owner or a mode they can enter, or set GeneratorConfig.DirectoryMode to a mode granting others search", root, unenterableUsers, unenterableCommands, createMode.String())
         }
 
         return logsRootRefusal("cron: the logs directory "+root+" does not exist, and created by a generator running as root it would be root's, where "+strings.Join(missingUsers, ", ")+" write their log files directly; create it beforehand with an owner or a mode they can write, or give those entries log file names in directories of their own", root, missingUsers, missingCommands, "")

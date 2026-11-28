@@ -1,6 +1,7 @@
 package config
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "context"
     "errors"
     "fmt"
@@ -366,6 +367,7 @@ func TestRegisterHttpMiddlewares_TheTopicGateTakesNoSlotWhenItRefuses(t *testing
 
     runtimeInstance := newTrailRuntime(t, &recordingJournalRepository{}, "topic-gate")
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(containercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",
@@ -405,6 +407,7 @@ func TestRegisterHttpMiddlewares_OrdersTheTopicGateTheSlotAndTheRevision(t *test
     serve := func() melodyhttpcontract.Response {
         runtimeInstance := newTrailRuntime(t, &recordingJournalRepository{}, "stream-order")
         firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+            TokenSource:        melodysecurity.NewResolverTokenSource(func(containercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
             Name:               "main",
             Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
             MatcherDescription: "prefix /",

@@ -91,7 +91,7 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginFailure() melodyev
             method = requestInstance.HttpRequest().Method
         }
 
-        payloadErr := payloadInstance.Error()
+        payloadErr := payloadInstance.Err()
         errString := ""
         if nil != payloadErr {
             errString = payloadErr.Error()

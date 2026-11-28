@@ -209,11 +209,13 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
     if 0 < len(methods) {
         attributes[RouteAttributeMethods] = append([]string{}, methods...)
     }
-    if "" != options.Host {
-        attributes[RouteAttributeHost] = options.Host
+    host := strings.ToLower(strings.TrimSpace(options.Host))
+    if "" != host {
+        attributes[RouteAttributeHost] = host
     }
-    if 0 < len(options.Schemes) {
-        attributes[RouteAttributeSchemes] = append([]string{}, options.Schemes...)
+    schemes := normalizeRouteSchemes(options.Schemes)
+    if 0 < len(schemes) {
+        attributes[RouteAttributeSchemes] = append([]string{}, schemes...)
     }
     if 0 < len(options.Locales) {
         attributes[RouteAttributeLocales] = append([]string{}, options.Locales...)
@@ -228,8 +230,8 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
         parts:              parts,
         handler:            handler,
         methods:            methods,
-        host:               options.Host,
-        schemes:            append([]string{}, options.Schemes...),
+        host:               host,
+        schemes:            schemes,
         requirements:       requirements,
         requirementSources: requirementSources,
         defaults:           defaults,
@@ -238,6 +240,20 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
         attributes:         attributes,
         requestType:        options.RequestType,
     }
+}
+
+/* normalizeRouteSchemes answers the declared schemes trimmed and lowered, so the duplicate check compares them as the matcher does. */
+func normalizeRouteSchemes(declaredSchemes []string) []string {
+    if 0 == len(declaredSchemes) {
+        return []string{}
+    }
+
+    schemes := make([]string, 0, len(declaredSchemes))
+    for _, declaredScheme := range declaredSchemes {
+        schemes = append(schemes, strings.ToLower(strings.TrimSpace(declaredScheme)))
+    }
+
+    return schemes
 }
 
 /* normalizeRouteMethods answers the declared methods in the upper case the kernel's HEAD fallback, its Allow header and the duplicate check compare them in. */
@@ -639,11 +655,11 @@ func (instance *Router) registerRouteInTree(root *routeTreeNode, patternSegments
         isLast := segmentIndex == len(patternSegments)-1
 
         if true == strings.HasPrefix(segment, ":") {
-            paramName := strings.TrimPrefix(segment, ":")
+            parameterName := strings.TrimPrefix(segment, ":")
             isOptional := false
-            if true == strings.HasSuffix(paramName, "?") {
+            if true == strings.HasSuffix(parameterName, "?") {
                 isOptional = true
-                paramName = strings.TrimSuffix(paramName, "?")
+                parameterName = strings.TrimSuffix(parameterName, "?")
             }
 
             if true == isOptional {
@@ -652,10 +668,10 @@ func (instance *Router) registerRouteInTree(root *routeTreeNode, patternSegments
                 }
             }
 
-            if nil == currentNode.paramChild {
-                currentNode.paramChild = &routeTreeNode{segment: ":" + paramName}
+            if nil == currentNode.parameterChild {
+                currentNode.parameterChild = &routeTreeNode{segment: ":" + parameterName}
             }
-            currentNode = currentNode.paramChild
+            currentNode = currentNode.parameterChild
 
             if true == isLast {
                 currentNode.routeIndices = append(currentNode.routeIndices, routeIndex)
@@ -720,8 +736,8 @@ func (instance *Router) routeMayEndHere(remainingSegments []string) bool {
 
     for index, segment := range remainingSegments {
         if true == strings.HasPrefix(segment, ":") {
-            paramName := strings.TrimPrefix(segment, ":")
-            if true == strings.HasSuffix(paramName, "?") {
+            parameterName := strings.TrimPrefix(segment, ":")
+            if true == strings.HasSuffix(parameterName, "?") {
                 continue
             }
 
@@ -893,8 +909,8 @@ func (instance *routeTreeNode) collectCandidates(
         }
     }
 
-    if nil != instance.paramChild {
-        instance.paramChild.collectCandidates(pathSegments, segmentIndex+1, result)
+    if nil != instance.parameterChild {
+        instance.parameterChild.collectCandidates(pathSegments, segmentIndex+1, result)
     }
 
     if nil != instance.wildcardSegmentChild {

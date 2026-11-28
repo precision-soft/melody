@@ -2276,10 +2276,15 @@ func TestRelay_TwoTablesOverOneTransportPublishDistinctMessageIds(t *testing.T) 
     }
 }
 
-func TestNewRelay_RefusesAMalformedTransportName(t *testing.T) {
-    for _, transportName := range []string{"-orders", "a b", strings.Repeat("a", 65), "orders/eu"} {
-        expectPanicNamingField(t, "RelayConfig.TransportName", func() {
-            NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{TransportName: transportName})
-        })
+
+func TestRelay_AFailedLeaseReleaseWhoseLoggerPanicsDoesNotTakeTheRunDown(t *testing.T) {
+    lock := &fakeLock{acquire: true, releaseErr: errors.New("release script failed")}
+
+    relay := NewRelay(&fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("a")}}}, &fakeTransport{}, &stringCodec{}, RelayConfig{
+        Locker: &fakeLocker{lock: lock},
+    })
+
+    if _, runErr := runOnceContained(t, relay, relayTestRuntimeWithLogger(&panickingErrorLogger{})); nil != runErr {
+        t.Fatalf("run once: %v", runErr)
     }
 }

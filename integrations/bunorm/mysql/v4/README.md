@@ -33,10 +33,19 @@ defer namedLock.Release(runtime)
 
 ### Plug-and-play registration
 
-The module registers the locker under the core `lock.ServiceLocker` service name, so handlers resolve it with `lock.LockerMustFromResolver`. `ModuleConfig.Locker` is the locker's configuration: nil registers none, a pointer registers it, and one handed with a nil database is refused at boot naming the field:
+The module registers the locker under the core `lock.ServiceLocker` service name, so handlers resolve it with `lock.LockerMustFromResolver`. `ModuleConfig.Locker` is the locker's configuration: nil registers none, a pointer registers it, and one handed with neither `Database` nor `DatabaseFactory`, or with both, is refused at boot naming the field. `Database` is a pool built before the module registers; `DatabaseFactory` is resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens, which the container does not close. A lock's `Acquire` refuses a nil runtime naming `Lock.Acquire`:
 
 ```go
 app.RegisterModule(mysql.NewModule(mysql.ModuleConfig{Database: database, Locker: &mysql.LockerConfig{}}))
+```
+
+```go
+app.RegisterModule(mysql.NewModule(mysql.ModuleConfig{
+    DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        return registry.Database(runtimeInstance, "primary")
+    },
+    Locker: &mysql.LockerConfig{},
+}))
 ```
 
 The configuration is resolved at the registration, so a refused `ReleaseTimeout` panics at the wiring, not at the first lock.
@@ -54,7 +63,7 @@ See the core [`LOCK.md`](../../../../v4/.documentation/package/LOCK.md) package 
 
 ## Provider
 
-The same module also ships the MySQL dialect [`Provider`](./provider.go) for the core [`bunorm`](../../v4) registry. [`mysql.NewProvider`](./provider.go) takes one [`ProviderConfig`](./provider_config.go); connection details (`Host`, `Port`, `Database`, `User`, `Password`) are supplied at open time through the [`bunorm.ConnectionParameters`](../../v4/connection_parameters.go) the manager registry passes to `Open`, an empty `Port` dialling `3306`. Pool, timeout and retry tuning lives in its [`Pool`](./pool_config.go), [`Timeout`](./timeout_config.go) and [`Retry`](./retry_config.go) fields, and its `PostBuildHook` reaches driver options the typed fields do not expose, through the [`mysql.PostBuildHook`](./post_build_hook.go) signature: the hook is handed the opener's runtime, its context ending at the connect timeout. That runtime is whichever caller's opened the pool, the boot's, a command's or the first request's, and its context ends when the open returns: the hook resolves through the runtime's scope what it needs and keeps the services, never the runtime, and reads nothing scoped to a request. A runtime whose scope is nil is refused naming `ProviderConfig.PostBuildHook` when a hook is set.
+The same module also ships the MySQL dialect [`Provider`](./provider.go) for the core [`bunorm`](../../v4) registry. [`mysql.NewProvider`](./provider.go) takes one [`ProviderConfig`](./provider_config.go); connection details (`Host`, `Port`, `Database`, `User`, `Password`) are supplied at open time through the [`bunorm.ConnectionParameters`](../../v4/connection_parameters.go) the manager registry passes to `Open`, an empty `Port` dialling `3306`. The provider implements `bunorm.ConnectionParametersValidator`, so `NewManagerRegistry` refuses a `Port` that is not a decimal port from 1 to 65535 at construction, and `Open` refuses one as a configuration error, never as an outage. Pool, timeout and retry tuning lives in its `Pool`, `Timeout` and `Retry` fields, a [`PoolConfig`](./pool_config.go), a [`TimeoutConfig`](./timeout_config.go) and a [`RetryConfig`](./retry_config.go), and its `PostBuildHook` reaches driver options the typed fields do not expose, through the [`mysql.PostBuildHook`](./post_build_hook.go) signature: the hook is handed the opener's runtime, its context ending at the connect timeout. That runtime is whichever caller's opened the pool, the boot's, a command's or the first request's, and its context ends when the open returns: the hook resolves through the runtime's scope what it needs and keeps the services, never the runtime, and reads nothing scoped to a request. A runtime whose scope is nil is refused naming `ProviderConfig.PostBuildHook` when a hook is set.
 
 ```go
 provider := mysql.NewProvider(mysql.ProviderConfig{

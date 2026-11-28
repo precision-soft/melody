@@ -4,6 +4,7 @@ import (
     "bytes"
     "context"
     "errors"
+    "io"
     "os"
     "path/filepath"
     "slices"
@@ -118,41 +119,15 @@ func newCommandFixtureRuntime(t *testing.T, projectDirectory string) *commandFix
     }
 }
 
-func generateConfigFromArguments(arguments []string) (GenerateConfig, []string) {
-    config := GenerateConfig{}
-    remaining := make([]string, 0, len(arguments))
-
-    for index := 0; index < len(arguments); index++ {
-        switch arguments[index] {
-        case "--package":
-            index++
-            config.PackageName = arguments[index]
-        case "--function":
-            index++
-            config.FunctionName = arguments[index]
-        case "--scoped-function":
-            index++
-            config.ScopedFunctionName = arguments[index]
-        case "--tags":
-            index++
-            config.BuildTags = strings.Split(arguments[index], ",")
-        default:
-            remaining = append(remaining, arguments[index])
-        }
-    }
-
-    return config, remaining
-}
-
 func runGenerateCommand(
     t *testing.T,
     projectDirectory string,
     bindSet *BindSet,
+    config GenerateConfig,
     arguments ...string,
 ) (string, error) {
     t.Helper()
 
-    config, arguments := generateConfigFromArguments(arguments)
     command := NewGenerateCommand(bindSet, config)
     runtimeInstance := newCommandFixtureRuntime(t, projectDirectory)
 
@@ -194,7 +169,7 @@ func appBindSet() *BindSet {
 func TestGenerateCommand_WithoutTheTagTheGatedConstructorIsAbsentAndItsFileIsNamedExcluded(t *testing.T) {
     projectDirectory := newCommandFixtureProject(t)
 
-    output, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), "--report-excluded")
+    output, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), GenerateConfig{}, "--report-excluded")
     if nil != runErr {
         t.Fatalf("expected the generation to succeed, got %v", runErr)
     }
@@ -217,15 +192,14 @@ func TestGenerateCommand_WithoutTheTagTheGatedConstructorIsAbsentAndItsFileIsNam
     }
 }
 
-func TestGenerateCommand_ThreadsTheTagsFlagIntoTheScan(t *testing.T) {
+func TestGenerateCommand_ThreadsTheConfiguredTagsIntoTheScan(t *testing.T) {
     projectDirectory := newCommandFixtureProject(t)
 
     output, runErr := runGenerateCommand(
         t,
         projectDirectory,
         appBindSet(),
-        "--tags",
-        "with_postgres",
+        GenerateConfig{BuildTags: []string{"with_postgres"}},
         "--report-excluded",
     )
     if nil != runErr {
@@ -245,10 +219,10 @@ func TestGenerateCommand_ThreadsTheTagsFlagIntoTheScan(t *testing.T) {
     }
 }
 
-func TestGenerateCommand_RejectsAConstraintExpressionInTheTagsFlag(t *testing.T) {
+func TestGenerateCommand_RejectsAConstraintExpressionInTheConfiguredTags(t *testing.T) {
     projectDirectory := newCommandFixtureProject(t)
 
-    _, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), "--tags", "!with_postgres")
+    _, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), GenerateConfig{BuildTags: []string{"!with_postgres"}})
     if nil == runErr {
         t.Fatalf("expected a constraint expression to fail the command")
     }
@@ -264,7 +238,7 @@ func TestGenerateCommand_StrictFailsOnASkippedConstructor(t *testing.T) {
     brokenBindSet := NewBindSet()
     brokenBindSet.Package(commandFixtureBrokenImportPath, "broken")
 
-    output, runErr := runGenerateCommand(t, projectDirectory, brokenBindSet)
+    output, runErr := runGenerateCommand(t, projectDirectory, brokenBindSet, GenerateConfig{})
     if nil != runErr {
         t.Fatalf("expected a skipped constructor to stay non-fatal without strict, got %v", runErr)
     }
@@ -276,7 +250,7 @@ func TestGenerateCommand_StrictFailsOnASkippedConstructor(t *testing.T) {
     brokenBindSet = NewBindSet()
     brokenBindSet.Package(commandFixtureBrokenImportPath, "broken")
 
-    _, strictErr := runGenerateCommand(t, projectDirectory, brokenBindSet, "--strict")
+    _, strictErr := runGenerateCommand(t, projectDirectory, brokenBindSet, GenerateConfig{}, "--strict")
     if nil == strictErr {
         t.Fatalf("expected strict to fail on a skipped constructor")
     }
@@ -336,12 +310,9 @@ func TestGenerateCommand_WritesTheGeneratedSourceToTheOutPath(t *testing.T) {
         t,
         projectDirectory,
         appBindSet(),
+        GenerateConfig{PackageName: "generated", FunctionName: "RegisterAppServices"},
         "--out",
         filepath.Join("internal", "generated", "wiring_gen.go"),
-        "--package",
-        "generated",
-        "--function",
-        "RegisterAppServices",
     )
     if nil != runErr {
         t.Fatalf("expected the generation to succeed, got %v", runErr)
@@ -384,7 +355,7 @@ func TestGenerateCommand_WritesTheGeneratedSourceToTheOutPath(t *testing.T) {
 func TestGenerateCommand_NamesTheVendorDirectoryOnlyOnRequest(t *testing.T) {
     projectDirectory := newCommandFixtureProject(t)
 
-    quiet, runErr := runGenerateCommand(t, projectDirectory, appBindSet())
+    quiet, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), GenerateConfig{})
     if nil != runErr {
         t.Fatalf("expected the generation to succeed, got %v", runErr)
     }
@@ -393,7 +364,7 @@ func TestGenerateCommand_NamesTheVendorDirectoryOnlyOnRequest(t *testing.T) {
         t.Fatalf("expected the vendor tree to stay unreported by default, got:\n%s", quiet)
     }
 
-    verbose, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), "--report-vendor")
+    verbose, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), GenerateConfig{}, "--report-vendor")
     if nil != runErr {
         t.Fatalf("expected the generation to succeed, got %v", runErr)
     }
@@ -404,49 +375,6 @@ func TestGenerateCommand_NamesTheVendorDirectoryOnlyOnRequest(t *testing.T) {
     }
 }
 
-func TestSplitBuildTags_RejectsAConstraintExpression(t *testing.T) {
-    for _, tags := range []string{"!postgres", "postgres,!mysql", "postgres mysql", "post-gres", "(postgres)"} {
-        buildTags, splitErr := splitBuildTags(tags)
-
-        if nil == splitErr {
-            t.Fatalf("expected %q to be rejected, got tags %v", tags, buildTags)
-        }
-
-        if nil != buildTags {
-            t.Fatalf("expected %q to yield no tags, got %v", tags, buildTags)
-        }
-    }
-}
-
-func TestSplitBuildTags_AcceptsPlainIdentifiers(t *testing.T) {
-    buildTags, splitErr := splitBuildTags(" with_postgres , go1.22,, Integration2 ")
-    if nil != splitErr {
-        t.Fatalf("expected plain identifiers to be accepted: %v", splitErr)
-    }
-
-    expected := []string{"with_postgres", "go1.22", "Integration2"}
-    if len(expected) != len(buildTags) {
-        t.Fatalf("expected %v, got %v", expected, buildTags)
-    }
-
-    for index, tag := range expected {
-        if tag != buildTags[index] {
-            t.Fatalf("expected %v, got %v", expected, buildTags)
-        }
-    }
-}
-
-func TestSplitBuildTags_EmptyInputYieldsNoTags(t *testing.T) {
-    buildTags, splitErr := splitBuildTags("")
-    if nil != splitErr {
-        t.Fatalf("expected an empty tag list to be accepted: %v", splitErr)
-    }
-
-    if nil != buildTags {
-        t.Fatalf("expected an empty tag list to yield no tags, got %v", buildTags)
-    }
-}
-
 func TestGenerateCommand_StrictCarriesEveryViolationInOneRefusal(t *testing.T) {
     projectDirectory := newCommandFixtureProject(t)
 
@@ -454,7 +382,7 @@ func TestGenerateCommand_StrictCarriesEveryViolationInOneRefusal(t *testing.T) {
     bindSet.Name("ghostArgument", "app.ghost")
     bindSet.Package(commandFixtureBrokenImportPath, "broken")
 
-    _, strictErr := runGenerateCommand(t, projectDirectory, bindSet, "--strict")
+    _, strictErr := runGenerateCommand(t, projectDirectory, bindSet, GenerateConfig{}, "--strict")
     if nil == strictErr {
         t.Fatalf("expected strict to fail")
     }
@@ -484,6 +412,7 @@ func TestGenerateCommand_RefusesAnOutPathInsideAScannedDirectory(t *testing.T) {
         t,
         projectDirectory,
         appBindSet(),
+        GenerateConfig{},
         "--out",
         filepath.Join("app", "wiring_gen.go"),
     )
@@ -505,6 +434,7 @@ func TestGenerateCommand_RefusesToOverwriteAFileWithoutTheGeneratedMarker(t *tes
         t,
         projectDirectory,
         appBindSet(),
+        GenerateConfig{},
         "--out",
         filepath.Join("config", "module.go"),
     )
@@ -528,7 +458,7 @@ func TestGenerateCommand_ReplacesAPreviousGeneratedFile(t *testing.T) {
     outArgument := filepath.Join("internal", "generated", "wiring_gen.go")
 
     for run := 0; run < 2; run++ {
-        _, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), "--out", outArgument)
+        _, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), GenerateConfig{}, "--out", outArgument)
         if nil != runErr {
             t.Fatalf("run %d: %v", run, runErr)
         }
@@ -545,7 +475,7 @@ func TestGenerateCommand_AtomicWriteLeavesTheModeAndNoResidue(t *testing.T) {
 
     outArgument := filepath.Join("internal", "generated", "wiring_gen.go")
 
-    _, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), "--out", outArgument)
+    _, runErr := runGenerateCommand(t, projectDirectory, appBindSet(), GenerateConfig{}, "--out", outArgument)
     if nil != runErr {
         t.Fatalf("run: %v", runErr)
     }
@@ -579,7 +509,7 @@ func TestGenerateCommand_ReadsTheContainmentOnPathComponents(t *testing.T) {
         t.Fatalf("mkdir: %v", mkdirErr)
     }
 
-    _, runErr := runGenerateCommand(t, hiddenProject, appBindSet(), "--out", filepath.Join("app", "..hidden", "wiring_gen.go"))
+    _, runErr := runGenerateCommand(t, hiddenProject, appBindSet(), GenerateConfig{}, "--out", filepath.Join("app", "..hidden", "wiring_gen.go"))
     if nil == runErr || false == strings.Contains(runErr.Error(), "the output path lies inside a scanned package directory") {
         t.Fatalf("expected a dot-dot-named directory inside the scanned one to be refused, got %v", runErr)
     }
@@ -596,7 +526,7 @@ func TestGenerateCommand_ReadsTheContainmentOnPathComponents(t *testing.T) {
         _ = os.Chdir(workingDirectory)
     }()
 
-    _, runErr = runGenerateCommand(t, filepath.Base(relativeProject), appBindSet(), "--out", filepath.Join(relativeProject, "app", "wiring_gen.go"))
+    _, runErr = runGenerateCommand(t, filepath.Base(relativeProject), appBindSet(), GenerateConfig{}, "--out", filepath.Join(relativeProject, "app", "wiring_gen.go"))
     if nil == runErr || false == strings.Contains(runErr.Error(), "the output path cannot be related to a scanned package directory") {
         t.Fatalf("expected an output path the scanned directory cannot be related to to be refused, got %v", runErr)
     }
@@ -606,7 +536,7 @@ func TestGenerateCommand_ReadsTheContainmentOnPathComponents(t *testing.T) {
         t.Fatalf("mkdir: %v", mkdirErr)
     }
 
-    if _, runErr = runGenerateCommand(t, siblingProject, appBindSet(), "--out", filepath.Join("appx", "wiring_gen.go")); nil != runErr {
+    if _, runErr = runGenerateCommand(t, siblingProject, appBindSet(), GenerateConfig{}, "--out", filepath.Join("appx", "wiring_gen.go")); nil != runErr {
         t.Fatalf("expected the sibling directory to stay permitted, got %v", runErr)
     }
 }
@@ -830,7 +760,7 @@ func TestGenerateCommand_ReadsTheContainmentThroughSymlinks(t *testing.T) {
         t.Fatalf("symlink: %v", linkErr)
     }
 
-    _, runErr := runGenerateCommand(t, linkedOutProject, appBindSet(), "--out", filepath.Join("generated", "wiring_gen.go"))
+    _, runErr := runGenerateCommand(t, linkedOutProject, appBindSet(), GenerateConfig{}, "--out", filepath.Join("generated", "wiring_gen.go"))
     if nil == runErr || false == strings.Contains(runErr.Error(), "the output path lies inside a scanned package directory") {
         t.Fatalf("expected an out path reaching the scanned directory through a link refused, got %v", runErr)
     }
@@ -843,13 +773,13 @@ func TestGenerateCommand_ReadsTheContainmentThroughSymlinks(t *testing.T) {
     linkedBindSet := NewBindSet()
     linkedBindSet.Package(commandFixtureImportPath, "applink")
 
-    _, runErr = runGenerateCommand(t, linkedScanProject, linkedBindSet, "--out", filepath.Join("app", "wiring_gen.go"))
+    _, runErr = runGenerateCommand(t, linkedScanProject, linkedBindSet, GenerateConfig{}, "--out", filepath.Join("app", "wiring_gen.go"))
     if nil == runErr || false == strings.Contains(runErr.Error(), "the output path lies inside a scanned package directory") {
         t.Fatalf("expected an out path inside a directory scanned through a link refused, got %v", runErr)
     }
 
     siblingProject := newCommandFixtureProject(t)
-    if _, runErr = runGenerateCommand(t, siblingProject, appBindSet(), "--out", filepath.Join("wiring", "wiring_gen.go")); nil != runErr && true == strings.Contains(runErr.Error(), "lies inside a scanned package directory") {
+    if _, runErr = runGenerateCommand(t, siblingProject, appBindSet(), GenerateConfig{}, "--out", filepath.Join("wiring", "wiring_gen.go")); nil != runErr && true == strings.Contains(runErr.Error(), "lies inside a scanned package directory") {
         t.Fatalf("expected an out path beside the scanned directory accepted, got %v", runErr)
     }
 }
@@ -907,18 +837,35 @@ func runGenerateCommandOnTwoStreams(
 ) (string, string, error) {
     t.Helper()
 
-    command := NewGenerateCommand(bindSet, GenerateConfig{})
-    runtimeInstance := newCommandFixtureRuntime(t, projectDirectory)
-
     output := &bytes.Buffer{}
     errorOutput := &bytes.Buffer{}
+
+    runErr := runGenerateCommandOnWriters(t, projectDirectory, bindSet, output, errorOutput, nil, arguments...)
+
+    return output.String(), errorOutput.String(), runErr
+}
+
+func runGenerateCommandOnWriters(
+    t *testing.T,
+    projectDirectory string,
+    bindSet *BindSet,
+    writer io.Writer,
+    errorWriter io.Writer,
+    metadata map[string]any,
+    arguments ...string,
+) error {
+    t.Helper()
+
+    command := NewGenerateCommand(bindSet, GenerateConfig{})
+    runtimeInstance := newCommandFixtureRuntime(t, projectDirectory)
 
     var runErr error
     engineCommand := &clicontract.CommandContext{
         Name:      command.Name(),
         Flags:     command.Flags(),
-        Writer:    output,
-        ErrWriter: errorOutput,
+        Writer:    writer,
+        ErrWriter: errorWriter,
+        Metadata:  metadata,
         ExitErrHandler: func(context.Context, *clicontract.CommandContext, error) {
         },
         Action: func(_ context.Context, actionCommand *clicontract.CommandContext) error {
@@ -929,7 +876,45 @@ func runGenerateCommandOnTwoStreams(
     }
     _ = engineCommand.Run(context.Background(), append([]string{command.Name()}, arguments...))
 
-    return output.String(), errorOutput.String(), runErr
+    return runErr
+}
+
+type failingWriter struct{}
+
+func (instance *failingWriter) Write(payload []byte) (int, error) {
+    return 0, errors.New("the output is closed")
+}
+
+func TestGenerateCommand_AFailedWriteOfTheSourceToTheOutputIsReturned(t *testing.T) {
+    projectDirectory := newCommandFixtureProject(t)
+    errorOutput := &bytes.Buffer{}
+
+    runErr := runGenerateCommandOnWriters(t, projectDirectory, appBindSet(), &failingWriter{}, errorOutput, nil)
+    if nil == runErr || "could not write the generated wiring to the command's output" != runErr.Error() {
+        t.Fatalf("expected the failed write returned, got %v", runErr)
+    }
+
+    if false == strings.Contains(errorOutput.String(), "the output is closed") {
+        t.Fatalf("expected the reason on the error stream, got %q", errorOutput.String())
+    }
+}
+
+func TestGenerateCommand_TheReasonOfARefusalFollowsTheRunsCauseChainDepth(t *testing.T) {
+    projectDirectory := newCommandFixtureProject(t)
+    outputDirectory := filepath.Join(projectDirectory, "generated_wiring")
+    if mkdirErr := os.MkdirAll(outputDirectory, 0o755); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+
+    errorOutput := &bytes.Buffer{}
+    runErr := runGenerateCommandOnWriters(t, projectDirectory, appBindSet(), &bytes.Buffer{}, errorOutput, map[string]any{melodycli.MetadataErrorCauseChainDepth: 1}, "--out", outputDirectory)
+    if nil == runErr {
+        t.Fatalf("expected the directory refused")
+    }
+
+    if "could not inspect the existing output file\n" != errorOutput.String() {
+        t.Fatalf("expected the chain cut at the run's depth, got %q", errorOutput.String())
+    }
 }
 
 func TestGenerateCommand_TheTargetFlagsAreNoLongerParsed(t *testing.T) {

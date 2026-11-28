@@ -42,6 +42,12 @@ func (instance *fakeDatabaseProvider) OpenForMigration(runtimeInstance container
 func newRuntimeWithDatabase(t *testing.T, database *bun.DB) containercontract.Runtime {
     t.Helper()
 
+    return newRuntimeWithDatabaseAndJournal(t, database, nil)
+}
+
+func newRuntimeWithDatabaseAndJournal(t *testing.T, database *bun.DB, journal loggingcontract.Logger) containercontract.Runtime {
+    t.Helper()
+
     registry, registryErr := bunorm.NewManagerRegistry(
         []bunorm.ProviderDefinition{
             bunorm.ProviderDefinition{Name: "primary", Provider: &fakeDatabaseProvider{database: database}, Parameters: testConnectionParameters, IsDefault: true},
@@ -61,6 +67,16 @@ func newRuntimeWithDatabase(t *testing.T, database *bun.DB) containercontract.Ru
         },
         container.RegisterOptions{},
     )
+    if nil != journal {
+        container.MustRegister[loggingcontract.Logger](
+            serviceContainer,
+            logging.ServiceLogger,
+            func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+                return journal, nil
+            },
+            container.RegisterOptions{},
+        )
+    }
 
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 

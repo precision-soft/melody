@@ -101,7 +101,6 @@ func TestLeaderGate_ExactlyOneLeader(t *testing.T) {
         return first.IsLeader() != second.IsLeader()
     }, "expected exactly one of the two gates to lead")
 
-    /* hold the state for a few refresh cycles: still exactly one leader */
     time.Sleep(30 * time.Millisecond)
     if first.IsLeader() == second.IsLeader() {
         t.Fatalf("expected exactly one leader to persist: first=%v second=%v", first.IsLeader(), second.IsLeader())
@@ -1973,5 +1972,19 @@ func TestNewLeaderGate_ALockerAnsweringNoLockIsRefusedAtConstruction(t *testing.
     refusal, isMelodyErr := recovered.(*exception.Error)
     if false == isMelodyErr || false == namesNoLock(refusal) {
         t.Fatalf("expected a panic carrying the no-lock refusal, got %#v", recovered)
+    }
+}
+
+func TestNewLeaderGate_ARefusalOtherThanTheTtlNamesTheFieldTheLockerNamed(t *testing.T) {
+    var recovered any
+    func() {
+        defer func() { recovered = recover() }()
+
+        NewLeaderGate(&nameRefusingLocker{}, "leader", LeaderGateConfig{})
+    }()
+
+    refusal, isMelodyErr := recovered.(*exception.Error)
+    if false == isMelodyErr || "LockerConfig.MaxNameBytes" != refusal.Context()["field"] || "leader" != refusal.Context()["name"] {
+        t.Fatalf("expected the refusal to name the locker's field and the lock, got %#v", recovered)
     }
 }

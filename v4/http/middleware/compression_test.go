@@ -1154,6 +1154,39 @@ func TestCompressionMiddleware_DropsTheContentLengthTheUncompressedBodyDeclared(
     }
 }
 
+func TestCompressionMiddleware_HonoursCacheControlNoTransform(t *testing.T) {
+    body := strings.Repeat("melody ", 200)
+    handler := CompressionMiddleware(CompressionConfig{Level: 6, MinSize: bound.Of(10)})(
+        func(
+            runtimeInstance containercontract.Runtime,
+            writer nethttp.ResponseWriter,
+            request httpcontract.Request,
+        ) (httpcontract.Response, error) {
+            response := http.TextResponse(200, body)
+            response.Headers().Set("Cache-Control", "public, No-Transform, max-age=60")
+
+            return response, nil
+        },
+    )
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/", nil)
+    request.Header.Set("Accept-Encoding", "gzip")
+
+    resultResponse, err := handler(nil, httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if "" != resultResponse.Headers().Get("Content-Encoding") {
+        t.Fatalf("expected a no-transform response left identity, got Content-Encoding %q", resultResponse.Headers().Get("Content-Encoding"))
+    }
+
+    plain, readErr := io.ReadAll(resultResponse.BodyReader())
+    if nil != readErr || body != string(plain) {
+        t.Fatalf("expected the body untouched, got %d bytes and %v", len(plain), readErr)
+    }
+}
+
 func TestCompressionMiddleware_ADeclaredLengthBelowTheMinimumIsTakenWithoutReadingTheBody(t *testing.T) {
     config := CompressionConfig{Level: 6, MinSize: bound.Of(4096)}
     middleware := CompressionMiddleware(config)
@@ -1696,7 +1729,7 @@ func compressedForRequest(t *testing.T, config CompressionConfig, prepare func(r
 func TestCompressionMiddleware_LeavesAnAuthenticatedResponseUncompressedUnlessAskedTo(t *testing.T) {
     credentials := map[string]func(request *nethttp.Request){
         "the session cookie": func(request *nethttp.Request) {
-            request.AddCookie(&nethttp.Cookie{Name: session.SessionCookieName, Value: "abc"})
+            request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "abc"})
         },
         "an authorization header": func(request *nethttp.Request) {
             request.Header.Set("Authorization", "Bearer abc")

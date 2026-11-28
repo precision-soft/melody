@@ -55,6 +55,27 @@ func (instance *ResolverTokenSource) Resolve(runtimeInstance containercontract.R
 
 var _ securitycontract.TokenSource = (*ResolverTokenSource)(nil)
 
+/* NewAnonymousTokenSource builds the source a firewall takes when its TokenSource is left out: it answers the anonymous token on every request and is stateful, so the firewall keeps its forgery check. */
+func NewAnonymousTokenSource() *AnonymousTokenSource {
+    return &AnonymousTokenSource{}
+}
+
+type AnonymousTokenSource struct{}
+
+func (instance *AnonymousTokenSource) Name() string {
+    return "anonymous"
+}
+
+func (instance *AnonymousTokenSource) Stateless() bool {
+    return false
+}
+
+func (instance *AnonymousTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    return NewAnonymousToken(), nil
+}
+
+var _ securitycontract.TokenSource = (*AnonymousTokenSource)(nil)
+
 /* AuthenticatorTokenSourceConfig: the zero value declares the source stateful, the protected answer, since its authenticators are the application's. */
 type AuthenticatorTokenSourceConfig struct {
     /* Stateless declares that every authenticator of the manager reads only a credential the caller presents on every request, nothing a browser attaches by itself. */
@@ -113,7 +134,7 @@ func (instance *AuthenticatorTokenSource) Resolve(runtimeInstance containercontr
         return token, nil
     }
 
-    /* an authenticator that supported the request and answered no user rejected the credentials the request carried, a wrong api key among them: the failure event lets an audit or lockout listener see it, and the request goes on anonymous; a pending second factor is a rejection only when the token says the factor was supplied and refused, since a correct primary credential waiting for its code is the ordinary challenge */
+    /* a supporting authenticator that answered no user rejected the credentials; a pending second factor is a rejection only when the factor was supplied and refused */
     if true == usedAuthenticator && false == token.IsAuthenticated() {
         failureMessage := "security credentials rejected"
         if _, isPending := token.(securitycontract.TwoFactorPending); true == isPending {

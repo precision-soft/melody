@@ -49,8 +49,8 @@ func (instance *container) RegisterScoped(
         )
     }
 
-    /* a scoped registration may not substitute a protected "service." name, which the override path refuses too */
-    if true == strings.HasPrefix(serviceName, "service.") {
+    /* a scoped registration may not substitute a protected name, which the override path refuses too */
+    if true == strings.HasPrefix(serviceName, ProtectedServicePrefix) {
         return exception.NewError(
             "service is protected and cannot be registered as a scoped service",
             map[string]any{

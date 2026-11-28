@@ -220,10 +220,6 @@ func (instance *ServerSentEventBackplane) handle(message rueidis.PubSubMessage) 
 }
 
 func (instance *ServerSentEventBackplane) logError(message string, err error) {
-    if nil == instance.logger {
-        return
-    }
-
     instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
 

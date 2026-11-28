@@ -42,9 +42,9 @@ type HttpClient struct {
     maxResponseBodyBytes int
 }
 
-/* NewHttpClient builds a client over its own net/http transport and idle connection pool: hold the client while the application calls the service, and close it when done, rather than building one per call. A configuration the client cannot honour is refused, naming the field: a limit below its minimum, an unlimited the field does not admit, a base url path without its trailing slash, two spellings of one header, MaxRedirects beside RedirectsDisabled, or a round tripper decorator that is nil or answers nil. */
+/* NewHttpClient builds a client over its own net/http transport and idle connection pool: hold the client while the application calls the service, and close it when done, rather than building one per call. A configuration the client cannot honour is refused, naming the field: a limit below its minimum, an unlimited the field does not admit, a base url that does not parse, is not absolute or has a path without its trailing slash, two spellings of one header, MaxRedirects beside RedirectsDisabled, or a round tripper decorator that is nil or answers nil. */
 func NewHttpClient(config HttpClientConfig) (*HttpClient, error) {
-    if baseUrlErr := refuseBaseUrlWithoutTrailingSlash(config.BaseUrl); nil != baseUrlErr {
+    if baseUrlErr := refuseMalformedBaseUrl(config.BaseUrl); nil != baseUrlErr {
         return nil, baseUrlErr
     }
 

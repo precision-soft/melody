@@ -1,6 +1,7 @@
 package product
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "bytes"
     "context"
     "net/http/httptest"
@@ -197,6 +198,7 @@ func (instance *productDoorFixture) callAt(t *testing.T, handler melodyhttpcontr
     runtimeInstance := melodyruntime.NewRequest(instance.requestContext, instance.container.NewScope())
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",

@@ -20,6 +20,8 @@ const (
 )
 
 type SessionCookiePolicy struct {
+    /* Name is the session cookie's name, session.DefaultSessionCookieName when left out; a name that is not a cookie token is refused at NewKernel. Two applications sharing a host, or a Domain, need two names, since a cookie ignores the port. */
+    Name     string
     Path     string
     Domain   string
     SameSite nethttp.SameSite

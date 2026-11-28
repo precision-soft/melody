@@ -5,13 +5,14 @@
 #   .dev/validate/documentation.sh
 #   .dev/validate/documentation.sh --undocumented [<document or package filter>]
 #
-# The three majors are deliberate near-copies, and their documents drifted independently: a symbol
+# The majors are deliberate near-copies, and their documents drifted independently: a symbol
 # documented for one major stayed undocumented for another that had carried it all along, because
 # nothing compared them. Reading the documents against each other is not enough either — most of the
-# divergence between them is legitimate, since v3 has whole packages the others do not.
+# divergence between them is legitimate, since v3 and v4 have whole packages the others do not.
 #
 # So the check is narrower than "the documents match": for every exported symbol any major's document
-# lists, every OTHER major whose code declares that symbol must document it too. A symbol that only one
+# lists, every OTHER major whose code declares that symbol must document it too. The fourth major is
+# checked against the documents of the first three, and its own documents demand nothing of them. A symbol that only one
 # major implements is documented only there and never reported, and a difference in prose is never
 # reported at all. What is reported is exactly the case where a reader of one major cannot find an API
 # that major ships.
@@ -96,6 +97,17 @@ if [[ 0 -lt ${#UNREADABLE_PATH_STRING_LIST[@]} ]]; then
 fi
 
 MAJOR_DIRECTORY_STRING_LIST=(
+    "."
+    "v2"
+    "v3"
+    "v4"
+)
+
+# the majors whose documents demand an entry of the others. The fourth major is judged against what the
+# first three document and demands nothing of them: its surface was redesigned before its tag, so a door
+# its documents list is a door the frozen majors' documents take up never, and the names its entries share
+# with them are as often another symbol under the same name as the same door.
+DEMANDING_MAJOR_DIRECTORY_STRING_LIST=(
     "."
     "v2"
     "v3"
@@ -1063,7 +1075,7 @@ done < <(find .documentation/package -name "*.md" | sort)
 
 for DOCUMENT_NAME_STRING in "${DOCUMENT_NAME_STRING_LIST[@]}"; do
     ENTRY_UNION_STRING="$(
-        for MAJOR_DIRECTORY_STRING in "${MAJOR_DIRECTORY_STRING_LIST[@]}"; do
+        for MAJOR_DIRECTORY_STRING in "${DEMANDING_MAJOR_DIRECTORY_STRING_LIST[@]}"; do
             DOCUMENT_PATH_STRING="${MAJOR_DIRECTORY_STRING}/.documentation/package/${DOCUMENT_NAME_STRING}"
             if [[ -f "${DOCUMENT_PATH_STRING}" ]]; then
                 extract_documented_entry_list "${DOCUMENT_PATH_STRING}"
@@ -1163,7 +1175,7 @@ for FAMILY_STRING in ${FAMILY_STRING_LIST[@]+"${FAMILY_STRING_LIST[@]}"}; do
     DOCUMENT_NAME_STRING="integrations/${FAMILY_STRING}/README.md"
 
     ENTRY_UNION_STRING="$(
-        for MAJOR_DIRECTORY_STRING in "${MAJOR_DIRECTORY_STRING_LIST[@]}"; do
+        for MAJOR_DIRECTORY_STRING in "${DEMANDING_MAJOR_DIRECTORY_STRING_LIST[@]}"; do
             BINDING_DIRECTORY_STRING="${BINDING_DIRECTORY_STRING_MAP[${FAMILY_STRING}$'\t'${MAJOR_DIRECTORY_STRING}]:-}"
             if [[ "" != "${BINDING_DIRECTORY_STRING}" ]]; then
                 extract_documented_entry_list "${BINDING_DIRECTORY_STRING}/README.md" relative | cut -f1

@@ -6,14 +6,16 @@ import (
     "strings"
     "testing"
 
+    "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 type fakeRoute struct {
-    name     string
-    pattern  string
-    methods  []string
-    priority int
+    name        string
+    pattern     string
+    methods     []string
+    priority    int
+    requestType reflect.Type
 }
 
 func (instance fakeRoute) Name() string                    { return instance.name }
@@ -26,7 +28,7 @@ func (instance fakeRoute) Defaults() map[string]string     { return nil }
 func (instance fakeRoute) Locales() []string               { return nil }
 func (instance fakeRoute) Priority() int                   { return instance.priority }
 func (instance fakeRoute) Attributes() map[string]any      { return nil }
-func (instance fakeRoute) RequestType() reflect.Type        { return nil }
+func (instance fakeRoute) RequestType() reflect.Type        { return instance.requestType }
 
 func keysOf(paths map[string]PathItem) []string {
     keys := make([]string, 0, len(paths))
@@ -1067,5 +1069,80 @@ func TestGenerate_UnnamedRoutesCarryNoOperationId(t *testing.T) {
 
     if true == strings.Contains(string(encoded), "operationId") {
         t.Fatalf("expected no operationId in the serialized document, got %s", encoded)
+    }
+}
+
+func generateRefusal(routes []httpcontract.RouteDefinition, registry *Registry) (recoveredErr error) {
+    defer func() {
+        recoveredValue := recover()
+        if nil == recoveredValue {
+            return
+        }
+
+        refusal, isError := recoveredValue.(error)
+        if false == isError {
+            panic(recoveredValue)
+        }
+
+        recoveredErr = refusal
+    }()
+
+    Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+
+    return nil
+}
+
+func TestGenerate_TheRoutesDeclaredRequestTypeDescribesTheBodyWhenTheDescriptorNamesNone(t *testing.T) {
+    registry := NewRegistry()
+    registry.Describe("products.create", Descriptor{Summary: "Create a product"})
+
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "products.create", pattern: "/products/", methods: []string{"POST"}, requestType: TypeOf[createProductRequest]()},
+    }
+
+    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+
+    operation := document.Paths["/products/"].Post
+    if nil == operation || nil == operation.RequestBody {
+        t.Fatalf("expected the route's request type to describe the body, got %+v", operation)
+    }
+}
+
+func TestGenerate_ADescriptorNamingAnotherRequestTypeThanTheRouteIsRefused(t *testing.T) {
+    registry := NewRegistry()
+    registry.Describe("products.create", Descriptor{RequestType: TypeOf[productResponse]()})
+
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "products.create", pattern: "/products/", methods: []string{"POST"}, requestType: TypeOf[createProductRequest]()},
+    }
+
+    refusal := generateRefusal(routes, registry)
+    if nil == refusal {
+        t.Fatalf("expected two request types for one route to be refused")
+    }
+
+    if "products.create" != exception.LogContext(refusal, exception.LogContextOptions{})["routeName"] {
+        t.Fatalf("expected the refusal to name the route, got %v", exception.LogContext(refusal, exception.LogContextOptions{}))
+    }
+}
+
+func TestGenerate_ADescriptionOfAnUnknownOrEmptyRouteNameIsRefused(t *testing.T) {
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "products.create", pattern: "/products/", methods: []string{"POST"}},
+        fakeRoute{name: "", pattern: "/unnamed/", methods: []string{"GET"}},
+    }
+
+    for _, routeName := range []string{"products.craete", ""} {
+        registry := NewRegistry()
+        registry.Describe(routeName, Descriptor{Summary: "described"})
+
+        refusal := generateRefusal(routes, registry)
+        if nil == refusal {
+            t.Fatalf("expected a description of %q to be refused", routeName)
+        }
+
+        if routeName != exception.LogContext(refusal, exception.LogContextOptions{})["routeName"] {
+            t.Fatalf("expected the refusal to name %q, got %v", routeName, exception.LogContext(refusal, exception.LogContextOptions{}))
+        }
     }
 }

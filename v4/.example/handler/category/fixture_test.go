@@ -1,6 +1,7 @@
 package category
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "bytes"
     "context"
     "encoding/json"
@@ -138,6 +139,7 @@ func (instance *categoryDoorFixture) runtimeFor(roles ...string) melodycontainer
     runtimeInstance := melodyruntime.NewRequest(context.Background(), instance.container.NewScope())
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",

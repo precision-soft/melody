@@ -19,7 +19,7 @@ const notAcceptableMessage = "the accept header refuses every available media ty
 
 /* SerializerManagerConfig is what a manager negotiates with beyond its serializers; the zero value is the default. */
 type SerializerManagerConfig struct {
-    /* MaxAcceptMembers bounds the members of an Accept header the negotiation reads: 64 when left out, at least 1, unlimited refused, since the header is the client's and every member is weighed against every serializer. A header holding more is refused whole with ErrNotAcceptable, a member past the bound possibly carrying a refusal. */
+    /* MaxAcceptMembers bounds the members of an Accept header the negotiation reads: 64 when left out, at least 1, unlimited refused, since the header is the client's and every member is weighed against every serializer. A header holding more, or a member holding more parameters, is refused whole with ErrNotAcceptable, a member past the bound possibly carrying a refusal. */
     MaxAcceptMembers bound.Count
 }
 
@@ -159,7 +159,7 @@ func (instance *SerializerManager) ResolveByAcceptHeader(acceptHeader string) (s
     if true == cut {
         return nil, exception.NewError(
             "the accept header holds more members than the negotiation reads and is refused whole",
-            exceptioncontract.Context{"accept": acceptHeader},
+            exceptioncontract.Context{"accept": internal.BoundDiagnosticText(acceptHeader)},
             ErrNotAcceptable,
         )
     }
@@ -217,7 +217,7 @@ func (instance *SerializerManager) ResolveByAcceptHeader(acceptHeader string) (s
     if len(refusedMimes) == len(candidateMimes) && 0 < len(refusedMimes) {
         return nil, exception.NewError(
             notAcceptableMessage,
-            exceptioncontract.Context{"accept": acceptHeader},
+            exceptioncontract.Context{"accept": internal.BoundDiagnosticText(acceptHeader)},
             ErrNotAcceptable,
         )
     }
@@ -227,5 +227,5 @@ func (instance *SerializerManager) ResolveByAcceptHeader(acceptHeader string) (s
         return serializerInstance, nil
     }
 
-    return nil, exception.NewError("no serializer found for accept header", exceptioncontract.Context{"accept": acceptHeader}, nil)
+    return nil, exception.NewError("no serializer found for accept header", exceptioncontract.Context{"accept": internal.BoundDiagnosticText(acceptHeader)}, nil)
 }

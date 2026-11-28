@@ -502,3 +502,10 @@ func TestNewInMemoryTransport_RefusesUnlimitedHeaderLimitsNamingTheField(t *test
 
     NewInMemoryTransport(InMemoryTransportConfig{Headers: HeaderLimitsConfig{MaxBytes: bound.UnlimitedCount()}})
 }
+
+func TestInMemoryTransport_SendRefusesANilRuntimeNamingTheDoor(t *testing.T) {
+    sendErr := NewInMemoryTransport(InMemoryTransportConfig{}).Send(nil, NewEnvelope("payload", nil))
+    if nil == sendErr || "messagebus.InMemoryTransport.Send" != exception.LogContext(sendErr, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected a nil runtime refused naming the door, got %v", sendErr)
+    }
+}

@@ -13,7 +13,7 @@ import (
 
 /* HttpClientConfig is the configuration of one client. A field left out takes its default: no base url, a 30s timeout, no header, the default transport, a 10 MiB response body cap, no decorator, and redirects followed up to net/http's cap of ten requests. */
 type HttpClientConfig struct {
-    /* BaseUrl is the url a relative target resolves against; its path ends with a slash, or the client is refused. A client with a base refuses a target that leaves its origin, and one without refuses a relative target. */
+    /* BaseUrl is the url a relative target resolves against: absolute, with a scheme and a host, its path ending with a slash, or the client is refused at construction. A client with a base refuses a target that leaves its origin, and one without refuses a relative target. */
     BaseUrl string
 
     /* Timeout bounds one whole exchange: 30s by default, at least 1ms, unlimited admitted. */
@@ -61,15 +61,33 @@ var (
     }
 )
 
-/* refuseBaseUrlWithoutTrailingSlash refuses a base url whose escaped path does not end in a slash: RFC 3986 resolution merges a relative target over the last segment of the base path, so "https://host/v1" + "users" names "https://host/users". An empty path or an empty base url is legal; a base that does not parse is reported, sanitized, on the first request. */
-func refuseBaseUrlWithoutTrailingSlash(baseUrl string) error {
+/* refuseMalformedBaseUrl refuses, naming the field, a base url that does not parse, is not absolute with a host, or whose escaped path does not end in a slash: RFC 3986 resolution merges a relative target over the last segment of the base path, so "https://host/v1" + "users" names "https://host/users". An empty path or an empty base url is legal. The url is reported sanitized. */
+func refuseMalformedBaseUrl(baseUrl string) error {
     if "" == baseUrl {
         return nil
     }
 
     parsedBase, err := url.Parse(baseUrl)
     if nil != err {
-        return nil
+        return exception.NewError(
+            "the base url does not parse",
+            exceptioncontract.Context{
+                "field":   "HttpClientConfig.BaseUrl",
+                "baseUrl": sanitizeUrlForDiagnostics(baseUrl),
+            },
+            exception.NewError(sanitizeUrlParseError(err), nil, nil),
+        )
+    }
+
+    if false == parsedBase.IsAbs() || "" == parsedBase.Host {
+        return exception.NewError(
+            "the base url must be absolute, with a scheme and a host",
+            exceptioncontract.Context{
+                "field":   "HttpClientConfig.BaseUrl",
+                "baseUrl": sanitizeUrlForDiagnostics(baseUrl),
+            },
+            nil,
+        )
     }
 
     path := parsedBase.EscapedPath()
@@ -80,6 +98,7 @@ func refuseBaseUrlWithoutTrailingSlash(baseUrl string) error {
     return exception.NewError(
         "the base url path must end with a slash",
         exceptioncontract.Context{
+            "field":   "HttpClientConfig.BaseUrl",
             "baseUrl": sanitizeUrlForDiagnostics(baseUrl),
         },
         nil,

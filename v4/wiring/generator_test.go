@@ -11,6 +11,7 @@ import (
     "os"
     "path/filepath"
     "reflect"
+    "slices"
     "strings"
     "testing"
     "unicode"
@@ -379,7 +380,7 @@ func TestGenerate_EmptyFunctionNameFallsBackToTheDefault(t *testing.T) {
 }
 
 func TestGenerate_RejectsAPackageNameTheGeneratedFileCannotCarry(t *testing.T) {
-    for _, packageName := range []string{"foo bar", "3pkg", "a.b", "func", "", "_"} {
+    for _, packageName := range []string{"foo bar", "3pkg", "a.b", "func", "_"} {
         _, _, generateErr := Generate(&GenerateRequest{
             ProjectDirectory: fixtureProjectDirectory,
             BindSet:          newFixtureBindSet(),
@@ -1158,4 +1159,194 @@ func readModulePath(t *testing.T, goModPath string) string {
     t.Fatalf("no module line in %s", goModPath)
 
     return ""
+}
+
+func TestGenerate_AnEmptyPackageNameGeneratesTheDefaultPackage(t *testing.T) {
+    source, _, generateErr := Generate(&GenerateRequest{
+        ProjectDirectory: fixtureProjectDirectory,
+        BindSet:          newFixtureBindSet(),
+        Config:           GenerateConfig{FunctionName: "RegisterFixtureServices"},
+    })
+    if nil != generateErr {
+        t.Fatalf("unexpected error: %v", generateErr)
+    }
+
+    if false == strings.Contains(source, "\npackage "+DefaultGeneratePackageName+"\n") {
+        t.Fatalf("expected the default package clause, got:\n%s", source)
+    }
+}
+
+func TestGenerate_RefusesAConstraintExpressionAmongTheBuildTags(t *testing.T) {
+    _, _, generateErr := Generate(&GenerateRequest{
+        ProjectDirectory: fixtureProjectDirectory,
+        BindSet:          newFixtureBindSet(),
+        Config:           GenerateConfig{PackageName: "wiring", BuildTags: []string{"!with_postgres"}},
+    })
+    if nil == generateErr || false == strings.Contains(generateErr.Error(), "plain tag identifier") {
+        t.Fatalf("expected the constraint expression refused, got %v", generateErr)
+    }
+}
+
+func TestNormalizeBuildTags_RejectsAConstraintExpression(t *testing.T) {
+    for _, tags := range [][]string{{"!postgres"}, {"postgres", "!mysql"}, {"postgres mysql"}, {"post-gres"}, {"(postgres)"}, {"postgres,mysql"}} {
+        buildTags, normalizeErr := normalizeBuildTags(tags)
+
+        if nil == normalizeErr {
+            t.Fatalf("expected %q to be rejected, got tags %v", tags, buildTags)
+        }
+
+        if nil != buildTags {
+            t.Fatalf("expected %q to yield no tags, got %v", tags, buildTags)
+        }
+    }
+}
+
+func TestNormalizeBuildTags_TrimsPlainIdentifiersAndDropsEmptyOnes(t *testing.T) {
+    buildTags, normalizeErr := normalizeBuildTags([]string{" with_postgres ", "go1.22", "", " ", "Integration2"})
+    if nil != normalizeErr {
+        t.Fatalf("expected plain identifiers to be accepted: %v", normalizeErr)
+    }
+
+    if false == slices.Equal([]string{"with_postgres", "go1.22", "Integration2"}, buildTags) {
+        t.Fatalf("unexpected tags %v", buildTags)
+    }
+}
+
+func TestNormalizeBuildTags_NoTagsYieldNone(t *testing.T) {
+    buildTags, normalizeErr := normalizeBuildTags(nil)
+    if nil != normalizeErr || 0 != len(buildTags) {
+        t.Fatalf("expected no tags, got %v %v", buildTags, normalizeErr)
+    }
+}
+
+func TestResolveArguments_RefusesAPointerToAContext(t *testing.T) {
+    resolveErr := resolveLifetime(t, &Constructor{
+        Name:      "NewHolder",
+        File:      "holder.go",
+        Line:      3,
+        Arguments: []*Argument{{Name: "ctx", Type: &TypeReference{Expression: "*context.Context", Qualifier: "context", ImportPath: "context", IsPointer: true}}},
+    })
+
+    if nil == resolveErr || "a pointer to a context cannot be resolved: take context.Context" != exception.FromError(resolveErr).Message() || "ctx" != exception.FromError(resolveErr).Context()["argument"] || nil != exception.FromError(resolveErr).Context()["door"] {
+        t.Fatalf("expected the pointer refused naming the argument, got %v", resolveErr)
+    }
+}
+
+var contextArgument = &Argument{Name: "ctx", Type: &TypeReference{Expression: "context.Context", Qualifier: "context", ImportPath: "context"}, IsContext: true}
+
+func keptField(expression string, importPath string) []*FieldReference {
+    return []*FieldReference{{Name: "name", Type: &TypeReference{Expression: "string"}}, {Name: "kept", Type: &TypeReference{Expression: expression, ImportPath: importPath}}}
+}
+
+func TestGenerate_RefusesAProcessConstructorKeepingTheResolutionContext(t *testing.T) {
+    runtimeArgument := &Argument{Name: "runtimeInstance", Type: &TypeReference{Expression: "containercontract.Runtime", ImportPath: containerContractImportPath}, IsRuntime: true}
+
+    for _, testCase := range []struct {
+        argument *Argument
+        fields   []*FieldReference
+    }{
+        {contextArgument, keptField("context.Context", "context")},
+        {contextArgument, keptField("*context.CancelFunc", "context")},
+        {contextArgument, keptField("containercontract.Runtime", containerContractImportPath)},
+        {runtimeArgument, keptField("context.Context", "context")},
+    } {
+        resolveErr := resolveLifetime(t, &Constructor{Name: "NewWorker", File: "worker.go", Line: 7, Arguments: []*Argument{testCase.argument}, ReturnFields: testCase.fields})
+
+        refusal := exception.FromError(resolveErr)
+        if nil == resolveErr || false == strings.HasPrefix(refusal.Message(), "a process service that takes its resolution cannot keep a context") || "kept" != refusal.Context()["field"] || "NewWorker" != refusal.Context()["constructor"] || "worker.go" != refusal.Context()["file"] || 7 != refusal.Context()["line"] || "//melody:keeps-context" != refusal.Context()["door"] {
+            t.Fatalf("%s: expected the kept resolution refused naming the constructor, the field and the door, got %v", testCase.fields[1].Type.Expression, resolveErr)
+        }
+    }
+}
+
+func TestGenerate_AdmitsAScopedConstructorKeepingTheResolutionContext(t *testing.T) {
+    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewWorker", IsScoped: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
+        t.Fatalf("expected a scoped constructor admitted, got %v", resolveErr)
+    }
+}
+
+func TestGenerate_AdmitsAProcessConstructorUsingTheContextWithoutKeepingIt(t *testing.T) {
+    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewWarm", Arguments: []*Argument{contextArgument}, ReturnFields: keptField("string", "")}); nil != resolveErr {
+        t.Fatalf("expected a context read while building admitted, got %v", resolveErr)
+    }
+
+    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewOwner", ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
+        t.Fatalf("expected a struct keeping a context it was not handed admitted, got %v", resolveErr)
+    }
+}
+
+var requestLifetimeArguments = []*TypeReference{
+    {Expression: "containercontract.Scope", ImportPath: "github.com/precision-soft/melody/v4/container/contract"},
+    {Expression: "httpcontract.Request", ImportPath: "github.com/precision-soft/melody/v4/http/contract"},
+    {Expression: "httpcontract.RequestContext", ImportPath: "github.com/precision-soft/melody/v4/http/contract"},
+    {Expression: "httpcontract.Response", ImportPath: "github.com/precision-soft/melody/v4/http/contract"},
+    {Expression: "securitycontract.Token", ImportPath: "github.com/precision-soft/melody/v4/security/contract"},
+    {Expression: "sessioncontract.Session", ImportPath: "github.com/precision-soft/melody/v4/session/contract"},
+}
+
+func TestGenerate_RefusesAProcessConstructorTakingARequestLifetimeValue(t *testing.T) {
+    for _, argumentType := range requestLifetimeArguments {
+        resolveErr := resolveLifetime(t, &Constructor{Name: "NewHolder", Arguments: []*Argument{{Name: "value", Type: argumentType}}})
+
+        if nil == resolveErr || false == strings.HasPrefix(exception.FromError(resolveErr).Message(), "a process service cannot be built from a value of one request") || "value" != exception.FromError(resolveErr).Context()["argument"] || "//melody:scoped" != exception.FromError(resolveErr).Context()["door"] {
+            t.Fatalf("%s: expected the request value refused naming the argument and the scoped door, got %v", argumentType.Expression, resolveErr)
+        }
+    }
+}
+
+func TestGenerate_AdmitsAScopedConstructorTakingARequestLifetimeValue(t *testing.T) {
+    for _, argumentType := range requestLifetimeArguments {
+        if resolveErr := resolveLifetime(t, &Constructor{Name: "NewHolder", IsScoped: true, Arguments: []*Argument{{Name: "value", Type: argumentType}}}); nil != resolveErr {
+            t.Fatalf("%s: expected a scoped constructor admitted, got %v", argumentType.Expression, resolveErr)
+        }
+    }
+}
+
+func TestRequestLifetimeTypes_ListsEveryRequestValueOfTheFourthMajor(t *testing.T) {
+    if len(requestLifetimeArguments) != len(requestLifetimeTypes) {
+        t.Fatalf("expected the table of the refusal pin to cover every listed type, got %d of %d", len(requestLifetimeArguments), len(requestLifetimeTypes))
+    }
+
+    for key := range requestLifetimeTypes {
+        separatorIndex := strings.LastIndex(key, ".")
+        importPath, name := key[:separatorIndex], key[separatorIndex+1:]
+
+        directory := filepath.Join("..", strings.TrimPrefix(importPath, "github.com/precision-soft/melody/v4/"))
+        entries, readErr := os.ReadDir(directory)
+        if nil != readErr {
+            t.Fatalf("%s: the package of a listed type does not exist: %v", key, readErr)
+        }
+
+        declared := false
+        for _, entry := range entries {
+            if true == entry.IsDir() || false == strings.HasSuffix(entry.Name(), ".go") {
+                continue
+            }
+
+            content, _ := os.ReadFile(filepath.Join(directory, entry.Name()))
+            if true == strings.Contains(string(content), "\ntype "+name+" interface") {
+                declared = true
+            }
+        }
+
+        if false == declared {
+            t.Fatalf("%s: the listed type is not declared, so a rename orphaned the row", key)
+        }
+    }
+}
+
+func TestGenerate_TheOffDoorAdmitsAKeptContext(t *testing.T) {
+    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewWorker", KeepsContext: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
+        t.Fatalf("expected the door to admit a kept context, got %v", resolveErr)
+    }
+
+    for name, constructor := range map[string]*Constructor{
+        "nothing kept": {Name: "NewWarm", KeepsContext: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("string", "")},
+        "scoped":       {Name: "NewWorker", KeepsContext: true, IsScoped: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("context.Context", "context")},
+    } {
+        resolveErr := resolveLifetime(t, constructor)
+        if nil == resolveErr || false == strings.Contains(exception.FromError(resolveErr).Message(), "admits nothing: remove it") || nil != exception.FromError(resolveErr).Context()["door"] {
+            t.Fatalf("%s: expected a door that admits nothing refused naming no door, got %v", name, resolveErr)
+        }
+    }
 }

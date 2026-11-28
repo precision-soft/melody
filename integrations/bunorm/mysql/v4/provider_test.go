@@ -1879,3 +1879,22 @@ func captureStandardErrorOf(t *testing.T, action func()) {
     _, _ = io.ReadAll(readEnd)
     _ = readEnd.Close()
 }
+
+func TestProviderOpen_RefusesANonNumericPortWithoutFilingItUnreachable(t *testing.T) {
+    _, openErr := NewProvider(ProviderConfig{Retry: singleAttemptRetry}).Open(testRuntime(), newTestParameters("mysql", "my", "melody", "melody", ""), nil)
+    if false == errors.Is(openErr, bunorm.ErrConnectionPortIsInvalid) || true == errors.Is(openErr, bunorm.ErrDatabaseUnreachable) {
+        t.Fatalf("expected the port refused as a configuration error, got %v", openErr)
+    }
+}
+
+func TestProvider_ValidateConnectionParametersRefusesAnInvalidPort(t *testing.T) {
+    provider := NewProvider(ProviderConfig{})
+
+    if validateErr := provider.ValidateConnectionParameters(bunorm.ConnectionParameters{Host: "mysql", Database: "melody", Port: "my"}); false == errors.Is(validateErr, bunorm.ErrConnectionPortIsInvalid) {
+        t.Fatalf("expected the port refused, got %v", validateErr)
+    }
+
+    if validateErr := provider.ValidateConnectionParameters(bunorm.ConnectionParameters{Host: "mysql", Database: "melody"}); nil != validateErr {
+        t.Fatalf("expected the parameters admitted, got %v", validateErr)
+    }
+}

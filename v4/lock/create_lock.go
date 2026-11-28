@@ -26,3 +26,17 @@ func CreateLock(locker lockcontract.Locker, name string, options lockcontract.Cr
 
     return createdLock, nil
 }
+
+/* constructionRefusalContext answers the context of a construction-time CreateLock refusal: the ttl field when the locker refused the ttl, else the field the locker named itself, none when it named none */
+func constructionRefusalContext(createErr error, ttlField string) exceptioncontract.Context {
+    lockerField, _ := exception.FromError(createErr).Context()["field"].(string)
+    if true == exception.ChainIs(createErr, lockcontract.ErrUnlimitedTtlRefused) || lockcontract.LockTtlRule().Name == lockerField {
+        return exceptioncontract.Context{"field": ttlField}
+    }
+
+    if "" == lockerField {
+        return exceptioncontract.Context{}
+    }
+
+    return exceptioncontract.Context{"field": lockerField}
+}

@@ -9,8 +9,8 @@ import (
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     "github.com/precision-soft/melody/v4/exception"
-    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )

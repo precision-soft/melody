@@ -172,3 +172,30 @@ func TestAuthenticatorManager_ANilRuntimeIsRefusedBeforeAnyAuthenticator(t *test
         })
     }
 }
+
+type runtimeRecordingAuthenticator struct {
+    runtimes []containercontract.Runtime
+}
+
+func (instance *runtimeRecordingAuthenticator) Supports(request httpcontract.Request) bool {
+    return true
+}
+
+func (instance *runtimeRecordingAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    return NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil), nil
+}
+
+func TestAuthenticatorManager_HandsItsRuntimeToTheAuthenticator(t *testing.T) {
+    authenticator := &runtimeRecordingAuthenticator{}
+    runtimeInstance := newTestRuntime()
+
+    if _, _, err := NewAuthenticatorManager([]securitycontract.Authenticator{authenticator}).Authenticate(runtimeInstance, newFirewallTestRequest("/x")); nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if 1 != len(authenticator.runtimes) || runtimeInstance != authenticator.runtimes[0] {
+        t.Fatalf("expected the authenticator handed the manager's runtime, got %v", authenticator.runtimes)
+    }
+}

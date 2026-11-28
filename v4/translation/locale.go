@@ -88,17 +88,17 @@ func baseLocale(locale string) string {
 }
 
 func pluralCategory(locale string, number float64) string {
-    n := math.Abs(number)
-    i := math.Trunc(n)
-    hasFraction := n != i
+    absoluteValue := math.Abs(number)
+    integerPart := math.Trunc(absoluteValue)
+    hasFraction := absoluteValue != integerPart
 
     switch strings.ToLower(baseLocale(locale)) {
     case "ro", "mo":
-        return romanianPluralCategory(n, i, hasFraction)
+        return romanianPluralCategory(absoluteValue, integerPart, hasFraction)
     case "ru":
-        return russianPluralCategory(i, hasFraction)
+        return russianPluralCategory(integerPart, hasFraction)
     default:
-        if false == hasFraction && 1 == i {
+        if false == hasFraction && 1 == integerPart {
             return "one"
         }
 
@@ -106,26 +106,26 @@ func pluralCategory(locale string, number float64) string {
     }
 }
 
-func romanianPluralCategory(n float64, i float64, hasFraction bool) string {
-    if false == hasFraction && 1 == i {
+func romanianPluralCategory(absoluteValue float64, integerPart float64, hasFraction bool) string {
+    if false == hasFraction && 1 == integerPart {
         return "one"
     }
 
-    mod100 := math.Mod(i, 100)
-    if true == hasFraction || 0 == n || (mod100 >= 1 && mod100 <= 19) {
+    mod100 := math.Mod(integerPart, 100)
+    if true == hasFraction || 0 == absoluteValue || (mod100 >= 1 && mod100 <= 19) {
         return "few"
     }
 
     return "other"
 }
 
-func russianPluralCategory(i float64, hasFraction bool) string {
+func russianPluralCategory(integerPart float64, hasFraction bool) string {
     if true == hasFraction {
         return "other"
     }
 
-    mod10 := math.Mod(i, 10)
-    mod100 := math.Mod(i, 100)
+    mod10 := math.Mod(integerPart, 10)
+    mod100 := math.Mod(integerPart, 100)
 
     if 1 == mod10 && 11 != mod100 {
         return "one"

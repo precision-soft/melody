@@ -8,9 +8,11 @@ import (
     "strings"
 
     examplejournal "github.com/precision-soft/melody/v4/.example/journal"
+    exampleroute "github.com/precision-soft/melody/v4/.example/route"
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     exampleurl "github.com/precision-soft/melody/v4/.example/url"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -35,6 +37,8 @@ var ErrPageNotFound = errors.New("page not found")
 var pages embed.FS
 
 const csrfTokenPlaceholder = "{{csrf_token}}"
+
+const websocketPathPlaceholder = "{{websocket_path}}"
 
 func Load(fileName string) (string, error) {
     content, err := pages.ReadFile(fileName)
@@ -71,6 +75,20 @@ func Html(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcon
 
     htmlString = strings.ReplaceAll(htmlString, "{{viewer_json}}", escapeForSingleQuotedScript(string(viewerJson)))
 
+    /* the socket target is generated from its route name like every other target a page reaches; a page that cannot generate it renders without one, its bell left disabled, and the loss is journaled */
+    if true == strings.Contains(htmlString, websocketPathPlaceholder) {
+        websocketPath, websocketPathErr := generatedWebsocketPath(runtimeInstance)
+        if nil != websocketPathErr {
+            websocketPath = ""
+            examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
+                "page rendered without its websocket path",
+                melodyexception.LogContext(websocketPathErr, melodyexception.LogContextOptions{Extra: melodyloggingcontract.Context{"page": fileName}}),
+            )
+        }
+
+        htmlString = strings.ReplaceAll(htmlString, websocketPathPlaceholder, escapeForSingleQuotedScript(websocketPath))
+    }
+
     /* only a page that carries the placeholder issues the secret: the login page must not write one into an anonymous session */
     if true == strings.Contains(htmlString, csrfTokenPlaceholder) {
         csrfToken, csrfTokenErr := melodyhttp.CsrfToken(request)
@@ -86,6 +104,15 @@ func Html(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcon
     }
 
     return melodyhttp.HtmlResponse(statusCode, htmlString)
+}
+
+func generatedWebsocketPath(runtimeInstance melodycontainercontract.Runtime) (string, error) {
+    urlGenerator, resolveErr := melodyruntime.FromRuntime[melodyhttpcontract.UrlGenerator](runtimeInstance, melodyhttp.ServiceUrlGenerator)
+    if nil != resolveErr {
+        return "", resolveErr
+    }
+
+    return urlGenerator.GeneratePath(exampleroute.WebsocketName, melodyhttpcontract.PathOptions{})
 }
 
 type viewerPayload struct {

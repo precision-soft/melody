@@ -17,14 +17,10 @@ import (
 type noopLoginHandler struct{}
 
 func (instance *noopLoginHandler) Login(
-    runtimeInstance containercontract.Runtime,
-    request httpcontract.Request,
-    input securitycontract.LoginInput,
+    _ containercontract.Runtime,
+    _ httpcontract.Request,
+    _ securitycontract.LoginInput,
 ) (*securitycontract.LoginResult, error) {
-    _ = runtimeInstance
-    _ = request
-    _ = input
-
     return &securitycontract.LoginResult{Token: security.NewAnonymousToken(), Response: nil}, nil
 }
 
@@ -33,14 +29,10 @@ var _ securitycontract.LoginHandler = (*noopLoginHandler)(nil)
 type noopLogoutHandler struct{}
 
 func (instance *noopLogoutHandler) Logout(
-    runtimeInstance containercontract.Runtime,
-    request httpcontract.Request,
-    input securitycontract.LogoutInput,
+    _ containercontract.Runtime,
+    _ httpcontract.Request,
+    _ securitycontract.LogoutInput,
 ) (*securitycontract.LogoutResult, error) {
-    _ = runtimeInstance
-    _ = request
-    _ = input
-
     return &securitycontract.LogoutResult{Response: nil}, nil
 }
 

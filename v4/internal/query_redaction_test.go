@@ -109,3 +109,47 @@ func TestRedactRefererForDiagnostics_RedactsTheQueryAndDropsTheFragmentAndTheUse
         }
     }
 }
+
+func TestRedactRefererForDiagnostics_AnUnparsableRefererDropsItsUserInformation(t *testing.T) {
+    for referer, expected := range map[string]string{
+        "https://user:s3cr3t@example.com/%zz?token=s3cr3t": "https://example.com/%zz",
+        "https://user:s3cr3t@example.com/%zz":              "https://example.com/%zz",
+        "//user:s3cr3t@example.com/%zz#f":                  "//example.com/%zz",
+    } {
+        if actual := RedactRefererForDiagnostics(referer); expected != actual {
+            t.Fatalf("expected the referer %q to be journaled as %q, got %q", referer, expected, actual)
+        }
+    }
+}
+
+func TestRedactUrlUserInfoForDiagnostics_DropsTheUserInformationParsedOrNot(t *testing.T) {
+    for value, expected := range map[string]string{
+        "":                                     "",
+        "https://example.com/app":              "https://example.com/app",
+        "https://user:s3cr3t@example.com/app":  "https://example.com/app",
+        "https://user:s3cr3t@example.com?a=1":  "https://example.com?a=1",
+        "https://user:s3cr3t@example.com/%zz":  "https://example.com/%zz",
+        "https://us@er:s3cr3t@example.com":     "https://example.com",
+        "user:s3cr3t@example.com":              "example.com",
+        "https://example.com/path@segment":     "https://example.com/path@segment",
+        "//user:s3cr3t@example.com/app":        "//example.com/app",
+    } {
+        if actual := RedactUrlUserInfoForDiagnostics(value); expected != actual {
+            t.Fatalf("expected %q to be written as %q, got %q", value, expected, actual)
+        }
+    }
+}
+
+func TestRedactUrlUserInfoForDiagnostics_APasswordHoldingARawDelimiterIsNeverQuoted(t *testing.T) {
+    for _, password := range []string{"s3/cr3t", "s3?cr3t", "s3#cr3t"} {
+        value := "https://user:" + password + "@example.com/app"
+
+        if actual := RedactUrlUserInfoForDiagnostics(value); "https://example.com/app" != actual {
+            t.Fatalf("expected %q to be written as %q, got %q", value, "https://example.com/app", actual)
+        }
+
+        if actual := RedactRefererForDiagnostics(value + "?token=t0ken"); "https://example.com/app" != actual {
+            t.Fatalf("expected the referer %q to be journaled as %q, got %q", value+"?token=t0ken", "https://example.com/app", actual)
+        }
+    }
+}

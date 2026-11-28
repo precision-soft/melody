@@ -119,11 +119,20 @@ func (instance *Recorder) record(
     before any,
     after any,
 ) error {
-    changes := changeSetWithIgnore(before, after, instance.registry.ignoredFieldsFor(entity), instance.registry.encryptedColumnsUnmasked)
+    ignoredFields := instance.registry.ignoredFieldsFor(entity)
+    changes := changeSetWithIgnore(before, after, ignoredFields, instance.registry.encryptedColumnsUnmasked)
 
     payload, marshalErr := json.Marshal(changes)
     if nil != marshalErr {
         return exception.NewError("could not encode the audit change-set", map[string]any{"entity": entity}, marshalErr)
+    }
+
+    journalPayload := []byte{}
+    if true == instance.registry.encryptedColumnsUnmasked {
+        journalPayload, marshalErr = json.Marshal(changeSetWithIgnore(before, after, ignoredFields, false))
+        if nil != marshalErr {
+            return exception.NewError("could not encode the audit change-set", map[string]any{"entity": entity}, marshalErr)
+        }
     }
 
     entry := Entry{
@@ -134,6 +143,8 @@ func (instance *Recorder) record(
         Changes:       string(payload),
         Actor:         ActorFromContext(ctx),
         CreatedAt:     time.Now(),
+
+        journalChanges: string(journalPayload),
     }
 
     table := instance.registry.tableFor(entity)
@@ -161,14 +172,14 @@ func (instance *Recorder) deadLetter(table string, entry Entry, saveErr error) {
         return
     }
 
-    /* the record carries the whole cause chain and context, and the change-set as the trail would store it, already redacted: on the unbound path it is the fallback store of the entry, and on a transaction's path it may journal a change-set that was not committed, so a reader replays it against the trail, never against the data */
+    /* the journaled change-set is masked whatever EncryptedColumnsUnmasked says, and on a transaction's path it may never have been committed */
     logger.Error("audit entry could not be stored; dead-lettering", exception.LogContext(saveErr, exception.LogContextOptions{
         Extra: map[string]any{
             "table":         table,
             "entity":        entry.Entity,
             "entityId":      entry.EntityId,
             "operation":     entry.Operation,
-            "changes":       entry.Changes,
+            "changes":       entry.deadLetterChanges(),
             "actor":         entry.Actor,
             "transactionId": entry.TransactionId,
             "createdAt":     entry.CreatedAt,

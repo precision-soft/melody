@@ -1,9 +1,12 @@
 package bunorm
 
 import (
+    "strconv"
+
     "github.com/uptrace/bun"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -16,4 +19,23 @@ type Provider interface {
     Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error)
 
     OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error)
+}
+
+/* ConnectionParametersValidator is implemented by a provider that can name, before any open, the parameters it will never open with; NewManagerRegistry asks it for every definition it is handed, so the refusal surfaces at construction instead of at the first open. */
+type ConnectionParametersValidator interface {
+    ValidateConnectionParameters(parameters ConnectionParameters) error
+}
+
+/* ValidatePort answers nil for a port left out, which takes the provider's default, and for a decimal port from 1 to 65535, and a refusal under ErrConnectionPortIsInvalid otherwise, since a port the dialer cannot read reaches it as a host name lookup and reads as an outage. */
+func ValidatePort(port string) error {
+    if "" == port {
+        return nil
+    }
+
+    value, parseErr := strconv.Atoi(port)
+    if nil != parseErr || 1 > value || 65535 < value || strconv.Itoa(value) != port {
+        return exception.NewError(ErrConnectionPortIsInvalid.Error(), map[string]any{"port": port, "field": "ConnectionParameters.Port"}, ErrConnectionPortIsInvalid)
+    }
+
+    return nil
 }

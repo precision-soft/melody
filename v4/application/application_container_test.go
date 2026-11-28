@@ -161,6 +161,16 @@ func TestApplicationRegisterService_PanicsAfterBoot(t *testing.T) {
     }, "may not register services after boot")
 }
 
+func TestApplicationReservePhaseService_PanicsAfterBoot(t *testing.T) {
+    applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
+
+    applicationInstance.Boot()
+
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = applicationInstance.ReservePhaseService("service.test.phase", containercontract.KindRequest)
+    }, "may not reserve phase services after boot")
+}
+
 type anonymousProbeTokenSource struct{}
 
 func (instance *anonymousProbeTokenSource) Name() string {

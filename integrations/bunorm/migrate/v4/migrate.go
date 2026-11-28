@@ -5,9 +5,9 @@ import (
     "fmt"
     "io"
     "os"
-    "strings"
 
     "github.com/precision-soft/melody/v4/cli"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
 )
 
@@ -59,7 +59,7 @@ func runnerOptionsFromContext(ctx context.Context) (RunnerOptions, bool) {
 }
 
 /* RunQueries executes the queries in order, printing each under the direction and the migration's name, and stops at the first failure naming the step. The posture is the option's where set, the command's otherwise: a migration passes on the context it is given, which carries the command's writer and colour, and one that drops it prints to standard output. It takes that context, never a runtime, since its caller is a bun migration function, whose signature is bun's. */
-func RunQueries(ctx context.Context, db *bun.DB, direction string, migrationName string, queries []Query, options RunnerOptions) error {
+func RunQueries(ctx context.Context, database *bun.DB, direction string, migrationName string, queries []Query, options RunnerOptions) error {
     commandOption, _ := runnerOptionsFromContext(ctx)
 
     /* an option that names no writer takes the one the command prints under, so a migration that passes its own option to set the colour alone does not print its per-query lines past the writer its command chose, into the middle of a --format=json document */
@@ -71,16 +71,16 @@ func RunQueries(ctx context.Context, db *bun.DB, direction string, migrationName
         writer = os.Stdout
     }
     total := len(queries)
-    printer := &migrationPrinter{writer: writer, noColor: options.NoColor || commandOption.NoColor, warn: emptyMigrationWarnerFromContext(ctx)}
+    printer := &migrationPrinter{writer: writer, noColor: true == options.NoColor || true == commandOption.NoColor, warn: emptyMigrationWarnerFromContext(ctx)}
 
-    /* an empty set is almost always a builder that produced nothing rather than a migration with nothing to do, and the migrator marks the migration applied on success — burying it, since an applied migration never runs again. The run still succeeds, so the caller decides; what it must not do is read like the queries ran. */
+    /* an empty set is almost always a builder that produced nothing, and the migrator marks it applied, so the run warns instead of reading as if queries ran */
     if 0 == total {
         printer.printEmpty(direction, migrationName)
 
         return nil
     }
 
-    /* the prefix carries the migration name on every per-query line, and the name is the author's — it is escaped here once, the way the empty and success lines escape it, so the three lines that print the prefix do not repaint the terminal through a name whose query names were escaped beside it */
+    /* the author's migration name is escaped once for every line that prints the prefix */
     escapedMigrationName := escapeControlCharacters(migrationName, false)
 
     for index, query := range queries {
@@ -89,10 +89,14 @@ func RunQueries(ctx context.Context, db *bun.DB, direction string, migrationName
 
         printer.printExecuting(prefix, query.Name)
 
-        if _, err := db.ExecContext(ctx, query.Sql); nil != err {
-            printer.printFailed(prefix, query.Name, err, query.Sql)
+        if _, execErr := database.ExecContext(ctx, query.Sql); nil != execErr {
+            printer.printFailed(prefix, query.Name, execErr)
 
-            return fmt.Errorf("migration %s failed at step %d/%d (%s): %w", migrationName, step, total, query.Name, err)
+            return exception.NewError(
+                fmt.Sprintf("migration %s failed at step %d/%d (%s)", migrationName, step, total, query.Name),
+                map[string]any{"migration": migrationName, "direction": direction, "step": step, "total": total, "query": query.Name},
+                execErr,
+            )
         }
 
         printer.printCompleted(prefix, query.Name)
@@ -104,13 +108,13 @@ func RunQueries(ctx context.Context, db *bun.DB, direction string, migrationName
 }
 
 /* Up is RunQueries in the up direction, on the context of the bun migration function that calls it. */
-func Up(ctx context.Context, db *bun.DB, migrationName string, queries []Query, options RunnerOptions) error {
-    return RunQueries(ctx, db, "up", migrationName, queries, options)
+func Up(ctx context.Context, database *bun.DB, migrationName string, queries []Query, options RunnerOptions) error {
+    return RunQueries(ctx, database, "up", migrationName, queries, options)
 }
 
 /* Down is RunQueries in the down direction, on the context of the bun migration function that calls it. */
-func Down(ctx context.Context, db *bun.DB, migrationName string, queries []Query, options RunnerOptions) error {
-    return RunQueries(ctx, db, "down", migrationName, queries, options)
+func Down(ctx context.Context, database *bun.DB, migrationName string, queries []Query, options RunnerOptions) error {
+    return RunQueries(ctx, database, "down", migrationName, queries, options)
 }
 
 type migrationPrinter struct {
@@ -142,16 +146,14 @@ func (instance *migrationPrinter) printCompleted(prefix string, queryName string
     _, _ = fmt.Fprintf(instance.writer, "%s%s%s completed: %s%s%s\n", cli.AnsiCyan, prefix, cli.AnsiReset, cli.AnsiGreen, escapedQueryName, cli.AnsiReset)
 }
 
-/* printFailed escapes what it did not write itself before the terminal sees it: the error text came off the wire, and the statement — kept multi-line on purpose, its line breaks are the readability — may carry any byte the migration author or the driver put there. */
-func (instance *migrationPrinter) printFailed(prefix string, queryName string, err error, sql string) {
+/* printFailed names the step and the error, never the statement, which may carry a secret into a CI or deploy log; the error text came off the wire and is escaped before the terminal sees it */
+func (instance *migrationPrinter) printFailed(prefix string, queryName string, failure error) {
     escapedQueryName := escapeControlCharacters(queryName, false)
-    escapedErrorMessage := escapeControlCharacters(err.Error(), false)
-    escapedSql := escapeControlCharacters(sql, true)
+    escapedErrorMessage := escapeControlCharacters(failure.Error(), false)
 
     if true == instance.noColor {
         _, _ = fmt.Fprintf(instance.writer, "%s FAILED: %s\n", prefix, escapedQueryName)
         _, _ = fmt.Fprintf(instance.writer, "%s ERROR: %s\n", prefix, escapedErrorMessage)
-        _, _ = fmt.Fprintf(instance.writer, "%s QUERY:\n%s\n", prefix, formatQueryForLog(escapedSql))
         return
     }
 
@@ -162,10 +164,6 @@ func (instance *migrationPrinter) printFailed(prefix string, queryName string, e
     )
     _, _ = fmt.Fprintf(instance.writer, "%s%s ERROR: %s%s\n",
         cli.AnsiRed, cli.AnsiBold, escapedErrorMessage, cli.AnsiReset,
-    )
-    _, _ = fmt.Fprintf(instance.writer, "%s QUERY:%s\n%s%s%s\n",
-        cli.AnsiYellow, cli.AnsiReset,
-        cli.AnsiYellow, formatQueryForLog(escapedSql), cli.AnsiReset,
     )
 }
 
@@ -195,15 +193,4 @@ func (instance *migrationPrinter) printSuccess(direction string, migrationName s
     }
 
     _, _ = fmt.Fprintf(instance.writer, "%s%s%s%s\n", cli.AnsiGreen, cli.AnsiBold, message, cli.AnsiReset)
-}
-
-func formatQueryForLog(sql string) string {
-    lines := strings.Split(strings.TrimSpace(sql), "\n")
-    result := make([]string, 0, len(lines))
-
-    for _, line := range lines {
-        result = append(result, "       "+strings.TrimSpace(line))
-    }
-
-    return strings.Join(result, "\n")
 }

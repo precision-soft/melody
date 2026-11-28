@@ -1065,3 +1065,85 @@ func TestResolverContext_MustGetByType_KeepsTheTypeANestedFailureCarries(t *test
 
     _ = serviceContainer.MustGetByType(t.Context(), reflect.TypeOf((*resolverContextMustDependent)(nil)))
 }
+
+type resolverContextReadLockSingleton struct{}
+
+func TestResolverContext_ScopeResolutionsOfABuiltSingletonAnswerUnderTheReadLock(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{}).(*container)
+
+    singletonType := reflect.TypeOf((*resolverContextReadLockSingleton)(nil))
+
+    serviceContainer.MustRegister(
+        "app.read.lock.singleton",
+        func(resolver containercontract.Resolver) (*resolverContextReadLockSingleton, error) {
+            return &resolverContextReadLockSingleton{}, nil
+        },
+        RegisterOptions{},
+    )
+
+    built := serviceContainer.MustGet(t.Context(), "app.read.lock.singleton")
+    if _, getByTypeErr := serviceContainer.GetByType(t.Context(), singletonType); nil != getByTypeErr {
+        t.Fatalf("unexpected get by type error: %v", getByTypeErr)
+    }
+
+    requestScope := serviceContainer.NewScope()
+    defer requestScope.CloseWithContext(context.Background())
+
+    overridingScope := serviceContainer.NewScope()
+    defer overridingScope.CloseWithContext(context.Background())
+
+    override := &resolverContextReadLockSingleton{}
+    if overrideErr := overridingScope.OverrideInstance("app.read.lock.singleton", override, OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    serviceContainer.mutex.RLock()
+
+    type answer struct {
+        byName     any
+        byType     any
+        overridden any
+        err        error
+    }
+
+    answered := make(chan answer, 1)
+    go func() {
+        byName, getErr := requestScope.Get(t.Context(), "app.read.lock.singleton")
+        if nil != getErr {
+            answered <- answer{err: getErr}
+            return
+        }
+
+        byType, getByTypeErr := requestScope.GetByType(t.Context(), singletonType)
+        if nil != getByTypeErr {
+            answered <- answer{err: getByTypeErr}
+            return
+        }
+
+        overridden, overriddenErr := overridingScope.Get(t.Context(), "app.read.lock.singleton")
+
+        answered <- answer{byName: byName, byType: byType, overridden: overridden, err: overriddenErr}
+    }()
+
+    select {
+    case result := <-answered:
+        serviceContainer.mutex.RUnlock()
+
+        if nil != result.err {
+            t.Fatalf("unexpected resolution error: %v", result.err)
+        }
+
+        if built != result.byName || built != result.byType {
+            t.Fatalf("expected the built singleton by name and by type")
+        }
+
+        if override != result.overridden {
+            t.Fatalf("expected the scope's override to win over the built singleton")
+        }
+    case <-time.After(5 * time.Second):
+        serviceContainer.mutex.RUnlock()
+        <-answered
+
+        t.Fatalf("expected scope resolutions of a built singleton not to wait on the exclusive lock while a reader holds it")
+    }
+}

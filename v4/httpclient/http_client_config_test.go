@@ -6,6 +6,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func TestHttpClientConfigHeaders_TheClientHoldsItsOwnCopy(t *testing.T) {
@@ -50,11 +51,28 @@ func TestHttpClientConfigBaseUrl_APathWithoutATrailingSlashIsRefused(t *testing.
 }
 
 func TestHttpClientConfigBaseUrl_ABaseWithAnEmptyPathOrNoBaseAtAllIsLegal(t *testing.T) {
-    for _, legalBaseUrl := range []string{"", "https://api.example.com", "https://api.example.com/", "https://api.example.com/v1/", ":"} {
+    for _, legalBaseUrl := range []string{"", "https://api.example.com", "https://api.example.com/", "https://api.example.com/v1/"} {
         client := newTestHttpClient(t, HttpClientConfig{BaseUrl: legalBaseUrl})
 
         if legalBaseUrl != client.baseUrl {
             t.Fatalf("expected the base url stored as given, got %q for %q", client.baseUrl, legalBaseUrl)
+        }
+    }
+}
+
+func TestHttpClientConfigBaseUrl_AnUnparsableOrNonAbsoluteBaseIsRefusedAtConstruction(t *testing.T) {
+    for _, malformedBaseUrl := range []string{":", "api.example.com/v1/", "/v1/", "https:///v1/", "http://user:SECRET@exam ple.com/"} {
+        client, err := NewHttpClient(HttpClientConfig{BaseUrl: malformedBaseUrl})
+        if nil != client || nil == err {
+            t.Fatalf("expected %q refused at construction, got %v and %v", malformedBaseUrl, client, err)
+        }
+
+        if "HttpClientConfig.BaseUrl" != exception.LogContext(err, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected the refusal of %q to name the field, got %v", malformedBaseUrl, exception.LogContext(err, exception.LogContextOptions{}))
+        }
+
+        if true == strings.Contains(renderErrorForLog(t, err), "SECRET") {
+            t.Fatalf("the base url credential reached the refusal: %s", renderErrorForLog(t, err))
         }
     }
 }

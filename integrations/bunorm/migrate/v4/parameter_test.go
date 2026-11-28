@@ -279,7 +279,7 @@ func TestLockRefusal_NamesTheConfiguredLocksTable(t *testing.T) {
         return []string{}, nil, nil
     }
 
-    refusal := lockRefusal(context.Background(), database, errors.New("migrate: migrations table is already locked"), "primary", "app_migration_locks", "db:unlock")
+    refusal := lockRefusal(context.Background(), database, errors.New("migrate: migrations table is already locked"), "primary", migrationTables{migrations: "app_migrations", locks: "app_migration_locks"}, "db")
     if "app_migration_locks" != exception.LogContext(refusal, exception.LogContextOptions{})["locksTable"] || false == strings.Contains(refusal.Error(), "is held") {
         t.Fatalf("expected the held lock answered on the configured table, got %v %v", refusal, exception.LogContext(refusal, exception.LogContextOptions{}))
     }

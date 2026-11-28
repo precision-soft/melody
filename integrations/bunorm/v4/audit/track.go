@@ -28,15 +28,48 @@ type Tracker struct {
     recorder *Recorder
 }
 
+/* Insert runs the insert and records it; a model that is a pointer to a slice records one entry per row with the row's own identifier, so a caller-supplied identifier, which cannot name several rows, is refused beside it before anything is written. */
 func (instance *Tracker) Insert(ctx context.Context, entity string, entityId string, model any) error {
+    rows, isSlice := sliceRowsOf(model)
+    if true == isSlice && "" != entityId {
+        return exception.NewError("audited insert of several rows takes no caller-supplied identifier; each row records its own primary key", map[string]any{"entity": entity, "entityId": entityId}, nil)
+    }
+
     return instance.runInTx(ctx, entity, OperationInsert, func(ctx context.Context, tx bun.Tx) error {
         if _, insertErr := tx.NewInsert().Model(model).Exec(ctx); nil != insertErr {
             return exception.NewError("audited insert failed", map[string]any{"entity": entity}, insertErr)
         }
 
-        /* an autoincrement key is known only after the insert, so the entry's entity_id is derived from the populated model */
-        return instance.recorder.RecordInsert(withTransactionForDatabase(ctx, tx, instance.database), entity, instance.resolveEntityId(entityId, model), model)
+        recordContext := withTransactionForDatabase(ctx, tx, instance.database)
+
+        if false == isSlice {
+            /* an autoincrement key is known only after the insert, so the entry's entity_id is derived from the populated model */
+            return instance.recorder.RecordInsert(recordContext, entity, instance.resolveEntityId(entityId, model), model)
+        }
+
+        for index := 0; index < rows.Len(); index++ {
+            row := rows.Index(index)
+            if reflect.Pointer != row.Kind() {
+                row = row.Addr()
+            }
+
+            if recordErr := instance.recorder.RecordInsert(recordContext, entity, entityIdFromModel(instance.database, row.Interface()), row.Interface()); nil != recordErr {
+                return recordErr
+            }
+        }
+
+        return nil
     })
+}
+
+/* sliceRowsOf answers the addressable rows of a model that is a pointer to a slice, the form bun inserts several rows from, and false for any other model */
+func sliceRowsOf(model any) (reflect.Value, bool) {
+    value := reflect.ValueOf(model)
+    if reflect.Pointer != value.Kind() || true == value.IsNil() || reflect.Slice != value.Elem().Kind() {
+        return reflect.Value{}, false
+    }
+
+    return value.Elem(), true
 }
 
 /* runInTx is every Tracker operation's transaction boundary. It refuses a context carrying a caller-made WithDatabase binding, since a second transaction on the same pool deadlocks against the caller's own, and it wraps bun's raw BeginTx and Commit failures so they name the entity and the operation too. */

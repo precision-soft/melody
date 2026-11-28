@@ -8,12 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `module.go`, `database_source.go`: `ModuleConfig.DatabaseFactory`, resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens; with `Locker` set exactly one of `Database` and `DatabaseFactory` is required, both refused naming `ModuleConfig.DatabaseFactory`.
+- `provider.go`: `Provider.ValidateConnectionParameters`, so `NewManagerRegistry` refuses at construction an empty `User` and a `Port` that is not a decimal port from 1 to 65535.
 - This major includes every change of the third major up to v3.3.0; that history is in the third major's changelog.
 - `provider_config.go`: `ProviderConfig`, the one struct a provider is built from, `Pool`, `Timeout`, `Retry`, `PostBuildHook`, `Insecure` and `TlsConfig`, its zero value the default.
 - `lock.go`: `LockerConfig`, the one struct a locker is built from, `ReleaseTimeout` 5s when left out, at least 1ms, unlimited refused; `ModuleConfig.Locker` hands it from the module.
 
 ### Changed
 
+- **Behavioural change** — `provider.go`: the database `Open` answers carries `*pgdialect.Dialect` itself, where a wrapper with the same default schema hid it from a type assertion. See `UPGRADE.md`.
 - **Breaking** — `post_build_hook.go`, `provider.go`, `README.md`: `PostBuildHook` takes the runtime first, `func(runtimeInstance, connector) error`, handed the opener's runtime over a context ending at the connect timeout and done once the open returns, where it took a bare `context.Context`; with a hook set, `Open` and `OpenForMigration` refuse a runtime whose scope is nil as an error naming `runtimeInstance` and `ProviderConfig.PostBuildHook`.
 - **Breaking** — `lock.go`, `README.md`: `Locker.CreateLock(name, lockcontract.CreateLockOptions)` and the lock's `Refresh(runtimeInstance, lockcontract.RefreshOptions)` take the fourth major's options structs, both ignored by a session lock as the ttl was.
 - `lock.go`, `README.md`: the locker's GoDoc and the readme say a session lock is not a shared lease: the locker does not answer `lockcontract.SharedLeaseLocker`, and the cron tick dedup warns over it.
@@ -34,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `lock.go`: `Acquire` refuses a nil or typed-nil runtime naming `Lock.Acquire`, where it panicked.
+- `provider.go`: `Open` refuses a `Port` that is not a decimal port from 1 to 65535 as a configuration error, where it reached the dialer as a host lookup, was retried through the budget and was filed under `bunorm.ErrDatabaseUnreachable`; the transient classification's GoDoc sits on its function.
 - `lock.go`: a `pg_advisory_unlock` the server answers `false`, a session that does not hold the lock, as behind a proxy pooling by transaction, fails the release and ends the session, where the answer was discarded, `Release` answered nil and the lock stayed held by the pooled session.
 - `lock.go`: `Release` ends at the earlier of the locker's `ReleaseTimeout` and the deadline of the runtime it is handed while that one is still ahead, on that runtime's context without its cancellation, where it released on a detached budget of its own, so a `RunExclusive` or `LeaderGate` release budget shorter than the locker's was a stall of the locker's; a release cut by either deadline ends the session, which frees the lock server-side, and names `releaseTimeout` and `deadline`.
 - provider: a post-build hook's error whose `Unwrap` chain reaches itself no longer holds the open that classifies it.

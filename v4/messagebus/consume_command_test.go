@@ -150,11 +150,50 @@ func TestConsume_ExhaustsRetriesAndRoutesToFailureTransport(t *testing.T) {
     failureQueue := failureQueueSubscription.Envelopes()
     select {
     case deadLettered := <-failureQueue:
-        if 2 != RedeliveryCount(deadLettered) {
-            t.Fatalf("expected the dead-lettered envelope to carry a redelivery count of 2, got %d", RedeliveryCount(deadLettered))
+        if 0 != RedeliveryCount(deadLettered) {
+            t.Fatalf("expected the dead-lettered envelope to carry no redelivery count, got %d", RedeliveryCount(deadLettered))
+        }
+        if _, delayed := LastStampOfType[DelayStamp](deadLettered); true == delayed {
+            t.Fatalf("expected the dead-lettered envelope to carry no delay stamp")
         }
     case <-time.After(2 * time.Second):
         t.Fatalf("expected the exhausted message to be routed to the failure transport")
+    }
+}
+
+func TestConsume_AMessageReplayedFromTheFailureTransportGetsItsFullRetryBudget(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    source := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})
+    failure := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})
+
+    if sendErr := source.Send(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 7}, nil)); nil != sendErr {
+        t.Fatalf("unexpected send error: %v", sendErr)
+    }
+
+    var attempts int
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message consumeTestMessage, envelope messagebuscontract.Envelope) error {
+        attempts++
+        return exception.NewError("handler always fails", nil, nil)
+    })
+
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    command := newConsumeCommandOverTransports(bus, ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(2), FailureTransportName: "failed", Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}}, map[string]messagebuscontract.Transport{"failed": failure})
+
+    if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, source, 3, 1); nil != consumeErr {
+        t.Fatalf("unexpected consume error: %v", consumeErr)
+    }
+
+    attempts = 0
+    replayContext, cancelReplay := context.WithTimeout(context.Background(), 2*time.Second)
+    defer cancelReplay()
+    replayRuntime := runtime.NewRun(replayContext, serviceContainer.NewScope())
+    _ = mustConsumeSession(command, replayRuntime).consumeFrom(replayRuntime, failure, 3, 1)
+
+    if 3 != attempts {
+        t.Fatalf("expected the replayed message handled three times, its full retry budget, got %d", attempts)
     }
 }
 
@@ -819,8 +858,8 @@ func TestConsume_PanickingHandlerFlowsIntoRetryPipeline(t *testing.T) {
     failureQueue := failureQueueSubscription.Envelopes()
     select {
     case deadLettered := <-failureQueue:
-        if 2 != RedeliveryCount(deadLettered) {
-            t.Fatalf("expected the dead-lettered envelope to carry a redelivery count of 2, got %d", RedeliveryCount(deadLettered))
+        if 0 != RedeliveryCount(deadLettered) {
+            t.Fatalf("expected the dead-lettered envelope to start a fresh retry budget, got a redelivery count of %d", RedeliveryCount(deadLettered))
         }
     case <-time.After(2 * time.Second):
         t.Fatalf("expected the poison message to reach the failure transport instead of crashing the consumer")

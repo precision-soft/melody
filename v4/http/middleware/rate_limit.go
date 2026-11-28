@@ -90,25 +90,6 @@ func resolveLimiterConfig(name string, limit int, window time.Duration, config L
     }
 }
 
-/* value and minimum are written as bound.Resolve writes them, the value named by its argument */
-func refuseBelowMinimum(isBelow bool, argument string, value string, minimum string) {
-    if false == isBelow {
-        return
-    }
-
-    exception.Panic(
-        exception.NewError(
-            "the limit is below its minimum",
-            exceptioncontract.Context{
-                "argument": argument,
-                "value":    value,
-                "minimum":  minimum,
-            },
-            nil,
-        ),
-    )
-}
-
 const limiterNameMaximumLength = 64
 
 /* the colon is left out so a counter key <name>:<key> splits one way only */
@@ -140,6 +121,7 @@ func refuseMalformedLimiterName(name string) {
     )
 }
 
+/* value and minimum are written as bound.Resolve writes them, the value named by its argument */
 func refuseArgumentBelowMinimum(isBelow bool, argument string, name string, value string, minimum string) {
     if false == isBelow {
         return
@@ -166,7 +148,6 @@ func NewFixedWindowLimiter(name string, limit int, window time.Duration, config 
     return &FixedWindowLimiter{
         name:            settings.name,
         buckets:         make(map[string]*fixedWindowBucket),
-        rate:            settings.limit,
         window:          settings.window,
         capacity:        settings.limit,
         clockInstance:   settings.clockInstance,
@@ -178,16 +159,15 @@ func NewFixedWindowLimiter(name string, limit int, window time.Duration, config 
 
 type FixedWindowLimiter struct {
     name            string
-    mutex           sync.RWMutex
+    mutex           sync.Mutex
     buckets         map[string]*fixedWindowBucket
-    rate            int
     window          time.Duration
     capacity        int
     clockInstance   clockcontract.Clock
     cleanupInterval time.Duration
     lastCleanupAt   time.Time
     maxKeys         int
-    recency *keyRecency
+    recency         *keyRecency
 }
 
 type fixedWindowBucket struct {
@@ -327,7 +307,7 @@ func NewSlidingWindowLimiter(name string, limit int, window time.Duration, confi
 
 type SlidingWindowLimiter struct {
     name            string
-    mutex           sync.RWMutex
+    mutex           sync.Mutex
     windows         map[string]*slidingWindow
     limit           int
     window          time.Duration
@@ -335,7 +315,7 @@ type SlidingWindowLimiter struct {
     cleanupInterval time.Duration
     lastCleanupAt   time.Time
     maxKeys         int
-    recency *keyRecency
+    recency         *keyRecency
 }
 
 type slidingWindow struct {
@@ -628,39 +608,72 @@ func RateLimitMiddleware(limiter httpcontract.RateLimiter, config RateLimitConfi
     }
 }
 
-/* QuickLimitConfig is what the two address-keyed quick doors declare beside their per-minute budget. */
+/* QuickLimitConfig is what the two address-keyed quick doors declare beside their budget. */
 type QuickLimitConfig struct {
     /* ClientIpResolver reads the address the budget is charged to, an IPv6 one on its /64; nil reads the direct peer, so behind a reverse proxy every client shares the proxy's budget: pass NewForwardedClientIpResolver with the kernel's policy there. */
     ClientIpResolver ClientIpResolver
+
+    /* Window is the span the budget is counted over: 1m by default, at least 1ms, unlimited refused. */
+    Window bound.Duration
+
+    /* Limiter is the table bound, the cleanup interval and the clock of the limiter the door builds, each with its LimiterConfig default. */
+    Limiter LimiterConfig
 }
 
-/* UserLimitConfig is what the user-keyed quick door declares beside its budget and user id callback: the address an anonymous request falls back to. */
+/* UserLimitConfig is what the user-keyed quick door declares beside its budget and user id callback. */
 type UserLimitConfig struct {
     /* ClientIpResolver reads the address an anonymous request is charged to, as QuickLimitConfig.ClientIpResolver does. */
     ClientIpResolver ClientIpResolver
+
+    /* Window is the span the budget is counted over: 1m by default, at least 1ms, unlimited refused. */
+    Window bound.Duration
+
+    /* Limiter is the table bound, the cleanup interval and the clock of the limiter the door builds, each with its LimiterConfig default. */
+    Limiter LimiterConfig
 }
 
-/* SimpleRateLimit charges each client address a fixed-window budget of requestsPerMinute, at least 1, refused below naming the argument. */
-func SimpleRateLimit(requestsPerMinute int, config QuickLimitConfig) httpcontract.Middleware {
-    refuseBelowMinimum(1 > requestsPerMinute, "requestsPerMinute", strconv.Itoa(requestsPerMinute), "1")
+var quickLimitWindowRule = bound.Rule[time.Duration]{
+    Name:    "QuickLimitConfig.Window",
+    Default: time.Minute,
+    Minimum: bound.TimeoutMinimum,
+}
 
-    return RateLimitMiddleware(NewFixedWindowLimiter("simple", requestsPerMinute, time.Minute, LimiterConfig{}), RateLimitConfig{
+var userLimitWindowRule = bound.Rule[time.Duration]{
+    Name:    "UserLimitConfig.Window",
+    Default: time.Minute,
+    Minimum: bound.TimeoutMinimum,
+}
+
+func resolveQuickLimitWindow(window bound.Duration, rule bound.Rule[time.Duration]) time.Duration {
+    resolved, resolveErr := bound.Resolve(window, rule)
+    if nil != resolveErr {
+        exception.Panic(exception.FromError(resolveErr))
+    }
+
+    return resolved.Value
+}
+
+/* SimpleRateLimit charges each client address a fixed-window budget of limit requests per QuickLimitConfig.Window, at least 1, refused below naming the argument. */
+func SimpleRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
+    window := resolveQuickLimitWindow(config.Window, quickLimitWindowRule)
+
+    return RateLimitMiddleware(NewFixedWindowLimiter("simple", limit, window, config.Limiter), RateLimitConfig{
         ClientIpResolver: config.ClientIpResolver,
     })
 }
 
-/* IpRateLimit charges each client address a sliding-window budget of requestsPerMinute, at least 1, refused below naming the argument. */
-func IpRateLimit(requestsPerMinute int, config QuickLimitConfig) httpcontract.Middleware {
-    refuseBelowMinimum(1 > requestsPerMinute, "requestsPerMinute", strconv.Itoa(requestsPerMinute), "1")
+/* IpRateLimit charges each client address a sliding-window budget of limit requests per QuickLimitConfig.Window, at least 1, refused below naming the argument. */
+func IpRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
+    window := resolveQuickLimitWindow(config.Window, quickLimitWindowRule)
 
-    return RateLimitMiddleware(NewSlidingWindowLimiter("ip", requestsPerMinute, time.Minute, LimiterConfig{}), RateLimitConfig{
+    return RateLimitMiddleware(NewSlidingWindowLimiter("ip", limit, window, config.Limiter), RateLimitConfig{
         ClientIpResolver: config.ClientIpResolver,
     })
 }
 
-/* UserRateLimit charges each user userId reads a sliding-window budget of requestsPerMinute, under the key "user:<id>"; a request with an empty id is charged to its client address, and a budget below 1 or a nil userId is refused naming the argument. */
-func UserRateLimit(requestsPerMinute int, userId KeyExtractor, config UserLimitConfig) httpcontract.Middleware {
-    refuseBelowMinimum(1 > requestsPerMinute, "requestsPerMinute", strconv.Itoa(requestsPerMinute), "1")
+/* UserRateLimit charges each user userId reads a sliding-window budget of limit requests per UserLimitConfig.Window, under the key "user:<id>"; a request with an empty id is charged to its client address, and a budget below 1 or a nil userId is refused naming the argument. */
+func UserRateLimit(limit int, userId KeyExtractor, config UserLimitConfig) httpcontract.Middleware {
+    window := resolveQuickLimitWindow(config.Window, userLimitWindowRule)
 
     if nil == userId {
         exception.Panic(
@@ -677,7 +690,7 @@ func UserRateLimit(requestsPerMinute int, userId KeyExtractor, config UserLimitC
     getUserId := userId
     clientIpResolver := config.ClientIpResolver
 
-    return RateLimitMiddleware(NewSlidingWindowLimiter("user", requestsPerMinute, time.Minute, LimiterConfig{}), RateLimitConfig{
+    return RateLimitMiddleware(NewSlidingWindowLimiter("user", limit, window, config.Limiter), RateLimitConfig{
         KeyExtractor: func(request httpcontract.Request) string {
             userId := getUserId(request)
 

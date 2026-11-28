@@ -631,3 +631,30 @@ func (instance capitalisedNotesBinding) SealBinding() string {
     return "Accounts.Notes"
 }
 
+
+func TestEncryptDatabaseCommand_ASuccessfulRunWritesWhatItDidToTheCommandsWriter(t *testing.T) {
+    cipherInstance := newRotationCipher(t)
+    command, _ := newScriptedNotesCommand(t, cipherInstance, [][]driver.Value{{"1", "plain"}, {"2", "other"}})
+
+    output := &bytes.Buffer{}
+    if runErr := runCommandLineTo(t, output, command, &recordingLogger{}, "--table", "accounts", "--column", "notes"); nil != runErr {
+        t.Fatalf("unexpected run error: %v", runErr)
+    }
+
+    if false == strings.Contains(output.String(), "encrypt database migration finished") || false == strings.Contains(output.String(), "accounts") || false == strings.Contains(output.String(), "2 rows") {
+        t.Fatalf("expected the success line naming the table and the rows, got %q", output.String())
+    }
+}
+
+func TestNewMigrator_RefusesATypedNilCipher(t *testing.T) {
+    migrator, _ := newScriptedMigrator(t, scriptedNotesTable(nil))
+
+    defer func() {
+        if nil == recover() {
+            t.Fatal("expected a typed-nil cipher refused at construction")
+        }
+    }()
+
+    var typedNil *aes256Cipher
+    NewMigrator(migrator.database, typedNil)
+}

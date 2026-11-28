@@ -303,7 +303,7 @@ func assertExampleTopicGate(label string, major exampleMajor, editor *exampleCli
     releaseAdminStream()
 
     usersPage := admin.call("GET", exampleUserListPage, "text/html", "", "")
-    if http.StatusOK != usersPage.statusCode || false == strings.Contains(usersPage.body, "/ws?topic="+exampleUserDirectoryTopic) {
+    if http.StatusOK != usersPage.statusCode || false == strings.Contains(usersPage.body, "const socketPath = '/ws';") || false == strings.Contains(usersPage.body, "?topic="+exampleUserDirectoryTopic) {
         fail("%s: %s answered %d to the admin without a socket on /ws?topic=%s", label, exampleUserListPage, usersPage.statusCode, exampleUserDirectoryTopic)
     }
 

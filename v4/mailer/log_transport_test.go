@@ -2,10 +2,15 @@ package mailer
 
 import (
     "context"
+    "fmt"
+    "io"
+    "os"
+    "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/container"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
 
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -56,7 +61,7 @@ func (instance *capturingLogger) CauseChainDepth() int {
 
 func TestLogTransportLogsRecipientsSubjectAndText(t *testing.T) {
     logger := &capturingLogger{}
-    transport := NewLogTransport(logger)
+    transport := NewLogTransport(LogTransportConfig{Logger: logger})
 
     _, sendErr := transport.Send(testRuntime(), mailercontract.Message{
         From:    mailercontract.Address{Email: "shop@example.com"},
@@ -104,7 +109,7 @@ func TestLogTransportLogsRecipientsSubjectAndText(t *testing.T) {
 
 func TestLogTransportSummarizesAttachments(t *testing.T) {
     logger := &capturingLogger{}
-    transport := NewLogTransport(logger)
+    transport := NewLogTransport(LogTransportConfig{Logger: logger})
 
     _, sendErr := transport.Send(testRuntime(), mailercontract.Message{
         From:    mailercontract.Address{Email: "shop@example.com"},
@@ -157,7 +162,7 @@ func TestLogTransportSummarizesAttachments(t *testing.T) {
 
 func TestLogTransportOmitsAttachmentsWhenNone(t *testing.T) {
     logger := &capturingLogger{}
-    transport := NewLogTransport(logger)
+    transport := NewLogTransport(LogTransportConfig{Logger: logger})
 
     _, sendErr := transport.Send(testRuntime(), mailercontract.Message{
         From:    mailercontract.Address{Email: "shop@example.com"},
@@ -175,29 +180,63 @@ func TestLogTransportOmitsAttachmentsWhenNone(t *testing.T) {
     }
 }
 
-func TestLogTransportIsNoOpWithoutLogger(t *testing.T) {
-    transport := NewLogTransport(nil)
+func TestLogTransport_WithoutAnyLoggerWritesToTheEmergencyLogger(t *testing.T) {
+    transport := NewLogTransport(LogTransportConfig{})
 
-    _, sendErr := transport.Send(testRuntime(), mailercontract.Message{
-        From:    mailercontract.Address{Email: "shop@example.com"},
-        To:      []mailercontract.Address{{Email: "ada@example.com"}},
-        Subject: "Welcome",
+    var sendErr error
+    written := captureEmergencyLogger(t, func() {
+        _, sendErr = transport.Send(testRuntime(), mailercontract.Message{
+            From:    mailercontract.Address{Email: "shop@example.com"},
+            To:      []mailercontract.Address{{Email: "ada@example.com"}},
+            Subject: "Welcome",
+        })
     })
     if nil != sendErr {
-        t.Fatalf("Send must be a safe no-op when no logger is available, got: %v", sendErr)
+        t.Fatalf("expected the send to answer no error, got: %v", sendErr)
+    }
+
+    if false == strings.Contains(written, "mailer log transport captured a message") {
+        t.Fatalf("expected the message written to the emergency logger, got %q", written)
     }
 }
 
-func TestLogTransport_ATypedNilConstructorLoggerFallsThroughToTheRuntimes(t *testing.T) {
-    var absentLogger *capturingLogger
+/* the emergency logger binds os.Stderr when it is created, so it is recreated over the pipe and closed again after */
+func captureEmergencyLogger(t *testing.T, action func()) string {
+    t.Helper()
 
+    readEnd, writeEnd, pipeErr := os.Pipe()
+    if nil != pipeErr {
+        t.Fatalf("pipe: %v", pipeErr)
+    }
+
+    savedStandardError := os.Stderr
+    logging.CloseEmergencyLogger()
+    os.Stderr = writeEnd
+    _ = logging.EmergencyLogger()
+    os.Stderr = savedStandardError
+
+    action()
+
+    logging.CloseEmergencyLogger()
+    _ = writeEnd.Close()
+
+    written, readErr := io.ReadAll(readEnd)
+    _ = readEnd.Close()
+    if nil != readErr {
+        t.Fatalf("read: %v", readErr)
+    }
+
+    return string(written)
+}
+
+func TestLogTransport_ALeftOutLoggerWritesToTheRuntimes(t *testing.T) {
     runtimeLogger := &capturingLogger{}
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     scope := serviceContainer.NewScope()
     scope.MustOverrideProtectedInstance(logging.ServiceLogger, runtimeLogger, container.OverrideOptions{})
     runtimeInstance := runtime.NewRun(context.Background(), scope)
 
-    _, sendErr := NewLogTransport(absentLogger).Send(runtimeInstance, mailercontract.Message{
+    _, sendErr := NewLogTransport(LogTransportConfig{}).Send(runtimeInstance, mailercontract.Message{
         From:    mailercontract.Address{Email: "shop@example.com"},
         To:      []mailercontract.Address{{Email: "ada@example.com"}},
         Subject: "Welcome",
@@ -213,17 +252,26 @@ func TestLogTransport_ATypedNilConstructorLoggerFallsThroughToTheRuntimes(t *tes
     }
 }
 
-func TestLogTransport_ATypedNilLoggerKeepsTheSendASafeNoOp(t *testing.T) {
+func TestNewLogTransport_RefusesATypedNilLoggerNamingTheField(t *testing.T) {
     var absentLogger *capturingLogger
 
-    _, sendErr := NewLogTransport(absentLogger).Send(testRuntime(), mailercontract.Message{
-        From:    mailercontract.Address{Email: "shop@example.com"},
-        To:      []mailercontract.Address{{Email: "ada@example.com"}},
-        Subject: "Welcome",
-        Text:    "hello there",
-    })
+    defer func() {
+        recovered := recover()
+        if nil == recovered {
+            t.Fatalf("expected a typed nil logger refused at construction")
+        }
 
-    if nil != sendErr {
-        t.Fatalf("expected the send to stay a safe no-op, got %v", sendErr)
+        if false == strings.Contains(fmt.Sprint(exception.LogContext(recovered.(error), exception.LogContextOptions{})), "LogTransportConfig.Logger") {
+            t.Fatalf("expected the refusal to name LogTransportConfig.Logger, got %v", recovered)
+        }
+    }()
+
+    NewLogTransport(LogTransportConfig{Logger: absentLogger})
+}
+
+func TestLogTransport_RefusesANilRuntime(t *testing.T) {
+    _, sendErr := NewLogTransport(LogTransportConfig{Logger: &capturingLogger{}}).Send(nil, mailercontract.Message{})
+    if nil == sendErr {
+        t.Fatalf("expected a nil runtime refused")
     }
 }

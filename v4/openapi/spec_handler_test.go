@@ -172,3 +172,55 @@ func TestSpecificationHandler_AContainerWithNoRegistryFailsTheRequestNamingTheSe
         t.Fatalf("expected a refusal naming %s, got %v", ServiceOpenApiRegistry, recovered)
     }
 }
+
+func TestSpecificationHandler_BuildsTheDocumentOnce(t *testing.T) {
+    router := melodyhttp.NewRouter()
+    for _, routeName := range []string{"products.create", "products.delete"} {
+        router.Handle(
+            "/"+routeName+"/",
+            func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                return nil, nil
+            },
+            melodyhttp.RouteOptions{Name: routeName, Methods: []string{"POST"}},
+        )
+    }
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        melodyhttp.ServiceRouter,
+        func(resolver containercontract.Resolver) (httpcontract.Router, error) {
+            return router, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    registry := NewRegistry()
+    registry.Describe("products.create", Descriptor{Summary: "first summary"})
+    registerSpecificationServices(serviceContainer, registry, &Info{Title: "Example", Version: "1.0.0"})
+
+    handler := SpecificationHandler()
+
+    readBody := func() string {
+        response, handlerErr := handler(runtime.NewRequest(context.Background(), serviceContainer.NewScope()), nil, nil)
+        if nil != handlerErr {
+            t.Fatalf("handler: %v", handlerErr)
+        }
+
+        body, readErr := io.ReadAll(response.BodyReader())
+        if nil != readErr {
+            t.Fatalf("read body: %v", readErr)
+        }
+
+        return string(body)
+    }
+
+    first := readBody()
+
+    registry.Describe("products.delete", Descriptor{Summary: "late summary"})
+
+    second := readBody()
+
+    if first != second || true == strings.Contains(second, "late summary") {
+        t.Fatalf("expected the document built once and served unchanged, got a rebuilt one")
+    }
+}

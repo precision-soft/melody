@@ -4,7 +4,7 @@ import (
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
-const stampNameDelivery = "amqp_delivery"
+const StampNameDelivery = "amqp_delivery"
 
 type DeliveryStamp struct {
     Tag         uint64
@@ -19,7 +19,7 @@ type DeliveryStamp struct {
 }
 
 func (instance DeliveryStamp) StampName() string {
-    return stampNameDelivery
+    return StampNameDelivery
 }
 
 var _ messagebuscontract.Stamp = DeliveryStamp{}

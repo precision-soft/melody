@@ -29,7 +29,7 @@ type acceptedMime struct {
     qualityValue float64
 }
 
-/* parseAcceptHeader drops a member whose q falls outside the RFC 7231 qvalue grammar rather than guessing a weight. */
+/* parseAcceptHeader drops a member whose q falls outside the RFC 7231 qvalue grammar rather than guessing a weight; maximumMembers bounds both the members and the parameters of one member. */
 func parseAcceptHeader(acceptHeader string, maximumMembers int) ([]acceptedMime, bool) {
     /* a header the member cap cut is reported, and the manager refuses it as not acceptable, since a member past the cap may carry a refusal */
     parts, cut := internal.SplitOutsideQuotesWithin(acceptHeader, ',', maximumMembers)
@@ -55,7 +55,7 @@ func parseAcceptHeader(acceptHeader string, maximumMembers int) ([]acceptedMime,
             parametersPart := strings.TrimSpace(part[parameterSeparatorIndex+1:])
 
             if "" != parametersPart {
-                parameters, cut := internal.SplitOutsideQuotes(parametersPart, ';')
+                parameters, cut := internal.SplitOutsideQuotesWithin(parametersPart, ';', maximumMembers)
                 if true == cut {
                     return nil, true
                 }
@@ -94,14 +94,6 @@ func parseAcceptHeader(acceptHeader string, maximumMembers int) ([]acceptedMime,
 
         mimePart = normalizeMime(mimePart)
         if "" == mimePart {
-            continue
-        }
-
-        if "*/*" == mimePart {
-            result = append(result, acceptedMime{
-                mime:         "*/*",
-                qualityValue: qualityValue,
-            })
             continue
         }
 

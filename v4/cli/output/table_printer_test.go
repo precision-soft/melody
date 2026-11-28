@@ -775,3 +775,17 @@ func TestTablePrinter_ACellOfOneColumnWidthStillBreaksAtItsNewlines(t *testing.T
         t.Fatalf("expected one line per newline, got %q", lines)
     }
 }
+
+func TestTablePrinter_EscapesTheVersionHeaderValues(t *testing.T) {
+    envelope := NewEnvelope(NewMeta("cmd", MetaConfig{StartedAt: time.Now()}))
+    envelope.Meta.Version = Version{Application: "1.0\x1b[2J", Melody: "4.0\r\n", Go: "go1.25\x07"}
+
+    buffer := &bytes.Buffer{}
+    if printErr := NewTablePrinter(TablePrinterConfig{}).Print(buffer, envelope, Options{}); nil != printErr {
+        t.Fatalf("print error: %v", printErr)
+    }
+
+    if true == strings.ContainsAny(buffer.String(), "\x1b\r\x07") || true == strings.Contains(buffer.String(), "4.0\n") {
+        t.Fatalf("expected the version header values escaped, got %q", buffer.String())
+    }
+}

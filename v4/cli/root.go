@@ -34,7 +34,7 @@ const MetadataErrorCauseChainDepth = "melody.errorCauseChainDepth"
 
 var rootErrorCauseChainDepthRule = bound.Rule[int]{
     Name:    "RootConfig.ErrorCauseChainDepth",
-    Default: 8,
+    Default: exception.DefaultCauseChainDepth,
     Minimum: 0,
 }
 

@@ -944,14 +944,23 @@ func TestDeleteKeysInBatches_AMultiBatchFailureReportsTheOperationsExtent(t *tes
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    deleteErr := backend.deleteKeysInBatches(backend.walkRoundTrip(cancelledContext, "Clear"), keys)
+    calls := 0
+    failingAfterTheFirstBatch := func() (context.Context, context.CancelFunc, func(error) error) {
+        calls++
+        if 1 == calls {
+            return backend.walkRoundTrip(context.Background(), "Clear")()
+        }
+
+        return backend.walkRoundTrip(cancelledContext, "Clear")()
+    }
+
+    deleteErr := backend.deleteKeysInBatches(failingAfterTheFirstBatch, keys)
     if nil == deleteErr {
         t.Fatal("expected the cancelled batch walk to fail")
     }
 
-    extent := exception.LogContext(deleteErr, exception.LogContextOptions{})
-    if nil == extent["deletedBeforeFailure"] || nil == extent["requestedTotal"] {
-        t.Fatalf("expected the operation-level extent on the error, got %v", extent)
+    if backend.deleteBatch != exception.LogContext(deleteErr, exception.LogContextOptions{})["deletedBeforeFailure"] {
+        t.Fatalf("expected the operation-level extent on the error, got %v", exception.LogContext(deleteErr, exception.LogContextOptions{}))
     }
 
     singleBatchErr := backend.deleteKeysInBatches(backend.walkRoundTrip(cancelledContext, "Clear"), keys[:1])
@@ -1876,5 +1885,84 @@ func TestFailedAttemptStore_TwoInstancesOverOneRedisShareOneCount(t *testing.T) 
 
     if count, _ := first.Increment(testRuntime(), "2fa:user-1", bound.Of(time.Minute)); 1 != count.Count {
         t.Fatalf("expected the reset seen by the other instance, got %+v", count)
+    }
+}
+
+func TestBackend_ClearFailingOnALaterBatchWrapsThePartWayFailureOnce(t *testing.T) {
+    backend, client := liveBackend(t)
+    backend.scanCount = 100000
+    backend.deleteBatch = 5
+
+    for index := 0; index < 12; index++ {
+        if setErr := client.Do(context.Background(), client.B().Set().Key(fmt.Sprintf("%sonce-%05d", backend.prefix, index)).Value("v").Build()).Error(); nil != setErr {
+            t.Fatalf("set: %v", setErr)
+        }
+    }
+
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    /* the first round trip scans every key in one page, the second deletes the first batch, the third fails the second batch */
+    calls := 0
+    failingOnTheSecondBatch := func() (context.Context, context.CancelFunc, func(error) error) {
+        calls++
+        if 3 > calls {
+            return backend.walkRoundTrip(context.Background(), "Clear")()
+        }
+
+        return backend.walkRoundTrip(cancelledContext, "Clear")()
+    }
+
+    clearErr := backend.deleteMatching(failingOnTheSecondBatch, escapeRedisGlobMeta(backend.prefix)+"*")
+    if nil == clearErr {
+        t.Fatal("expected the clear to fail on its second batch")
+    }
+
+    partWayCount := 0
+    for chainErr := error(clearErr); nil != chainErr; chainErr = errors.Unwrap(chainErr) {
+        if exceptionErr, isExceptionError := chainErr.(*exception.Error); true == isExceptionError && "cache clear failed part-way through its batches" == exceptionErr.Message() {
+            partWayCount++
+            if 5 != exceptionErr.Context()["deletedBeforeFailure"] {
+                t.Fatalf("expected the first batch counted, got %v", exceptionErr.Context())
+            }
+        }
+    }
+
+    if 1 != partWayCount {
+        t.Fatalf("expected the part-way failure wrapped once, got %d wraps in %v", partWayCount, exception.LogContext(clearErr, exception.LogContextOptions{}))
+    }
+}
+
+func TestBackend_ClearDeletesEachScannedPageBeforeTheScanEnds(t *testing.T) {
+    backend, client := liveBackend(t)
+    backend.scanCount = 10
+    backend.deleteBatch = 5
+
+    for index := 0; index < 300; index++ {
+        if setErr := client.Do(context.Background(), client.B().Set().Key(fmt.Sprintf("%spage-%05d", backend.prefix, index)).Value("v").Build()).Error(); nil != setErr {
+            t.Fatalf("set: %v", setErr)
+        }
+    }
+
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    calls := 0
+    failingOnTheThirdRoundTrip := func() (context.Context, context.CancelFunc, func(error) error) {
+        calls++
+        if 3 > calls {
+            return backend.walkRoundTrip(context.Background(), "Clear")()
+        }
+
+        return backend.walkRoundTrip(cancelledContext, "Clear")()
+    }
+
+    clearErr := backend.deleteMatching(failingOnTheThirdRoundTrip, escapeRedisGlobMeta(backend.prefix)+"*")
+    if nil == clearErr {
+        t.Fatal("expected the clear to fail on its third round trip")
+    }
+
+    if 5 != exception.LogContext(clearErr, exception.LogContextOptions{})["deletedBeforeFailure"] {
+        t.Fatalf("expected the first page's batch deleted before the failure, the scan holding no more than a batch, got %v", exception.LogContext(clearErr, exception.LogContextOptions{}))
     }
 }

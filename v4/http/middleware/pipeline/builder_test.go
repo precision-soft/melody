@@ -722,3 +722,19 @@ func TestBuilder_AFactoryRefusalNamesTheModuleOnlyWhenTheDefinitionCarriesOne(t 
         }
     }
 }
+
+func TestNewBuilder_ADefinitionWithAnEmptyNameIsRefused(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError {
+            t.Fatalf("expected the empty name refused")
+        }
+
+        var refusal *exception.Error
+        if false == errors.As(recoveredErr, &refusal) || 1 != refusal.Context()["position"] {
+            t.Fatalf("expected the refusal to name the position, got %v", recoveredErr)
+        }
+    }()
+
+    NewBuilder([]HttpMiddlewareDefinition{{Name: "first"}, {Name: ""}})
+}

@@ -1,6 +1,7 @@
 package page
 
 import (
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "context"
     "errors"
     "io"
@@ -169,6 +170,7 @@ func runtimeServingRouteAs(t *testing.T, name string, pattern string, roleList [
     runtimeInstance := runtimeServingRoute(t, name, pattern)
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+        TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
         Name:               "main",
         Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
         MatcherDescription: "prefix /",
@@ -425,5 +427,72 @@ func TestPages_EveryExternalOriginIsInTheContentSecurityPolicy(t *testing.T) {
         if 0 == len(sources[directive]) {
             t.Fatalf("expected the policy to declare %s", directive)
         }
+    }
+}
+
+func runtimeServingWebsocketAt(t *testing.T, pattern string) melodycontainercontract.Runtime {
+    t.Helper()
+
+    router := melodyhttp.NewRouter()
+    router.Handle(
+        pattern,
+        func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
+            return melodyhttp.NewResponse(nethttp.StatusOK, []byte("ok")), nil
+        },
+        melodyhttp.RouteOptions{Name: "example.websocket", Methods: []string{"GET"}},
+    )
+
+    serviceContainer := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+
+    registerErr := melodycontainer.Register[melodyhttpcontract.RouteRegistry](
+        serviceContainer,
+        melodyhttp.ServiceRouteRegistry,
+        func(resolver melodycontainercontract.Resolver) (melodyhttpcontract.RouteRegistry, error) {
+            return router.RouteRegistry(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("register the route registry: %v", registerErr)
+    }
+
+    registerErr = melodycontainer.Register[melodyhttpcontract.UrlGenerator](
+        serviceContainer,
+        melodyhttp.ServiceUrlGenerator,
+        func(resolver melodycontainercontract.Resolver) (melodyhttpcontract.UrlGenerator, error) {
+            return melodyhttp.NewUrlGenerator(router.RouteRegistry(), melodyhttp.UrlGeneratorConfig{}), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("register the url generator: %v", registerErr)
+    }
+
+    return melodyruntime.NewRun(context.Background(), serviceContainer.NewScope())
+}
+
+func TestHtmlPutsTheSocketPathGeneratedFromItsRouteNameInTheNotifyingPages(t *testing.T) {
+    runtimeInstance := runtimeServingWebsocketAt(t, "/notifications/socket")
+
+    for _, fileName := range []string{ProductsListHtml, UsersHtml} {
+        body := bodyOf(t, Html(runtimeInstance, nil, nethttp.StatusOK, fileName))
+
+        if false == strings.Contains(body, `const socketPath = '/notifications/socket';`) {
+            t.Fatalf("%s: expected the socket path generated from example.websocket", fileName)
+        }
+
+        if true == strings.Contains(body, `location.host + '/ws`) {
+            t.Fatalf("%s: the socket target is still a literal path", fileName)
+        }
+    }
+}
+
+func TestHtmlRendersTheNotifyingPageWithoutASocketWhenThePathCannotBeGenerated(t *testing.T) {
+    runtimeInstance := runtimeServingRoute(t, "example.products.list.page", "/products/")
+
+    body := bodyOf(t, Html(runtimeInstance, nil, nethttp.StatusOK, ProductsListHtml))
+
+    if false == strings.Contains(body, `const socketPath = '';`) || true == strings.Contains(body, "{{websocket_path}}") {
+        t.Fatalf("expected the page rendered with an empty socket path")
     }
 }

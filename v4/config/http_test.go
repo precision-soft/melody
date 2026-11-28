@@ -3,12 +3,15 @@ package config
 import (
     "context"
     "errors"
+    "fmt"
     "strings"
     "testing"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 func newConfigurationFromValues(values map[string]string) (*Configuration, error) {
@@ -628,7 +631,7 @@ func TestHttpConfiguration_RefusesAPublicUrlThatIsNoCleanBase(t *testing.T) {
             context = refusal.Context()
         }
 
-        if HttpPublicUrlKey != context["key"] || value != context["value"] {
+        if HttpPublicUrlKey != context["key"] || internal.RedactUrlUserInfoForDiagnostics(value) != context["value"] {
             t.Fatalf("expected %q refused naming %s, got %v", value, HttpPublicUrlKey, err)
         }
     }
@@ -672,5 +675,55 @@ func TestConfigurationHttp_SessionCookieSecure_RefusesAnyOtherValueNamingTheKey(
     for _, value := range []string{"never", "from-scheme", "Always", " always", "true", "from_scheme"} {
         _, err := newConfigurationFromValues(map[string]string{HttpSessionCookieSecureKey: value})
         assertLimitRefusal(t, err, HttpSessionCookieSecureKey, "")
+    }
+}
+
+func TestHttpConfiguration_APublicUrlWithUserInformationIsRefusedNamingTheHostAndNeverThePassword(t *testing.T) {
+    _, keyErr := newConfigurationFromValues(map[string]string{HttpPublicUrlKey: "https://operator:s3cr3t@example.com/app"})
+    if nil == keyErr {
+        t.Fatal("expected the public url refused")
+    }
+
+    if true == strings.Contains(fmt.Sprintf("%v %v", keyErr, refusalContexts(keyErr)), "s3cr3t") {
+        t.Fatalf("expected the refusal never to carry the password, got %v", refusalContexts(keyErr))
+    }
+
+    if false == strings.Contains(fmt.Sprintf("%v", refusalContexts(keyErr)), "https://example.com/app") {
+        t.Fatalf("expected the refusal to name the host, got %v", refusalContexts(keyErr))
+    }
+
+    environment, environmentErr := NewEnvironment(context.Background(), &testEnvironmentSource{values: map[string]string{}})
+    if nil != environmentErr {
+        t.Fatalf("new environment error: %v", environmentErr)
+    }
+
+    _, fieldErr := NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{HttpPublicUrl: "https://operator:s3cr3t@example.com/app"})
+    if nil == fieldErr || true == strings.Contains(fmt.Sprintf("%v %v", fieldErr, refusalContexts(fieldErr)), "s3cr3t") {
+        t.Fatalf("expected the field refused without the password, got %v", refusalContexts(fieldErr))
+    }
+}
+
+func refusalContexts(err error) []exceptioncontract.Context {
+    contexts := []exceptioncontract.Context{}
+    for current := err; nil != current; current = errors.Unwrap(current) {
+        if refusal, isRefusal := current.(*exception.Error); true == isRefusal {
+            contexts = append(contexts, refusal.Context())
+        }
+    }
+
+    return contexts
+}
+
+func TestHttpConfiguration_AdmitsTheLocalesTranslationCanonicalises(t *testing.T) {
+    for _, locale := range []string{"en", "ro-RO", "ro_RO", "zh-Hant", "zh-Hant-TW", "fil", "en-us", "es-419"} {
+        if validateErr := (&httpConfiguration{defaultLocale: locale}).validateDefaultLocale(); nil != validateErr {
+            t.Fatalf("expected %q admitted, got %v", locale, validateErr)
+        }
+    }
+
+    for _, locale := range []string{"english", "e", "en-", "en--US", "-en", "en US", "en-abcdefghi"} {
+        if nil == (&httpConfiguration{defaultLocale: locale}).validateDefaultLocale() {
+            t.Fatalf("expected %q refused", locale)
+        }
     }
 }

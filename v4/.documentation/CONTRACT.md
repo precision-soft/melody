@@ -186,6 +186,7 @@ The module exports no interface.
 
 | Interface | Implemented by | Reason |
 |---|---|---|
+| [`ConnectionParametersValidator`](../../integrations/bunorm/v4/provider.go) | application | a provider implements it to refuse at the registry's construction the parameters it can never open with |
 | [`Provider`](../../integrations/bunorm/v4/provider.go) | application | an application supplies the connection the module reads |
 | [`audit.Storage`](../../integrations/bunorm/v4/audit/storage.go) | application | the application stores its audit trail where it chooses |
 | [`audit.TransactionRider`](../../integrations/bunorm/v4/audit/storage.go) | application | the application rides its audit writes on its own transaction |

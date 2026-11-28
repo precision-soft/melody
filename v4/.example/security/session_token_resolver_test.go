@@ -449,7 +449,7 @@ func TestSessionTokenResolver_ASessionOutageAnswersTheUnavailableToken(t *testin
 
         request := httptest.NewRequest(nethttp.MethodGet, "/", nil)
         if true == withCookie {
-            request.AddCookie(&nethttp.Cookie{Name: melodysession.SessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
+            request.AddCookie(&nethttp.Cookie{Name: melodysession.DefaultSessionCookieName, Value: "0123456789abcdef0123456789abcdef"})
         }
 
         melodyhttp.NewKernel(router, melodyhttp.KernelConfig{}).ServeHttp(containerInstance).ServeHTTP(httptest.NewRecorder(), request)

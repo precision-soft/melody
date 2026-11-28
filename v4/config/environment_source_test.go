@@ -2,6 +2,7 @@ package config
 
 import (
     "context"
+    "errors"
     "fmt"
     "io/fs"
     "os"
@@ -10,6 +11,7 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/bound"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
 )
@@ -21,7 +23,7 @@ func TestEnvironmentContractIsUsed(t *testing.T) {
 func TestPreprocessDotEnvContent_KeepsMultilineQuotedValues(t *testing.T) {
     content := "KEY=\"first\n# not a comment\n\nlast\"\nOTHER=plain # trailing comment\n"
 
-    processed, err := preprocessDotEnvContent(content)
+    processed, err := preprocessDotEnvContent(content, DefaultEnvironmentSourceMaxLineBytes)
     if nil != err {
         t.Fatalf("preprocess: %v", err)
     }
@@ -48,7 +50,7 @@ func TestPreprocessDotEnvContent_KeepsMultilineQuotedValues(t *testing.T) {
 }
 
 func TestPreprocessDotEnvContent_StripsTheByteOrderMark(t *testing.T) {
-    processed, err := preprocessDotEnvContent("\ufeffMELODY_ENV=prod\nFOO=bar\n")
+    processed, err := preprocessDotEnvContent("\ufeffMELODY_ENV=prod\nFOO=bar\n", DefaultEnvironmentSourceMaxLineBytes)
     if nil != err {
         t.Fatalf("preprocess: %v", err)
     }
@@ -64,7 +66,7 @@ func TestPreprocessDotEnvContent_StripsTheByteOrderMark(t *testing.T) {
 func TestPreprocessDotEnvContent_KeepsBackslashEscapedQuotesInsideValues(t *testing.T) {
     content := `CONFIG="prefix \"section # note\" suffix"` + "\n"
 
-    processed, err := preprocessDotEnvContent(content)
+    processed, err := preprocessDotEnvContent(content, DefaultEnvironmentSourceMaxLineBytes)
     if nil != err {
         t.Fatalf("preprocess: %v", err)
     }
@@ -78,7 +80,7 @@ func TestPreprocessDotEnvContent_KeepsBackslashEscapedQuotesInsideValues(t *test
 func TestPreprocessDotEnvContent_LiteralQuoteInUnquotedValueDoesNotSpanLines(t *testing.T) {
     content := "NOTE=say \"hello\nB=\"line1\n# data line\nline2\"\n"
 
-    processed, err := preprocessDotEnvContent(content)
+    processed, err := preprocessDotEnvContent(content, DefaultEnvironmentSourceMaxLineBytes)
     if nil != err {
         t.Fatalf("preprocess: %v", err)
     }
@@ -130,7 +132,7 @@ func TestLoadExistingDotEnvFile_RefusesASeparatorlessLastLine(t *testing.T) {
 }
 
 func TestPreprocessDotEnvContent_InlineHashWithoutLeadingSpaceIsKept(t *testing.T) {
-    processed, err := preprocessDotEnvContent("COLOR=#ffffff\nPASSWORD=ab#cd")
+    processed, err := preprocessDotEnvContent("COLOR=#ffffff\nPASSWORD=ab#cd", DefaultEnvironmentSourceMaxLineBytes)
     if nil != err {
         t.Fatalf("unexpected error: %s", err.Error())
     }
@@ -142,7 +144,7 @@ func TestPreprocessDotEnvContent_InlineHashWithoutLeadingSpaceIsKept(t *testing.
 }
 
 func TestPreprocessDotEnvContent_WhitespacePrecededHashIsComment(t *testing.T) {
-    processed, err := preprocessDotEnvContent("KEY=value # trailing comment\n# full line comment\nOTHER=1")
+    processed, err := preprocessDotEnvContent("KEY=value # trailing comment\n# full line comment\nOTHER=1", DefaultEnvironmentSourceMaxLineBytes)
     if nil != err {
         t.Fatalf("unexpected error: %s", err.Error())
     }
@@ -207,7 +209,7 @@ func TestLoad_DollarInsideTheCommentOfAnEmptyValueIsNotAReference(t *testing.T) 
 }
 
 func TestPreprocessDotEnvContent_HashGluedToTheSeparatorIsData(t *testing.T) {
-    processed, err := preprocessDotEnvContent("KEY=#glued\n")
+    processed, err := preprocessDotEnvContent("KEY=#glued\n", DefaultEnvironmentSourceMaxLineBytes)
     if nil != err {
         t.Fatalf("unexpected error: %s", err.Error())
     }
@@ -875,5 +877,57 @@ func TestLoadOptionalDotEnvFile_ReturnsOnACyclicChainFromTheFileSystem(t *testin
 
     if nil == loadErr {
         t.Fatal("expected the refusal of a file system that cannot be read")
+    }
+}
+
+func TestEnvironmentSource_ALineOverTheCapIsRefusedNamingTheFieldAndTheLimit(t *testing.T) {
+    directory := t.TempDir()
+    if writeErr := os.WriteFile(filepath.Join(directory, ".env"), []byte("MELODY_X="+strings.Repeat("a", 1024*1024)+"\n"), 0o600); nil != writeErr {
+        t.Fatalf("write error: %v", writeErr)
+    }
+
+    _, loadErr := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory)}).Load(context.Background())
+    refusal := environmentSourceLineRefusal(loadErr)
+    if nil == refusal || "EnvironmentSourceConfig.MaxLineBytes" != refusal.Context()["field"] || 1024*1024 != refusal.Context()["limit"] {
+        t.Fatalf("expected the refusal to name the field and the limit, got %v", loadErr)
+    }
+}
+
+func environmentSourceLineRefusal(err error) *exception.Error {
+    for current := err; nil != current; current = errors.Unwrap(current) {
+        if refusal, isRefusal := current.(*exception.Error); true == isRefusal && nil != refusal.Context()["field"] {
+            return refusal
+        }
+    }
+
+    return nil
+}
+
+func TestEnvironmentSource_MaxLineBytesBoundsALineAndIsJudgedAtConstruction(t *testing.T) {
+    directory := t.TempDir()
+    if writeErr := os.WriteFile(filepath.Join(directory, ".env"), []byte("MELODY_X="+strings.Repeat("a", 32)+"\n"), 0o600); nil != writeErr {
+        t.Fatalf("write error: %v", writeErr)
+    }
+
+    _, loadErr := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory), MaxLineBytes: bound.Of(16)}).Load(context.Background())
+    if refusal := environmentSourceLineRefusal(loadErr); nil == refusal || 16 != refusal.Context()["limit"] {
+        t.Fatalf("expected the line refused at the configured limit, got %v", loadErr)
+    }
+
+    if _, loadErr = NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory), MaxLineBytes: bound.Of(64)}).Load(context.Background()); nil != loadErr {
+        t.Fatalf("expected the line read under a larger limit, got %v", loadErr)
+    }
+
+    for _, maxLineBytes := range []bound.Count{bound.Of(0), bound.UnlimitedCount()} {
+        func() {
+            defer func() {
+                recovered := recover()
+                if nil == recovered || false == strings.Contains(fmt.Sprintf("%v", exception.FromError(recovered.(error)).Context()), "EnvironmentSourceConfig.MaxLineBytes") {
+                    t.Fatalf("expected %v refused naming the field, got %v", maxLineBytes, recovered)
+                }
+            }()
+
+            NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory), MaxLineBytes: maxLineBytes})
+        }()
     }
 }

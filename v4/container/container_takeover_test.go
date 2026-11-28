@@ -583,9 +583,6 @@ func awaitCreationWaiterOnAnyKey(t *testing.T, serviceContainer *container, wait
     for {
         serviceContainer.mutex.RLock()
         waiters := 0
-        for _, state := range serviceContainer.creatingByType {
-            waiters += len(state.waiterContextIds)
-        }
         for _, state := range serviceContainer.creatingByName {
             waiters += len(state.waiterContextIds)
         }
@@ -596,7 +593,7 @@ func awaitCreationWaiterOnAnyKey(t *testing.T, serviceContainer *container, wait
         }
 
         if true == time.Now().After(deadline) {
-            t.Fatalf("expected %d waiters on a type-keyed creation within %s", waiterCount, creationWaiterBudget)
+            t.Fatalf("expected %d waiters on a creation within %s", waiterCount, creationWaiterBudget)
         }
 
         time.Sleep(time.Millisecond)

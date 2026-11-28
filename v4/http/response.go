@@ -214,11 +214,32 @@ func JsonErrorResponse(statusCode int, message string) *Response {
     return response
 }
 
-/* FileResponse opens path exactly as given and streams it as the body, with no folding, no root and no containment check, so a path built from client input must be confined first; ConfinedFileResponse is the door for that. The body is the open file, which the kernel closes after the response is written. */
+/* FileResponse opens path exactly as given and streams it as the body, with no folding, no root and no containment check, so a path built from client input must be confined first; ConfinedFileResponse is the door for that. Only a regular file is answered, anything else refused as an error. The body is the open file, which the kernel closes after the response is written. */
 func FileResponse(statusCode int, path string) (*Response, error) {
     file, err := os.Open(path)
     if nil != err {
         return nil, err
+    }
+
+    /* read off the opened handle: a directory would commit the status and then fail its body, a FIFO would park the writer */
+    fileInfo, statErr := file.Stat()
+    if nil != statErr {
+        _ = file.Close()
+
+        return nil, statErr
+    }
+
+    if false == fileInfo.Mode().IsRegular() {
+        _ = file.Close()
+
+        return nil, exception.NewError(
+            "the file is not a regular file",
+            map[string]any{
+                "path": path,
+                "mode": fileInfo.Mode().String(),
+            },
+            nil,
+        )
     }
 
     headers := make(nethttp.Header)
@@ -527,17 +548,61 @@ func contentTypeByExtension(extension string) string {
 }
 
 var fallbackContentTypeByExtension = map[string]string{
-    ".css":   "text/css; charset=utf-8",
-    ".ico":   "image/x-icon",
-    ".js":    "text/javascript; charset=utf-8",
-    ".json":  "application/json",
-    ".map":   "application/json",
-    ".mjs":   "text/javascript; charset=utf-8",
-    ".otf":   "font/otf",
-    ".svg":   "image/svg+xml",
-    ".ttf":   "font/ttf",
-    ".wasm":  "application/wasm",
-    ".webp":  "image/webp",
-    ".woff":  "font/woff",
-    ".woff2": "font/woff2",
+    ".7z":          "application/x-7z-compressed",
+    ".aac":         "audio/aac",
+    ".avif":        "image/avif",
+    ".bmp":         "image/bmp",
+    ".css":         "text/css; charset=utf-8",
+    ".csv":         "text/csv; charset=utf-8",
+    ".doc":         "application/msword",
+    ".docx":        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".flac":        "audio/flac",
+    ".gif":         "image/gif",
+    ".gz":          "application/gzip",
+    ".htm":         "text/html; charset=utf-8",
+    ".html":        "text/html; charset=utf-8",
+    ".ico":         "image/x-icon",
+    ".jpeg":        "image/jpeg",
+    ".jpg":         "image/jpeg",
+    ".js":          "text/javascript; charset=utf-8",
+    ".json":        "application/json",
+    ".m4a":         "audio/mp4",
+    ".map":         "application/json",
+    ".md":          "text/markdown; charset=utf-8",
+    ".mjs":         "text/javascript; charset=utf-8",
+    ".mov":         "video/quicktime",
+    ".mp3":         "audio/mpeg",
+    ".mp4":         "video/mp4",
+    ".mpeg":        "video/mpeg",
+    ".oga":         "audio/ogg",
+    ".ogg":         "audio/ogg",
+    ".ogv":         "video/ogg",
+    ".odp":         "application/vnd.oasis.opendocument.presentation",
+    ".ods":         "application/vnd.oasis.opendocument.spreadsheet",
+    ".odt":         "application/vnd.oasis.opendocument.text",
+    ".otf":         "font/otf",
+    ".pdf":         "application/pdf",
+    ".png":         "image/png",
+    ".ppt":         "application/vnd.ms-powerpoint",
+    ".pptx":        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".rar":         "application/vnd.rar",
+    ".rtf":         "application/rtf",
+    ".svg":         "image/svg+xml",
+    ".tar":         "application/x-tar",
+    ".tif":         "image/tiff",
+    ".tiff":        "image/tiff",
+    ".ttf":         "font/ttf",
+    ".txt":         "text/plain; charset=utf-8",
+    ".wasm":        "application/wasm",
+    ".wav":         "audio/wav",
+    ".weba":        "audio/webm",
+    ".webm":        "video/webm",
+    ".webmanifest": "application/manifest+json",
+    ".webp":        "image/webp",
+    ".woff":        "font/woff",
+    ".woff2":       "font/woff2",
+    ".xls":         "application/vnd.ms-excel",
+    ".xlsx":        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xml":         "text/xml; charset=utf-8",
+    ".zip":         "application/zip",
 }

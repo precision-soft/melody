@@ -18,6 +18,10 @@ const (
     RoutesName    = "example.routes"
     RoutesPattern = "/routes/"
 
+    /* the websocket module serves the catalogue notification hub under this name; a page reaches it through the generated path */
+    WebsocketName    = "example.websocket"
+    WebsocketPattern = "/ws"
+
     /* the page every account holding ROLE_USER opens, the editor and the admin through the hierarchy: the landing of an account whose role opens none of the editing pages */
     CataloguePageName    = "example.catalogue.page"
     CataloguePagePattern = "/catalogue/"

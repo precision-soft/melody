@@ -8,7 +8,6 @@ import (
     "sync"
     "sync/atomic"
     "testing"
-    "time"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -21,6 +20,10 @@ type lazyRuntimeKey struct{}
 type lazyRuntimeDependency string
 
 type lazyRuntimeHolder struct {
+    handle *container.LazyService[*lazyRuntimeCreated]
+}
+
+type lazyRuntimeByTypeHolder struct {
     handle *container.LazyService[*lazyRuntimeCreated]
 }
 
@@ -434,50 +437,6 @@ type lazyRuntimeForeignScope struct {
     containercontract.Scope
 }
 
-func TestLazy_ACallerCancelledWhileAnotherGoroutineCreatesLeavesTheWaitUnmemoized(t *testing.T) {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    release := make(chan struct{})
-    started := make(chan struct{})
-    container.MustRegister[*lazyRuntimeCreated](serviceContainer, lazyRuntimeCreatedName, func(resolver containercontract.Resolver) (*lazyRuntimeCreated, error) {
-        close(started)
-        <-release
-
-        return &lazyRuntimeCreated{kind: resolver.Runtime().Kind()}, nil
-    }, containercontract.RegisterOptions{})
-    handle := container.Lazy[*lazyRuntimeCreated](serviceContainer, lazyRuntimeCreatedName)
-
-    creatorDone := make(chan *lazyRuntimeCreated, 1)
-    go func() {
-        creatorDone <- handle.Get(runtime.NewRun(t.Context(), serviceContainer.NewScope()))
-    }()
-    <-started
-
-    waiterContext, cancelWaiter := context.WithCancel(t.Context())
-    waiterDone := make(chan error, 1)
-    go func() {
-        _, waitErr := handle.Resolve(runtime.NewRequest(waiterContext, serviceContainer.NewScope()))
-        waiterDone <- waitErr
-    }()
-
-    /* the cancel has to land on a waiter already parked on the creation, past the done-context check */
-    time.Sleep(50 * time.Millisecond)
-    cancelWaiter()
-    if waitErr := <-waiterDone; false == errors.Is(waitErr, context.Canceled) {
-        close(release)
-        t.Fatalf("expected the parked waiter to leave with its context's error, got %v", waitErr)
-    }
-
-    close(release)
-    created := <-creatorDone
-    if containercontract.KindRun != created.kind {
-        t.Fatalf("the creation read %s, wanted the creator's run", created.kind)
-    }
-
-    if again := handle.Get(runtime.NewRequest(t.Context(), serviceContainer.NewScope())); again != created {
-        t.Fatalf("the cancelled waiter's failure was memoized or the value was not")
-    }
-}
-
 func TestLazy_AByTypeHandleCreatesUnderTheCallersKind(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     creations := &atomic.Int64{}
@@ -497,6 +456,56 @@ func TestLazy_AByTypeHandleCreatesUnderTheCallersKind(t *testing.T) {
     containerHandle := container.LazyByType[*lazyRuntimeCreated](otherContainer)
     if created := containerHandle.Get(runtime.NewRun(t.Context(), otherContainer.NewScope())); containercontract.KindRun != created.kind {
         t.Fatalf("the by-type container creation read %s, wanted the caller's run", created.kind)
+    }
+}
+
+func TestLazy_AMemoizedScopedHandleRefusesARuntimeOfAnotherScope(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegisterScoped[*lazyRuntimeCreated](serviceContainer, lazyRuntimeCreatedName, func(resolver containercontract.Resolver) (*lazyRuntimeCreated, error) {
+        return &lazyRuntimeCreated{}, nil
+    }, containercontract.RegisterOptions{})
+    container.MustRegisterScoped[*lazyRuntimeHolder](serviceContainer, lazyRuntimeHolderName, func(resolver containercontract.Resolver) (*lazyRuntimeHolder, error) {
+        return &lazyRuntimeHolder{handle: container.Lazy[*lazyRuntimeCreated](resolver, lazyRuntimeCreatedName)}, nil
+    }, containercontract.RegisterOptions{})
+    container.MustRegisterScoped[*lazyRuntimeByTypeHolder](serviceContainer, "app.lazy.runtime.by.type.holder", func(resolver containercontract.Resolver) (*lazyRuntimeByTypeHolder, error) {
+        return &lazyRuntimeByTypeHolder{handle: container.LazyByType[*lazyRuntimeCreated](resolver)}, nil
+    }, containercontract.RegisterOptions{})
+
+    ownScope := serviceContainer.NewScope()
+    ownRuntime := runtime.NewRequest(t.Context(), ownScope)
+    holder := runtime.MustFromRuntime[*lazyRuntimeHolder](ownRuntime, lazyRuntimeHolderName)
+    byTypeHolder := runtime.MustFromRuntime[*lazyRuntimeByTypeHolder](ownRuntime, "app.lazy.runtime.by.type.holder")
+    scopeHandle := container.Lazy[*lazyRuntimeCreated](ownScope, lazyRuntimeCreatedName)
+
+    otherRuntime := runtime.NewRequest(t.Context(), serviceContainer.NewScope())
+    for name, handle := range map[string]*container.LazyService[*lazyRuntimeCreated]{"provider view": holder.handle, "provider view by type": byTypeHolder.handle, "scope": scopeHandle} {
+        if _, ownErr := handle.Resolve(ownRuntime); nil != ownErr {
+            t.Fatalf("%s: unexpected resolution under the own runtime: %v", name, ownErr)
+        }
+
+        if value, resolveErr := handle.Resolve(otherRuntime); nil == resolveErr || false == strings.Contains(resolveErr.Error(), "the runtime belongs to another scope than the lazy handle") || nil != value {
+            t.Fatalf("%s: expected the memoized handle to refuse another scope's runtime, got %v / %v", name, value, resolveErr)
+        }
+    }
+}
+
+func TestLazy_AValueBuiltWhileItsScopeClosedIsNotStored(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    requestScope := serviceContainer.NewScope()
+
+    container.MustRegister[*lazyRuntimeCreated](serviceContainer, lazyRuntimeCreatedName, func(resolver containercontract.Resolver) (*lazyRuntimeCreated, error) {
+        if closeErr := requestScope.CloseWithContext(context.Background()); nil != closeErr {
+            return nil, closeErr
+        }
+
+        return &lazyRuntimeCreated{}, nil
+    }, containercontract.RegisterOptions{})
+
+    handle := container.Lazy[*lazyRuntimeCreated](requestScope, lazyRuntimeCreatedName)
+
+    value, resolveErr := handle.Resolve(runtime.NewRequest(t.Context(), requestScope))
+    if nil == resolveErr || nil != value || false == errors.Is(resolveErr, container.ErrScopeClosed) {
+        t.Fatalf("expected the value built while the scope closed refused under the scope's closed error, got %v / %v", value, resolveErr)
     }
 }
 

@@ -181,11 +181,19 @@ func GenerateCodeAt(secret string, at time.Time, options Options) (string, error
     return hotpCode(key, uint64(counter), resolved.Digits), nil
 }
 
-/* OtpauthUri builds the otpauth:// URI an authenticator app consumes (typically rendered as a QR code) during enrollment; a config outside its ranges is answered as the error. */
+/* OtpauthUri builds the otpauth:// URI an authenticator app consumes (typically rendered as a QR code) during enrollment; a config outside its ranges, or an issuer holding a colon, is answered as the error, and a space is written %20. */
 func OtpauthUri(issuer string, accountName string, secret string, options Options) (string, error) {
     resolved, resolveErr := options.Resolve()
     if nil != resolveErr {
         return "", resolveErr
+    }
+
+    if true == strings.Contains(issuer, ":") {
+        return "", exception.NewError(
+            "totp issuer may not hold a colon, which splits the issuer from the account in the otpauth label",
+            exceptioncontract.Context{"argument": "issuer"},
+            nil,
+        )
     }
 
     label := url.PathEscape(issuer + ":" + accountName)
@@ -197,7 +205,8 @@ func OtpauthUri(issuer string, accountName string, secret string, options Option
     query.Set("digits", fmt.Sprintf("%d", resolved.Digits))
     query.Set("period", fmt.Sprintf("%d", int64(resolved.Period/time.Second)))
 
-    return "otpauth://totp/" + label + "?" + query.Encode(), nil
+    /* Encode writes a space as "+", which authenticator apps show literally; a literal "+" is already %2B */
+    return "otpauth://totp/" + label + "?" + strings.ReplaceAll(query.Encode(), "+", "%20"), nil
 }
 
 /* GenerateRecoveryCodes returns count single-use recovery codes (formatted xxxxx-xxxxx). The caller stores them (encrypted) and removes each on use; a count of zero yields the default set size. */
@@ -223,9 +232,9 @@ func hotpCode(key []byte, counter uint64, digits int) string {
     var counterBytes [8]byte
     binary.BigEndian.PutUint64(counterBytes[:], counter)
 
-    mac := hmac.New(sha1.New, key)
-    mac.Write(counterBytes[:])
-    sum := mac.Sum(nil)
+    hasher := hmac.New(sha1.New, key)
+    hasher.Write(counterBytes[:])
+    sum := hasher.Sum(nil)
 
     offset := sum[len(sum)-1] & 0x0f
     truncated := (uint32(sum[offset]&0x7f) << 24) |

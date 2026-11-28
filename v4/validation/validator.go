@@ -135,15 +135,15 @@ func boundedPath(path string, limit int) string {
 
 /* cyclicReference identifies a pointer on the current descent path, so a reference cycle is validated once and then short-circuited. The set is path-scoped, since only an ancestor on the path closes a cycle; a shared non-cyclic pointer is validated under every path, which the memo of validationWalk keeps affordable. */
 type cyclicReference struct {
-    pointer uintptr
-    typ     reflect.Type
+    pointer   uintptr
+    valueType reflect.Type
 }
 
 /* validationMemoKey identifies one walk of a pointer: the pointer, its type and its depth, since the depth cap answers differently at different depths. */
 type validationMemoKey struct {
-    pointer uintptr
-    typ     reflect.Type
-    depth   int
+    pointer   uintptr
+    valueType reflect.Type
+    depth     int
 }
 
 /* memoizedValidationError is one error of a memoized walk. An error under the walked path is kept relative to it and re-prefixed under any later path; an error a constraint answered under a field of its own is kept verbatim. An error of a constraint's own type is not memoized (see remember). */
@@ -566,13 +566,13 @@ func (instance *Validator) validateReflected(value reflect.Value, path *validati
             return errors
         }
 
-        reference := cyclicReference{pointer: value.Pointer(), typ: value.Type()}
+        reference := cyclicReference{pointer: value.Pointer(), valueType: value.Type()}
         if true == walk.onPath[reference] {
             return errors
         }
 
         /* the memo is read before the walk and written after it; a pointer on the path never reaches it, so the set above still closes a cycle */
-        memoKey := validationMemoKey{pointer: reference.pointer, typ: reference.typ, depth: depth}
+        memoKey := validationMemoKey{pointer: reference.pointer, valueType: reference.valueType, depth: depth}
         if recalled, walked := walk.recall(memoKey, path); true == walked {
             return append(errors, walk.admit(recalled)...)
         }
@@ -628,7 +628,7 @@ func memberReachesTheCut(value reflect.Value, depth int, walk *validationWalk) b
         }
 
         /* a pointer on the descent path is short-circuited by the walk, so it reports nothing */
-        if reflect.Ptr == value.Kind() && true == walk.onPath[cyclicReference{pointer: value.Pointer(), typ: value.Type()}] {
+        if reflect.Ptr == value.Kind() && true == walk.onPath[cyclicReference{pointer: value.Pointer(), valueType: value.Type()}] {
             return false
         }
 
@@ -1332,9 +1332,13 @@ func (instance *Validator) validateSequence(value reflect.Value, path *validatio
         }
     }
 
+    if false == sequenceElementCanCarryValidation(value.Type().Elem()) {
+        return errors
+    }
+
     truncated := false
-    for i := 0; i < value.Len() && false == walk.exceeded; i++ {
-        if true == memberReachesTheCut(value.Index(i), depth+1, walk) {
+    for index := 0; index < value.Len() && false == walk.exceeded; index++ {
+        if true == memberReachesTheCut(value.Index(index), depth+1, walk) {
             if false == truncated {
                 truncated = true
                 errors = append(errors, walk.admit(ValidationErrors{nestingDepthExceededError(path, walk.limits.maxNestingDepth)})...)
@@ -1343,12 +1347,22 @@ func (instance *Validator) validateSequence(value reflect.Value, path *validatio
             continue
         }
 
-        elementPath := path.element(i)
+        elementPath := path.element(index)
 
-        errors = append(errors, instance.validateReflected(value.Index(i), elementPath, depth+1, walk)...)
+        errors = append(errors, instance.validateReflected(value.Index(index), elementPath, depth+1, walk)...)
     }
 
     return errors
+}
+
+/* sequenceElementCanCarryValidation answers false for a scalar element kind, which validateReflected answers nothing for, so a []int or a []string is not walked element by element */
+func sequenceElementCanCarryValidation(elementType reflect.Type) bool {
+    switch elementType.Kind() {
+    case reflect.Interface, reflect.Ptr, reflect.Struct, reflect.Slice, reflect.Array, reflect.Map:
+        return true
+    default:
+        return false
+    }
 }
 
 func (instance *Validator) validateMap(value reflect.Value, path *validationPath, depth int, walk *validationWalk) ValidationErrors {

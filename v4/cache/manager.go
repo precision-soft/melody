@@ -157,7 +157,7 @@ func (instance *Manager) Set(runtimeInstance containercontract.Runtime, key stri
     if nil != serializeErr {
         return exception.NewError(
             "cache value serialization failed",
-            exceptioncontract.Context{"key": key},
+            exceptioncontract.Context{"key": renderedCacheKey(key), "keyLength": len(key)},
             serializeErr,
         )
     }
@@ -288,14 +288,16 @@ func (instance *Manager) SetMultiple(runtimeInstance containercontract.Runtime, 
     if 0 < len(refusedKeys) {
         sort.Strings(refusedKeys)
 
+        renderedKeys := make([]string, 0, len(refusedKeys))
         causeByKey := make(map[string]string, len(refusedKeys))
         for _, refusedKey := range refusedKeys {
-            causeByKey[refusedKey] = serializationErrorText(refusalByKey[refusedKey])
+            renderedKeys = append(renderedKeys, renderedCacheKey(refusedKey))
+            causeByKey[renderedCacheKey(refusedKey)] = serializationErrorText(refusalByKey[refusedKey])
         }
 
         return exception.NewError(
             "cache value serialization failed",
-            exceptioncontract.Context{"key": refusedKeys[0], "keys": refusedKeys, "causeByKey": causeByKey},
+            exceptioncontract.Context{"key": renderedKeys[0], "keys": renderedKeys, "causeByKey": causeByKey},
             refusalByKey[refusedKeys[0]],
         )
     }
@@ -346,7 +348,7 @@ func (instance *Manager) GetCounter(runtimeInstance containercontract.Runtime, k
                 "key":           key,
                 "payloadLength": len(payload),
             },
-            counterParseFailure(parseErr),
+            parseErr,
         )
     }
 

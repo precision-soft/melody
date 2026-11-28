@@ -2,6 +2,7 @@ package application
 
 import (
     "context"
+    "errors"
     "fmt"
     "io/fs"
     "net"
@@ -17,6 +18,7 @@ import (
     "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
@@ -51,6 +53,10 @@ type Application struct {
     servingClaim atomic.Int32
     /* raised for the boot window so the module doors refuse a registration from inside a module boot hook: the phase loops iterate a snapshot, so such a module would receive only the hooks of the phases not yet run */
     booting             bool
+    /* the module hook running before the framework registers its own services, named in the refusal of a framework service resolved too early */
+    bootHookPhase string
+    /* set once every module's RegisterBootWarnings returned */
+    bootWarningRegistrarsSealed bool
     ctx                 context.Context
     applicationConfig   ApplicationConfig
     consumeCommand      *messagebus.ConsumeCommand
@@ -94,7 +100,7 @@ type Application struct {
     optionalSecretMarks       []string
     /* set when the framework supplied the session storage; with an unbounded session ttl it grows from the request path */
     defaultInMemorySessionStorage bool
-    /* runs the one close that performs the teardown and holds every sibling until it has finished: the container's own closedness cannot answer "was it me", since two concurrent closes both probe it open. The zero value works, which an Application built by literal needs. */
+    /* two concurrent closes both see the container open, so one Once performs the teardown; the zero value works for a literal Application */
     closePerformerOnce sync.Once
     /* finishes the boot runtime once: at the tail of Boot, or at the teardown of a refused boot */
     finishBoot func() error
@@ -195,7 +201,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     /* the application's own routes register before any module's: the router breaks a dispatch tie on registration order, and the composition root wrote its route against the application */
     instance.bootHttp()
 
-    instance.bootModulesPostConfigurationResolve()
+    instance.runBeforeFrameworkServices(instance.bootModulesPostConfigurationResolve)
 
     instance.bootContainer()
 
@@ -246,6 +252,66 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     instance.booting = false
 
     return instance.kernel
+}
+
+func (instance *Application) runBeforeFrameworkServices(run func()) {
+    defer func() {
+        recoveredValue := recover()
+        if nil == recoveredValue {
+            instance.bootHookPhase = ""
+
+            return
+        }
+
+        if refusal := instance.frameworkServiceResolvedTooEarly(exception.PanicCause(recoveredValue)); nil != refusal {
+            exception.Panic(refusal)
+        }
+
+        panic(recoveredValue)
+    }()
+
+    run()
+}
+
+/* frameworkServiceResolvedTooEarly answers the refusal naming the hook and the framework service when the cause chain holds a resolution of a framework service nothing has registered yet */
+func (instance *Application) frameworkServiceResolvedTooEarly(cause error) *exception.Error {
+    serviceName, found := notRegisteredServiceName(cause)
+    if false == found || false == slices.Contains(frameworkServiceNames, serviceName) {
+        return nil
+    }
+
+    return exception.NewError(
+        fmt.Sprintf("the framework service %q is resolved in %s, before the framework registers it after every module boot hook", serviceName, instance.bootHookPhase),
+        exceptioncontract.Context{
+            "phase":       instance.bootHookPhase,
+            "serviceName": serviceName,
+        },
+        cause,
+    )
+}
+
+func notRegisteredServiceName(cause error) (string, bool) {
+    if nil == cause {
+        return "", false
+    }
+
+    if exceptionErr, isException := cause.(*exception.Error); true == isException && container.ErrServiceNotRegistered == exceptionErr.CauseErr() {
+        serviceName, isString := exceptionErr.Context()["serviceName"].(string)
+
+        return serviceName, true == isString
+    }
+
+    if joined, isJoined := cause.(interface{ Unwrap() []error }); true == isJoined {
+        for _, member := range joined.Unwrap() {
+            if serviceName, found := notRegisteredServiceName(member); true == found {
+                return serviceName, true
+            }
+        }
+
+        return "", false
+    }
+
+    return notRegisteredServiceName(errors.Unwrap(cause))
 }
 
 func (instance *Application) RegisterParameter(
@@ -524,7 +590,7 @@ func (instance *Application) logOnRecoverAndExit() {
         return
     }
 
-    /* the teardown hook mirrors the one Run passes, so a boot that dies after the container was built closes it before os.Exit: the record is written first, then the close runs, then the exit. A boot that died before the kernel existed costs nothing through the nil-kernel check close starts with. */
+    /* a boot that dies after the container was built closes it before os.Exit, as Run's hook does */
     exitLogger := instance.resolveExitLogger()
     instance.writeBootWarningsBeforeExit(exitLogger)
 

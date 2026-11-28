@@ -15,6 +15,7 @@ import (
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     store2fa "github.com/precision-soft/melody/v4/.example/twofactor"
     "github.com/precision-soft/melody/v4/bound"
+    melodyclock "github.com/precision-soft/melody/v4/clock"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -69,6 +70,10 @@ func TestEnrollHandlerWritesTheTokensRowWhateverTheRequestNames(t *testing.T) {
     }
 
     for _, statement := range statements {
+        if true == isExpiredSetUpPurge(statement) && false == strings.Contains(statement, "'admin'") {
+            continue
+        }
+
         if false == strings.Contains(statement, "'alice'") || true == strings.Contains(statement, "'admin'") {
             t.Fatalf("expected the enrollment to read and write the token's row and never the one the request named, got %q", statement)
         }
@@ -517,6 +522,10 @@ func TestConfirmHandlerRefusesAWrongCodeWritingNothing(t *testing.T) {
     }
 
     for _, statement := range connector.recorded() {
+        if true == isExpiredSetUpPurge(statement) {
+            continue
+        }
+
         if true == strings.HasPrefix(statement, "INSERT") || true == strings.HasPrefix(statement, "DELETE") {
             t.Fatalf("expected nothing written, got %q", statement)
         }
@@ -611,6 +620,10 @@ func TestConfirmEnrollmentRefusesAPendingSecretReplacedSinceTheCodeWasVerified(t
     }
 
     for _, statement := range connector.recorded() {
+        if true == isExpiredSetUpPurge(statement) {
+            continue
+        }
+
         if true == strings.HasPrefix(statement, "INSERT") || true == strings.HasPrefix(statement, "DELETE") {
             t.Fatalf("expected nothing written, got %q", statement)
         }
@@ -629,6 +642,10 @@ func TestConfirmHandlerKeepsAFactorThatBecameActiveSinceAnUngrantedSetUp(t *test
     }
 
     for _, statement := range connector.recorded() {
+        if true == isExpiredSetUpPurge(statement) {
+            continue
+        }
+
         if true == strings.HasPrefix(statement, "INSERT") || true == strings.HasPrefix(statement, "DELETE") {
             t.Fatalf("expected nothing written, got %q", statement)
         }
@@ -683,7 +700,7 @@ func TestPendingReadsAskForARowWithinItsLifetime(t *testing.T) {
     _, _, _ = store.EnrollmentState(context.Background(), "alice")
 
     cutoffPattern := regexp.MustCompile(`created_at > '([0-9-]+ [0-9:.]+)'`)
-    expected := time.Now().UTC().Add(-store2fa.PendingEnrollmentLifetime)
+    expected := time.Now().UTC().Add(-store2fa.DefaultPendingEnrollmentLifetime)
     reads := 0
     for _, statement := range connector.recorded() {
         if false == strings.Contains(statement, "melody_example_v4_two_factor_pending") || true == strings.HasPrefix(statement, "INSERT") || true == strings.HasPrefix(statement, "DELETE") {
@@ -705,5 +722,100 @@ func TestPendingReadsAskForARowWithinItsLifetime(t *testing.T) {
 
     if 3 != reads {
         t.Fatalf("expected the three pending reads bounded, got %d in %q", reads, connector.recorded())
+    }
+}
+
+var storeClockInstant = time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
+
+func TestVerifyHandlerVerifiesTheCodeOnTheStoresClock(t *testing.T) {
+    secret, secretErr := totp.GenerateSecret()
+    if nil != secretErr {
+        t.Fatalf("generating the fixture secret failed: %v", secretErr)
+    }
+
+    code, codeErr := totp.GenerateCodeAt(secret, storeClockInstant, totp.Options{})
+    if nil != codeErr {
+        t.Fatalf("generating the fixture code failed: %v", codeErr)
+    }
+
+    store, connector := enrolledStoreWith(t, "alice", secret, store2fa.StoreConfig{Clock: melodyclock.NewFrozenClock(storeClockInstant)})
+    request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/verify", "alice", map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code})
+
+    response, handlerErr := VerifyHandler(fixedStore(store), nil, nil)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
+        t.Fatalf("expected the code of the store's instant to verify with 200, got %v, %v, statements %q", response, handlerErr, connector.recorded())
+    }
+}
+
+func TestConfirmHandlerVerifiesTheCodeOnTheStoresClock(t *testing.T) {
+    secret, secretErr := totp.GenerateSecret()
+    if nil != secretErr {
+        t.Fatalf("generating the fixture secret failed: %v", secretErr)
+    }
+
+    store, connector := enrolledStoreWith(t, "", "", store2fa.StoreConfig{Clock: melodyclock.NewFrozenClock(storeClockInstant)})
+    withPending(t, connector, "alice", secret)
+
+    code, _ := totp.GenerateCodeAt(secret, storeClockInstant, totp.Options{})
+    if response := confirmWith(t, ConfirmHandler(fixedStore(store), nil, nil), map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code}); nethttp.StatusOK != response.StatusCode() {
+        t.Fatalf("expected the code of the store's instant to confirm with 200, got %d", response.StatusCode())
+    }
+}
+
+func TestPendingReadsDeleteTheAccountsExpiredSetUpAndJudgeItOnTheStoresClockAndLifetime(t *testing.T) {
+    store, connector := enrolledStoreWith(t, "", "", store2fa.StoreConfig{Clock: melodyclock.NewFrozenClock(storeClockInstant), PendingEnrollmentLifetime: time.Hour})
+
+    _, _, _ = store.FindPendingSecret(context.Background(), "alice")
+    _, _, _ = store.EnrollmentState(context.Background(), "alice")
+    _, _ = store.ConfirmEnrollment(context.Background(), "alice", "unused")
+
+    cutoff := storeClockInstant.Add(-time.Hour).Format("2006-01-02 15:04:05")
+    deletes, reads := 0, 0
+    for _, statement := range connector.recorded() {
+        if false == strings.Contains(statement, "melody_example_v4_two_factor_pending") {
+            continue
+        }
+
+        if true == strings.HasPrefix(statement, "DELETE") {
+            if false == strings.Contains(statement, "user_identifier = 'alice'") || false == strings.Contains(statement, "created_at <= '"+cutoff) {
+                t.Fatalf("expected the delete of alice's set-up expired at %s, got %q", cutoff, statement)
+            }
+            deletes++
+
+            continue
+        }
+
+        if false == strings.Contains(statement, "created_at > '"+cutoff) {
+            t.Fatalf("expected the read bounded at %s, got %q", cutoff, statement)
+        }
+        reads++
+    }
+
+    if 3 != deletes || 3 != reads {
+        t.Fatalf("expected each of the three reads preceded by the delete of the expired set-up, got %d deletes and %d reads in %q", deletes, reads, connector.recorded())
+    }
+}
+
+func TestEnrollDeletesEverySetUpPastItsLifetimeAndStampsTheStoresClock(t *testing.T) {
+    store, connector := enrolledStoreWith(t, "", "", store2fa.StoreConfig{Clock: melodyclock.NewFrozenClock(storeClockInstant), PendingEnrollmentLifetime: time.Hour})
+
+    if _, _, _, enrollErr := store.Enroll(context.Background(), "alice", "issuer", false); nil != enrollErr {
+        t.Fatalf("enroll: %v", enrollErr)
+    }
+
+    cutoff := storeClockInstant.Add(-time.Hour).Format("2006-01-02 15:04:05")
+    purged, stamped := false, false
+    for _, statement := range connector.recorded() {
+        if true == isExpiredSetUpPurge(statement) && true == strings.HasSuffix(statement, "WHERE (created_at <= '"+cutoff+"')") {
+            purged = true
+        }
+
+        if true == strings.HasPrefix(statement, "INSERT") && true == strings.Contains(statement, storeClockInstant.Format("2006-01-02 15:04:05")) {
+            stamped = true
+        }
+    }
+
+    if false == purged || false == stamped {
+        t.Fatalf("expected every expired set-up deleted and the new one stamped on the store's clock, purged %v stamped %v in %q", purged, stamped, connector.recorded())
     }
 }

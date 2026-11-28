@@ -215,6 +215,60 @@ func limitRefusalContext(parameter configcontract.Parameter, environmentKey stri
     return context
 }
 
+/* secretRefusal rebuilds a refusal whose parameters an override may feed from a secret key: every context text quoting a secret value becomes the marker and a foreign cause quoting one is dropped */
+func (instance *Configuration) secretRefusal(refusal error, parameterNames ...string) error {
+    secretValues := make([]string, 0, len(parameterNames))
+    for _, parameterName := range parameterNames {
+        parameter := instance.MustGet(parameterName)
+        if false == parameter.IsSecret() || "" == parameter.String() {
+            continue
+        }
+
+        secretValues = append(secretValues, parameter.String())
+        secretValues = append(secretValues, splitConfigurationList(parameter.String())...)
+    }
+
+    if 0 == len(secretValues) {
+        return refusal
+    }
+
+    return redactedSecretValues(refusal, secretValues)
+}
+
+func redactedSecretValues(refusal error, secretValues []string) error {
+    if nil == refusal {
+        return nil
+    }
+
+    quotesSecret := func(text string) bool {
+        for _, secretValue := range secretValues {
+            if "" != secretValue && true == strings.Contains(text, secretValue) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    refusalErr, isRefusalErr := refusal.(*exception.Error)
+    if false == isRefusalErr {
+        if true == quotesSecret(refusal.Error()) {
+            return nil
+        }
+
+        return refusal
+    }
+
+    context := refusalErr.Context()
+    for key, value := range context {
+        if text, isText := value.(string); true == isText && true == quotesSecret(text) {
+            context[key] = internal.RedactedQueryValue
+        }
+    }
+
+    return exception.NewError(refusalErr.Message(), context, redactedSecretValues(refusalErr.CauseErr(), secretValues))
+}
+
 /* the cause quotes the value, and an override may feed a limit from a secret key */
 func limitRefusalCause(parameter configcontract.Parameter, causeErr error) error {
     if true == parameter.IsSecret() {

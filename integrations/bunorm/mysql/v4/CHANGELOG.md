@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `module.go`, `database_source.go`: `ModuleConfig.DatabaseFactory`, resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens; with `Locker` set exactly one of `Database` and `DatabaseFactory` is required, both refused naming `ModuleConfig.DatabaseFactory`.
+- `provider.go`: `Provider.ValidateConnectionParameters`, so `NewManagerRegistry` refuses at construction a `Port` that is not a decimal port from 1 to 65535.
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `provider_config.go`: `ProviderConfig`, the one struct a provider is built from, `Pool`, `Timeout`, `Retry`, `PostBuildHook`, `Insecure` and `TlsConfig`, its zero value the default.
 - `lock.go`: `LockerConfig`, the one struct a locker is built from, `ReleaseTimeout` 5s when left out, at least 1ms, unlimited refused; `ModuleConfig.Locker` hands it from the module.
@@ -34,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `lock.go`: `Acquire` refuses a nil or typed-nil runtime naming `Lock.Acquire`, where it panicked.
+- `provider.go`: `Open` refuses a `Port` that is not a decimal port from 1 to 65535 as a configuration error, where it reached the dialer as a host lookup, was retried through the budget and was filed under `bunorm.ErrDatabaseUnreachable`; the transient classification's GoDoc sits on its function.
 - `lock.go`: `Release` ends at the earlier of the locker's `ReleaseTimeout` and the deadline of the runtime it is handed while that one is still ahead, on that runtime's context without its cancellation, where it released on a detached budget of its own, so a `RunExclusive` or `LeaderGate` release budget shorter than the locker's was a stall of the locker's; a release cut by either deadline ends the session, which frees the lock server-side, and names `releaseTimeout` and `deadline`.
 - provider: a post-build hook's error whose `Unwrap` chain reaches itself no longer holds the open that classifies it.
 - mysql: `IsDuplicateKey` returns on an error whose `Unwrap` chain reaches itself.

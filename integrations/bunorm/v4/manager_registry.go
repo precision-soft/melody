@@ -2,6 +2,7 @@ package bunorm
 
 import (
     "context"
+    "errors"
     "fmt"
     "reflect"
     "runtime/debug"
@@ -28,7 +29,7 @@ type ManagerRegistryConfig struct {
 type ManagerRegistry struct {
     /* written once by the constructor and read without the lock */
     logger *registryLogger
-    /* closeSignal is the registry's own signal, made from nothing at construction: CloseWithContext fires it when the refusal is published, and every open runs under the caller's context ended by it as well, so no open goes on dialling, or routing bun's diagnostics, after the registry is gone. */
+    /* closeSignal ends every open with the registry, so no open keeps dialling or routing bun's diagnostics after the close */
     closeSignal       context.Context
     closeSignalCancel context.CancelFunc
 
@@ -58,7 +59,7 @@ type managerOpen struct {
     endedByOpenerContext bool
 }
 
-/* NewManagerRegistry builds a container-level registry over lazily-dialed pools; it captures no context, each open running under the runtime of the caller that asked for it. Container-level deliberately: a *bun.DB is a connection pool — the process-lifetime shape of database/sql — and per-unit work takes a transaction or a Conn from the pool, not a pool per scope. The configuration's logger is the one the registry and its providers report through for its whole life, so the registry is built where the application's logger resolves, inside its provider; absent, the emergency logger, and a typed nil is refused naming ManagerRegistryConfig.Logger. The definitions are read in order and refused by position: an empty name, a nil provider, an empty Parameters.Host or Parameters.Database, a duplicate name, more than one default. */
+/* NewManagerRegistry builds a container-level registry over lazily-dialed pools; it captures no context, each open running under the runtime of the caller that asked for it. Container-level deliberately: a *bun.DB is a connection pool — the process-lifetime shape of database/sql — and per-unit work takes a transaction or a Conn from the pool, not a pool per scope. The configuration's logger is the one the registry and its providers report through for its whole life, so the registry is built where the application's logger resolves, inside its provider; absent, the emergency logger, and a typed nil is refused naming ManagerRegistryConfig.Logger. The definitions are read in order and refused by position: an empty name, a nil provider, an empty Parameters.Host or Parameters.Database, a Parameters.Port that is not a decimal port from 1 to 65535, parameters a provider implementing ConnectionParametersValidator refuses, a duplicate name, more than one default. */
 func NewManagerRegistry(providerDefinitions []ProviderDefinition, config ManagerRegistryConfig) (*ManagerRegistry, error) {
     logger, loggerErr := logging.ResolveOptionalLogger(config.Logger, "manager registry", "ManagerRegistryConfig.Logger")
     if nil != loggerErr {
@@ -88,6 +89,20 @@ func NewManagerRegistry(providerDefinitions []ProviderDefinition, config Manager
 
         if "" == providerDefinition.Parameters.Database {
             return nil, providerDefinitionFieldRefusal(ErrConnectionDatabaseIsRequired, position, providerDefinition.Name, "ProviderDefinition.Parameters.Database")
+        }
+
+        if portErr := ValidatePort(providerDefinition.Parameters.Port); nil != portErr {
+            return nil, providerDefinitionFieldRefusal(ErrConnectionPortIsInvalid, position, providerDefinition.Name, "ProviderDefinition.Parameters.Port")
+        }
+
+        if validator, isValidator := providerDefinition.Provider.(ConnectionParametersValidator); true == isValidator {
+            if validateErr := validator.ValidateConnectionParameters(providerDefinition.Parameters); nil != validateErr {
+                return nil, exception.NewError(
+                    ErrConnectionParametersRefused.Error(),
+                    map[string]any{"position": position, "name": providerDefinition.Name},
+                    errors.Join(ErrConnectionParametersRefused, validateErr),
+                )
+            }
         }
 
         if _, exists := providerDefinitionByName[providerDefinition.Name]; true == exists {
@@ -143,14 +158,14 @@ func isNilInterface(value any) bool {
     }
 }
 
-/* MigrationDatabase answers the connection the migration commands run on, the provider's OpenForMigration, opened under the caller's runtime once per name and shared: every call answering it takes a hold, CloseMigrationDatabase releases one and closes the connection with the last, and the registry's CloseWithContext is the net for whatever was not released. An answer that is the very pool the registry holds for the name is shared with that pool and takes no hold, whichever of the two doors opened it first: a migration connection the name's pool opens as later belongs to the pool and its release closes nothing. A caller whose context is already done is refused before anything is opened or held, a kept connection included; an empty name selects the default definition. A nil runtime, or one carrying no context or no scope, is refused before the lock is taken. */
+/* MigrationDatabase answers the connection the migration commands run on, the provider's OpenForMigration, opened under the caller's runtime once per name and shared: every call answering it takes a hold, CloseMigrationDatabase releases one and closes the connection with the last, and the registry's CloseWithContext is the net for whatever was not released. An answer that is the very pool the registry holds for the name is shared with that pool and takes no hold, whichever of the two doors opened it first: a migration connection the name's pool opens as later belongs to the pool and its release closes nothing. A caller whose context is already done is refused before anything is opened or held, a kept connection included; an empty name is refused under ErrProviderDefinitionNameIsRequired, as every door of the registry refuses it, and DefaultProviderDefinitionName names the default. A nil runtime, or one carrying no context or no scope, is refused before the lock is taken. */
 func (instance *ManagerRegistry) MigrationDatabase(runtimeInstance containercontract.Runtime, name string) (*bun.DB, error) {
     if runtimeErr := refuseOpenRuntime(runtimeInstance, "bunorm.ManagerRegistry.MigrationDatabase"); nil != runtimeErr {
         return nil, runtimeErr
     }
 
     if "" == name {
-        name = instance.defaultProviderDefinitionName
+        return nil, ErrProviderDefinitionNameIsRequired
     }
 
     callerContext := runtimeInstance.Context()
@@ -185,15 +200,15 @@ func (instance *ManagerRegistry) MigrationDatabase(runtimeInstance containercont
         return database, nil
     }
 
-    /* the dial runs outside the registry-wide lock for the same reason Manager's does: a down database must not serialize cache hits or a concurrent CloseWithContext. Migrations run from a sequential cli command, so no coalescing machinery is warranted — a concurrent duplicate open is resolved below by closing the loser. */
+    /* the dial runs outside the registry lock so a down database cannot serialize cache hits or a close; a concurrent duplicate open closes the loser */
 
-    /* the dial is announced before the lock is released, so a CloseWithContext arriving during it waits this open out instead of returning over it. It is a bare channel rather than the coalescing record its sibling keeps: nobody waits for this dial except a teardown, and never for its value. */
+    /* announced before the lock is released, so a close arriving during the dial waits it out */
     migrationOpenDone := make(chan struct{})
     instance.pendingMigrationOpens[migrationOpenDone] = struct{}{}
 
     instance.lock.Unlock()
 
-    /* registered FIRST so it runs LAST: every later defer in this function is the registry lock's own unlock, and a cleanup that took the lock ahead of it would deadlock against it. Unconditional, because every path out of here — the refusals below, a panic in the provider — ends this dial as far as a teardown is concerned. */
+    /* registered first so it runs last, after the lock's unlock defers, which it would otherwise deadlock against */
     defer func() {
         instance.lock.Lock()
         delete(instance.pendingMigrationOpens, migrationOpenDone)
@@ -256,10 +271,10 @@ func (instance *ManagerRegistry) keepMigrationDatabase(name string, database *bu
     return database, nil
 }
 
-/* CloseMigrationDatabase releases one hold on the dedicated migration connection opened for one definition, and with the last hold ends it and forgets it, so the next MigrationDatabase opens a fresh one; an empty name selects the default. That connection lifts the driver deadlines and recycles nothing, so it must not outlive the migration run. A name with no migration connection closes nothing, and a closed registry refuses the call. */
+/* CloseMigrationDatabase releases one hold on the dedicated migration connection opened for one definition, and with the last hold ends it and forgets it, so the next MigrationDatabase opens a fresh one; an empty name is refused under ErrProviderDefinitionNameIsRequired. That connection lifts the driver deadlines and recycles nothing, so it must not outlive the migration run. A name with no migration connection closes nothing, and a closed registry refuses the call. */
 func (instance *ManagerRegistry) CloseMigrationDatabase(name string) error {
     if "" == name {
-        name = instance.defaultProviderDefinitionName
+        return ErrProviderDefinitionNameIsRequired
     }
 
     instance.lock.Lock()
@@ -292,6 +307,11 @@ func (instance *ManagerRegistry) CloseMigrationDatabase(name string) error {
 
     /* the close travels the wire — COM_QUIT to a peer that may be partitioned, on a connection whose write deadlines are deliberately lifted — so it runs outside the registry-wide lock, the same discipline CloseWithContext keeps and for the same reason */
     return database.Close()
+}
+
+/* DefaultProviderDefinitionName answers the name of the default definition, the one marked IsDefault or else the first, for a door that takes a name and refuses the empty one. */
+func (instance *ManagerRegistry) DefaultProviderDefinitionName() string {
+    return instance.defaultProviderDefinitionName
 }
 
 /* DefaultManager is Manager for the default definition, under the same runtime rules. */
@@ -458,7 +478,7 @@ func (instance *ManagerRegistry) Manager(runtimeInstance containercontract.Runti
 func (instance *ManagerRegistry) joinOrStartOpen(callerContext context.Context, name string) (*managerOpen, bool, *Manager, error) {
     instance.lock.Lock()
 
-    /* the refusal stands at the entry, ahead of the cache: CloseWithContext ends every pool it memoized without emptying the map, so a cache hit would hand back a manager over a dead pool with a nil error, while the open path below refuses the same call by name — one registry answering the same question two ways, and the answer that looks like success fails at the first query instead */
+    /* refused ahead of the cache: the close leaves dead pools in the map, so a cache hit would answer a dead manager with a nil error */
     if true == instance.closed {
         instance.lock.Unlock()
 
@@ -562,7 +582,7 @@ func (instance *ManagerRegistry) openManager(runtimeInstance containercontract.R
     /* a database opened into a registry closed meanwhile is closed after the lock is released, so a slow close does not hold every other registry call; the teardown photographed this open before the publish deleted it, so it still waits for it */
     var refusedDatabase *bun.DB
 
-    /* the publish runs in a closure with a deferred unlock: it calls into the freshly opened database, and a panic there would otherwise unwind with the lock held, whereupon the recovery defer above re-acquires the same non-reentrant mutex and wedges the whole registry with no waiter ever released */
+    /* a deferred unlock, since a panic in the fresh database would unwind with the lock held and the recovery defer would wedge on it */
     func() {
         instance.lock.Lock()
         defer instance.lock.Unlock()
@@ -576,7 +596,7 @@ func (instance *ManagerRegistry) openManager(runtimeInstance containercontract.R
                 _ = database.Close()
             }
 
-            /* an open the registry ended through its close signal reaches its waiter as the registry's refusal with the cancellation under it; a refusal that does not carry the cancellation is the provider's own and travels unchanged. A provider that refuses with a cancellation of its own after the close is still read as ended by the registry, since nothing on the error says whose it is */
+            /* a cancellation after the close is read as the registry's, since nothing on the error says whose it is */
             if true == instance.closed && nil != instance.closeSignal.Err() && true == exception.ChainIs(openErr, context.Canceled) {
                 pendingOpen.openError = keepLoggedMark(exception.NewError(
                     fmt.Sprintf("bunorm manager %s open ended by the registry closing while it was in flight", name),
@@ -726,7 +746,7 @@ func sortedNamesOf[T any](entries map[string]T) []string {
 
 /* CloseWithContext closes every pool under a deadline its caller declares. The pools are torn down whatever the deadline says; the deadline bounds the wait for each pool's close, the migration databases' included, which goes on in the background past it, and the wait for opens still in flight when the refusal was published, which end against the closed flag on their own. */
 func (instance *ManagerRegistry) CloseWithContext(closeContext context.Context) error {
-    /* the refusal is published under the lock and the pools are torn down outside it, since a pool close travels the wire and would park every caller on the lock. The maps are snapshotted, never emptied: the entry refusal reads the flag, and a manager handed out earlier keeps working through its own pool's close. */
+    /* the refusal is published under the lock and the pools torn down outside it, since a pool close travels the wire */
     instance.lock.Lock()
 
     instance.closed = true
@@ -734,7 +754,7 @@ func (instance *ManagerRegistry) CloseWithContext(closeContext context.Context) 
     /* an open still in flight is cancelled here, with the refusal: it has no consumer left, and its retry loop would go on routing bun's diagnostics onto the logger handed back below */
     instance.closeSignalCancel()
 
-    /* both maps are walked in sorted name order, pools then migration databases, so the carried cause and the failed-name list are the same on every run. The nil skip stays here, where each value has its concrete type; carried into the list, a nil pool would be a non-nil interface. */
+    /* sorted so the carried cause and the failed names are stable; nil is skipped while the value is still concrete */
     closers := make([]namedCloser, 0, len(instance.managers)+len(instance.migrationDatabases))
 
     for _, name := range sortedNamesOf(instance.managers) {
@@ -812,7 +832,7 @@ func (instance *ManagerRegistry) CloseWithContext(closeContext context.Context) 
         }
     }
 
-    /* bun's diagnostic channel is handed back LAST, while the logger this registry reports through is still alive: the container closes the registry before the logging service, because the registry resolves it. Everything above — a pool close that provokes a bun warning, an open finishing against the closed flag — still reaches the journal; what comes after belongs on standard error. It is handed back only when it is this registry's: a second registry in the same process, routed to its own logger, keeps its channel through this teardown. */
+    /* handed back last, while the registry's logger is still alive, and only when this registry routed it */
     retireDiagnosticsRoutedBy(instance.logger, nil)
 
     /* teardown diagnostics must name every pool that failed to close, not the first alone: the caller gets one error, so the other failures would otherwise leave no trace anywhere */
@@ -824,7 +844,7 @@ func (instance *ManagerRegistry) CloseWithContext(closeContext context.Context) 
         )
     }
 
-    /* an abandoned wait is reported even when every pool closed cleanly: the pools ARE closed, and what the operator is being told is that the process is ending with a dial still outstanding, whose server-side session will be reaped by a timeout rather than ended. A pool failure keeps the report, because that is the worse of the two. */
+    /* reported even when every pool closed: a dial still outstanding leaves a server-side session to be reaped by a timeout */
     if nil == closeErr && 0 < abandonedOpens {
         return exception.NewError(
             "bunorm manager registry stopped waiting for opens still in flight when its close deadline passed; they end on their own and leave their sessions to be reaped",

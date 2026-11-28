@@ -80,6 +80,7 @@ type ReadWriteSplitter struct {
 type unreachableReplica struct {
     failedAt time.Time
     err      error
+    probing  bool
 }
 
 func (instance *ReadWriteSplitter) WriterName() string {
@@ -131,6 +132,8 @@ func (instance *ReadWriteSplitter) Reader(runtimeInstance containercontract.Runt
     }
 
     if false == exception.ChainIs(databaseErr, ErrDatabaseUnreachable) {
+        instance.endProbe(readerName, probe)
+
         return nil, databaseErr
     }
 
@@ -203,11 +206,17 @@ func (instance *ReadWriteSplitter) rememberedUnreachable(replicaName string) (pr
         return probeReservation{}, nil
     }
 
+    /* a probe still dialling holds the replica whatever the clock says, so a dial outlasting the interval is not joined by every reader of the next one */
+    if true == remembered.probing {
+        return probeReservation{}, remembered.err
+    }
+
     now := instance.now()
     if instance.replicaRetryInterval <= now.Sub(remembered.failedAt) {
         /* the reader that finds the interval lapsed dials alone: the failure is dated again, so the readers beside it keep the primary instead of waiting on its open */
         reservation := probeReservation{reserved: true, failedAt: remembered.failedAt, reservedAt: now}
         remembered.failedAt = now
+        remembered.probing = true
         instance.unreachableReplicas[replicaName] = remembered
 
         return reservation, nil
@@ -231,6 +240,25 @@ func (instance *ReadWriteSplitter) releaseProbe(replicaName string, reservation 
     }
 
     remembered.failedAt = reservation.failedAt
+    remembered.probing = false
+    instance.unreachableReplicas[replicaName] = remembered
+}
+
+/* endProbe lets the next lapsed interval probe again after a probe that failed otherwise than unreachable, keeping the date it was dialled at */
+func (instance *ReadWriteSplitter) endProbe(replicaName string, reservation probeReservation) {
+    if false == reservation.reserved {
+        return
+    }
+
+    instance.unreachableMutex.Lock()
+    defer instance.unreachableMutex.Unlock()
+
+    remembered, isRemembered := instance.unreachableReplicas[replicaName]
+    if false == isRemembered || false == remembered.failedAt.Equal(reservation.reservedAt) {
+        return
+    }
+
+    remembered.probing = false
     instance.unreachableReplicas[replicaName] = remembered
 }
 

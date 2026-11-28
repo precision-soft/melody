@@ -178,7 +178,7 @@ func TestRegenerateSession_AWriteToTheAbandonedSessionDoesNotResurrectItsId(t *t
     request := httptest.NewRequest(nethttp.MethodGet, "/login-writing-the-original", nil)
     request.AddCookie(
         &nethttp.Cookie{
-            Name:  session.SessionCookieName,
+            Name:  session.DefaultSessionCookieName,
             Value: existingId,
         },
     )
@@ -263,7 +263,7 @@ func TestRegenerateRequestSession_RefusesASessionALogoutBuriedWhileTheRequestRan
     request := httptest.NewRequest(nethttp.MethodGet, "/rotate-after-logout", nil)
     request.AddCookie(
         &nethttp.Cookie{
-            Name:  session.SessionCookieName,
+            Name:  session.DefaultSessionCookieName,
             Value: existingId,
         },
     )
@@ -281,7 +281,7 @@ func TestRegenerateRequestSession_RefusesASessionALogoutBuriedWhileTheRequestRan
     }
 
     for _, cookie := range recorder.Result().Cookies() {
-        if session.SessionCookieName != cookie.Name || 0 > cookie.MaxAge {
+        if session.DefaultSessionCookieName != cookie.Name || 0 > cookie.MaxAge {
             continue
         }
 

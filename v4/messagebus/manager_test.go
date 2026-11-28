@@ -6,6 +6,7 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
@@ -164,5 +165,12 @@ func TestManager_DispatchAddsTheStampsAfterTheEnvelopeOwn(t *testing.T) {
     stamps := result.Stamps()
     if 3 != len(stamps) || StampNameMessageId != stamps[0].StampName() || StampNameDelay != stamps[1].StampName() {
         t.Fatalf("expected the envelope's own stamp, then the dispatched one, then the bus name, got %v", stamps)
+    }
+}
+
+func TestDispatch_RefusesANilRuntimeNamingTheDoor(t *testing.T) {
+    _, dispatchErr := NewManager("default", nil).Dispatch(nil, "payload", messagebuscontract.DispatchOptions{})
+    if nil == dispatchErr || "messagebus.Manager.Dispatch" != exception.LogContext(dispatchErr, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected a nil runtime refused naming the door, got %v", dispatchErr)
     }
 }

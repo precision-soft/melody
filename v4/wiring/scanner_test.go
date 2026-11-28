@@ -641,3 +641,158 @@ func TestScan_SkipsANestedModule(t *testing.T) {
         t.Fatalf("expected the nested module left out, got %v", scanResult.Constructors)
     }
 }
+
+func TestScan_RefusesAServiceDirectiveThatIsNotOneIdentifier(t *testing.T) {
+    for _, directive := range []string{"//melody:service ServiceA.Other", "//melody:service ServiceA ServiceB", "//melody:service Service-A"} {
+        projectDirectory := t.TempDir()
+
+        writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+directive+"\nfunc NewNamed() *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
+
+        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+
+        var directiveErr *exception.Error
+        if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "names exactly one exported constant") || "NewNamed" != directiveErr.Context()["constructor"] {
+            t.Fatalf("expected %q refused naming the constructor, got %v", directive, scanErr)
+        }
+    }
+}
+
+func TestScan_RefusesADirectiveWrittenAsABlockComment(t *testing.T) {
+    for spelling, expected := range map[string]string{
+        "/* melody:scoped */":                           "//melody:scoped",
+        "/*melody:ignore*/":                             "//melody:ignore",
+        "/* melody:service ServiceNamed */":             "//melody:service ServiceNamed",
+        "/* NewNamed builds one. */\n/*melody:scoped*/": "//melody:scoped",
+    } {
+        projectDirectory := t.TempDir()
+
+        writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+spelling+"\nfunc NewNamed() *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
+
+        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+
+        var directiveErr *exception.Error
+        if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "written as a block comment") || expected != directiveErr.Context()["expected"] {
+            t.Fatalf("expected %q refused naming %q, got %v", spelling, expected, scanErr)
+        }
+    }
+
+    projectDirectory := t.TempDir()
+    writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n/* melody:scoped */\n\nfunc NewNamed() *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
+
+    _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+
+    var directiveErr *exception.Error
+    if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "written as a block comment") {
+        t.Fatalf("expected a detached block-comment directive refused, got %v", scanErr)
+    }
+}
+
+func TestScan_MarksAContextParameterByItsImportPath(t *testing.T) {
+    scanResult := scanSource(t, map[string]string{
+        "domain/service.go": `package domain
+
+import (
+    stdcontext "context"
+
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/acme/app/context"
+)
+
+func NewAliased(ctx stdcontext.Context, runtimeInstance melodycontainercontract.Runtime) *Aliased {
+    return &Aliased{}
+}
+
+type Aliased struct{}
+
+func NewForeign(ctx context.Context) *Foreign {
+    return &Foreign{}
+}
+
+type Foreign struct{}
+`,
+    })
+
+    aliased := constructorByName(scanResult, "NewAliased")
+    if nil == aliased || false == aliased.Arguments[0].IsContext || true == aliased.Arguments[0].IsRuntime || false == aliased.Arguments[1].IsRuntime || true == aliased.Arguments[1].IsContext {
+        t.Fatalf("expected the aliased stdlib context and the aliased runtime marked by import path, got %+v", aliased)
+    }
+
+    foreign := constructorByName(scanResult, "NewForeign")
+    if nil == foreign || true == foreign.Arguments[0].IsContext {
+        t.Fatalf("expected a foreign package called context not taken for the standard one, got %+v", foreign)
+    }
+}
+
+func TestScan_CollectsTheFieldsOfAReturnedStructOfTheScannedPackage(t *testing.T) {
+    scanResult := scanSource(t, map[string]string{
+        "domain/worker.go": `package domain
+
+import "context"
+
+func NewWorker(ctx context.Context) *Worker {
+    return &Worker{}
+}
+
+func NewHandle() Handle {
+    return nil
+}
+
+type Handle interface{}
+`,
+        "domain/worker_type.go": `package domain
+
+import (
+    "context"
+
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+)
+
+type Worker struct {
+    context.Context
+    cancel  *context.CancelFunc
+    runtime containercontract.Runtime
+    name    string
+}
+`,
+    })
+
+    worker := constructorByName(scanResult, "NewWorker")
+    if nil == worker || 4 != len(worker.ReturnFields) {
+        t.Fatalf("expected the four fields of a struct declared in another file, got %+v", worker)
+    }
+
+    names := make([]string, 0, len(worker.ReturnFields))
+    for _, field := range worker.ReturnFields {
+        names = append(names, field.Name+" "+field.Type.Expression)
+    }
+
+    if "Context context.Context|cancel *context.CancelFunc|runtime containercontract.Runtime|name string" != strings.Join(names, "|") {
+        t.Fatalf("expected the embedded, pointer and plain fields by name and type, got %v", names)
+    }
+
+    if handle := constructorByName(scanResult, "NewHandle"); nil == handle || nil != handle.ReturnFields {
+        t.Fatalf("expected an interface return to carry no fields, got %+v", handle)
+    }
+}
+
+func TestScan_ReadsTheKeepsContextDirective(t *testing.T) {
+    scanResult := scanSource(t, map[string]string{
+        "domain/worker.go": `package domain
+
+import "context"
+
+//melody:keeps-context
+func NewWorker(ctx context.Context) *Worker {
+    return &Worker{ctx: ctx}
+}
+
+type Worker struct {
+    ctx context.Context
+}
+`,
+    })
+
+    if worker := constructorByName(scanResult, "NewWorker"); nil == worker || false == worker.KeepsContext {
+        t.Fatalf("expected the directive read, got %+v", worker)
+    }
+}

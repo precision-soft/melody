@@ -150,3 +150,22 @@ func TestBuildSecondFactorBudgetLimiter_GivesTheSlotOfTheAccountSeenLongestAgoPa
         t.Fatal("expected the account seen longest ago evicted and back with a full budget")
     }
 }
+
+func TestTwoFactorPendingLifetime_ReadsItsKeyAndTakesFifteenMinutesWhenEmpty(t *testing.T) {
+    if lifetime := moduleWithEnvironment(t, map[string]string{}).twoFactorPendingLifetime(); twofactor.DefaultPendingEnrollmentLifetime != lifetime {
+        t.Fatalf("expected the default lifetime when the key is empty, got %v", lifetime)
+    }
+
+    if lifetime := moduleWithEnvironment(t, map[string]string{environmentKeyTwoFactorPendingLifetime: "2h"}).twoFactorPendingLifetime(); 2*time.Hour != lifetime {
+        t.Fatalf("expected the lifetime the key names, got %v", lifetime)
+    }
+}
+
+func TestTwoFactorPendingLifetime_ALifetimeUnderASecondIsRefusedNamingItsKey(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{environmentKeyTwoFactorPendingLifetime: "500ms"})
+
+    refusal := recoveredRefusal(t, func() { moduleInstance.twoFactorPendingLifetime() })
+    if nil == refusal || false == strings.Contains(refusal.Error()+fmt.Sprintf("%v", melodyexception.LogContext(refusal, melodyexception.LogContextOptions{})), environmentKeyTwoFactorPendingLifetime) {
+        t.Fatalf("expected the lifetime refused naming %s, got %v", environmentKeyTwoFactorPendingLifetime, refusal)
+    }
+}

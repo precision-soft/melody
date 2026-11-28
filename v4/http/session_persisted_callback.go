@@ -1,6 +1,8 @@
 package http
 
 import (
+    nethttp "net/http"
+
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -83,7 +85,12 @@ func runSessionPersistedCallbacks(
 
         raised := raiseCallbackError(callbackErr)
 
-        for _, cookieValue := range response.Headers().Values("Set-Cookie") {
+        cookieValues := response.Headers().Values("Set-Cookie")
+        if 0 < len(cookieValues) && nil == raised.Headers() {
+            raised.SetHeaders(make(nethttp.Header))
+        }
+
+        for _, cookieValue := range cookieValues {
             raised.Headers().Add("Set-Cookie", cookieValue)
         }
 

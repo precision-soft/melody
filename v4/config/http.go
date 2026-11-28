@@ -15,7 +15,8 @@ import (
 )
 
 var (
-    defaultLocalePattern = regexp.MustCompile(`^[a-z]{2}(-[A-Za-z]{2})?$`)
+    /* a two- or three-letter language and subtags of one to eight letters or digits, either separator, in any case: the tags the translation manager canonicalises */
+    defaultLocalePattern = regexp.MustCompile(`^[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})*$`)
 )
 
 /* DefaultSessionTtl is the session lifetime when MELODY_HTTP_SESSION_TTL says nothing; it is bounded, since every cookie-less request that writes a session mints an entry. */
@@ -80,7 +81,7 @@ func newHttpConfiguration(
     if "" != publicUrlRefusal {
         return nil, exception.NewError(
             "the public url is refused",
-            exceptioncontract.Context{"key": HttpPublicUrlKey, "value": publicUrl, "reason": publicUrlRefusal},
+            exceptioncontract.Context{"key": HttpPublicUrlKey, "value": internal.RedactUrlUserInfoForDiagnostics(publicUrl), "reason": publicUrlRefusal},
             nil,
         )
     }

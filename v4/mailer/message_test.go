@@ -602,24 +602,70 @@ func TestRenderMessage_FoldsLongFirstHeaderToken(t *testing.T) {
     }
 }
 
-func TestRenderMessage_FoldsOverlongSpacelessHeaderToken(t *testing.T) {
-    spacelessToken := strings.Repeat("A", 999)
+func TestRenderMessage_RejectsOverlongSpacelessHeaderToken(t *testing.T) {
+    spacelessToken := strings.Repeat("A", 998)
 
-    payload, renderErr := RenderMessage(mailercontract.Message{
+    _, renderErr := RenderMessage(mailercontract.Message{
         From:    mailercontract.Address{Email: "shop@example.com"},
         To:      []mailercontract.Address{{Email: "ada@example.com"}},
         Subject: "Hello",
         Text:    "body",
         Headers: map[string]string{"X-Tracking-Id": spacelessToken},
     })
+    if nil == renderErr {
+        t.Fatalf("expected a refusal for a 998-byte token, which a continuation line cannot carry whole")
+    }
+}
+
+func TestRenderMessage_WritesLongAsciiCustomHeaderVerbatim(t *testing.T) {
+    unsubscribeUrl := "<https://example.com/unsubscribe?token=" + strings.Repeat("a", 200) + ">"
+    longestToken := strings.Repeat("B", 997)
+
+    payload, renderErr := RenderMessage(mailercontract.Message{
+        From:    mailercontract.Address{Email: "shop@example.com"},
+        To:      []mailercontract.Address{{Email: "ada@example.com"}},
+        Subject: "Hello",
+        Text:    "body",
+        Headers: map[string]string{
+            "List-Unsubscribe": unsubscribeUrl,
+            "X-Tracking-Id":    longestToken,
+            "X-Greeting":       "Bună ziua",
+        },
+    })
     if nil != renderErr {
         t.Fatalf("render: %v", renderErr)
     }
 
-    for _, line := range strings.Split(string(payload), "\r\n") {
-        if 998 < len(line) {
-            t.Fatalf("rendered header line exceeds the RFC 5322 limit: %d", len(line))
-        }
+    rendered := string(payload)
+    if false == strings.Contains(rendered, unsubscribeUrl) {
+        t.Fatalf("expected the List-Unsubscribe url written verbatim, got:\n%s", rendered)
+    }
+    if false == strings.Contains(rendered, "\r\n "+longestToken+"\r\n") {
+        t.Fatalf("expected the 997-byte token kept whole on its continuation line")
+    }
+    if false == strings.Contains(rendered, mime.QEncoding.Encode("utf-8", "Bună ziua")) {
+        t.Fatalf("expected the non-ASCII custom header encoded, got:\n%s", rendered)
+    }
+
+    header, parseErr := textproto.NewReader(bufio.NewReader(bytes.NewReader(payload))).ReadMIMEHeader()
+    if nil != parseErr {
+        t.Fatalf("parse headers: %v", parseErr)
+    }
+    if unsubscribeUrl != strings.TrimSpace(header.Get("List-Unsubscribe")) {
+        t.Fatalf("List-Unsubscribe read back as %q", header.Get("List-Unsubscribe"))
+    }
+
+    nonAsciiPayload, nonAsciiErr := RenderMessage(mailercontract.Message{
+        From:    mailercontract.Address{Email: "shop@example.com"},
+        To:      []mailercontract.Address{{Email: "ada@example.com"}},
+        Subject: "Comandă nouă",
+        Text:    "body",
+    })
+    if nil != nonAsciiErr {
+        t.Fatalf("render: %v", nonAsciiErr)
+    }
+    if false == strings.Contains(string(nonAsciiPayload), "Subject: "+mime.QEncoding.Encode("utf-8", "Comandă nouă")) {
+        t.Fatalf("expected the non-ASCII subject encoded, got:\n%s", nonAsciiPayload)
     }
 }
 

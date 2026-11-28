@@ -5,6 +5,7 @@ package application
 import (
     "io/fs"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -14,6 +15,7 @@ import (
 func newEnvironmentSource(
     projectDirectory string,
     embeddedEnvironmentFiles fs.FS,
+    maxLineBytes bound.Count,
 ) configcontract.EnvironmentSource {
     _ = projectDirectory
 
@@ -28,7 +30,7 @@ func newEnvironmentSource(
         )
     }
 
-    return config.NewEnvironmentSource(config.EnvironmentSourceConfig{FileSystem: embeddedEnvironmentFiles, BaseDirectory: "."})
+    return config.NewEnvironmentSource(config.EnvironmentSourceConfig{FileSystem: embeddedEnvironmentFiles, BaseDirectory: ".", MaxLineBytes: maxLineBytes})
 }
 
 /* missingEnvironmentFileHint has no on-disk .env to point at in the embedded build: the environment is read from the embedded fs. */

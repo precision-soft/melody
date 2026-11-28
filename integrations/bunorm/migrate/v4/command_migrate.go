@@ -56,6 +56,9 @@ func (instance *MigrateCommand) runMigrate(
     commandContext *clicontract.CommandContext,
     outputInstance *commandOutput,
 ) (runErr error) {
+    /* the change this command makes is its result, so a report the writer lost after the change landed is journaled rather than failing a run the operator would then repeat */
+    outputInstance.reportLostWritesTo(instance.base.journal(runtimeInstance))
+
     /* the per-query lines print through the command output's writer, so a write the report lost there is remembered by finish too */
     runnerOption := runnerOptionsForCommand(outputInstance.writer, outputInstance.options)
     ctx := withRunnerOptions(runtimeInstance.Context(), runnerOption)
@@ -64,7 +67,7 @@ func (instance *MigrateCommand) runMigrate(
         ctx = withEmptyMigrationWarner(ctx, outputInstance.printWarning)
     }
 
-    db, managerName, migrator, tables, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
+    database, managerName, migrator, tables, releaseDatabase, resolveErr := instance.base.resolveMigrator(runtimeInstance, commandContext, outputInstance)
     if nil != resolveErr {
         return resolveErr
     }
@@ -72,7 +75,7 @@ func (instance *MigrateCommand) runMigrate(
 
     /* take the bun migration lock so two replicas running the migrate command during a rolling deploy cannot both compute the same pending set and double-apply a migration. */
     if lockErr := migrator.Lock(ctx); nil != lockErr {
-        return lockRefusal(ctx, db, lockErr, managerName, tables.locks, instance.base.config.CommandPrefix+":unlock")
+        return lockRefusal(ctx, database, lockErr, managerName, tables, instance.base.config.CommandPrefix)
     }
     /* the unlock failure becomes the command's verdict only when the migration itself succeeded: a failed migration keeps its own error, with the unlock failure printed beside it */
     defer func() {
@@ -82,11 +85,11 @@ func (instance *MigrateCommand) runMigrate(
         }
     }()
 
-    if identityErr := instance.base.printDatabaseIdentity(ctx, db, outputInstance); nil != identityErr {
+    if identityErr := instance.base.printDatabaseIdentity(ctx, database, outputInstance); nil != identityErr {
         return identityErr
     }
 
-    if markerErr := clearRanNotRecordedMarkers(ctx, db, tables, managerName, commandContext.Bool(MigrateForceFlagName), outputInstance); nil != markerErr {
+    if markerErr := clearRanNotRecordedMarkers(ctx, database, tables, managerName, commandContext.Bool(MigrateForceFlagName), outputInstance); nil != markerErr {
         return markerErr
     }
 
@@ -96,7 +99,7 @@ func (instance *MigrateCommand) runMigrate(
         printAppliedGroup(outputInstance, managerName, tables.migrations, group, migrateErr)
 
         if _, ranNotRecorded := appliedNamesOnFailure(group, migrateErr); "" != ranNotRecorded {
-            writeRanNotRecordedMarker(ctx, db, tables, ranNotRecorded, outputInstance, instance.base.unlockTimeout)
+            writeRanNotRecordedMarker(ctx, database, tables, ranNotRecorded, outputInstance, instance.base.unlockTimeout)
         }
 
         return migrateErr
@@ -197,7 +200,7 @@ func appliedNamesOnFailure(group *migrate.MigrationGroup, migrateErr error) ([]s
 
 var _ clicontract.Command = (*MigrateCommand)(nil)
 
-/* ranNotRecordedMarker is a row of the locks table, beside bun's lock row, that names a migration whose Up ran and whose mark failed: the next run reads it, so it survives the process that saw the failure */
+/* ranNotRecordedMarker is a row of the locks table, beside bun's lock row, that names a migration whose Up ran and whose mark failed, or whose Down ran and whose un-mark failed: the next run reads it, so it survives the process that saw the failure */
 type ranNotRecordedMarker struct {
     Id        int64  `bun:"id,pk,autoincrement"`
     TableName string `bun:"table_name,unique"`
@@ -207,48 +210,107 @@ func ranNotRecordedMarkerPrefix(migrationsTable string) string {
     return ranNotRecordedMarkerNamePrefix + migrationsTable + ":"
 }
 
+func rolledBackStillRecordedMarkerPrefix(migrationsTable string) string {
+    return rolledBackStillRecordedMarkerNamePrefix + migrationsTable + ":"
+}
+
 /* writeRanNotRecordedMarker records the migration for the next run; a marker that cannot be written leaves the warning the only record, and says so */
 func writeRanNotRecordedMarker(ctx context.Context, database bun.IDB, tables migrationTables, migrationName string, outputInstance *commandOutput, markerTimeout time.Duration) {
-    marker := &ranNotRecordedMarker{TableName: ranNotRecordedMarkerPrefix(tables.migrations) + migrationName}
+    writeStandingMarker(ctx, database, tables, ranNotRecordedMarkerPrefix(tables.migrations)+migrationName, migrationName, outputInstance, markerTimeout)
+}
 
-    /* the marker must not ride the command context: a stop that cancels it between the Up and the mark is the commonest cause of the failed mark, and the insert would fail for the same reason */
+func writeStandingMarker(ctx context.Context, database bun.IDB, tables migrationTables, markerName string, migrationName string, outputInstance *commandOutput, markerTimeout time.Duration) {
+    marker := &ranNotRecordedMarker{TableName: markerName}
+
+    /* the marker must not ride the command context: a stop that cancels it between the change and the mark is the commonest cause of the failed mark, and the insert would fail for the same reason */
     markerContext, cancelMarker := context.WithTimeout(context.WithoutCancel(ctx), markerTimeout)
     defer cancelMarker()
 
     if _, insertErr := database.NewInsert().Model(marker).ModelTableExpr(tables.locks).Exec(markerContext); nil != insertErr {
-        outputInstance.printWarning("the marker of " + migrationName + " could not be written in " + tables.locks + ", so the next run will not refuse to run it again: " + insertErr.Error())
+        outputInstance.printWarning("the marker of " + migrationName + " could not be written in " + tables.locks + ", so the next run will not refuse to go on: " + insertErr.Error())
     }
 }
 
-/* clearRanNotRecordedMarkers refuses the run while a migration of an earlier run stands as ran but not recorded, naming it, since running again is what its warning forbids; under the force flag it deletes the markers and the run goes on */
-func clearRanNotRecordedMarkers(ctx context.Context, database bun.IDB, tables migrationTables, managerName string, force bool, outputInstance *commandOutput) error {
-    prefix := ranNotRecordedMarkerPrefix(tables.migrations)
+/* standingMarkers are the markers an earlier run left on one migrations table: the migrations that ran but were not recorded and those rolled back but still recorded */
+type standingMarkers struct {
+    rows                    []string
+    ranNotRecorded          []string
+    rolledBackStillRecorded []string
+}
+
+func (instance standingMarkers) empty() bool {
+    return 0 == len(instance.rows)
+}
+
+/* remedy names every standing marker with what the operator does about it before running again */
+func (instance standingMarkers) remedy(migrationsTable string) string {
+    parts := make([]string, 0, 2)
+    if 0 < len(instance.ranNotRecorded) {
+        parts = append(parts, strings.Join(instance.ranNotRecorded, ", ")+" ran but was not recorded in "+migrationsTable+" by an earlier run; insert its row in "+migrationsTable+" or roll its change back by hand")
+    }
+    if 0 < len(instance.rolledBackStillRecorded) {
+        parts = append(parts, strings.Join(instance.rolledBackStillRecorded, ", ")+" was rolled back by an earlier run but its row stayed in "+migrationsTable+"; delete its row from "+migrationsTable+" or apply its change again by hand")
+    }
+
+    return strings.Join(parts, "; ")
+}
+
+func (instance standingMarkers) migrations() []string {
+    return append(append([]string{}, instance.ranNotRecorded...), instance.rolledBackStillRecorded...)
+}
+
+func readStandingMarkers(ctx context.Context, database bun.IDB, tables migrationTables, managerName string) (standingMarkers, error) {
+    ranPrefix := ranNotRecordedMarkerPrefix(tables.migrations)
+    rolledBackPrefix := rolledBackStillRecordedMarkerPrefix(tables.migrations)
 
     candidates := make([]string, 0)
-    if selectErr := database.NewSelect().TableExpr(tables.locks).Column("table_name").Where("? LIKE ?", bun.Ident("table_name"), prefix+"%").Scan(ctx, &candidates); nil != selectErr {
-        return exception.NewError(
+    selectErr := database.NewSelect().
+        TableExpr(tables.locks).
+        Column("table_name").
+        Where("? LIKE ?", bun.Ident("table_name"), ranPrefix+"%").
+        WhereOr("? LIKE ?", bun.Ident("table_name"), rolledBackPrefix+"%").
+        Scan(ctx, &candidates)
+    if nil != selectErr {
+        return standingMarkers{}, exception.NewError(
             "migrate: the markers of migrations that ran but were not recorded could not be read",
             exceptioncontract.Context{"manager": managerName, "locksTable": tables.locks},
             selectErr,
         )
     }
 
-    markers := make([]string, 0, len(candidates))
-    migrationNames := make([]string, 0, len(candidates))
+    markers := standingMarkers{}
     for _, candidate := range candidates {
-        if true == strings.HasPrefix(candidate, prefix) {
-            markers = append(markers, candidate)
-            migrationNames = append(migrationNames, strings.TrimPrefix(candidate, prefix))
+        if true == strings.HasPrefix(candidate, ranPrefix) {
+            markers.rows = append(markers.rows, candidate)
+            markers.ranNotRecorded = append(markers.ranNotRecorded, strings.TrimPrefix(candidate, ranPrefix))
+            continue
+        }
+
+        if true == strings.HasPrefix(candidate, rolledBackPrefix) {
+            markers.rows = append(markers.rows, candidate)
+            markers.rolledBackStillRecorded = append(markers.rolledBackStillRecorded, strings.TrimPrefix(candidate, rolledBackPrefix))
         }
     }
 
-    if 0 == len(markers) {
+    return markers, nil
+}
+
+/* clearRanNotRecordedMarkers refuses the run while a migration of an earlier run stands as ran but not recorded or as rolled back but still recorded, naming it, since going on is what its warning forbids; under the force flag it deletes the markers and the run goes on */
+func clearRanNotRecordedMarkers(ctx context.Context, database bun.IDB, tables migrationTables, managerName string, force bool, outputInstance *commandOutput) error {
+    markers, readErr := readStandingMarkers(ctx, database, tables, managerName)
+    if nil != readErr {
+        return readErr
+    }
+
+    if true == markers.empty() {
         return nil
     }
 
+    migrationNames := markers.migrations()
+
     if false == force {
         return exception.NewError(
-            "migrate: "+strings.Join(migrationNames, ", ")+" ran but was not recorded in "+tables.migrations+" by an earlier run; insert its row in "+tables.migrations+" or roll its change back by hand, then run again with --"+MigrateForceFlagName,
+            "migrate: "+markers.remedy(tables.migrations)+", then run again with --"+MigrateForceFlagName,
             exceptioncontract.Context{
                 "manager":         managerName,
                 "migrations":      migrationNames,
@@ -260,7 +322,7 @@ func clearRanNotRecordedMarkers(ctx context.Context, database bun.IDB, tables mi
         )
     }
 
-    if _, deleteErr := database.NewDelete().Model((*ranNotRecordedMarker)(nil)).ModelTableExpr(tables.locks).Where("? IN (?)", bun.Ident("table_name"), bun.In(markers)).Exec(ctx); nil != deleteErr {
+    if _, deleteErr := database.NewDelete().Model((*ranNotRecordedMarker)(nil)).ModelTableExpr(tables.locks).Where("? IN (?)", bun.Ident("table_name"), bun.In(markers.rows)).Exec(ctx); nil != deleteErr {
         return exception.NewError(
             "migrate: the markers of migrations that ran but were not recorded could not be cleared",
             exceptioncontract.Context{"manager": managerName, "locksTable": tables.locks, "migrations": migrationNames},
@@ -268,13 +330,15 @@ func clearRanNotRecordedMarkers(ctx context.Context, database bun.IDB, tables mi
         )
     }
 
-    outputInstance.printWarning("cleared the ran-but-not-recorded marker of " + strings.Join(migrationNames, ", ") + " under --" + MigrateForceFlagName)
+    outputInstance.printWarning("cleared the standing marker of " + strings.Join(migrationNames, ", ") + " under --" + MigrateForceFlagName)
 
     return nil
 }
 
 /* lockRefusal answers a migration lock bun could not take. bun files every failure of its lock insert under one "already locked" text, a held lock, a missing locks table, a refused connection and a cancelled context alike, so the refusal asks which it was: a cancelled context first, then the locks table itself. Only a lock row present is answered as held, with the unlock command named, since that remedy is wrong for every other cause. bun's error stays the cause on every branch, so errors.Is still reaches it. */
-func lockRefusal(ctx context.Context, database bun.IDB, lockErr error, managerName string, locksTable string, unlockCommand string) error {
+func lockRefusal(ctx context.Context, database bun.IDB, lockErr error, managerName string, tables migrationTables, commandPrefix string) error {
+    locksTable := tables.locks
+
     if ctxErr := ctx.Err(); nil != ctxErr {
         return exception.NewError(
             "migrate: taking the migration lock was cancelled",
@@ -283,14 +347,16 @@ func lockRefusal(ctx context.Context, database bun.IDB, lockErr error, managerNa
         )
     }
 
-    heldLocks, probeErr := database.NewSelect().TableExpr(locksTable).Count(ctx)
+    /* the locks table also holds the markers and the locks of other migration sets, so only bun's own row, keyed by this set's migrations table, reads as held */
+    heldLocks, probeErr := database.NewSelect().TableExpr(locksTable).Where("? = ?", bun.Ident("table_name"), tables.migrations).Count(ctx)
     if nil != probeErr {
         return exception.NewError(
-            "migrate: the migration lock could not be taken; the locks table is missing or unreachable",
+            "migrate: the migration lock could not be taken; the locks table is missing or unreachable, and a database whose tables were never created needs "+commandPrefix+":init",
             exceptioncontract.Context{
-                "manager":    managerName,
-                "locksTable": locksTable,
-                "probeError": probeErr.Error(),
+                "manager":     managerName,
+                "locksTable":  locksTable,
+                "probeError":  probeErr.Error(),
+                "initCommand": commandPrefix + ":init",
             },
             lockErr,
         )
@@ -302,7 +368,7 @@ func lockRefusal(ctx context.Context, database bun.IDB, lockErr error, managerNa
             exceptioncontract.Context{
                 "manager":       managerName,
                 "locksTable":    locksTable,
-                "unlockCommand": unlockCommand,
+                "unlockCommand": commandPrefix + ":unlock",
             },
             lockErr,
         )

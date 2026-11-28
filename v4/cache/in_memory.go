@@ -4,6 +4,7 @@ import (
     "container/list"
     "context"
     "errors"
+    "math"
     "sort"
     "strconv"
     "strings"
@@ -19,11 +20,6 @@ import (
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-)
-
-const (
-    maxInt64 = int64(^uint64(0) >> 1)
-    minInt64 = -maxInt64 - 1
 )
 
 type lruEntry struct {
@@ -394,10 +390,7 @@ func (instance *InMemoryBackend) Many(runtimeInstance containercontract.Runtime,
 
     result := make(map[string][]byte, len(keys))
 
-    type hit struct {
-        key string
-    }
-    hits := make([]hit, 0, len(keys))
+    promotedKeys := make([]string, 0, len(keys))
 
     instance.mutex.RLock()
     if true == instance.closed {
@@ -433,28 +426,23 @@ func (instance *InMemoryBackend) Many(runtimeInstance containercontract.Runtime,
             continue
         }
 
-        hits = append(
-            hits,
-            hit{
-                key: key,
-            },
-        )
+        promotedKeys = append(promotedKeys, key)
     }
     instance.mutex.RUnlock()
 
-    if 0 == len(hits) {
+    if 0 == len(promotedKeys) {
         return result, nil
     }
 
     instance.mutex.Lock()
-    for _, currentHit := range hits {
-        entry, exists := instance.entries[currentHit.key]
+    for _, promotedKey := range promotedKeys {
+        entry, exists := instance.entries[promotedKey]
         if false == exists || nil == entry || nil == entry.item {
             continue
         }
 
         if true == instance.isExpiredAt(entry.item, now) {
-            instance.deleteExpiredLocked(currentHit.key, now)
+            instance.deleteExpiredLocked(promotedKey, now)
             continue
         }
 
@@ -560,7 +548,7 @@ func (instance *InMemoryBackend) Decrement(runtimeInstance containercontract.Run
         return 0, refusalErr
     }
 
-    if minInt64 == delta {
+    if math.MinInt64 == delta {
         return 0, exception.NewError(
             "delta overflows int64 when negated",
             exceptioncontract.Context{
@@ -861,8 +849,8 @@ func (instance *InMemoryBackend) evictOneLocked(now time.Time) {
     for element := instance.lruList.Back(); nil != element && evictionProbeLimit > probed; element = element.Prev() {
         probed = probed + 1
 
-        key, ok := element.Value.(string)
-        if false == ok {
+        key, isKey := element.Value.(string)
+        if false == isKey {
             instance.lruList.Remove(element)
             continue
         }
@@ -885,8 +873,8 @@ func (instance *InMemoryBackend) evictOneLocked(now time.Time) {
         return
     }
 
-    key, ok := backElement.Value.(string)
-    if false == ok {
+    key, isKey := backElement.Value.(string)
+    if false == isKey {
         instance.lruList.Remove(backElement)
         return
     }
@@ -916,7 +904,7 @@ func (instance *InMemoryBackend) isExpiredAt(item *Item, now time.Time) bool {
 }
 
 func (instance *InMemoryBackend) addInt64WithOverflowCheck(left int64, right int64) (int64, error) {
-    if 0 < right && left > maxInt64-right {
+    if 0 < right && left > math.MaxInt64-right {
         return 0, exception.NewError(
             "int64 addition overflow",
             nil,
@@ -924,7 +912,7 @@ func (instance *InMemoryBackend) addInt64WithOverflowCheck(left int64, right int
         )
     }
 
-    if 0 > right && left < minInt64-right {
+    if 0 > right && left < math.MinInt64-right {
         return 0, exception.NewError(
             "int64 addition underflow",
             nil,

@@ -357,7 +357,7 @@ func (instance *FileServer) resolveAndOpen(
             return nil, false
         }
     } else {
-        /* the file must sit at exactly the path received: the matchers in front compare the raw path, so serving a folded target would put the file behind a url access control never saw, and a redirect would teach that url. The comparison rebuilds the whole path around the configured strip prefix, so a doubled slash at the boundary is not absorbed. */
+        /* the matchers in front compare the raw path, so a folded target would serve a file behind a url access control never saw */
         canonicalPath := strings.TrimSuffix(instance.config.stripPrefix, "/") + cleanedPath
 
         if canonicalPath != routedPath {
@@ -467,13 +467,16 @@ func (instance *FileServer) resolveAndOpen(
 
     headers := nethttp.Header{}
 
+    /* a file whose type no table knows is announced as bytes, never left to a caller's preset or a sniff */
+    contentType := ""
     extension := path.Ext(relativePath)
     if "" != extension {
-        contentType := contentTypeByExtension(extension)
-        if "" != contentType {
-            headers.Set("Content-Type", contentType)
-        }
+        contentType = contentTypeByExtension(extension)
     }
+    if "" == contentType {
+        contentType = contentTypeOctetStream
+    }
+    headers.Set("Content-Type", contentType)
 
     notModified := false
 
@@ -577,6 +580,8 @@ func (instance *FileServer) serveForStreaming(
     return nethttp.StatusOK, resolved.headers, resolved.file, resolved.fileInfo, true
 }
 
+const contentTypeOctetStream = "application/octet-stream"
+
 func contentTypeByExtension(extension string) string {
     contentType := mime.TypeByExtension(extension)
     if "" != contentType {
@@ -587,19 +592,63 @@ func contentTypeByExtension(extension string) string {
 }
 
 var fallbackContentTypeByExtension = map[string]string{
-    ".css":   "text/css; charset=utf-8",
-    ".ico":   "image/x-icon",
-    ".js":    "text/javascript; charset=utf-8",
-    ".json":  "application/json",
-    ".map":   "application/json",
-    ".mjs":   "text/javascript; charset=utf-8",
-    ".otf":   "font/otf",
-    ".svg":   "image/svg+xml",
-    ".ttf":   "font/ttf",
-    ".wasm":  "application/wasm",
-    ".webp":  "image/webp",
-    ".woff":  "font/woff",
-    ".woff2": "font/woff2",
+    ".7z":          "application/x-7z-compressed",
+    ".aac":         "audio/aac",
+    ".avif":        "image/avif",
+    ".bmp":         "image/bmp",
+    ".css":         "text/css; charset=utf-8",
+    ".csv":         "text/csv; charset=utf-8",
+    ".doc":         "application/msword",
+    ".docx":        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".flac":        "audio/flac",
+    ".gif":         "image/gif",
+    ".gz":          "application/gzip",
+    ".htm":         "text/html; charset=utf-8",
+    ".html":        "text/html; charset=utf-8",
+    ".ico":         "image/x-icon",
+    ".jpeg":        "image/jpeg",
+    ".jpg":         "image/jpeg",
+    ".js":          "text/javascript; charset=utf-8",
+    ".json":        "application/json",
+    ".m4a":         "audio/mp4",
+    ".map":         "application/json",
+    ".md":          "text/markdown; charset=utf-8",
+    ".mjs":         "text/javascript; charset=utf-8",
+    ".mov":         "video/quicktime",
+    ".mp3":         "audio/mpeg",
+    ".mp4":         "video/mp4",
+    ".mpeg":        "video/mpeg",
+    ".oga":         "audio/ogg",
+    ".ogg":         "audio/ogg",
+    ".ogv":         "video/ogg",
+    ".odp":         "application/vnd.oasis.opendocument.presentation",
+    ".ods":         "application/vnd.oasis.opendocument.spreadsheet",
+    ".odt":         "application/vnd.oasis.opendocument.text",
+    ".otf":         "font/otf",
+    ".pdf":         "application/pdf",
+    ".png":         "image/png",
+    ".ppt":         "application/vnd.ms-powerpoint",
+    ".pptx":        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".rar":         "application/vnd.rar",
+    ".rtf":         "application/rtf",
+    ".svg":         "image/svg+xml",
+    ".tar":         "application/x-tar",
+    ".tif":         "image/tiff",
+    ".tiff":        "image/tiff",
+    ".ttf":         "font/ttf",
+    ".txt":         "text/plain; charset=utf-8",
+    ".wasm":        "application/wasm",
+    ".wav":         "audio/wav",
+    ".weba":        "audio/webm",
+    ".webm":        "video/webm",
+    ".webmanifest": "application/manifest+json",
+    ".webp":        "image/webp",
+    ".woff":        "font/woff",
+    ".woff2":       "font/woff2",
+    ".xls":         "application/vnd.ms-excel",
+    ".xlsx":        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xml":         "text/xml; charset=utf-8",
+    ".zip":         "application/zip",
 }
 
 /* logOpenFailure records an ordinary miss at debug, since the static server is consulted for every unrouted request, and a refusal at warning, worded by its cause: a containment guard of dirFileSystem.Open, the operating system, or a path that is not a regular file. */

@@ -466,6 +466,7 @@ func TestRegisterHttpRoutes_HoldsTheIssueDoorToTheConfiguredBoundAndTheRevokeDoo
     callDoor := func(pattern string, deviceIdentifier string) int {
         runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
         firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
+            TokenSource:        melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}),
             Name:               "main",
             Matcher:            melodysecurity.NewPathPrefixMatcher("/"),
             MatcherDescription: "prefix /",

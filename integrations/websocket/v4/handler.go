@@ -174,7 +174,7 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
             return nil, exception.NewError("websocket stream hub provider answered no hub and no error", nil, nil)
         }
 
-        /* a hub that has shut down serves no stream: Subscribe on it hands back a closed channel, which the event loop would read as an ordinary end of stream after a 101, indistinguishable from a peer that went away. The request is refused before the upgrade with 503, as an empty resolved topic is with 400, so a client connecting during the shutdown drain is told to come back rather than handed a server error. */
+        /* a closed hub hands back a closed channel the loop would read as a normal end after the 101, so the request is refused with 503 before the upgrade */
         if true == hub.IsClosed() {
             return nil, exception.NewHttpException(
                 nethttp.StatusServiceUnavailable,
@@ -182,7 +182,7 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
             )
         }
 
-        /* the topic is resolved before the upgrade so a resolver that comes up empty refuses the request outright: an empty topic is only ever a failed extraction, the nil-resolver default being "default", and subscribing it would pool every mis-resolved client of every tenant on one shared "" topic */
+        /* an empty topic is a failed extraction, and subscribing it would pool every mis-resolved client on one shared topic */
         topic := "default"
         if nil != config.TopicResolver {
             topic = config.TopicResolver(request)
@@ -200,8 +200,9 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
         connection, acceptErr := coderwebsocket.Accept(writer, request.HttpRequest(), &coderwebsocket.AcceptOptions{
             OriginPatterns: config.OriginPatterns,
         })
+        /* the library already answered the client; a refused upgrade is a client's request, not a fault of the process */
         if nil != acceptErr {
-            logger.error("websocket upgrade failed", acceptErr, nil)
+            logger.warning("websocket upgrade refused", acceptErr)
             return nil, nil
         }
         handshakePending := false
@@ -218,11 +219,17 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
         if nil != subscribeErr {
             logger.error("websocket subscribe failed", subscribeErr, nil)
 
+            /* the client reads 1011 rather than the 1006 of a dropped transport; the library's own timers end a handshake the peer never echoes */
+            handshakePending = true
+            go func() {
+                _ = connection.Close(coderwebsocket.StatusInternalError, "the stream could not subscribe")
+            }()
+
             return nil, nil
         }
         defer hub.Unsubscribe(subscriber)
 
-        /* the hub can shut down between the check above and this Subscribe, handing back a closed channel; it is named at debug so a stream that never delivered is not silent in the journal, and the deferred CloseNow tears the socket down before any read or ping goroutine starts */
+        /* the hub may close between the check and Subscribe; logged at debug so a stream that never delivered is not silent */
         if true == hub.IsClosed() {
             logger.debug("websocket hub shut down during connect, closing the stream", nil)
 
@@ -604,6 +611,15 @@ func (instance connectionLogger) error(message string, err error, context except
     }
 
     logger.Error(message, exception.LogContext(err, exception.LogContextOptions{Extra: context}))
+}
+
+func (instance connectionLogger) warning(message string, err error) {
+    logger := instance.logger
+    if nil == logger {
+        logger = logging.EmergencyLogger()
+    }
+
+    logger.Warning(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
 
 func (instance connectionLogger) debug(message string, err error) {

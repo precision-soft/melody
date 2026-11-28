@@ -23,7 +23,7 @@ import (
 
 func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) {
     accessControl := melodysecurity.NewAccessControl([]melodysecurity.AccessControlRule{
-        /* the index file is the resource the root serves, so it carries the same public rule: MELODY_STATIC_INDEX_FILE makes "/" and "/index.html" two spellings of one page. A door that is one path is opened by an exact rule, which speaks for that spelling and nothing beneath it or beside it, so a route added later under a similar spelling is not public by accident */
+        /* MELODY_STATIC_INDEX_FILE makes "/" and "/index.html" one page, opened by exact rules so nothing beside them turns public */
         melodyaccesscontrol.NewExactRule("/", melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
@@ -71,14 +71,15 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewRegexRule("^/messagebus/dispatch", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
+        /* each probe draws a GCM nonce from the key ring that seals the second factor columns and hands out a ciphertext of a known plaintext, so it carries the reader requirement as the platform check does */
         melodyaccesscontrol.NewExactRule("/encrypt/roundtrip", melodyaccesscontrol.RuleConfig{
-            Attributes: []string{melodysecuritycontract.AttributePublicAccess},
+            Attributes: []string{entity.RoleUser},
         }),
         /* the enrollment door binds a second factor to an account and returns its secret, and the verification door reads the answer back; behind an authenticated role the account is the caller's own token, so nobody can bind a factor to another account */
         melodyaccesscontrol.NewRegexRule("^/twofactor", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        /* the outbox doors insert a caller-chosen row and make the process publish the pending rows, and the storage doors write and read any object of the bucket: writes to three backends, behind the write role. The status read shares the prefix and therefore the role, so a door added under it inherits the requirement rather than the catch-all. */
+        /* the outbox and storage doors write to three backends, behind the write role; the status read shares the prefix and the role */
         melodyaccesscontrol.NewRegexRule("^/outbox", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
@@ -173,7 +174,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         },
     )
 
-    /* internal-auth (HMAC) firewall: a stateless machine-to-machine firewall on /internal that verifies the signed envelope a caller service sends and authenticates the call as that service principal. It carries its own authorization and reads nothing of the global list (overrideOnly), so the whole policy of the machine door is here: its one rule claims every path under the prefix for the service role. */
+    /* internal-auth (HMAC) firewall: stateless and overrideOnly, so the machine door's whole policy is its one rule granting the service role every path under /internal */
     builder.AddFirewall(
         "internal",
         melodysecurity.NewSegmentPrefixMatcher(route.InternalPrefix),

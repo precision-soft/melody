@@ -18,6 +18,10 @@ var ErrConnectionHostIsRequired = errors.New("connection host is required")
 
 var ErrConnectionDatabaseIsRequired = errors.New("connection database is required")
 
+var ErrConnectionPortIsInvalid = errors.New("connection port is not a decimal port from 1 to 65535")
+
+var ErrConnectionParametersRefused = errors.New("connection parameters refused by the provider")
+
 var ErrManagerRegistryClosed = errors.New("manager registry is closed")
 
 /* openEndedByClose files, under ErrManagerRegistryClosed, the refusal a provider answered when the registry cancelled its open in flight at close: errors.Is answers the registry's class, and the link unwraps to the provider's refusal — the cancellation the registry's close signal brought — so the cause chain still says how the open ended. */

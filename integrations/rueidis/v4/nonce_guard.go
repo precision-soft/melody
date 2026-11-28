@@ -67,6 +67,10 @@ func (instance *NonceGuard) Remember(
     nonce string,
     ttl bound.Duration,
 ) (bool, error) {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.NonceGuard.Remember"); nil != refusal {
+        return false, refusal
+    }
+
     resolvedTtl, ttlErr := securitycontract.ResolveNonceTtl(ttl)
     if nil != ttlErr {
         return false, ttlErr

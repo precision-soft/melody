@@ -442,8 +442,8 @@ func TestLazyLocker_AnswersTheResolutionFailureWhenAsked(t *testing.T) {
     }
 
     shared, err = lockcontract.LeasesAcrossReplicas(nil, failingLazyLocker)
-    if true == shared || nil == err || "runtime is required to resolve the lazy locker" != err.Error() || ServiceLocker != exception.LogContext(err, exception.LogContextOptions{})["serviceName"] {
-        t.Fatalf("expected a nil runtime to be refused naming the service, got %v and %v", shared, err)
+    if true == shared || nil == err || "lock.lazyLocker.resolveLocker" != exception.LogContext(err, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected a nil runtime to be refused naming the door, got %v and %v", shared, err)
     }
 
     var typedNilLocker *InMemoryLocker

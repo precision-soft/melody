@@ -15,30 +15,30 @@ type databaseIdentity struct {
     Version         string  `bun:"version"`
 }
 
-func fetchDatabaseIdentity(ctx context.Context, db *bun.DB) (*databaseIdentity, error) {
-    dialectName := db.Dialect().Name()
+func fetchDatabaseIdentity(ctx context.Context, database *bun.DB) (*databaseIdentity, error) {
+    dialectName := database.Dialect().Name()
 
     if dialect.MySQL == dialectName {
-        return fetchMysqlDatabaseIdentity(ctx, db)
+        return fetchMysqlDatabaseIdentity(ctx, database)
     }
 
     if dialect.PG == dialectName {
-        return fetchPgsqlDatabaseIdentity(ctx, db)
+        return fetchPgsqlDatabaseIdentity(ctx, database)
     }
 
     return nil, nil
 }
 
-func fetchMysqlDatabaseIdentity(ctx context.Context, db *bun.DB) (*databaseIdentity, error) {
+func fetchMysqlDatabaseIdentity(ctx context.Context, database *bun.DB) (*databaseIdentity, error) {
     var currentDatabase *string
-    if scanErr := db.NewSelect().ColumnExpr("DATABASE()").Scan(ctx, &currentDatabase); nil != scanErr {
+    if scanErr := database.NewSelect().ColumnExpr("DATABASE()").Scan(ctx, &currentDatabase); nil != scanErr {
         return nil, scanErr
     }
 
     var hostname string
     var port uint16
     var currentUser string
-    if scanErr := db.NewSelect().
+    if scanErr := database.NewSelect().
         ColumnExpr("@@hostname").
         ColumnExpr("@@port").
         ColumnExpr("CURRENT_USER()").
@@ -47,7 +47,7 @@ func fetchMysqlDatabaseIdentity(ctx context.Context, db *bun.DB) (*databaseIdent
     }
 
     var version string
-    if scanErr := db.NewSelect().ColumnExpr("VERSION()").Scan(ctx, &version); nil != scanErr {
+    if scanErr := database.NewSelect().ColumnExpr("VERSION()").Scan(ctx, &version); nil != scanErr {
         return nil, scanErr
     }
 
@@ -61,12 +61,12 @@ func fetchMysqlDatabaseIdentity(ctx context.Context, db *bun.DB) (*databaseIdent
 }
 
 /* fetchPgsqlDatabaseIdentity answers the same block for PostgreSQL. The server address is read as text because inet_server_addr returns an inet value and is NULL over a unix socket — the very connection a local migration is most likely to use — so a typed scan would refuse where the block matters most. */
-func fetchPgsqlDatabaseIdentity(ctx context.Context, db *bun.DB) (*databaseIdentity, error) {
+func fetchPgsqlDatabaseIdentity(ctx context.Context, database *bun.DB) (*databaseIdentity, error) {
     var currentDatabase *string
     var hostname *string
     var port *uint16
     var currentUser string
-    if scanErr := db.NewSelect().
+    if scanErr := database.NewSelect().
         ColumnExpr("current_database()").
         ColumnExpr("host(inet_server_addr())").
         ColumnExpr("inet_server_port()").
@@ -76,7 +76,7 @@ func fetchPgsqlDatabaseIdentity(ctx context.Context, db *bun.DB) (*databaseIdent
     }
 
     var version string
-    if scanErr := db.NewSelect().ColumnExpr("version()").Scan(ctx, &version); nil != scanErr {
+    if scanErr := database.NewSelect().ColumnExpr("version()").Scan(ctx, &version); nil != scanErr {
         return nil, scanErr
     }
 

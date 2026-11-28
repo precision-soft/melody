@@ -465,8 +465,8 @@ func newStubMigrator(t *testing.T, driverName string, rowsAffected int64) *Migra
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
 
     return &Migrator{
-        db:     bun.NewDB(sqlDatabase, mysqldialect.New()),
-        cipher: NewCipher(provider),
+        database: bun.NewDB(sqlDatabase, mysqldialect.New()),
+        cipher:   NewCipher(provider),
     }
 }
 
@@ -489,8 +489,8 @@ func newRecordingStubMigrator(t *testing.T, driverName string, rowsAffected int6
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
 
     return &Migrator{
-        db:     bun.NewDB(sqlDatabase, mysqldialect.New()),
-        cipher: NewCipher(provider),
+        database: bun.NewDB(sqlDatabase, mysqldialect.New()),
+        cipher:   NewCipher(provider),
     }, stub
 }
 

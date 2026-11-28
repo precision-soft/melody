@@ -410,3 +410,28 @@ func TestInMemoryLocker_DoesNotAnswerTheSharedLeaseMark(t *testing.T) {
         t.Fatalf("expected the in-process locker not to answer a lease shared by the replicas")
     }
 }
+
+func TestInMemoryLock_RefusesANilAndAnEndedRuntimeAtEveryDoor(t *testing.T) {
+    createdLock, _ := NewInMemoryLocker(InMemoryLockerConfig{}).CreateLock("job", lockcontract.CreateLockOptions{})
+
+    endedContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    for name, runtimeInstance := range map[string]containercontract.Runtime{"nil": nil, "ended": testRuntimeUnder(endedContext)} {
+        t.Run(name, func(t *testing.T) {
+            if acquired, acquireErr := createdLock.Acquire(runtimeInstance); true == acquired || nil == acquireErr {
+                t.Fatalf("expected Acquire refused, got %v and %v", acquired, acquireErr)
+            }
+            if refreshErr := createdLock.Refresh(runtimeInstance, lockcontract.RefreshOptions{}); nil == refreshErr {
+                t.Fatalf("expected Refresh refused")
+            }
+            if releaseErr := createdLock.Release(runtimeInstance); nil == releaseErr {
+                t.Fatalf("expected Release refused")
+            }
+        })
+    }
+
+    if endedErr := createdLock.Release(testRuntimeUnder(endedContext)); false == errors.Is(endedErr, context.Canceled) {
+        t.Fatalf("expected the ended runtime's cause chained, got %v", endedErr)
+    }
+}

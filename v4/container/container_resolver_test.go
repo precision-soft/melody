@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "reflect"
+    "runtime"
     "strings"
     "sync"
     "testing"
@@ -2285,5 +2286,124 @@ func TestResolve_AValueBuiltAfterCloseIsClosedUnderTheContextOfTheResolutionThat
 
     if nil == built.closeContext || "the resolving call" != built.closeContext.Value(lateCloseContextKey{}) {
         t.Fatalf("expected the late value closed under the resolving call's context, got %v", built.closeContext)
+    }
+}
+
+func TestCreationGuard_APanicAfterTheProviderReturnedReleasesTheWaitersAndTheCreationState(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{}).(*container)
+    provider := newTakeoverProvider()
+    entered, release := provider.blockRun(1)
+    MustRegister[*waitingResolverProbe](serviceContainer, "app.settle", provider.provide, RegisterOptions{})
+
+    panicked := false
+    serviceContainer.afterCreationStored = func() {
+        if false == panicked {
+            panicked = true
+            panic("after the store")
+        }
+    }
+
+    ownerRecovered := make(chan any, 1)
+    go func() {
+        defer func() { ownerRecovered <- recover() }()
+        _, _ = serviceContainer.Get(t.Context(), "app.settle")
+    }()
+
+    <-entered
+
+    waiterContext, cancelWaiter := context.WithTimeout(t.Context(), creationWaiterBudget)
+    defer cancelWaiter()
+
+    waiterDone := make(chan error, 1)
+    go func() {
+        _, waiterErr := serviceContainer.Get(waiterContext, "app.settle")
+        waiterDone <- waiterErr
+    }()
+
+    awaitCreationWaiter(t, serviceContainer, "app.settle", 1)
+
+    serviceContainer.mutex.Lock()
+    ownerContextId := serviceContainer.creatingByName["app.settle"].ownerContextId
+    serviceContainer.creatingByName["app.settle"].waiterContextIds[987654] = struct{}{}
+    serviceContainer.recordResolverWaitEdgeLocked(987654, ownerContextId)
+    serviceContainer.mutex.Unlock()
+
+    close(release)
+
+    if recovered := <-ownerRecovered; "after the store" != recovered {
+        t.Fatalf("expected the panic to travel to the owner, got %v", recovered)
+    }
+
+    waiterErr := <-waiterDone
+    if nil == waiterErr || true == errors.Is(waiterErr, context.DeadlineExceeded) || false == strings.Contains(renderedCauseChain(waiterErr), "service creation left before it settled") {
+        t.Fatalf("expected the waiter released with the unsettled creation's failure, got %v", waiterErr)
+    }
+
+    serviceContainer.mutex.RLock()
+    _, stillCreating := serviceContainer.creatingByName["app.settle"]
+    _, staleEdge := serviceContainer.resolverWaitGraph[987654]
+    serviceContainer.mutex.RUnlock()
+
+    if true == stillCreating || true == staleEdge {
+        t.Fatalf("expected the creation state cleared and the waiters' edges dropped, creating %v, stale edge %v", stillCreating, staleEdge)
+    }
+}
+
+func TestCreationGuard_AProviderLeavingThroughGoexitDropsTheWaitersEdges(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{}).(*container)
+    provider := newTakeoverProvider()
+    entered, release := provider.blockRun(1)
+    provider.failRun(1, func(ctx context.Context) error {
+        runtime.Goexit()
+
+        return nil
+    })
+    MustRegister[*waitingResolverProbe](serviceContainer, "app.goexit.edges", provider.provide, RegisterOptions{})
+
+    ownerGone := make(chan struct{})
+    go func() {
+        defer close(ownerGone)
+        _, _ = serviceContainer.Get(t.Context(), "app.goexit.edges")
+    }()
+
+    <-entered
+
+    serviceContainer.mutex.Lock()
+    ownerContextId := serviceContainer.creatingByName["app.goexit.edges"].ownerContextId
+    serviceContainer.creatingByName["app.goexit.edges"].waiterContextIds[987655] = struct{}{}
+    serviceContainer.recordResolverWaitEdgeLocked(987655, ownerContextId)
+    serviceContainer.mutex.Unlock()
+
+    close(release)
+    <-ownerGone
+
+    serviceContainer.mutex.RLock()
+    _, staleEdge := serviceContainer.resolverWaitGraph[987655]
+    serviceContainer.mutex.RUnlock()
+
+    if true == staleEdge {
+        t.Fatalf("expected the parked waiter's wait edge dropped when the provider left through Goexit")
+    }
+}
+
+func TestCreationGuard_AProviderPanicIsCutByTheCloseFailureStackBytes(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{CloseFailureStackBytes: bound.Of(64)}).(*container)
+
+    MustRegister[*waitingResolverProbe](serviceContainer, "app.panic.bounded", func(resolver containercontract.Resolver) (*waitingResolverProbe, error) {
+        panic(strings.Repeat("x", 4096))
+    }, RegisterOptions{})
+
+    _, getErr := serviceContainer.Get(t.Context(), "app.panic.bounded")
+
+    melodyErr, isMelodyErr := getErr.(*exception.Error)
+    if false == isMelodyErr || nil == melodyErr {
+        t.Fatalf("expected a melody error, got %v", getErr)
+    }
+
+    for _, key := range []string{"recoveredValue", "panicStack"} {
+        detail, _ := melodyErr.Context()[key].(string)
+        if "" == detail || 64+128 < len(detail) {
+            t.Fatalf("expected %s cut near 64 bytes, got %d bytes", key, len(detail))
+        }
     }
 }

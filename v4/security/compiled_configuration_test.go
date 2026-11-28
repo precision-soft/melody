@@ -32,12 +32,15 @@ func TestCompiledFirewall_Rules_ReturnsCopy(t *testing.T) {
     ruleB := &compiledFirewallTestRule{}
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "main",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "matcher",
         Rules:              []securitycontract.Rule{ruleA, ruleB},
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     rulesCopy := firewall.Rules()
@@ -67,11 +70,13 @@ var _ securitycontract.LoginHandler = (*compiledFirewallNilResultLoginHandler)(n
 
 func TestCompiledFirewall_Login_NilResultWithoutErrorFailsClosed(t *testing.T) {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "main",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "matcher",
         LoginPath:          "/admin/login",
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
         LoginHandler:       &compiledFirewallNilResultLoginHandler{},
     })
 
@@ -104,11 +109,13 @@ func TestCompiledFirewall_Login_AResultWithoutATokenFailsClosed(t *testing.T) {
 
     for name, token := range map[string]securitycontract.Token{"nil": nil, "typed nil": typedNilToken} {
         firewall := NewCompiledFirewall(CompiledFirewallConfig{
+            TokenSource:        &doorTokenSource{},
             Name:               "main",
             Matcher:            NewPathPrefixMatcher("/"),
             MatcherDescription: "matcher",
             LoginPath:          "/admin/login",
             LogoutPath:         "/admin/logout",
+            LogoutHandler:      &doorLogoutHandler{},
             LoginHandler:       &compiledFirewallTokenlessLoginHandler{token: token},
         })
 
@@ -128,19 +135,25 @@ func TestCompiledFirewall_Login_AResultWithoutATokenFailsClosed(t *testing.T) {
 
 func TestCompiledConfiguration_Firewalls_ReturnsCopy(t *testing.T) {
     firewallA := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "a",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "m",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     firewallB := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "b",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "m",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
     })
 
     configuration := NewCompiledConfiguration([]*CompiledFirewall{firewallA, firewallB}, nil)
@@ -172,10 +185,12 @@ var _ securitycontract.LogoutHandler = (*compiledFirewallNilResultLogoutHandler)
 
 func TestCompiledFirewall_Logout_NilResultWithoutErrorFailsClosed(t *testing.T) {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "main",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "matcher",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
         LogoutHandler:      &compiledFirewallNilResultLogoutHandler{},
     })
@@ -206,11 +221,13 @@ var _ securitycontract.LoginHandler = (*compiledFirewallFailingLoginHandler)(nil
 
 func TestCompiledFirewall_Login_ADispatchFailureNamesTheBrokenListener(t *testing.T) {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "main",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "matcher",
         LoginPath:          "/admin/login",
         LogoutPath:         "/admin/logout",
+        LogoutHandler:      &doorLogoutHandler{},
         LoginHandler:       &compiledFirewallFailingLoginHandler{},
     })
 
@@ -255,10 +272,12 @@ var _ securitycontract.LogoutHandler = (*compiledFirewallFailingLogoutHandler)(n
 
 func TestCompiledFirewall_Logout_ADispatchFailureNamesTheBrokenListener(t *testing.T) {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "main",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "matcher",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
         LogoutHandler:      &compiledFirewallFailingLogoutHandler{},
     })
@@ -306,18 +325,18 @@ func TestNewCompiledFirewall_NamesTheFirewallOfANilRule(t *testing.T) {
         }
     }()
 
-    _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/api"), Rules: []securitycontract.Rule{NewApiKeyHeaderRule(NewPathPrefixMatcher("/api"), "key", ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"}), nil}})
+    _ = NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "api", Matcher: NewPathPrefixMatcher("/api"), Rules: []securitycontract.Rule{NewApiKeyHeaderRule(NewPathPrefixMatcher("/api"), "key", ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"}), nil}})
 }
 
 func TestNewCompiledFirewall_RefusesANilRule(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/api"), Rules: []securitycontract.Rule{nil}})
+        _ = NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "api", Matcher: NewPathPrefixMatcher("/api"), Rules: []securitycontract.Rule{nil}})
     }, "security firewall rule is nil")
 }
 
 func TestNewCompiledFirewall_RefusesAnEmptyName(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewCompiledFirewall(CompiledFirewallConfig{Matcher: NewPathPrefixMatcher("/")})
+        _ = NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Matcher: NewPathPrefixMatcher("/")})
     }, "security firewall name may not be empty")
 }
 
@@ -333,19 +352,19 @@ func TestNewCompiledFirewall_RefusesANilMatcherNamingTheFirewall(t *testing.T) {
         }
     }()
 
-    _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "api"})
+    _ = NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "api"})
 }
 
 func TestNewCompiledFirewall_RefusesATypedNilMatcher(t *testing.T) {
     var typedNilMatcher *PathPrefixMatcher
 
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: typedNilMatcher})
+        _ = NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "main", Matcher: typedNilMatcher})
     }, "security firewall matcher is nil")
 }
 
 func TestNewCompiledFirewall_AnEmptySourceReadsAsNone(t *testing.T) {
-    firewall := NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/"), AccessControlSource: SourceMerged})
+    firewall := NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "api", Matcher: NewPathPrefixMatcher("/"), AccessControlSource: SourceMerged})
 
     roleHierarchySource, accessDecisionManagerSource, accessControlSource, entryPointSource, accessDeniedHandlerSource := firewall.Sources()
     for name, source := range map[string]Source{
@@ -375,7 +394,7 @@ func TestNewCompiledFirewall_RefusesAnUnavailableRetryAfterOutsideItsRule(t *tes
     } {
         t.Run(name, func(t *testing.T) {
             expectPanicNamingField(t, "CompiledFirewallConfig.UnavailableRetryAfter", func() {
-                NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: value})
+                NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: value})
             })
 
             func() {
@@ -386,19 +405,19 @@ func TestNewCompiledFirewall_RefusesAnUnavailableRetryAfterOutsideItsRule(t *tes
                     }
                 }()
 
-                NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: value})
+                NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: value})
             }()
         })
     }
 
     for _, admitted := range []time.Duration{time.Second, time.Hour} {
-        firewall := NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: bound.Of(admitted)})
+        firewall := NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "main", Matcher: NewPathPrefixMatcher("/"), UnavailableRetryAfter: bound.Of(admitted)})
         if admitted != firewall.UnavailableRetryAfter() {
             t.Fatalf("expected %s admitted, got %s", admitted, firewall.UnavailableRetryAfter())
         }
     }
 
-    if defaulted := NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: NewPathPrefixMatcher("/")}); 5*time.Second != defaulted.UnavailableRetryAfter() {
+    if defaulted := NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "main", Matcher: NewPathPrefixMatcher("/")}); 5*time.Second != defaulted.UnavailableRetryAfter() {
         t.Fatalf("expected the 5s default, got %s", defaulted.UnavailableRetryAfter())
     }
 }
@@ -411,10 +430,12 @@ func (instance *compiledFirewallSucceedingLogoutHandler) Logout(runtimeInstance 
 
 func TestCompiledFirewall_Logout_DispatchesTheSuccessItself(t *testing.T) {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:        &doorTokenSource{},
         Name:               "main",
         Matcher:            NewPathPrefixMatcher("/"),
         MatcherDescription: "matcher",
         LoginPath:          "/admin/login",
+        LoginHandler:       &doorLoginHandler{},
         LogoutPath:         "/admin/logout",
         LogoutHandler:      &compiledFirewallSucceedingLogoutHandler{},
     })
@@ -436,5 +457,42 @@ func TestCompiledFirewall_Logout_DispatchesTheSuccessItself(t *testing.T) {
     result, logoutErr := firewall.Logout(runtimeInstance, nil, securitycontract.LogoutInput{})
     if nil == result || false == errors.Is(logoutErr, listenerFailure) || 1 != successes {
         t.Fatalf("expected the result beside the success listener's failure, got %v, %v and %d successes", result, logoutErr, successes)
+    }
+}
+
+func TestNewCompiledFirewall_ANilTokenSourceAnswersTheAnonymousToken(t *testing.T) {
+    firewall := NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/api")})
+
+    tokenSource := firewall.TokenSource()
+    if nil == tokenSource {
+        t.Fatalf("expected a default token source")
+    }
+
+    if true == tokenSource.Stateless() {
+        t.Fatalf("expected the default token source to keep the forgery check")
+    }
+
+    if true == firewall.CsrfExempt() {
+        t.Fatalf("expected the firewall to check its routes for forgery")
+    }
+
+    token, resolveErr := tokenSource.Resolve(nil, nil)
+    if nil != resolveErr {
+        t.Fatalf("unexpected error: %v", resolveErr)
+    }
+
+    if nil == token || true == token.IsAuthenticated() {
+        t.Fatalf("expected the anonymous token, got %#v", token)
+    }
+}
+
+func TestNewCompiledFirewall_RefusesADoorPathWithoutAHandler(t *testing.T) {
+    for field, config := range map[string]CompiledFirewallConfig{
+        "CompiledFirewallConfig.LoginHandler":  {Name: "api", Matcher: NewPathPrefixMatcher("/api"), TokenSource: &csrfStatelessTokenSource{}, LoginPath: "/api/login"},
+        "CompiledFirewallConfig.LogoutHandler": {Name: "api", Matcher: NewPathPrefixMatcher("/api"), TokenSource: &csrfStatelessTokenSource{}, LogoutPath: "/api/logout"},
+    } {
+        expectPanicNamingField(t, field, func() {
+            _ = NewCompiledFirewall(config)
+        })
     }
 }

@@ -142,6 +142,10 @@ func (instance *redisLock) callContext(runtimeInstance containercontract.Runtime
 
 /* Acquire resolves the ttl through lockcontract.ResolveLeaseTtl: a Redis lock is a lease whose expiry is the crash safety, so an unlimited ttl, a key with no expiry that would strand the lock forever when its holder died, is refused naming it. Session-style locks that hold until the connection drops belong to the MySQL GET_LOCK and PostgreSQL advisory lockers; this backend fails closed. */
 func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.redisLock.Acquire"); nil != refusal {
+        return false, refusal
+    }
+
     ttl, ttlErr := lockcontract.ResolveLeaseTtl(instance.ttl)
     if nil != ttlErr {
         return false, ttlErr
@@ -222,6 +226,10 @@ func (instance *redisLock) releaseAmbiguousAcquire(acquisitionToken string) {
 
 /* Release gives up the lease this handle holds. A handle that holds none returns without a round trip, which is the published contract, a no-op reporting no error, and the only correct answer, since there is no token to compare. The claim is dropped only once the store answered, since a release whose round trip never landed leaves the lease standing under a token only this handle can name. */
 func (instance *redisLock) Release(runtimeInstance containercontract.Runtime) error {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.redisLock.Release"); nil != refusal {
+        return refusal
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -244,6 +252,10 @@ func (instance *redisLock) Release(runtimeInstance containercontract.Runtime) er
 }
 
 func (instance *redisLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.redisLock.Refresh"); nil != refusal {
+        return refusal
+    }
+
     ttl := options.Ttl
     if true == ttl.IsAbsent() {
         ttl = instance.ttl
