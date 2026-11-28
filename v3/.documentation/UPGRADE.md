@@ -1129,6 +1129,14 @@ write the server refuses is reported with its number and SQLSTATE, the server's 
 
 **Remedy.** Pass the migration's context on to `RunQueries`, as the generated skeleton does, or install the posture you want with `SetDefaultRunnerOption`.
 
+### Rueidis: the token store refuses a device identifier that is not valid UTF-8
+
+**What changed.** `RedisTokenStore.Put`, `PutWithTtl` and `RevokeBefore` panic on a device identifier that is not valid UTF-8 with `redis token store device identifier must be valid UTF-8`, the context carrying `deviceLength` and never the bytes, the rule the user identifier already followed. The claims are stored as json, which writes an invalid byte as the replacement character, so `Lookup` compared the token against the boundary of the rewritten device while `RevokeBefore` raised the boundary of the raw one. The in-memory store keeps the raw bytes on both sides and is unchanged.
+
+**Symptom.** A revocation scoped to such a device answered success and the device's tokens kept resolving until a user-wide revocation, their expiry or a `Delete`. A caller that stores or revokes one now fails at the call site.
+
+**Remedy.** Hand the store a device identifier that is valid UTF-8 — an identifier read from raw client bytes is encoded first, hex or base64, the same way at issuance and at revocation. A token already stored under such a device is ended by a user-wide `RevokeBefore(user, "", instant)`.
+
 ### Rueidis: the boot ping is bounded even when the connect timeout is left at zero
 
 **What changed.** `Provider.Open` runs its boot ping under the connect timeout resolved through the same rule the rest of this package reads its zeros by: a non-positive `TimeoutConfig.ConnectTimeout` takes the default (3s) rather than meaning "no bound". It previously built the ping context only for a positive value and ran the ping on `context.Background()` otherwise — with no deadline at all.

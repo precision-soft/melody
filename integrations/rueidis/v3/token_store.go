@@ -306,7 +306,7 @@ func (instance *RedisTokenStore) runtimeCallContext(runtimeInstance runtimecontr
     return context.WithTimeout(runtimeInstance.Context(), instance.callTimeout)
 }
 
-/* Put stores the token with no expiry. The user identifier must be valid UTF-8. */
+/* Put stores the token with no expiry. The user and the device identifiers must be valid UTF-8. */
 func (instance *RedisTokenStore) Put(tokenString string, claims securitycontract.Claims) {
     instance.put(tokenString, claims, 0)
 }
@@ -526,6 +526,8 @@ func (instance *RedisTokenStore) RevokeBefore(userIdentifier string, deviceIdent
 
     refuseNonUtf8UserIdentifier(userIdentifier)
 
+    refuseNonUtf8DeviceIdentifier(deviceIdentifier)
+
     if true == instant.IsZero() || true == instant.Before(revocationEpochLowerBound) || true == instant.After(revocationEpochUpperBound) {
         exception.Panic(exception.NewError(
             "redis token store revocation instant is not representable",
@@ -675,8 +677,21 @@ func refuseNonUtf8UserIdentifier(userIdentifier string) {
     }
 }
 
+/* refuseNonUtf8DeviceIdentifier refuses a device identifier that is not valid UTF-8 at Put and RevokeBefore: the lookup script reads the device from the stored json, which writes an invalid byte as the replacement character, so a device boundary written under the raw identifier would never match its tokens and the revocation would answer success while they kept resolving. The refusal names the length, never the bytes. */
+func refuseNonUtf8DeviceIdentifier(deviceIdentifier string) {
+    if false == utf8.ValidString(deviceIdentifier) {
+        exception.Panic(exception.NewError(
+            "redis token store device identifier must be valid UTF-8",
+            map[string]any{"deviceLength": len(deviceIdentifier)},
+            nil,
+        ))
+    }
+}
+
 func (instance *RedisTokenStore) put(tokenString string, claims securitycontract.Claims, ttl time.Duration) {
     refuseNonUtf8UserIdentifier(claims.UserIdentifier)
+
+    refuseNonUtf8DeviceIdentifier(claims.DeviceIdentifier)
 
     /* the IssuedAt stamp is read client-side, one round trip before the script lands, by design: the stamps come from the injected clock (WithTokenStoreClock), which a server-side stamp would replace with redis's. The window a RevokeBefore can slip into is one marshal plus one round trip and fails closed, the fresh token reading as pre-boundary; WithTokenStoreMaximumClockSkew absorbs the same interleaving between instances. */
     claims.IssuedAt = instance.clock.Now()

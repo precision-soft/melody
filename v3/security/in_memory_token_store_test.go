@@ -604,3 +604,18 @@ func TestInMemoryTokenStore_PutForAnotherUserLeavesThePreviousUsersIndex(t *test
         t.Fatalf("expected bob's token kept, got %+v found=%v err=%v", claims, found, err)
     }
 }
+
+func TestInMemoryTokenStore_ANonUtf8DeviceRevocationEndsTheDevicesToken(t *testing.T) {
+    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
+    store := NewInMemoryTokenStoreWithClock(frozen)
+    rt := tokenStoreRuntime()
+
+    store.Put("tok-device", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone\xff"})
+
+    frozen.Advance(time.Minute)
+    store.RevokeBefore("u1", "phone\xff", frozen.Now())
+
+    if _, found, _ := store.Lookup(rt, "tok-device"); true == found {
+        t.Fatalf("expected the revocation of a device that is not valid UTF-8 to end its token, the store keeping the raw bytes on both sides")
+    }
+}
