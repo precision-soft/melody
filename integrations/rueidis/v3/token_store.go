@@ -311,6 +311,7 @@ func (instance *RedisTokenStore) Put(tokenString string, claims securitycontract
     instance.put(tokenString, claims, 0)
 }
 
+/* PutWithTtl stores the token for ttl. The user and the device identifiers must be valid UTF-8. */
 func (instance *RedisTokenStore) PutWithTtl(tokenString string, claims securitycontract.Claims, ttl time.Duration) {
     /* a non-positive ttl is refused instead of falling through to the store-forever spelling, since its likeliest caller computed a remaining lifetime that already elapsed; the token string never joins the context, being the credential */
     if 0 >= ttl {
@@ -519,6 +520,7 @@ func (instance *RedisTokenStore) Lookup(
     return claims, true, nil
 }
 
+/* RevokeBefore ends the tokens issued before instant, for one device or, with an empty device, for the whole user. The user and the device identifiers must be valid UTF-8. */
 func (instance *RedisTokenStore) RevokeBefore(userIdentifier string, deviceIdentifier string, instant time.Time) {
     if "" == userIdentifier {
         exception.Panic(exception.NewError("redis token store revocation needs a user identifier", nil, nil))
@@ -666,7 +668,7 @@ func (instance *RedisTokenStore) tokenIsRevoked(issuedAt time.Time, epochValues 
     return false == issuedAt.After(time.Unix(0, latest).Add(instance.maximumClockSkew)), nil
 }
 
-/* refuseNonUtf8UserIdentifier refuses a user identifier that is not valid UTF-8 at every door that writes or matches it: the stored claims are json, which writes an invalid byte as the replacement character, so the scripts that compare the stored user with the raw identifier would never match it and RevokeBefore and DeleteByUser would leave the user's tokens standing. The refusal names the length, never the bytes. */
+/* refuseNonUtf8UserIdentifier exists because the stored claims are json, which rewrites an invalid byte, so the identifier written and the one matched would differ. */
 func refuseNonUtf8UserIdentifier(userIdentifier string) {
     if false == utf8.ValidString(userIdentifier) {
         exception.Panic(exception.NewError(
@@ -677,7 +679,7 @@ func refuseNonUtf8UserIdentifier(userIdentifier string) {
     }
 }
 
-/* refuseNonUtf8DeviceIdentifier refuses a device identifier that is not valid UTF-8 at Put and RevokeBefore: the lookup script reads the device from the stored json, which writes an invalid byte as the replacement character, so a device boundary written under the raw identifier would never match its tokens and the revocation would answer success while they kept resolving. The refusal names the length, never the bytes. */
+/* refuseNonUtf8DeviceIdentifier exists because the lookup reads the device from the stored json, which rewrites an invalid byte, so a device revocation would never match its tokens. */
 func refuseNonUtf8DeviceIdentifier(deviceIdentifier string) {
     if false == utf8.ValidString(deviceIdentifier) {
         exception.Panic(exception.NewError(

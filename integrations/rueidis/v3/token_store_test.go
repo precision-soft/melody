@@ -1297,7 +1297,7 @@ func TestRedisTokenStore_ANonUtf8DeviceIdentifierIsRefusedAtEveryWriteDoor(t *te
     }
 }
 
-func TestRedisTokenStore_ANonUtf8DeviceCanNotBeAcceptedAndThenEscapeItsRevocation(t *testing.T) {
+func TestRedisTokenStore_ANonUtf8DeviceIsRefusedBeforeItReachesRedis(t *testing.T) {
     client := newTokenStoreClient(t)
     store := NewTokenStore(client, WithTokenStorePrefix("melody:token:test:revokenonutf8device"))
     runtimeInstance := newTokenStoreRuntime()
@@ -1306,27 +1306,25 @@ func TestRedisTokenStore_ANonUtf8DeviceCanNotBeAcceptedAndThenEscapeItsRevocatio
     defer store.DeleteByUser("uma")
     defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("uma")).Build())
 
-    accepted := func(call func()) (accepted bool) {
+    refused := func(call func()) (isRefused bool) {
         defer func() {
-            if nil != recover() {
-                accepted = false
-            }
+            _, isRefused = recover().(*exception.Error)
         }()
 
         call()
 
-        return true
+        return false
     }
 
-    if false == accepted(func() { store.Put("token-nonutf8", securitycontract.Claims{UserIdentifier: "uma", DeviceIdentifier: invalid}) }) {
-        return
-    }
-
-    if false == accepted(func() { store.RevokeBefore("uma", invalid, time.Now().Add(time.Second)) }) {
-        t.Fatalf("the store accepted the device at Put and refused it at RevokeBefore, so its token can never be revoked by device")
+    if false == refused(func() { store.Put("token-nonutf8", securitycontract.Claims{UserIdentifier: "uma", DeviceIdentifier: invalid}) }) {
+        t.Fatalf("expected Put to refuse a device identifier that is not valid UTF-8")
     }
 
     if _, found, _ := store.Lookup(runtimeInstance, "token-nonutf8"); true == found {
-        t.Fatalf("a device revocation answered success and the device's token still resolves: the stored json rewrote the invalid byte")
+        t.Fatalf("a refused Put must leave no token in redis")
+    }
+
+    if false == refused(func() { store.RevokeBefore("uma", invalid, time.Now().Add(time.Second)) }) {
+        t.Fatalf("expected RevokeBefore to refuse a device identifier that is not valid UTF-8")
     }
 }

@@ -241,13 +241,13 @@ the value-embed brace floor are gone with the behaviour they mirrored. The locks
 
 ### Logging: a record whose level is not one of the five weighs as an error
 
-**What changed.** The json logger gives a record with an unrecognised level the priority of `error` instead of the default lowest priority. The label still carries the raw level, so the record says what it was handed.
+**What changed.** The JSON logger gives a record with an unrecognised level the priority of `error` instead of the default lowest priority. The label still carries the raw level, so the record says what it was handed.
 
 **Symptom.** Records that used to vanish under any threshold at or above info now appear at error. The case that produced them is the zero-value `&exception.Error{}` a recovery handler can carry: its level is the empty string, it was filed as debug, and its fatal record was dropped by every production configuration.
 
 **Remedy.** None. A deployment that was unknowingly discarding these records will see them; each one names a value constructed without a level, which is worth finding.
 
-### Logging: the json timestamp carries nanosecond precision in UTC, and its order is the write order
+### Logging: the JSON timestamp carries nanosecond precision in UTC, and its order is the write order
 
 **What changed.** The `time` field is RFC 3339 with the nanosecond field written to its full width and the instant rendered in UTC, rather than `RFC3339`, and the stamp is taken inside the write mutex, so the order of the stamps is the order of the writes. Taken above the lock, the stamp said when the record was FORMED, and the two orders diverged by however long the work between took.
 
@@ -257,9 +257,9 @@ The full width is what makes the stamps sortable as text, which is the whole of 
 
 **Remedy.** None for a consumer that parses RFC 3339. A test asserting a whole-second stamp by string equality compares a prefix instead, and one asserting a local-zone offset reads UTC.
 
-### Logging: the json logger reports its own failed write, once, on stderr
+### Logging: the JSON logger reports its own failed write, once, on stderr
 
-**What changed.** When a write to the logger's output fails, the first such failure of that logger's life is echoed to stderr. It is echoed directly rather than through the emergency logger, which is itself a json logger and would re-enter the write that just failed, and it stays silent when this logger's own output already is stderr.
+**What changed.** When a write to the logger's output fails, the first such failure of that logger's life is echoed to stderr. It is echoed directly rather than through the emergency logger, which is itself a JSON logger and would re-enter the write that just failed, and it stays silent when this logger's own output already is stderr.
 
 **Symptom.** A new line on stderr — `melody: the json logger failed to write a record to its output: ...` — from a process whose log destination is full, read-only, or on a vanished mount. Previously the entire journal went silent with no signal on any channel and the operator read a healthy-looking empty file.
 
@@ -279,7 +279,7 @@ The full width is what makes the stamps sortable as text, which is the whole of 
 
 **Symptom.** A message or a context value containing a line break, a carriage return or an escape sequence renders escaped rather than being obeyed. Text of unknown origin — a header, a form field, a url — regularly reaches these lines.
 
-**Remedy.** None. What the escaping replaces is a record that could be ended early by its own payload, with a fully-formed fake record started after it at whatever level the payload named; the json sibling has the same guarantee from its encoder for the C0 block and the two Unicode line separators, and spells the C1 block, which the encoder leaves raw, as `\u00NN` escapes itself.
+**Remedy.** None. What the escaping replaces is a record that could be ended early by its own payload, with a fully-formed fake record started after it at whatever level the payload named; the JSON sibling has the same guarantee from its encoder for the C0 block and the two Unicode line separators, and spells the C1 block, which the encoder leaves raw, as `\u00NN` escapes itself.
 
 ### Logging: an exit code outside 1..255 is refused
 
@@ -403,19 +403,19 @@ The full width is what makes the stamps sortable as text, which is the whole of 
 
 ### Serializer: a refusal of one type is not a refusal of the negotiation
 
-**What changed.** `Accept: application/json;q=0` against a manager that also holds `text/plain` is answered with plain text rather than `406 Not Acceptable`. A type covered by a `q=0` range is recorded as refused and can never be served — by the negotiation or by the fallback, which steps past json when json is what was refused — and `ErrNotAcceptable` is answered only when every registered type is refused.
+**What changed.** `Accept: application/json;q=0` against a manager that also holds `text/plain` is answered with plain text rather than `406 Not Acceptable`. A type covered by a `q=0` range is recorded as refused and can never be served — by the negotiation or by the fallback, which steps past JSON when JSON is what was refused — and `ErrNotAcceptable` is answered only when every registered type is refused.
 
 **Symptom.** A request whose accept header names one type it does not want, against an application with more than one serializer registered, receives a representation where it used to receive a 406.
 
 **Remedy.** None: this is what the manager's own comment and `SERIALIZER.md` promised. A client that wants nothing at all still gets its 406 by refusing everything — `*/*;q=0`.
 
-### Serializer: a manager without json answers with its own first serializer
+### Serializer: a manager without JSON answers with its own first serializer
 
-**What changed.** A manager deliberately configured without `application/json` answers an empty or unmatched accept header with its first configured serializer in lexical MIME order. It used to refuse with `no default serializer configured` while a serializer sat beside the refusal, and the http result handler, finding no `service.serializer` registered, answered that refusal with hardcoded json — the representation the configuration had excluded.
+**What changed.** A manager deliberately configured without `application/json` answers an empty or unmatched accept header with its first configured serializer in lexical MIME order. It used to refuse with `no default serializer configured` while a serializer sat beside the refusal, and the http result handler, finding no `service.serializer` registered, answered that refusal with hardcoded JSON — the representation the configuration had excluded.
 
 **Symptom.** A controller result requested without an accept header, or with one naming no configured type, is served by the first configured serializer, under its content type, where it was served as `application/json`.
 
-**Remedy.** None when json was excluded on purpose. An application that relied on json being served anyway registers `application/json` in its manager's map; json is then the default again.
+**Remedy.** None when JSON was excluded on purpose. An application that relied on JSON being served anyway registers `application/json` in its manager's map; JSON is then the default again.
 
 ### Serializer: the accept header is read on the one strict grammar
 
@@ -500,13 +500,13 @@ if true == isRegistrar {
 
 **Remedy.** None for an application that only logs the failure. One that classified a failed dispatch as a 500 whatever was panicked, or matched on the error alone, expects the panicked value's own status and chain.
 
-### Event and debug: subscriber declarations are validated whole, and `debug:events --verbose` changes its json shape
+### Event and debug: subscriber declarations are validated whole, and `debug:events --verbose` changes its JSON shape
 
-**What changed.** `AddSubscriber` validates every subscribed event before registering a single listener, and refuses a subscriber that declares no events as well as an event name mapped to an empty list. Under `--verbose`, the json document of `debug:events` carries `data.{events, listeners}` where it carried the event list alone; without `--verbose` the shape is unchanged.
+**What changed.** `AddSubscriber` validates every subscribed event before registering a single listener, and refuses a subscriber that declares no events as well as an event name mapped to an empty list. Under `--verbose`, the JSON document of `debug:events` carries `data.{events, listeners}` where it carried the event list alone; without `--verbose` the shape is unchanged.
 
 **Symptom.** A subscriber whose declaration is partly malformed now panics before anything is installed, where it used to install the valid part and then panic. A subscriber assembled from configuration that produced an empty declaration now fails the boot instead of registering nothing and reporting success. A machine consumer reading `data.items` from `debug:events --format=json --verbose` finds it under `data.events.items`.
 
-**Remedy.** Fix the declaration — the half-installed subscriber was the defect: its first event's listeners were live and firing under a subscriber the caller had been told was refused. For the json consumer, read `data.events.items` under `--verbose`, or drop the flag; the listener detail, including the marks that say whether the fail-closed guarantee is armed, is now reachable from json at all, which it was not before.
+**Remedy.** Fix the declaration — the half-installed subscriber was the defect: its first event's listeners were live and firing under a subscriber the caller had been told was refused. For the JSON consumer, read `data.events.items` under `--verbose`, or drop the flag; the listener detail, including the marks that say whether the fail-closed guarantee is armed, is now reachable from JSON at all, which it was not before.
 
 ### Cli: `NewCommandContext` no longer exits inside `Run`
 
@@ -522,7 +522,7 @@ if true == isRegistrar {
 
 **Symptom.** A redirected or piped standard output no longer ends with the `[error]` line; under `--format=json` a failing command now prints the line, on standard error.
 
-**Remedy.** A script that read the failure off standard output reads standard error, or the exit code, and keeps the two streams apart so the line never lands inside a json document. A test or an application that captures the error stream sets it through `Root.SetErrorWriter`, or `ErrWriter` on the command.
+**Remedy.** A script that read the failure off standard output reads standard error, or the exit code, and keeps the two streams apart so the line never lands inside a JSON document. A test or an application that captures the error stream sets it through `Root.SetErrorWriter`, or `ErrWriter` on the command.
 
 ### Debug: `NewMiddlewareCommandWithProviders` describes the pipeline, and `NewMiddlewareCommand` refuses a nil provider
 
@@ -559,7 +559,7 @@ debug.NewMiddlewareCommandWithProviders(
 
 ### Debug: `debug:router` reports the two discriminators the dispatch breaks ties on
 
-**What changed.** Every `debug:router` row carries `priority` and `order`, in the table and in the json document, and under `--verbose` also `requirements`, `defaults` and `attributes`. The listing's comparator is total: equal pattern and methods are broken by registration order.
+**What changed.** Every `debug:router` row carries `priority` and `order`, in the table and in the JSON document, and under `--verbose` also `requirements`, `defaults` and `attributes`. The listing's comparator is total: equal pattern and methods are broken by registration order.
 
 **Symptom.** A machine consumer reading `data.items` finds four new fields per item, and two more under `--verbose`. A table consumer parsing by column position sees `priority` and `order` inserted after `name`. Rows that used to flip between runs now hold still.
 
@@ -569,7 +569,7 @@ debug.NewMiddlewareCommandWithProviders(
 
 **What changed.** The application row reads `envelope.Meta.Version.Application`, where `NewMeta` has already applied the fallback chain — the command's explicit `ApplicationVersion`, then the process-wide declaration made through `output.SetApplicationVersion`, then nothing.
 
-**Symptom.** An application that declared its version through `output.SetApplicationVersion` — which is where a composition root's `main` declares it — now sees that version in the `application` row and in the json document, where it used to see an empty value.
+**Symptom.** An application that declared its version through `output.SetApplicationVersion` — which is where a composition root's `main` declares it — now sees that version in the `application` row and in the JSON document, where it used to see an empty value.
 
 **Remedy.** None; the row now reports what the process declared. An application that sets `ApplicationVersion` on the command itself is unaffected: the explicit value still wins.
 
@@ -733,7 +733,7 @@ debug.NewMiddlewareCommandWithProviders(
 
 **Remedy.** A client treats the 409 as a conflict it resolves — another code, or the products moved off the currency or the category first — and the 400 as a request to correct, not to retry.
 
-### Example: the sign-in door reads a json body alone
+### Example: the sign-in door reads a JSON body alone
 
 **What changed.** The sign-in door reads an `application/json` body and answers any other content type with 415, before the credentials are read and without a login failure: a urlencoded form, which a page on another site can post, needed an anti-forgery token the door never had.
 
@@ -863,10 +863,10 @@ debug.NewMiddlewareCommandWithProviders(
 
 ### Http: every framework error the kernel renders goes through one renderer, and the validation detail is under `validationErrors`
 
-**What changed.** Every error the framework renders for a request — the exception listener and the kernel's own fallback paths, the `404` and `405` among them — goes through one renderer. `JsonErrorResponse`, which the security entry points and the examples answer through, takes no request: it keeps the released `{"error": …, "time": …}` body unnegotiated, the request id travelling on the `X-Request-Id` header. The json body keeps the released `{"error": "<message>", "time": ...}` shape, with `requestId` beside them where the request is known and the debug-only `context` and `cause` at the top level, as they were. The body is also negotiated: a client that prefers html gets the html error page with the status and the request id, a `text/plain` client gets the body as lines, anything else goes through the serializer manager against the joined Accept lines, and an Accept header that refuses every available type keeps the error's own status with the json body — an error status is the
+**What changed.** Every error the framework renders for a request — the exception listener and the kernel's own fallback paths, the `404` and `405` among them — goes through one renderer. `JsonErrorResponse`, which the security entry points and the examples answer through, takes no request: it keeps the released `{"error": …, "time": …}` body unnegotiated, the request id travelling on the `X-Request-Id` header. The JSON body keeps the released `{"error": "<message>", "time": ...}` shape, with `requestId` beside them where the request is known and the debug-only `context` and `cause` at the top level, as they were. The body is also negotiated: a client that prefers html gets the html error page with the status and the request id, a `text/plain` client gets the body as lines, anything else goes through the serializer manager against the joined Accept lines, and an Accept header that refuses every available type keeps the error's own status with the JSON body — an error status is the
 signal itself, and masking a refusal behind 406 would hide it. The per-field validation detail reaches the body under the `validationErrors` key, projected so an entry blaming the rule DECLARATION keeps its field, message and code but loses the context naming the developer's own typo. v1/v2 spell that key `errors`; v3 diverges deliberately, because the key names what the detail is.
 
-**Symptom.** A reader of the debug-only exception context keyed on `errors` finds `validationErrors`; a client of a failed validation starts receiving the per-field detail it never received; a client that negotiated html, `text/plain` or another serializer's type for an error starts receiving that type instead of json.
+**Symptom.** A reader of the debug-only exception context keyed on `errors` finds `validationErrors`; a client of a failed validation starts receiving the per-field detail it never received; a client that negotiated html, `text/plain` or another serializer's type for an error starts receiving that type instead of JSON.
 
 **Remedy.** Read the validation detail at `validationErrors`. The structured body — the status inside it beside an error object carrying the message — is the fourth major's, so nothing about the shape of `error` changes here.
 
@@ -1061,7 +1061,7 @@ write the server refuses is reported with its number and SQLSTATE, the server's 
 
 **What changed.** [`ChangeSet`](../../integrations/bunorm/v3/audit/change.go) leaves out a field whose `bun` tag carries the `scanonly` option, a relation whose `rel` or `m2m` option follows the column name, and a field of an embedded struct bun leaves out of the row it writes: one whose column a field nearer the root holds, or one whose column another embedded field of the same level holds, unless it is the only tagged field of that column. The [`Tracker`](../../integrations/bunorm/v3/audit/track.go) reads the before image of an update, and of a delete under `CaptureDeleteBeforeImage`, into a model holding the primary key alone, where it read it into a copy of the passed model; a `BeforeSelect`, `BeforeScanRow` or `AfterScanRow` hook of the model that reads a field other than the key sees its zero value during that read. Shipped in `integrations/bunorm/v3` `v3.6.7`.
 
-**Symptom.** A direct `ChangeSet(before, after)` caller comparing two loaded models gets no entry for such a field where it got one when the field differed. On the `Tracker` path, an update that only added a key to a json map column is recorded with that key, where it was recorded with an empty change set.
+**Symptom.** A direct `ChangeSet(before, after)` caller comparing two loaded models gets no entry for such a field where it got one when the field differed. On the `Tracker` path, an update that only added a key to a JSON map column is recorded with that key, where it was recorded with an empty change set.
 
 **Remedy.** None needed for the change set: none of these fields is a column of the row. Read a scan-only value from the query that selects it, not from the audit trail. A model hook that scopes or checks the select by a field other than the primary key takes that value from the context instead.
 
@@ -1089,11 +1089,11 @@ write the server refuses is reported with its number and SQLSTATE, the server's 
 
 **Remedy.** None for a healthy run. For the failure, `<prefix>:unlock` clears a lock a crashed process left behind, and the refusal above names it.
 
-### Bunorm migrate: the json document is not shaped by `--verbose`, and its keys are stable
+### Bunorm migrate: the JSON document is not shaped by `--verbose`, and its keys are stable
 
-**What changed.** Under `--format=json`, `db:migrate`, `db:rollback`, `db:status`, `db:init` and `db:unlock` render one machine-readable envelope where they used to print the plain-text blocks, and they collect every block at any verbosity: verbosity remains a rendering decision about the plain text alone, which is what the readme always said. The document keys are stable names rather than display headings — `data.migrations.applied`, `.pending`, `.rolledBack` — and `data.database.database` is json `null` when the connection reports no current database, where the text block renders `<null>`. `--format=json-pretty` is the same document indented for reading by hand.
+**What changed.** Under `--format=json`, `db:migrate`, `db:rollback`, `db:status`, `db:init` and `db:unlock` render one machine-readable envelope where they used to print the plain-text blocks, and they collect every block at any verbosity: verbosity remains a rendering decision about the plain text alone, which is what the readme always said. The document keys are stable names rather than display headings — `data.migrations.applied`, `.pending`, `.rolledBack` — and `data.database.database` is JSON `null` when the connection reports no current database, where the text block renders `<null>`. `--format=json-pretty` is the same document indented for reading by hand.
 
-**Symptom.** `db:status --format=json | jq` used to fail on the first byte of a plain-text table; it now decodes. A json run performs the database-identity query that a text run performs only under `--verbose`.
+**Symptom.** `db:status --format=json | jq` used to fail on the first byte of a plain-text table; it now decodes. A JSON run performs the database-identity query that a text run performs only under `--verbose`.
 
 **Remedy.** Read `data.migrations.applied`, `data.migrations.pending` and `data.migrations.rolledBack`; test `data.database.database` for null rather than for the string `"<null>"`. Anything that parsed the plain text under `--format=json` must decode the document instead — which is what the flag always promised.
 
@@ -1107,7 +1107,7 @@ write the server refuses is reported with its number and SQLSTATE, the server's 
 
 ### Bunorm migrate: the plain text escapes control characters, and the commands stop pre-printing their failure
 
-**What changed.** Every string the commands did not write themselves — the error text off the wire, the failed statement, the query names, the identity block the server answers and the migration names — is escaped visibly (the named C0 characters as `\n`, `\r`, `\t`, every other C0 one, DEL and the C1 block as `\xNN`, and the Unicode line and paragraph separators as `\uNNNN`) before the terminal sees it, and before the table cells are measured, so the alignment counts the escaped spelling. The failed statement alone keeps its real line breaks. Separately, the commands no longer pre-print the failure they return: the cli runner's `[error]` line and the log record already report it. The json rendering is the framework printer's, which spells the C1 block the encoder leaves raw as `\u00NN` escapes and decodes to the same values.
+**What changed.** Every string the commands did not write themselves — the error text off the wire, the failed statement, the query names, the identity block the server answers and the migration names — is escaped visibly (the named C0 characters as `\n`, `\r`, `\t`, every other C0 one, DEL and the C1 block as `\xNN`, and the Unicode line and paragraph separators as `\uNNNN`) before the terminal sees it, and before the table cells are measured, so the alignment counts the escaped spelling. The failed statement alone keeps its real line breaks. Separately, the commands no longer pre-print the failure they return: the cli runner's `[error]` line and the log record already report it. The JSON rendering is the framework printer's, which spells the C1 block the encoder leaves raw as `\u00NN` escapes and decodes to the same values.
 
 **Symptom.** A test asserting an exact rendered line that contained a raw control byte sees its escaped spelling. A console that showed the same failure three times shows it twice.
 
@@ -1131,7 +1131,7 @@ write the server refuses is reported with its number and SQLSTATE, the server's 
 
 ### Rueidis: the token store refuses a device identifier that is not valid UTF-8
 
-**What changed.** `RedisTokenStore.Put`, `PutWithTtl` and `RevokeBefore` panic on a device identifier that is not valid UTF-8 with `redis token store device identifier must be valid UTF-8`, the context carrying `deviceLength` and never the bytes, the rule the user identifier already followed. The claims are stored as json, which writes an invalid byte as the replacement character, so `Lookup` compared the token against the boundary of the rewritten device while `RevokeBefore` raised the boundary of the raw one. The in-memory store keeps the raw bytes on both sides and is unchanged.
+**What changed.** `RedisTokenStore.Put`, `PutWithTtl` and `RevokeBefore` panic on a device identifier that is not valid UTF-8 with `redis token store device identifier must be valid UTF-8`, the context carrying `deviceLength` and never the bytes, the rule the user identifier already followed. The claims are stored as JSON, which writes an invalid byte as the replacement character, so `Lookup` compared the token against the boundary of the rewritten device while `RevokeBefore` raised the boundary of the raw one. The in-memory store keeps the raw bytes on both sides and is unchanged.
 
 **Symptom.** A revocation scoped to such a device answered success and the device's tokens kept resolving until a user-wide revocation, their expiry or a `Delete`. A caller that stores or revokes one now fails at the call site.
 
@@ -1268,7 +1268,7 @@ still empty each other's destinations, so applications sharing a directory run u
 
 ### CLI: `--format=json` writes one document per line
 
-**What changed.** The json printer no longer indents. Every melody command's `--format=json` envelope — the framework's `debug:*` family and the core commands it contributes — is now one compact line terminated by a newline, where it used to be a block of indented lines. `--format=json-pretty` is the same document with the indentation back.
+**What changed.** The JSON printer no longer indents. Every melody command's `--format=json` envelope — the framework's `debug:*` family and the core commands it contributes — is now one compact line terminated by a newline, where it used to be a block of indented lines. `--format=json-pretty` is the same document with the indentation back.
 
 **Symptom.** Output that was read by eye, or a test asserting the rendered text with the spacing `encoding/json` puts after a colon (`"error": null`), sees the compact spelling instead (`"error":null`). Nothing that decodes the document is affected: it is the same document.
 
@@ -1320,7 +1320,7 @@ still empty each other's destinations, so applications sharing a directory run u
 
 **Symptom.** Quiet table runs may print new `WARNINGS:`/`ERROR:` lines; a run whose output stream fails now exits non-zero.
 
-**Remedy.** None for correct runs; output parsers that assumed quiet suppressed warnings read the json format instead, which has always carried both.
+**Remedy.** None for correct runs; output parsers that assumed quiet suppressed warnings read the JSON format instead, which has always carried both.
 
 ### Cli: a failed run reaches the application log
 
@@ -1404,7 +1404,7 @@ Nothing breaks at compile time. The new methods live on their own interface, com
 
 **Remedy.** None is needed in the ordinary case, and the behaviour is the safe direction: the tokens that stop resolving belong to an account somebody deliberately revoked. If an upgrade must not end any pre-upgrade session, do not call `RevokeBefore` until the longest token lifetime has passed since the deploy; every token written after it carries an instant and is compared normally.
 
-Two consequences worth knowing before wiring it up. A token whose issue was in flight across a revocation is refused — the instant is stamped before the write reaches the store, so a token stamped just before the boundary and written just after it is treated as predating it. That is over-strict rather than under-strict, and deliberate. And the instants come from application clocks, so a node whose clock runs ahead of the node a revocation is issued from stamps tokens that read as later than the boundary and survive it: the window is exactly the skew between the two, and a single node whose clock steps backwards — an NTP correction, a restored snapshot, a resumed virtual machine — produces the same thing without any second node. `WithTokenStoreMaximumClockSkew` on the redis store, and `JwtConfig.RevocationEpochSkew` on the json web token path, bound that window: they widen the boundary by the stated amount and, on the store, additionally refuse a stamp further ahead of the verifying
+Two consequences worth knowing before wiring it up. A token whose issue was in flight across a revocation is refused — the instant is stamped before the write reaches the store, so a token stamped just before the boundary and written just after it is treated as predating it. That is over-strict rather than under-strict, and deliberate. And the instants come from application clocks, so a node whose clock runs ahead of the node a revocation is issued from stamps tokens that read as later than the boundary and survive it: the window is exactly the skew between the two, and a single node whose clock steps backwards — an NTP correction, a restored snapshot, a resumed virtual machine — produces the same thing without any second node. `WithTokenStoreMaximumClockSkew` on the redis store, and `JwtConfig.RevocationEpochSkew` on the JSON web token path, bound that window: they widen the boundary by the stated amount and, on the store, additionally refuse a stamp further ahead of the verifying
 node than the same amount. Both default to zero, which leaves the behaviour of this release unchanged; set them to the worst skew the fleet can carry. The cost is symmetrical and deliberate: a token issued within that window AFTER a revocation is refused too. `WithRevocationEpochRetention` is unrelated to any of this — it floors how long a boundary is kept when there is no index deadline to adopt, and does not affect the comparison.
 
 ### Security: `Claims` carries `IssuedAt` and `DeviceIdentifier`
@@ -1653,13 +1653,13 @@ A correct size, a zero declared size, and a body **shorter** than its declared s
 
 **Symptom.** A request that mentioned no field of a `*T` embed is now rejected with the constraint errors the embed's tags declare. It used to pass: naming any sibling field made `encoding/json` allocate the embed and re-arm the constraints, so a body of `{"status":"open"}` on a request whose `*Audit` embed declares `ActorId` as `notBlank` was accepted and then dereferenced nil in the handler.
 
-**Remedy.** Supply the fields, or stop declaring constraints on an embed the payload is allowed to omit. A promoted field shadowed by an outer field of the same json name stays unvalidated, so the `encoding/json` dominance rules are unchanged.
+**Remedy.** Supply the fields, or stop declaring constraints on an embed the payload is allowed to omit. A promoted field shadowed by an outer field of the same JSON name stays unvalidated, so the `encoding/json` dominance rules are unchanged.
 
 ### Validation: nesting past the depth cap is a validation error when the subtree could carry a tag
 
 **What changed.** Exceeding the nesting-depth cap is reported as [`ErrorNestingDepthExceeded`](../validation/const.go) (`nestingDepthExceeded`) when the truncated subtree could actually carry a `validate` tag, and passes silently when it could not. The walk previously returned an empty error list past the cap, which `Validate` converted to `nil`, so nesting a payload one level deeper than the cap bypassed every constraint in it. The reachability check follows pointers, slices, arrays and map elements and is memoized per type; the cap value is unchanged.
 
-**Symptom.** A deeply nested payload that used to validate now fails with a `nestingDepthExceeded` error naming the field. Tag-free free-form client json — a `map[string]any` metadata field, for example — is still accepted at any depth.
+**Symptom.** A deeply nested payload that used to validate now fails with a `nestingDepthExceeded` error naming the field. Tag-free free-form client JSON — a `map[string]any` metadata field, for example — is still accepted at any depth.
 
 **Remedy.** Flatten the request type, or keep the deep part of the payload tag-free so nothing below the cap declares a constraint.
 
@@ -1691,7 +1691,7 @@ A policy that asks for `SameSite=None` gets a `Secure` session cookie under `Ses
 
 ### HTTP: `JsonHandler` rejects a literal `null` body
 
-**What changed.** [`JsonHandler`](../http/typed_handler.go) answers `400` for a literal `null` request body when its request type is a kind a json `null` leaves nil — a pointer, a map, a slice, an interface, a channel or a function. The four-byte body decoded without error and left the value nil, the validator took its nil-pointer early return and reported every constraint satisfied, and the handler then dereferenced nil.
+**What changed.** [`JsonHandler`](../http/typed_handler.go) answers `400` for a literal `null` request body when its request type is a kind a JSON `null` leaves nil — a pointer, a map, a slice, an interface, a channel or a function. The four-byte body decoded without error and left the value nil, the validator took its nil-pointer early return and reported every constraint satisfied, and the handler then dereferenced nil.
 
 **Symptom.** That request is now a client error instead of a `500`.
 
@@ -1705,9 +1705,9 @@ A policy that asks for `SameSite=None` gets a `Secure` session cookie under `Ses
 
 **Remedy.** Nothing, in the normal case. A caller who relied on the two-connection ceiling, or whose upstream caps connections per client, sets `MaxIdleConnsPerHost` explicitly.
 
-### CLI: json mode writes the document and nothing else
+### CLI: JSON mode writes the document and nothing else
 
-**What changed.** In json mode the ansi start/finish banner that [`cli.Register`](../cli/command.go) wraps around every registered command is suppressed, and `--format=json` implies `--no-color` through [`NormalizeOption`](../cli/output/option_parser.go).
+**What changed.** In JSON mode the ansi start/finish banner that [`cli.Register`](../cli/command.go) wraps around every registered command is suppressed, and `--format=json` implies `--no-color` through [`NormalizeOption`](../cli/output/option_parser.go).
 
 **Symptom.** `jq` and `json.Unmarshal` now consume `debug:*` output directly instead of failing on the first byte. A consumer that scraped the banner off stdout finds it gone.
 
@@ -1786,8 +1786,8 @@ The module supplies no default of its own on purpose: the only thing that reaps 
 ### Other integration modules
 
 - **`bunorm` deterministic encryption.** `melody:encrypt:database --mode=encrypt --deterministic` ([`encrypt_database_command.go`](../../integrations/bunorm/v3/encrypt/encrypt_database_command.go)) now rewrites a column that was already bulk-encrypted with random nonces into its deterministic form, keeping the key each value already carries ([`migrate.go`](../../integrations/bunorm/v3/encrypt/migrate.go)). Every such value previously authenticated under a live key and was passed through untouched, so the command reported success while converting nothing and every [`CiphertextCandidates`](../../integrations/bunorm/v3/encrypt/cipher.go) equality lookup on that column returned zero rows. *Symptom:* a deterministic run over an already-encrypted column now writes rows where it used to write none. *Remedy:* none — it remains idempotent and never rotates keys, so `--mode=reencrypt --target-key=...` is still the only way to change a key.
-- **`bunorm` audit change-sets.** [`audit.ChangeSet`](../../integrations/bunorm/v3/audit/change.go) always serialises an empty change-set as `[]` rather than the json literal `null`. *Symptom:* a trail consumer that special-cased `null` in the `changes` column sees `[]` instead. *Remedy:* drop the special case; `jsonb_array_length(changes::jsonb)` now reads `0` where it errored or read `1`.
-- **`bunorm` encrypted columns and json.** The four encrypted column types ([`encrypted_string.go`](../../integrations/bunorm/v3/encrypt/encrypted_string.go)) gain an `UnmarshalJSON` that refuses the redaction placeholder `<redacted>`. Until now a json document rendered from a model — where `MarshalJSON` redacts — and decoded back into the model stored the placeholder as the column value, and the next write sealed `<redacted>` in place of the secret, silently. *Symptom:* decoding such a document now fails with a message that opens with `a redacted encrypted value cannot be decoded back into an encrypted column`, naming the column type in the context; a plaintext string still decodes as itself and a `null` leaves the value untouched. *Remedy:* do not post a redacted rendering back into the model — carry the secret separately, or read the stored value through the column and leave the field out of the document.
+- **`bunorm` audit change-sets.** [`audit.ChangeSet`](../../integrations/bunorm/v3/audit/change.go) always serialises an empty change-set as `[]` rather than the JSON literal `null`. *Symptom:* a trail consumer that special-cased `null` in the `changes` column sees `[]` instead. *Remedy:* drop the special case; `jsonb_array_length(changes::jsonb)` now reads `0` where it errored or read `1`.
+- **`bunorm` encrypted columns and json.** The four encrypted column types ([`encrypted_string.go`](../../integrations/bunorm/v3/encrypt/encrypted_string.go)) gain an `UnmarshalJSON` that refuses the redaction placeholder `<redacted>`. Until now a JSON document rendered from a model — where `MarshalJSON` redacts — and decoded back into the model stored the placeholder as the column value, and the next write sealed `<redacted>` in place of the secret, silently. *Symptom:* decoding such a document now fails with a message that opens with `a redacted encrypted value cannot be decoded back into an encrypted column`, naming the column type in the context; a plaintext string still decodes as itself and a `null` leaves the value untouched. *Remedy:* do not post a redacted rendering back into the model — carry the secret separately, or read the stored value through the column and leave the field out of the document.
 - **`bunorm` encrypted columns and numeric verbs.** The four encrypted column types ([`encrypted_string.go`](../../integrations/bunorm/v3/encrypt/encrypted_string.go)) implement `fmt.Formatter`, so the numeric verbs (`%d`, `%o`, `%b`, `%c`, `%U`) can no longer bypass the redaction and print the plaintext. `String`, `GoString`, `LogValue` and `MarshalJSON` already redacted, but a numeric verb reaches none of them and printed the underlying string through fmt's badverb form. *Symptom:* `fmt.Sprintf("%d", someEncryptedColumn)` now renders `<redacted>` instead of the plaintext. *Remedy:* none.
 - **`bunorm` deterministic columns.** `EncryptDeterministic` and `EncryptDeterministicWithKeyId` ([`cipher.go`](../../integrations/bunorm/v3/encrypt/cipher.go)), and through them `EncryptedDeterministicString` and `EncryptedDeterministicStringFor[R]`, no longer pass a random-nonce seal through: it is re-sealed deterministically under the key id it already carries. *Symptom:* a deterministic column handed a value sealed by `Encrypt` (a value copied from a random column, or sealed before the column type changed) now stores a ciphertext `CiphertextCandidates` finds, where it used to store one the equality lookup could never match. *Remedy:* none; a deterministic seal, under any key still in the set, passes through as before and the random doors are unchanged.
 - **`bunorm` all-zero encryption key.** `NewStaticKeyProvider` ([`key_provider.go`](../../integrations/bunorm/v3/encrypt/key_provider.go)) panics at construction on a key of 32 zero bytes, naming the key id, as it already did on a key of the wrong length. *Symptom:* a process whose key material was never generated — a zeroed buffer, an unset variable decoded and padded — refuses to boot instead of sealing every column under a key any reader can guess. *Remedy:* generate the key from `crypto/rand`; a key of any other content, however weak, is not judged.
@@ -2101,7 +2101,7 @@ sessionInstance.Set("profile", profile)
 
 **What changed.** [`NewManager`](../translation/manager.go) keeps every catalog of a locale, in the order given, and a lookup asks them in that order until one answers. It used to key the locale on one catalog, so a second catalog of the same locale replaced the first. A catalog whose `Locale()` is empty is refused at construction, as a nil catalog is: the locale chain never asks for the empty locale, so it could never be found.
 
-**Symptom.** An application that handed `NewManager` two catalogs of one locale — one built by the json loader and one by hand, say — gets the messages of both, the earlier catalog answering a message both hold; it used to get the later catalog alone, every message that lived only in the earlier one answering its raw id. An application that passed a catalog with an empty locale panics at construction where it used to boot with a catalog nothing could reach.
+**Symptom.** An application that handed `NewManager` two catalogs of one locale — one built by the JSON loader and one by hand, say — gets the messages of both, the earlier catalog answering a message both hold; it used to get the later catalog alone, every message that lived only in the earlier one answering its raw id. An application that passed a catalog with an empty locale panics at construction where it used to boot with a catalog nothing could reach.
 
 **Remedy.** None for the common wiring. An application that relied on the later catalog overriding the earlier one passes the overriding catalog first.
 

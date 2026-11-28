@@ -1,6 +1,7 @@
 # changelog
 
-Proves a compression of a changelog's `[Unreleased]` block entry by entry: what every entry carried before is found after, in the entry it was condensed or merged into.
+Proves a compression of a changelog's `[Unreleased]` block entry by entry: what every entry carried before is found
+after, in the entry it was condensed or merged into.
 
 ```bash
 python3 .dev/changelog/inventory.py snapshot v3/CHANGELOG.md .temp/compression/before-v3.json
@@ -17,10 +18,10 @@ and only where the blocks write one, at the head of the entry after its module p
 boundary, in either place behind a run of other markers of any length, each followed by `: `, and `C→v4` bare or bold;
 "the **Breaking** marker" named in prose is no mark, and neither is a marker behind another bold span or behind a
 sub-heading such as `- cli: the flags: **Breaking**: …`, so a condensed entry writes its markers right after the module
-prefix, before any sub-heading; and the id is taken with the markers, their bold and the punctuation a hoist leaves behind removed, so hoisting a marker
-to the head of its entry keeps the entry's id. The snapshot is taken once, before the first condensing edit, and every
-later check runs against it, never against the output of the previous edit, so a loss made early is still reported at
-the end.
+prefix, before any sub-heading; and the id is taken with the markers, their bold and the punctuation a hoist leaves
+behind removed, so hoisting a marker to the head of its entry keeps the entry's id. The snapshot is taken once, before
+the first condensing edit, and every later check runs against it, never against the output of the previous edit, so a
+loss made early is still reported at the end.
 
 `check` reads the block again and finds each snapshot entry by its own id, or through the map when its text changed, in
 the entries of the same section the map names for it, which together still carry each of its markers, references, links
@@ -59,9 +60,9 @@ at least one of its doors, markers, links or references, and the `SPLIT` line pr
 `drop <before id> <door span>` drops one door span of a snapshot entry by name, the span ending at its first closing
 backtick; `fold <before id> <marker>` lets the marker of a snapshot entry merged with another marked one be written
 once; `widen <before id> <marker>` declares a snapshot entry without that classifying marker carried in an entry written
-under it, the marker's scope widened on purpose, and is reported as stale where it applies to nothing; `refer <after
-id> <before id>...` says that the unmarked snapshot entries named are carried by the pointer entry `<after id>` alone —
-the release-body form of a `### Fixed` section, where the marked entries keep their bullets and the unmarked ones of one
+under it, the marker's scope widened on purpose, and is reported as stale where it applies to nothing; `refer <after id>
+<before id>...` says that the unmarked snapshot entries named are carried by the pointer entry `<after id>` alone — the
+release-body form of a `### Fixed` section, where the marked entries keep their bullets and the unmarked ones of one
 module become one bullet naming their count and summarising, in one sentence, what they fix, so a reader of the body
 finds what changed rather than a number. A changelog carries summaries, never a commit: the bullet names no commit and
 links to none. A referred entry's doors are released, not required, and their number is printed as `released`; what the
@@ -90,6 +91,7 @@ written in the pointer form.
 
 `draft` prints, for every entry or the ones of `--section` and `--module`, the starting text of its condensed form: the
 first sentence, every sentence that carries a marker, a document reference or a link, the second sentence of a security
-entry whose first runs under 130 bytes, the marker moved to the head, and the rest up to 300 characters, 500 for a marked
-or security entry; a cut that changes the backtick parity or the bold balance is refused and the entry printed whole. The
-hand pass decides the result. `families` lists the entries by section and module, `stats` the sizes and the markers.
+entry whose first runs under 130 bytes, the marker moved to the head, and the rest up to 300 characters, 500 for a
+marked or security entry; a cut that changes the backtick parity or the bold balance is refused and the entry printed
+whole. The hand pass decides the result. `families` lists the entries by section and module, `stats` the sizes and the
+markers.
