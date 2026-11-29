@@ -1320,11 +1320,16 @@ func TestRedisTokenStore_ANonUtf8DeviceIsRefusedBeforeItReachesRedis(t *testing.
         t.Fatalf("expected Put to refuse a device identifier that is not valid UTF-8")
     }
 
-    if _, found, _ := store.Lookup(runtimeInstance, "token-nonutf8"); true == found {
-        t.Fatalf("a refused Put must leave no token in redis")
+    if _, found, lookupErr := store.Lookup(runtimeInstance, "token-nonutf8"); nil != lookupErr || true == found {
+        t.Fatalf("a refused Put must leave no token in redis, got found=%v err=%v", found, lookupErr)
     }
 
     if false == refused(func() { store.RevokeBefore("uma", invalid, time.Now().Add(time.Second)) }) {
         t.Fatalf("expected RevokeBefore to refuse a device identifier that is not valid UTF-8")
+    }
+
+    fieldCount, countErr := client.Do(context.Background(), client.B().Hlen().Key(store.epochKey("uma")).Build()).AsInt64()
+    if nil != countErr || 0 != fieldCount {
+        t.Fatalf("a refused RevokeBefore must publish no boundary in redis, got %d fields err=%v", fieldCount, countErr)
     }
 }

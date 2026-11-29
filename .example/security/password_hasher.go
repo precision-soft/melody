@@ -26,7 +26,7 @@ func HashPassword(plaintextPassword string) (string, error) {
 func MustHashPassword(plaintextPassword string) string {
     passwordHash, hashErr := HashPassword(plaintextPassword)
     if nil != hashErr {
-        melodyexception.Panic(melodyexception.NewError("failed to hash a seed password", nil, hashErr))
+        melodyexception.Panic(melodyexception.NewError("failed to hash a password", nil, hashErr))
     }
 
     return passwordHash

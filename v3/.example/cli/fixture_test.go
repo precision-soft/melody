@@ -25,6 +25,7 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v3/container/contract"
     melodyevent "github.com/precision-soft/melody/v3/event"
     melodyeventcontract "github.com/precision-soft/melody/v3/event/contract"
+    melodyexception "github.com/precision-soft/melody/v3/exception"
     melodylogging "github.com/precision-soft/melody/v3/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     melodyruntime "github.com/precision-soft/melody/v3/runtime"
@@ -257,7 +258,7 @@ func (instance parsedContextValues) parse() *melodyclicontract.CommandContext {
     }
 
     if runErr := commandContext.Run(context.Background(), arguments); nil != runErr {
-        panic(runErr)
+        melodyexception.Panic(melodyexception.NewError("failed to run the command fixture", nil, runErr))
     }
 
     return commandContext

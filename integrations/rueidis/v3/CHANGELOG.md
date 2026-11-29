@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.2] - 2026-11-29 - Device Identifier UTF-8 Refusal
+
 ### Fixed
 
 - **Behavioural change**: `token_store.go` — `Put`, `PutWithTtl` and `RevokeBefore` refuse a device identifier that is not valid UTF-8, `redis token store device identifier must be valid UTF-8`, naming its length and never its bytes, as they refuse such a user identifier: JSON stored the invalid byte as the replacement character, so `Lookup` read the boundary of a device other than the one `RevokeBefore` wrote, a revocation scoped to that device answered success and its tokens kept resolving.
@@ -168,7 +170,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `v3/connection_params.go` — `ConnectionConfig` renamed to `ConnectionParams` with value semantics
 - Dependencies pinned to `github.com/precision-soft/melody/v3 v3.0.0`
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.2...HEAD
+
+[v3.6.2]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.1...integrations/rueidis/v3.6.2
 
 [v3.6.1]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.0...integrations/rueidis/v3.6.1
 

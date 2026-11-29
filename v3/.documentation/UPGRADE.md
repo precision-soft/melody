@@ -1135,7 +1135,7 @@ write the server refuses is reported with its number and SQLSTATE, the server's 
 
 **Symptom.** A revocation scoped to such a device answered success and the device's tokens kept resolving until a user-wide revocation, their expiry or a `Delete`. A caller that stores or revokes one now fails at the call site.
 
-**Remedy.** Hand the store a device identifier that is valid UTF-8 — an identifier read from raw client bytes is encoded first, hex or base64, the same way at issuance and at revocation. A token already stored under such a device is ended by a user-wide `RevokeBefore(user, "", instant)`.
+**Remedy.** Hand the store a device identifier that is valid UTF-8 — an identifier read from raw client bytes is encoded first, hex or base64, the same way at issuance and at revocation. A token already stored under such a device is ended for that device alone by `RevokeBefore` with the identifier as JSON stored it, each invalid byte replaced by U+FFFD, or for the whole user by `RevokeBefore(user, "", instant)`.
 
 ### Rueidis: the boot ping is bounded even when the connect timeout is left at zero
 
