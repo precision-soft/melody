@@ -1157,4 +1157,3 @@ func (instance *Kernel) buildHandler(
 ) httpcontract.Handler {
     return wrapWithMiddlewaresRecording(handler, middlewares, recordChainResponse)
 }
-

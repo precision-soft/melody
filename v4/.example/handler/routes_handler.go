@@ -66,4 +66,3 @@ func exampleParametersOf(pattern string) map[string]string {
 
     return parameters
 }
-

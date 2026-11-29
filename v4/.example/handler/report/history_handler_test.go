@@ -251,4 +251,3 @@ func TestHistoryLimitOf_ThePageSizeCapsWhatACallerAsksFor(t *testing.T) {
         t.Fatalf("expected a request under the page size kept, got %d", limit)
     }
 }
-

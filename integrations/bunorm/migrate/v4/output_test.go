@@ -905,4 +905,3 @@ func TestCommandOutput_PrintDatabaseBlockKeepsTheRowOfAnEmptyValue(t *testing.T)
         }
     }
 }
-

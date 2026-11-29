@@ -370,7 +370,8 @@ func newHttpTestContainerWithSessionManagerAndEnvironmentValues(
                 values[key] = value
             }
 
-            environment, err := config.NewEnvironment(context.Background(), 
+            environment, err := config.NewEnvironment(
+                context.Background(),
                 &testEnvironmentSource{
                     values: values,
                 },

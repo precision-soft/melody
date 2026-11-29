@@ -436,4 +436,3 @@ func TestMigrate_ARefusedJudgeHandsItsConnectionBack(t *testing.T) {
         }
     }
 }
-

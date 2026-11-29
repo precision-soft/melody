@@ -1398,7 +1398,8 @@ func TestCloseAndExitOnFailure_AnUnlimitedBudgetReachesTheShieldAsNoDeadline(t *
 func newTeardownTimeoutTestApplication(t *testing.T, teardownTimeout string) *Application {
     t.Helper()
 
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &mapEnvironmentSource{
             values: map[string]string{
                 config.TeardownTimeoutKey: teardownTimeout,

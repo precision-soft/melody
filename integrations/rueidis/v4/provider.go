@@ -325,4 +325,3 @@ func (instance *Provider) Ping(runtimeInstance containercontract.Runtime, connec
 
     return client.Do(runtimeInstance.Context(), client.B().Ping().Build()).Error()
 }
-

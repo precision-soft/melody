@@ -145,4 +145,3 @@ func (instance *Application) performTeardown(closeContext context.Context) error
 
     return nil
 }
-

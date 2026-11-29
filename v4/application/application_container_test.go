@@ -322,7 +322,8 @@ func newSessionTtlTestApplication(t *testing.T, sessionTtl string) *Application 
 func newSessionTestApplicationFromValues(t *testing.T, values map[string]string) *Application {
     t.Helper()
 
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &mapEnvironmentSource{
             values: values,
         },
@@ -381,7 +382,8 @@ func TestApplicationRegisterHttpSession_HandsTheConfiguredTtlToTheManager(t *tes
 }
 
 func TestApplicationRegisterHttpSession_HandsTheConfiguredTombstoneRetentionAndTheKernelClockToTheManager(t *testing.T) {
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &mapEnvironmentSource{
             values: map[string]string{
                 config.HttpSessionTombstoneRetentionKey: "1h",

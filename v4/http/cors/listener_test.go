@@ -251,7 +251,8 @@ func newCorsListenerTestContainer() containercontract.Container {
     serviceContainer.MustRegister(
         config.ServiceConfig,
         func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
-            environment, err := config.NewEnvironment(context.Background(), 
+            environment, err := config.NewEnvironment(
+                context.Background(),
                 &corsListenerTestEnvironmentSource{
                     values: map[string]string{
                         config.EnvironmentNameKey: config.EnvironmentDevelopment,

@@ -194,4 +194,3 @@ func TestInMemoryProductRepositoryCreate_TheMintsAfterTheHighestAdmittedIdentifi
         }
     }
 }
-

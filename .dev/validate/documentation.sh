@@ -366,11 +366,43 @@ extract_documented_entry_list() {
             scanLinkedSymbol($0)
         }
 
+        # a bullet wrapped at the document width carries the rest of its entry on indented continuation
+        # lines, so a package document reads them as the bullet they continue, in the package of that bullet
+        "relative" != linkMode && 1 == inEntry && $0 ~ /^[ \t]+[^ \t]/ && $0 !~ /^[ \t]*[-*] / {
+            continuationPackageDirectory = scanLinkedSymbol($0)
+            if ("" == entryPackageDirectory) {
+                entryPackageDirectory = continuationPackageDirectory
+            }
+
+            if (1 == entryTokens) {
+                rest = $0
+
+                while (0 != match(rest, /`[^`]+`/)) {
+                    token = substr(rest, RSTART + 1, RLENGTH - 2)
+                    rest = substr(rest, RSTART + RLENGTH)
+
+                    symbol = symbolOf(token)
+                    if ("" != symbol) {
+                        print symbol "\t" entryPackageDirectory
+                    }
+                }
+            }
+
+            next
+        }
+
+        $0 !~ /^[ \t]*[-*] / {
+            inEntry = 0
+        }
+
         /^[ \t]*[-*] / {
             entry = $0
             sub(/^[ \t]*[-*] /, "", entry)
 
             headPackageDirectory = scanLinkedSymbol(entry)
+            inEntry = 1
+            entryTokens = 0
+            entryPackageDirectory = headPackageDirectory
 
             # the head and sibling shapes below are how a package document writes a list, and they carry no
             # package of their own. In the integration corpus that is not merely weaker, it manufactures
@@ -390,6 +422,8 @@ extract_documented_entry_list() {
             } else {
                 next
             }
+
+            entryTokens = 1
 
             symbol = symbolOf(entry)
             if ("" != symbol) {

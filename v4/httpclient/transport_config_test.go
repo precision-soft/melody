@@ -257,4 +257,3 @@ func TestResolveTransportRouting_ANilTlsConfigStaysNil(t *testing.T) {
         t.Fatalf("expected a nil pointer to be Go's default, got %+v, %v", routing.TlsConfig, err)
     }
 }
-

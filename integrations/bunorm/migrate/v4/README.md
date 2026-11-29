@@ -112,46 +112,22 @@ The defaults are bun's own names, not `melody_*`, on purpose: a renamed default 
 
 The keys are the one source of the names: `ModuleConfig.KeyDefaults{MigrationsTable, LocksTable}` sets only what a key reads when no `.env` file sets it, an empty field taking bun's name. A value that is not a plain identifier, `[A-Za-z_][A-Za-z0-9_]*` of at most 64 bytes, fails the boot with `a module's environment key is refused`, the error's context naming the key; `NewModule` refuses such a default, and two defaults naming one table, naming the field. Two keys naming one table, letter case aside, are refused at the command's run, before the database is opened. A host that builds the commands without the module declares the keys through `EnvironmentKeys(defaults)` from its own module; commands driven outside an application, with no configuration service, act on bun's names. Every message that names a table, the held lock, the failed release and a migration that ran but was not recorded, names the configured one.
 
-`RegisterCommands` refuses a `nil` migration set rather than answering with no commands: the silence left a
-caller believing it had registered the family and finding out at invocation time, as "unknown command".
-`NewModule` gates its own optional set before calling, so a binary that registers only `Contexts` never
-reaches the refusal — and a `ModuleConfig` carrying neither `Migrations` nor `Contexts` is itself refused by
-name at registration.
+`RegisterCommands` refuses a `nil` migration set rather than answering with no commands: the silence left a caller believing it had registered the family and finding out at invocation time, as "unknown command". `NewModule` gates its own optional set before calling, so a binary that registers only `Contexts` never reaches the refusal — and a `ModuleConfig` carrying neither `Migrations` nor `Contexts` is itself refused by name at registration.
 
 ## Commands
 
-All commands accept the standard Melody output flags. Under `--format=json` a command accumulates its output
-and renders one machine-readable json envelope on a single line — the failure included — instead of the
-plain-text output; `--format=json-pretty` renders the same document indented for reading by hand, and
-`--verbose` and `--no-color` shape the plain-text output alone. The per-query lines a migration prints through `RunQueries` (or `Up` / `Down`) follow the same flags: the command hands its posture to the migrations through the context the migrator passes them, so **pass the context you are given** on to `RunQueries` itself: the skeleton `db:create` writes is bun's default template, since the command passes no `WithGoTemplate` option, and it runs no query and prints its own line to standard output. The `RunnerOptions` it takes is the migration's own say: `RunnerOptions{}` prints as the command prints, a `Writer` replaces the command's, and `NoColor: true` prints plain under a colour posture, while nothing turns colour on under `--no-color`. A migration that drops the context prints to standard output, and under `--format=json` those lines land in the middle of the document, so a migration that runs under the command passes its context on.
+All commands accept the standard Melody output flags. Under `--format=json` a command accumulates its output and renders one machine-readable JSON envelope on a single line — the failure included — instead of the plain-text output; `--format=json-pretty` renders the same document indented for reading by hand, and `--verbose` and `--no-color` shape the plain-text output alone. The per-query lines a migration prints through `RunQueries` (or `Up` / `Down`) follow the same flags: the command hands its posture to the migrations through the context the migrator passes them, so **pass the context you are given** on to `RunQueries` itself: the skeleton `db:create` writes is bun's default template, since the command passes no `WithGoTemplate` option, and it runs no query and prints its own line to standard output. The `RunnerOptions` it takes is the migration's own say: `RunnerOptions{}` prints as the command prints, a `Writer` replaces the command's, and `NoColor: true` prints plain under a
+colour posture, while nothing turns colour on under `--no-color`. A migration that drops the context prints to standard output, and under `--format=json` those lines land in the middle of the document, so a migration that runs under the command passes its context on.
 
-The json document therefore carries every block the command produces at any verbosity: `--verbose` never
-shapes it. Its keys are stable — `data.details`, `data.migrations.applied`, `data.migrations.pending`,
-`data.migrations.rolledBack`, `data.migrations.ranNotRecorded`, `data.database`, `data.files`, `data.messages` — and are not the headings the
-text blocks print. `data.database.database` is json `null` when the connection reports no current database,
-where the text block renders `<null>`. One consequence is worth knowing: a json run performs the
-database-identity query a text run only performs under `--verbose`.
+The JSON document therefore carries every block the command produces at any verbosity: `--verbose` never shapes it. Its keys are stable — `data.details`, `data.migrations.applied`, `data.migrations.pending`, `data.migrations.rolledBack`, `data.migrations.ranNotRecorded`, `data.database`, `data.files`, `data.messages` — and are not the headings the text blocks print. `data.database.database` is JSON `null` when the connection reports no current database, where the text block renders `<null>`. One consequence is worth knowing: a JSON run performs the database-identity query a text run only performs under `--verbose`.
 
-The plain-text rendering escapes every control character visibly — the named C0 ones as `\n`, `\r`, `\t`, every
-other C0 one, DEL and the C1 block as `\xNN`, and the Unicode line and paragraph separators as `\uNNNN` —
-in every string the commands did not write themselves — the error text off the wire, the query names, the
-identity block the server answers and the migration names — and it does so before the table cells are
-measured, so the alignment counts the escaped spelling. A failed query prints its name and its error, never
-the statement, which may carry a secret into a CI or deploy log. A byte that is not valid UTF-8 is rendered as `\xNN` of that byte, so a raw C1 introducer off the wire is shown rather than passed through or replaced by U+FFFD. The json rendering is the framework printer's, which spells the C1 block the encoder leaves raw as `\u00NN` escapes; a byte that is not valid UTF-8 reaches the document as U+FFFD, the encoder's documented answer.
+The plain-text rendering escapes every control character visibly — the named C0 ones as `\n`, `\r`, `\t`, every other C0 one, DEL and the C1 block as `\xNN`, and the Unicode line and paragraph separators as `\uNNNN` — in every string the commands did not write themselves — the error text off the wire, the query names, the identity block the server answers and the migration names — and it does so before the table cells are measured, so the alignment counts the escaped spelling. A failed query prints its name and its error, never the statement, which may carry a secret into a CI or deploy log. A byte that is not valid UTF-8 is rendered as `\xNN` of that byte, so a raw C1 introducer off the wire is shown rather than passed through or replaced by U+FFFD. The JSON rendering is the framework printer's, which spells the C1 block the encoder leaves raw as `\u00NN` escapes; a byte that is not valid UTF-8 reaches the document as U+FFFD, the encoder's documented answer.
 
-The verbose `DATABASE` block is answered for MySQL and for PostgreSQL. Over a unix socket — the connection a
-local migration is most likely to take — PostgreSQL reports no server address, so the host reads
-`<local socket>`.
+The verbose `DATABASE` block is answered for MySQL and for PostgreSQL. Over a unix socket — the connection a local migration is most likely to take — PostgreSQL reports no server address, so the host reads `<local socket>`.
 
-All six commands run on the migration connection the registry's provider opens through
-`bunorm.Provider.OpenForMigration`, handed the run's runtime, so a run cancelled before it reaches the database
-refuses before the dial: the request pool carries driver deadlines sized for requests, and a DDL statement that
-legitimately runs past them is cut mid-statement. The manager label says so — `(dedicated migration connection)`.
+All six commands run on the migration connection the registry's provider opens through `bunorm.Provider.OpenForMigration`, handed the run's runtime, so a run cancelled before it reaches the database refuses before the dial: the request pool carries driver deadlines sized for requests, and a DDL statement that legitimately runs past them is cut mid-statement. The manager label says so — `(dedicated migration connection)`.
 
-The manager can be selected with `--<managerFlagName>`. Without the flag the `ManagerName` pin from the
-registration options is used, and only an empty pin falls back to the registry default — which is the point
-of pinning one manager per command set, so a multi-context binary cannot migrate the wrong database by
-omitting the flag.
+The manager can be selected with `--<managerFlagName>`. Without the flag the `ManagerName` pin from the registration options is used, and only an empty pin falls back to the registry default — which is the point of pinning one manager per command set, so a multi-context binary cannot migrate the wrong database by omitting the flag.
 
 With the default prefix (`db`):
 

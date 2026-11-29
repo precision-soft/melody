@@ -330,4 +330,3 @@ func (instance *Migrator) resolveColumnSpelling(ctx context.Context, specificati
 
     return resolved, nil
 }
-

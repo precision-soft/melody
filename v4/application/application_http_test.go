@@ -337,7 +337,8 @@ func newCacheWarningTestApplicationOver(t *testing.T, mode string, extraValues m
         values[key] = value
     }
 
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &mapEnvironmentSource{
             values: values,
         },
@@ -1024,7 +1025,8 @@ func TestRunHttp_RefusesToReportACleanStopWhileAHijackedHandlerIsStillServed(t *
         http.RouteOptions{Methods: []string{nethttp.MethodGet}},
     )
 
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &mapEnvironmentSource{
             values: map[string]string{
                 config.HttpAddressKey:         address,
@@ -1501,7 +1503,8 @@ func TestApplicationRegisterHttpHandlerDecorator_PanicsAfterBoot(t *testing.T) {
 func TestRunHttp_ServesThroughTheRegisteredDecorators(t *testing.T) {
     listener, address := listenLoopback(t)
 
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &mapEnvironmentSource{
             values: map[string]string{
                 config.HttpAddressKey: address,
@@ -1823,7 +1826,8 @@ func TestRunHttp_RefusesAServerLimitTheApplicationConfigSetsBelowItsMinimum(t *t
 }
 
 func TestRunHttp_RefusesAScopeTeardownTimeoutOutlastingTheShutdownBeforeServing(t *testing.T) {
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &mapEnvironmentSource{
             values: map[string]string{
                 config.HttpAddressKey:         freeLoopbackAddress(t),

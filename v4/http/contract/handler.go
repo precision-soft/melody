@@ -11,4 +11,3 @@ type Handler func(
     writer nethttp.ResponseWriter,
     request Request,
 ) (Response, error)
-

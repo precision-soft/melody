@@ -30,7 +30,8 @@ func (instance *testEnvironmentSource) Load(ctx context.Context) (map[string]str
 func newTestConfiguration(t *testing.T, environment string) configcontract.Configuration {
     t.Helper()
 
-    environmentInstance, err := config.NewEnvironment(context.Background(), 
+    environmentInstance, err := config.NewEnvironment(
+        context.Background(),
         &testEnvironmentSource{
             values: map[string]string{
                 config.EnvironmentNameKey: environment,
@@ -165,4 +166,3 @@ func TestKernel_BootRuntimeAnswersTheRuntimeTheApplicationInstalled(t *testing.T
         t.Fatalf("expected the kernel to answer the installed boot runtime")
     }
 }
-

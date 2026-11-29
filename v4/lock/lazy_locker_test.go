@@ -487,4 +487,3 @@ func TestResolvedLocker_AnswersTheLockerTheLazyOneResolvesAndAnyOtherItself(t *t
         t.Fatalf("expected the resolution failure, got %T and %v", resolved, resolveErr)
     }
 }
-

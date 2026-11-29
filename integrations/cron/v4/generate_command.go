@@ -1789,4 +1789,3 @@ func holdsAccess(mode os.FileMode, ownerUserId string, ownerGroupId string, acco
 
     return needed == mode&needed
 }
-

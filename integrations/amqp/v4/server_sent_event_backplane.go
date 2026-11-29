@@ -753,4 +753,3 @@ func (instance *ServerSentEventBackplane) dialAttempt() string {
 
     return "first"
 }
-

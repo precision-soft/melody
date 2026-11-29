@@ -918,4 +918,3 @@ func TestNewCatalogReportService_RefusesAPageSizeBelowOne(t *testing.T) {
         }
     }
 }
-

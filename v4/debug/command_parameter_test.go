@@ -96,7 +96,8 @@ func newParameterTestRuntimeWith(t *testing.T, values map[string]string, configu
         environmentValues[key] = value
     }
 
-    environment, environmentErr := config.NewEnvironment(context.Background(), 
+    environment, environmentErr := config.NewEnvironment(
+        context.Background(),
         &parameterTestEnvironmentSource{
             value: environmentValues,
         },

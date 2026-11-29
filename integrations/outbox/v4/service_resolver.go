@@ -23,4 +23,3 @@ func StoreMustFromResolver(ctx context.Context, resolver containercontract.Resol
 func RelayMustFromResolver(ctx context.Context, resolver containercontract.Resolver) *Relay {
     return container.MustFromResolver[*Relay](ctx, resolver, ServiceRelay)
 }
-

@@ -131,4 +131,3 @@ func (instance *Application) refuseUnknownBootWarningCodes() {
 }
 
 var _ applicationcontract.BootWarningRegistrar = (*moduleBootWarningRegistrar)(nil)
-

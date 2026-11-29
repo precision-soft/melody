@@ -1034,4 +1034,3 @@ func derivedImportPath(rootImportPath string, rootDirectory string, filePath str
 
     return rootImportPath + "/" + filepath.ToSlash(relativeDirectory), nil
 }
-
