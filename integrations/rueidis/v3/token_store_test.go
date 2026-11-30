@@ -10,6 +10,7 @@ import (
 
     melodyclock "github.com/precision-soft/melody/v3/clock"
     "github.com/precision-soft/melody/v3/container"
+    "github.com/precision-soft/melody/v3/exception"
     "github.com/precision-soft/melody/v3/runtime"
     securitycontract "github.com/precision-soft/melody/v3/security/contract"
     redisclient "github.com/redis/rueidis"
@@ -1262,5 +1263,73 @@ func TestRedisTokenStore_ANonUtf8UserIdentifierIsRefusedAtEveryWriteDoor(t *test
 
             call()
         }()
+    }
+}
+
+func TestRedisTokenStore_ANonUtf8DeviceIdentifierIsRefusedAtEveryWriteDoor(t *testing.T) {
+    store := NewTokenStore(&stubClient{})
+    invalid := "phone\xff"
+
+    for door, call := range map[string]func(){
+        "Put":          func() { store.Put("token", securitycontract.Claims{UserIdentifier: "alice", DeviceIdentifier: invalid}) },
+        "PutWithTtl":   func() { store.PutWithTtl("token", securitycontract.Claims{UserIdentifier: "alice", DeviceIdentifier: invalid}, time.Minute) },
+        "RevokeBefore": func() { store.RevokeBefore("alice", invalid, time.Now()) },
+    } {
+        func() {
+            defer func() {
+                recovered := recover()
+                refusal, isError := recovered.(*exception.Error)
+                if false == isError || "redis token store device identifier must be valid UTF-8" != refusal.Message() {
+                    t.Fatalf("expected %s to refuse the device identifier by name before any round trip, got %v", door, recovered)
+                }
+
+                if len(invalid) != refusal.Context()["deviceLength"] {
+                    t.Fatalf("expected %s to name the device length, got %v", door, refusal.Context())
+                }
+
+                if true == strings.Contains(fmt.Sprintf("%v", refusal.Context()), invalid) {
+                    t.Fatalf("expected %s to keep the device bytes out of the refusal, got %v", door, refusal.Context())
+                }
+            }()
+
+            call()
+        }()
+    }
+}
+
+func TestRedisTokenStore_ANonUtf8DeviceIsRefusedBeforeItReachesRedis(t *testing.T) {
+    client := newTokenStoreClient(t)
+    store := NewTokenStore(client, WithTokenStorePrefix("melody:token:test:revokenonutf8device"))
+    runtimeInstance := newTokenStoreRuntime()
+    invalid := "phone\xff"
+
+    defer store.DeleteByUser("uma")
+    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("uma")).Build())
+
+    refused := func(call func()) (isRefused bool) {
+        defer func() {
+            _, isRefused = recover().(*exception.Error)
+        }()
+
+        call()
+
+        return false
+    }
+
+    if false == refused(func() { store.Put("token-nonutf8", securitycontract.Claims{UserIdentifier: "uma", DeviceIdentifier: invalid}) }) {
+        t.Fatalf("expected Put to refuse a device identifier that is not valid UTF-8")
+    }
+
+    if _, found, lookupErr := store.Lookup(runtimeInstance, "token-nonutf8"); nil != lookupErr || true == found {
+        t.Fatalf("a refused Put must leave no token in redis, got found=%v err=%v", found, lookupErr)
+    }
+
+    if false == refused(func() { store.RevokeBefore("uma", invalid, time.Now().Add(time.Second)) }) {
+        t.Fatalf("expected RevokeBefore to refuse a device identifier that is not valid UTF-8")
+    }
+
+    fieldCount, countErr := client.Do(context.Background(), client.B().Hlen().Key(store.epochKey("uma")).Build()).AsInt64()
+    if nil != countErr || 0 != fieldCount {
+        t.Fatalf("a refused RevokeBefore must publish no boundary in redis, got %d fields err=%v", fieldCount, countErr)
     }
 }

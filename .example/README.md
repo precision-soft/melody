@@ -164,7 +164,7 @@ Beside the integrations, the example wires several framework doors that need no 
 | secure session cookie | `APP_SESSION_COOKIE_SECURE`  | `always` marks the session cookie `Secure` on every response through the kernel's session cookie policy ([`config/session_cookie.go`](./config/session_cookie.go)), for a proxy that terminates tls from outside the private ranges the forwarded scheme is believed from. Empty or `from-scheme` keeps the scheme's answer; any other value refuses the boot                                                                              |
 | static cache          | `MELODY_STATIC_ENABLE_CACHE` | the framework's static file server with its validators armed (`.env` ships `true` and `MELODY_STATIC_CACHE_MAX_AGE=3600`): assets answer with a strong `ETag`, `Last-Modified` and `Cache-Control: public, max-age=3600`, a replayed validator is answered `304`, and `If-None-Match` silences `If-Modified-Since`, as the precedence demands                                                                                              |
 
-The session token resolver ([`security/session_token_resolver.go`](./security/session_token_resolver.go)) accepts the role list in the two spellings a session can carry: the `[]string` the login handler writes, and the `[]any` the file storage answers after a restart — its snapshot round-trips through json, which keeps no element type.
+The session token resolver ([`security/session_token_resolver.go`](./security/session_token_resolver.go)) accepts the role list in the two spellings a session can carry: the `[]string` the login handler writes, and the `[]any` the file storage answers after a restart — its snapshot round-trips through JSON, which keeps no element type.
 
 ### Database migrations
 

@@ -2,7 +2,6 @@ package subscriber
 
 import (
     "context"
-    "errors"
     "testing"
     "time"
 
@@ -15,6 +14,7 @@ import (
     melodycontainer "github.com/precision-soft/melody/v3/container"
     melodycontainercontract "github.com/precision-soft/melody/v3/container/contract"
     melodyevent "github.com/precision-soft/melody/v3/event"
+    melodyexception "github.com/precision-soft/melody/v3/exception"
     melodylogging "github.com/precision-soft/melody/v3/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     melodyruntime "github.com/precision-soft/melody/v3/runtime"
@@ -72,7 +72,8 @@ func TestUserDeleted_AFailingListenerDoesNotLeaveTheDeletedAccountsTokens(t *tes
     tokenStore.Put("token-user-4", melodysecuritycontract.Claims{UserIdentifier: "user-4", DeviceIdentifier: "phone"})
 
     panicking := func(runtimeInstance melodyruntimecontract.Runtime) (*twofactor.Store, error) {
-        panic(errors.New("the two-factor store is unreachable"))
+        melodyexception.Panic(melodyexception.NewError("the two-factor store is unreachable", nil, nil))
+        return nil, nil
     }
 
     runtimeInstance := deletionRuntime(t, refusing)

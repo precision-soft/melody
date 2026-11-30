@@ -1103,7 +1103,7 @@ func TestFromError_AnErrorWhoseMessagePanicsIsStillWrapped(t *testing.T) {
         t.Fatalf("expected the recovered message, got %v", wrapped)
     }
 
-    if !errors.Is(wrapped, wrapped.Unwrap()) || nil == wrapped.Unwrap() {
+    if false == errors.Is(wrapped, wrapped.Unwrap()) || nil == wrapped.Unwrap() {
         t.Fatalf("expected the panicking error kept as the cause")
     }
 }

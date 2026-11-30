@@ -311,97 +311,26 @@ Several wirings deliberately defer their resolution to first use instead of the 
 
 ### Exchange rates — the outbound half
 
-The catalogue quotes every product in one currency, so a reader who wants another one needs a rate. That is
-what the currency nomenclature carries beside the code, and it is the only thing in this repository that
-calls [`httpclient`](../httpclient): the package has no other consumer on any major, so before this the whole
-of it was proven by compilation.
+The catalogue quotes every product in one currency, so a reader who wants another one needs a rate. That is what the currency nomenclature carries beside the code, and it is the only thing in this repository that calls [`httpclient`](../httpclient): the package has no other consumer on any major, so before this the whole of it was proven by compilation.
 
-- `example:currency:refresh-rates` reads the provider named by `RATES_BASE_URL` and writes the quotes it
-  recognises. It runs on the half hour from [`config/cron.go`](./config/cron.go) and exits **non-zero** when
-  the provider could not be read — a schedule that swallowed that would leave the catalogue quoting stale
-  rates in silence. With the key blank the command is a no-op that says so and exits zero, the same switch
-  every optional door here carries.
-- Every rate of the catalogue is quoted against ONE base, named by `RATES_BASE_CURRENCY` (`EUR` by default,
-  the seed's base): a conversion cancels the base by dividing one rate by another, which is arithmetic only
-  while every rate shares it. The refresh therefore judges the provider's document whole before it writes a
-  quote, and refuses it — nothing written, exit non-zero, both bases named — when it is quoted against another
-  base, carries no `asOf`, is stamped after the provider answered with it, or quotes one currency under
-  several spellings, every spelling named. Codes are matched folded, so a provider writing `usd` quotes the seed's `USD`; two spellings
-  means two keys that fold onto one code — a key repeated letter for letter is collapsed by the JSON decoder
-  before the refresh sees it, the last value winning, which is the decoder's rule and not the refresh's. A
-  base that is configured EMPTY (`RATES_BASE_CURRENCY=` present in `.env`, where an absent key falls back to
-  `EUR`) refuses every document. The instant is held at the microsecond the column holds.
-- A reading carries its instant in two reference frames. `asOf` is stamped on the PROVIDER's clock, and the
-  catalogue orders readings on THIS one: a provider whose clock ran ahead and was then set back would otherwise
-  have every honest reading after the correction judged older than the one stamped before it. The answer's
-  `Date` — plus the `Age` a cache in front of the provider adds — is the provider's clock at the moment it
-  answered, so the refresh measures the offset between the two clocks on every answer, to within the second the
-  date is read to (two with an `Age`) and half the round trip, and stores the reading twice: `provider_rate_as_of`, the stamp as it
-  came, which names the reading, and `rate_as_of`, the same instant moved onto this clock, on which every order
-  is judged. A clock set back moves the stamp and the answer together, so the reading after it is newer here; a
-  replay keeps an old stamp under an answer given now, so it is older here — when the replay carries a current `Date`. The offset is trusted within five
-  minutes, in either direction: from one answer, a provider whose clock runs late cannot be told from a verbatim
-  replay of an old answer that kept its `Date` and dropped its `Age`, which an offset of any size would lift over
-  the newer reading it replays, so an answer measured further off is refused, naming the offset, the `Date` and
-  the `Age`. The last column of the table, `PROVIDER_CLOCK`, prints the offset measured (`+0s` for a provider
-  that agrees with this clock to within what one answer can tell), or `unmeasured` for an answer without a
-  readable date or with an `Age` at or above the largest a cache may send — its stamps are then taken as they came, no
-  later than the moment the answer arrived, and one more than five minutes ahead of this clock is refused. What
-  the five minutes admit is stated, not hidden: a replay that kept its `Date`, or a dateless replay of a reading
-  stamped ahead of its arrival, cannot be told from a provider whose clock moved, and is written over a newer
-  reading; it is at most five minutes old, and the next honest reading replaces it.
-- What the refresh did is printed under one heading per currency: `UPDATED` (written), `SKIPPED` (not quoted
-  by the provider, or deleted inside the run), `UNCHANGED` (the reading the catalogue already held — the
-  same provider stamp at the same rate, however this clock measured it on arrival — nothing written, no event, the
-  currency's cache entries dropped where they are not the row), `STALE`
-  (older than the reading stored — a replay, kept out) and `REFUSED` (a quote the write door would not take:
-  zero, negative, infinite or outside `[1e-6, 1e9]`). One refused quote does not stop the sweep: the currencies
-  after it are written on the same run, and the exit code names the currencies refused. A backend failure does stop
-  it, and the line names what the door did before it failed: a quote written whose listeners were not told is
-  counted `UPDATED` and said to be written, with its cache entries standing until the next tick; an unchanged
-  quote whose cache drop failed is counted `UNCHANGED` and the drop is named — neither reads as a quote that
-  could not be written.
+- `example:currency:refresh-rates` reads the provider named by `RATES_BASE_URL` and writes the quotes it recognises. It runs on the half hour from [`config/cron.go`](./config/cron.go) and exits **non-zero** when the provider could not be read — a schedule that swallowed that would leave the catalogue quoting stale rates in silence. With the key blank the command is a no-op that says so and exits zero, the same switch every optional door here carries.
+- Every rate of the catalogue is quoted against ONE base, named by `RATES_BASE_CURRENCY` (`EUR` by default, the seed's base): a conversion cancels the base by dividing one rate by another, which is arithmetic only while every rate shares it. The refresh therefore judges the provider's document whole before it writes a quote, and refuses it — nothing written, exit non-zero, both bases named — when it is quoted against another base, carries no `asOf`, is stamped after the provider answered with it, or quotes one currency under several spellings, every spelling named. Codes are matched folded, so a provider writing `usd` quotes the seed's `USD`; two spellings means two keys that fold onto one code — a key repeated letter for letter is collapsed by the JSON decoder before the refresh sees it, the last value winning, which is the decoder's rule and not the refresh's. A base that is configured EMPTY (`RATES_BASE_CURRENCY=` present in `.env`, where an absent key falls back to `EUR`) refuses
+  every document. The instant is held at the microsecond the column holds.
+- A reading carries its instant in two reference frames. `asOf` is stamped on the PROVIDER's clock, and the catalogue orders readings on THIS one: a provider whose clock ran ahead and was then set back would otherwise have every honest reading after the correction judged older than the one stamped before it. The answer's `Date` — plus the `Age` a cache in front of the provider adds — is the provider's clock at the moment it answered, so the refresh measures the offset between the two clocks on every answer, to within the second the date is read to (two with an `Age`) and half the round trip, and stores the reading twice: `provider_rate_as_of`, the stamp as it came, which names the reading, and `rate_as_of`, the same instant moved onto this clock, on which every order is judged. A clock set back moves the stamp and the answer together, so the reading after it is newer here; a replay keeps an old stamp under an answer given now, so it is older here — when the replay carries a current
+  `Date`. The offset is trusted within five minutes, in either direction: from one answer, a provider whose clock runs late cannot be told from a verbatim replay of an old answer that kept its `Date` and dropped its `Age`, which an offset of any size would lift over the newer reading it replays, so an answer measured further off is refused, naming the offset, the `Date` and the `Age`. The last column of the table, `PROVIDER_CLOCK`, prints the offset measured (`+0s` for a provider that agrees with this clock to within what one answer can tell), or `unmeasured` for an answer without a readable date or with an `Age` at or above the largest a cache may send — its stamps are then taken as they came, no later than the moment the answer arrived, and one more than five minutes ahead of this clock is refused. What the five minutes admit is stated, not hidden: a replay that kept its `Date`, or a dateless replay of a reading stamped ahead of its arrival, cannot be told from a provider whose clock
+  moved, and is written over a newer reading; it is at most five minutes old, and the next honest reading replaces it.
+- What the refresh did is printed under one heading per currency: `UPDATED` (written), `SKIPPED` (not quoted by the provider, or deleted inside the run), `UNCHANGED` (the reading the catalogue already held — the same provider stamp at the same rate, however this clock measured it on arrival — nothing written, no event, the currency's cache entries dropped where they are not the row), `STALE` (older than the reading stored — a replay, kept out) and `REFUSED` (a quote the write door would not take: zero, negative, infinite or outside `[1e-6, 1e9]`). One refused quote does not stop the sweep: the currencies after it are written on the same run, and the exit code names the currencies refused. A backend failure does stop it, and the line names what the door did before it failed: a quote written whose listeners were not told is counted `UPDATED` and said to be written, with its cache entries standing until the next tick; an unchanged quote whose cache drop failed is counted `UNCHANGED` and
+  the drop is named — neither reads as a quote that could not be written.
 - `RATES_API_KEY` is the provider's api key, sent as `x-api-key` on every rates request; the development provider refuses a request without it, and the key is marked secret, so `debug:parameters` redacts it. The client journals no request header.
-- `GET /products/api/read/:id/?currency=USD` answers the product with its price restated in the currency the
-  caller named, stamped with the instant of the quote it used. Without the parameter the answer carries no
-  conversion at all; a code the catalogue does not carry is a `400`, while a product quoted in a currency the
-  catalogue lost, or against a rate that is not a usable price, is the catalogue's fault and a `500` with the
-  cause journaled.
-- The nomenclature is written through three doors that require `ROLE_EDITOR`, as the product writes do, while
-  the listing `GET /currencies/api/read/` keeps `ROLE_USER`: `POST /currencies/api/create/` takes an `id`
-  (minted when absent), a three-letter upper-case `code` — judged by the application's own `currencyCode` rule,
-  registered on the validator the container serves ([`validation/currency_code.go`](./validation/currency_code.go)),
-  on the create and on the update — a `name` and the first `rate`, stamped with the
-  instant of the create and refused with a `400` when it is not a usable price, while an `id` another currency
-  holds is a `409`, as it is on the product create, and so is a `code` another currency holds — the conversion
-  finds a currency by its code, so the code is the currency's identity and the schema holds it unique;
-  `PUT /currencies/api/update/:id/` renames the code and the name and never writes the rate, which only the
-  refresh quotes, and answers the same `409` for a code another currency holds; `DELETE
-  /currencies/api/delete/:id/` removes the row, and answers `409` while a product is priced in it — the product
-  table's foreign key holds that on the database, and without one a catalogue lock holds the check and the delete
-  together against a concurrent product write, so the conversion of a product never loses its currency to a
-  delete. A missing currency is a `404` on both. A product write naming a category or a currency that does not
-  exist is the caller's `400`. The currencies are not audited. The write doors validate the body in the
-  spelling they store, trimmed: a name of one character padded with a space is refused, not stored.
+- `GET /products/api/read/:id/?currency=USD` answers the product with its price restated in the currency the caller named, stamped with the instant of the quote it used. Without the parameter the answer carries no conversion at all; a code the catalogue does not carry is a `400`, while a product quoted in a currency the catalogue lost, or against a rate that is not a usable price, is the catalogue's fault and a `500` with the cause journaled.
+- The nomenclature is written through three doors that require `ROLE_EDITOR`, as the product writes do, while the listing `GET /currencies/api/read/` keeps `ROLE_USER`: `POST /currencies/api/create/` takes an `id` (minted when absent), a three-letter upper-case `code` — judged by the application's own `currencyCode` rule, registered on the validator the container serves ([`validation/currency_code.go`](./validation/currency_code.go)), on the create and on the update — a `name` and the first `rate`, stamped with the instant of the create and refused with a `400` when it is not a usable price, while an `id` another currency holds is a `409`, as it is on the product create, and so is a `code` another currency holds — the conversion finds a currency by its code, so the code is the currency's identity and the schema holds it unique; `PUT /currencies/api/update/:id/` renames the code and the name and never writes the rate, which only the refresh quotes, and answers the same `409` for a code
+  another currency holds; `DELETE /currencies/api/delete/:id/` removes the row, and answers `409` while a product is priced in it — the product table's foreign key holds that on the database, and without one a catalogue lock holds the check and the delete together against a concurrent product write, so the conversion of a product never loses its currency to a delete. A missing currency is a `404` on both. A product write naming a category or a currency that does not exist is the caller's `400`. The currencies are not audited. The write doors validate the body in the spelling they store, trimmed: a name of one character padded with a space is refused, not stored.
 - `catalog:report:refresh` pushes its reading to `APP_REPORTING_EXPORT_ENDPOINT` when one is configured, and takes the command's exit code with it if the sink refuses.
 
-The two endpoints are the two SHAPES the client supports, and they are not interchangeable. `RATES_BASE_URL`
-is a **base** and carries its trailing slash: the client resolves every target against it by RFC 3986, so the
-slash is what keeps `/v1` a prefix instead of a segment the merge cuts, and a base written without one is
-refused when the client is built, at its first resolution, since its provider runs lazily. The shipped value is plain `http://` only because it names the
-stack's own balancer, which answers a fixed document inside the compose network; point it at a real provider
-over `https://`, since whoever can rewrite the provider's answer sets every price the catalogue converts. A
-based client also refuses a target that resolves off its origin,
-which is why the export endpoint — a whole url an operator may point at any host — travels through a second
-client that carries no base at all. Both are registered by NAME and not by type: they are the same concrete
-type, so a resolution by type could only answer with whichever landed first, and the boot refuses the second
-registration outright.
+The two endpoints are the two SHAPES the client supports, and they are not interchangeable. `RATES_BASE_URL` is a **base** and carries its trailing slash: the client resolves every target against it by RFC 3986, so the slash is what keeps `/v1` a prefix instead of a segment the merge cuts, and a base written without one is refused when the client is built, at its first resolution, since its provider runs lazily. The shipped value is plain `http://` only because it names the stack's own balancer, which answers a fixed document inside the compose network; point it at a real provider over `https://`, since whoever can rewrite the provider's answer sets every price the catalogue converts. A based client also refuses a target that resolves off its origin, which is why the export endpoint — a whole url an operator may point at any host — travels through a second client that carries no base at all. Both are registered by NAME and not by type: they are the same concrete type, so a resolution
+by type could only answer with whichever landed first, and the boot refuses the second registration outright.
 
-The rate is quoted against a base — one unit of that base costs `rate` units of the currency — so a
-conversion between two currencies cancels it and the catalogue never has to know what the base was. The
-instant stored is the PROVIDER's rather than the moment the refresh ran, because a reader deciding whether a
-price is stale needs the age of the reading. In development the provider is a vhost of the compose load
-balancer at `rates.melody.localhost.precision-soft.com`, which also serves the failure arms the bands drive.
+The rate is quoted against a base — one unit of that base costs `rate` units of the currency — so a conversion between two currencies cancels it and the catalogue never has to know what the base was. The instant stored is the PROVIDER's rather than the moment the refresh ran, because a reader deciding whether a price is stale needs the age of the reading. In development the provider is a vhost of the compose load balancer at `rates.melody.localhost.precision-soft.com`, which also serves the failure arms the bands drive.
 
 ### The migration set
 
@@ -499,7 +428,7 @@ go run .
 
 ## API response envelope
 
-The application's json doors answer a json client through one envelope, built in [`presenter/error_presenter.go`](./presenter/error_presenter.go):
+The application's JSON doors answer a JSON client through one envelope, built in [`presenter/error_presenter.go`](./presenter/error_presenter.go):
 
 - `success` — a boolean, so a caller branches on the envelope rather than on the status code
 - `payload` — the answer itself; `null` on a failure, except the second-factor challenge — the login door's, and the enrollment door's when an enrolled account enrolls again — a `401` whose payload is `{"factor": "totp"}` so the client knows to ask for the code
@@ -507,22 +436,13 @@ The application's json doors answer a json client through one envelope, built in
 - `context` — always present on a failure (time, status code, method, path, route name and pattern, request id, params); its `error` entry — the cause's message and type — only when the kernel environment enables debug material
 - `trace` — only when the kernel environment enables debug material
 
-The frontend reads exactly these fields (`assets/app.ts` checks `success` and shows `errors[0]`). Four showcase doors answer their success with a json body of their own, shaped for what they demonstrate, and keep the envelope for their refusals: the access-token doors (`/access-token/*`), the welcome-email dispatch (`POST /messagebus/dispatch`), `GET /encrypt/roundtrip`, and `GET /platform/check`, whose `409` "busy" is its own body too. A refusal the framework answers before any handler runs — the firewall's `401` to an anonymous caller, its `403` to a role the access control refuses — is the framework's own body, `{"error": …, "time": …}`, not this envelope. A `text/plain` client's refusal is written as lines instead, as described below.
+The frontend reads exactly these fields (`assets/app.ts` checks `success` and shows `errors[0]`). Four showcase doors answer their success with a JSON body of their own, shaped for what they demonstrate, and keep the envelope for their refusals: the access-token doors (`/access-token/*`), the welcome-email dispatch (`POST /messagebus/dispatch`), `GET /encrypt/roundtrip`, and `GET /platform/check`, whose `409` "busy" is its own body too. A refusal the framework answers before any handler runs — the firewall's `401` to an anonymous caller, its `403` to a role the access control refuses — is the framework's own body, `{"error": …, "time": …}`, not this envelope. A `text/plain` client's refusal is written as lines instead, as described below.
 
-A refusal of the server's own class — a `500` a handler answers as a response, with the cause it holds — is
-JOURNALED by the presenter, at error, with the cause, the status, the public message and the route as the
-router matched it: the kernel journals a handler's failure only when the failure is RETURNED, so a door that
-answered it as a response reached the terminate listener alone, one info line and no cause, and outside
-development the reason a door answered `500` existed nowhere. A client's own refusal, below `500`, is not
-journaled; its cause travels in the body's debug-gated context under the development environment alone.
+A refusal of the server's own class — a `500` a handler answers as a response, with the cause it holds — is JOURNALED by the presenter, at error, with the cause, the status, the public message and the route as the router matched it: the kernel journals a handler's failure only when the failure is RETURNED, so a door that answered it as a response reached the terminate listener alone, one info line and no cause, and outside development the reason a door answered `500` existed nowhere. A client's own refusal, below `500`, is not journaled; its cause travels in the body's debug-gated context under the development environment alone.
 
 One account holds at most four streams open at once and the process 256, counted across the event stream and the `/ws` websocket route: past either, the next one is refused with `429` before anything is committed — the websocket route through a middleware in front of the integration's handler, which accepts the upgrade itself — and a stream that closes frees its place.
 
-The event stream (`GET /events/stream/`) re-arms the server's write deadline before every frame and sends a
-keepalive comment every half of it, so a stream that outlives the server's `WriteTimeout` keeps delivering —
-`net/http` arms that deadline once, from the request line, and the first event published after it used to be
-the one lost, on a connection the client still believed open. A write that fails while the client is still
-there is journaled as a frame lost; a client that left is the ordinary end of a stream and journals nothing.
+The event stream (`GET /events/stream/`) re-arms the server's write deadline before every frame and sends a keepalive comment every half of it, so a stream that outlives the server's `WriteTimeout` keeps delivering — `net/http` arms that deadline once, from the request line, and the first event published after it used to be the one lost, on a connection the client still believed open. A write that fails while the client is still there is journaled as a frame lost; a client that left is the ordinary end of a stream and journals nothing.
 
 A refusal for a client that asks for `text/plain` is written as lines rather than handed to the plain-text serializer, which would print the envelope's fields bare: the status and the public errors first, then the request id, the time and the rest of the context in key order, and under the development environment the cause's trace one frame per line. A success keeps the serializer's rendering.
 

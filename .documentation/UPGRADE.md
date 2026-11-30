@@ -148,9 +148,9 @@ Every entry below is the consequence of fixing a defect, not a preference: each 
 Every section below shipped in the `[v1.19.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), released as a MINOR. The heading stays `Unreleased` because this guide promotes at a MAJOR boundary, the way [`v3/.documentation/UPGRADE.md`](../v3/.documentation/UPGRADE.md) carries `v3.0.0`; the entries that have landed since ship in the `[v1.19.1]` and `[v1.19.2]` blocks as patch-level defect and security fixes, listed above: a `.env` file whose last line carries no separator and a response whose body carries no type behind the compression middleware each have a section above; the two path refusals ask a client that sends such a path to change it; a raw prefix rule written with a trailing slash, an unanchored `PUBLIC_ACCESS` regex rule, a script that read the run banner under `StandardFlags`, a request that rotates a session it deleted, a log pipeline that matched a query or Referer value, a `--prune` over crontabs an older binary wrote and a host that relied on the migrate commands' output
 posture after their run each have a section above; `GetByType` now refuses after the teardown as `Get` does, which the section on a resolution after the teardown below already describes; the rest ask for no action. Five refuse what never worked: an access control rule path whose `..` or `.` climbs to or leaves the root is refused at declaration, where it folded onto the catch-all or governed nothing; `NewRegex("")` refuses every non-empty value, where it validated everything; `SetCookie` panics on a cookie name that is not a token, a cookie the standard library had serialized as an empty `Set-Cookie` header and never set; `NewHttpException` refuses an informational status, which the writer had served as a `200` carrying the error body; and `UrlGenerator.GeneratePath` refuses a single-segment `*name` wildcard supplied empty with no non-empty default to take, whose empty segment minted a `//` url the kernel refuses before it routes.
 
-### Logging: the json timestamp is fixed width and rendered in UTC
+### Logging: the JSON timestamp is fixed width and rendered in UTC
 
-**What changed.** The `time` field of a json record was formatted with `time.RFC3339Nano`, which trims trailing zeros from the fractional second, and with the instant in the process's own zone. It is now formatted with the nanosecond field written to its full width and the instant put in UTC first.
+**What changed.** The `time` field of a JSON record was formatted with `time.RFC3339Nano`, which trims trailing zeros from the fractional second, and with the instant in the process's own zone. It is now formatted with the nanosecond field written to its full width and the instant put in UTC first.
 
 **Symptom.** The fractional part is always exactly nine digits, and the stamp always ends in `Z` rather than carrying a local offset. The value is the same instant, and it parses under the RFC 3339 layouts a consumer already uses. What it fixes is the ordering the stamp exists for: the stamp is taken under the write mutex so that the order of the stamps is the order of the writes, but a trimmed fraction made the field variable width, so a record landing on a whole second rendered shorter and sorted, as text, after every fractional record of the same second — `.` is `0x2E` and `Z` is `0x5A`. Rendering in UTC closes the same hole for a process whose zone offset moves.
 
@@ -222,7 +222,7 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 ### CLI: `--format=json` writes one document per line
 
-**What changed.** The json printer no longer indents. Every melody command's `--format=json` envelope — the framework's `debug:*` family, the integrations' `melody:cron:*` and `db:*` — is now one compact line terminated by a newline, where it used to be a block of indented lines. `--format=json-pretty` is the same document with the indentation back.
+**What changed.** The JSON printer no longer indents. Every melody command's `--format=json` envelope — the framework's `debug:*` family, the integrations' `melody:cron:*` and `db:*` — is now one compact line terminated by a newline, where it used to be a block of indented lines. `--format=json-pretty` is the same document with the indentation back.
 
 **Symptom.** Output that was read by eye, or a test asserting the rendered text with the spacing `encoding/json` puts after a colon (`"error": null`), sees the compact spelling instead (`"error":null`). Nothing that decodes the document is affected: it is the same document.
 
@@ -404,9 +404,9 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 **Remedy.** None if the gate was meant to fail — that is what it was written for. If a pipeline runs the sweep for information rather than as a gate, read the document and ignore the status, or drop `--build` and list without resolving.
 
-### Debug: two json fields keep one type across every row
+### Debug: two JSON fields keep one type across every row
 
-**What changed.** In the `debug:container` json document, `errorCauseChain` is always an array — empty on a service that resolved — and `errorContextJson` is always a parseable json string, `{}` where there is nothing to report. The table views are unchanged: an empty cell stays empty.
+**What changed.** In the `debug:container` JSON document, `errorCauseChain` is always an array — empty on a service that resolved — and `errorContextJson` is always a parseable JSON string, `{}` where there is nothing to report. The table views are unchanged: an empty cell stays empty.
 
 **Symptom.** A consumer that tested `errorCauseChain == null` to detect a healthy row no longer finds a null, and `errorContextJson` is `"{}"` rather than `""`.
 
@@ -422,7 +422,7 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 ### Debug: `debug:router --format=json` degrades an unserializable route attribute instead of emptying the document
 
-**What changed.** A route attribute whose value the encoder cannot represent — a closure hung on a route by application code — is rendered as its `%v` text instead of failing the whole envelope. Every value that can be represented keeps its json type, so a `[]string` attribute is still a list.
+**What changed.** A route attribute whose value the encoder cannot represent — a closure hung on a route by application code — is rendered as its `%v` text instead of failing the whole envelope. Every value that can be represented keeps its JSON type, so a `[]string` attribute is still a list.
 
 **Symptom.** A command that answered zero bytes and a marshalling error now answers its document. An attribute that used to break the command appears as a string.
 
@@ -438,17 +438,17 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 ### Serializer: a refusal of one type is not a refusal of the negotiation
 
-**What changed.** `Accept: application/json;q=0` against a manager that also holds `text/plain` is answered with plain text rather than `406 Not Acceptable`. A type covered by a `q=0` range is recorded as refused and can never be served — by the negotiation or by the fallback, which steps past json when json is what was refused — and `ErrNotAcceptable` is answered only when every registered type is refused.
+**What changed.** `Accept: application/json;q=0` against a manager that also holds `text/plain` is answered with plain text rather than `406 Not Acceptable`. A type covered by a `q=0` range is recorded as refused and can never be served — by the negotiation or by the fallback, which steps past JSON when JSON is what was refused — and `ErrNotAcceptable` is answered only when every registered type is refused.
 
 **Symptom.** A request whose accept header names one type it does not want, against an application with more than one serializer registered, receives a representation where it used to receive a 406.
 
 **Remedy.** None: this is what the manager's own comment and `SERIALIZER.md` promised. A client that wants nothing at all still gets its 406 by refusing everything — `*/*;q=0`.
 
-### Migrate: the json document is not shaped by `--verbose`, and its keys are stable
+### Migrate: the JSON document is not shaped by `--verbose`, and its keys are stable
 
-**What changed.** Under `--format=json`, `db:migrate`, `db:rollback`, `db:status`, `db:init` and `db:unlock` collect every block at any verbosity: verbosity remains a rendering decision about the plain text alone, which is what the readme always said. The document keys are now stable names rather than display headings — `data.migrations.applied`, `.pending`, `.rolledBack` — and `data.database.database` is json `null` when the connection reports no current database, where it used to be the rendered string `"<null>"`. The text blocks keep their headings and their `<null>`.
+**What changed.** Under `--format=json`, `db:migrate`, `db:rollback`, `db:status`, `db:init` and `db:unlock` collect every block at any verbosity: verbosity remains a rendering decision about the plain text alone, which is what the readme always said. The document keys are now stable names rather than display headings — `data.migrations.applied`, `.pending`, `.rolledBack` — and `data.database.database` is JSON `null` when the connection reports no current database, where it used to be the rendered string `"<null>"`. The text blocks keep their headings and their `<null>`.
 
-**Symptom.** `db:migrate --format=json` without `-v` answers a populated `data` where it answered `{}`. A consumer reading `data.migrations["APPLIED MIGRATIONS"]` or `data.migrations.APPLIED` finds nothing under those keys. A json run performs the database-identity query that a text run performs only under `--verbose`.
+**Symptom.** `db:migrate --format=json` without `-v` answers a populated `data` where it answered `{}`. A consumer reading `data.migrations["APPLIED MIGRATIONS"]` or `data.migrations.APPLIED` finds nothing under those keys. A JSON run performs the database-identity query that a text run performs only under `--verbose`.
 
 **Remedy.** Read `data.migrations.applied`, `data.migrations.pending` and `data.migrations.rolledBack`; test `data.database.database` for null rather than for the string `"<null>"`. Nothing needs `--verbose` any more to fill the document.
 
@@ -742,7 +742,7 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 ### Exception: `ValidationFailed` carries its detail under the key the response path serves
 
-**What changed.** `ValidationFailed` stores the validation detail under the `errors` context key — the one the kernel exception listener copies into the json error payload — instead of `validationErrors`, a key nothing on the response path reads.
+**What changed.** `ValidationFailed` stores the validation detail under the `errors` context key — the one the kernel exception listener copies into the JSON error payload — instead of `validationErrors`, a key nothing on the response path reads.
 
 **Symptom.** A caller that read the exception's context under `validationErrors` finds it under `errors` now. A client of an endpoint using `ValidationFailed` starts receiving the detail in the 422 payload, where before it received only the message.
 
@@ -758,9 +758,9 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 ### Debug: `debug:events --format=json --verbose` carries the listener detail
 
-**What changed.** Under `--verbose`, the json document's `data` becomes `{"events": <previous list payload>, "listeners": [...]}`, exposing per-listener priority, source, owner and the required / may-skip marks that were previously table-only. Without `--verbose` the shape is unchanged.
+**What changed.** Under `--verbose`, the JSON document's `data` becomes `{"events": <previous list payload>, "listeners": [...]}`, exposing per-listener priority, source, owner and the required / may-skip marks that were previously table-only. Without `--verbose` the shape is unchanged.
 
-**Symptom.** A json consumer that passed `--verbose` and read `data.items` finds the list under `data.events.items` now.
+**Symptom.** A JSON consumer that passed `--verbose` and read `data.items` finds the list under `data.events.items` now.
 
 **Remedy.** Drop `--verbose` for the old shape, or read `data.events` and gain `data.listeners`.
 
@@ -826,7 +826,7 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 **Symptom.** Quiet table runs may print new `WARNINGS:`/`ERROR:` lines; a run whose output stream fails now exits non-zero.
 
-**Remedy.** None for correct runs; output parsers that assumed quiet suppressed warnings read the json format instead, which has always carried both.
+**Remedy.** None for correct runs; output parsers that assumed quiet suppressed warnings read the JSON format instead, which has always carried both.
 
 ### Cli: a failed run reaches the application log
 
@@ -1160,9 +1160,9 @@ sessionInstance.Set("profile", profile)
 
 ### Behavioural: error bodies negotiate their representation, and `X-Request-Id` arrives once
 
-**What changed.** Every default error rendering — the exception listener and the kernel's six fallback paths — goes through one renderer that honours the accept header the way the success path does, with one deliberate asymmetry: an accept header that refuses every available media type keeps the error's own status over the default json body instead of answering `406`, because a `401` masked as not-acceptable hides the refusal from the client that has to react to it. And [`WriteToHttpResponseWriter`](../http/response_writer.go) now gives a header key named by the response to the response — the writer's values for it are replaced, not appended to — which is what ends the `X-Request-Id` duplicate on every error response.
+**What changed.** Every default error rendering — the exception listener and the kernel's six fallback paths — goes through one renderer that honours the accept header the way the success path does, with one deliberate asymmetry: an accept header that refuses every available media type keeps the error's own status over the default JSON body instead of answering `406`, because a `401` masked as not-acceptable hides the refusal from the client that has to react to it. And [`WriteToHttpResponseWriter`](../http/response_writer.go) now gives a header key named by the response to the response — the writer's values for it are replaced, not appended to — which is what ends the `X-Request-Id` duplicate on every error response.
 
-**Symptom.** With a non-json serializer registered, a client that negotiated it receives error bodies in that representation where it always received json. Error responses carry `X-Request-Id` once where they carried it twice. The kernel's own fallback html page gained the status and request-id lines the listener's page always had.
+**Symptom.** With a non-JSON serializer registered, a client that negotiated it receives error bodies in that representation where it always received JSON. Error responses carry `X-Request-Id` once where they carried it twice. The kernel's own fallback html page gained the status and request-id lines the listener's page always had.
 
 **Remedy.** None for a client reading the fields; a client that hardcoded the error content type sends an accept header for it, or none at all.
 
@@ -1289,7 +1289,7 @@ func (instance *CustomHttpConfiguration) ShutdownTimeout() time.Duration {
 
 ### Compile-level: `cli/output.Option` lost `Fields` and `SortKey`
 
-**What changed.** The `--fields` and `--sort` flags are withdrawn. No printer ever read them and no command ever sorted on a supplied key, so they are gone from the flag set, from [`output.Option`](../cli/output/option.go) and from the `meta.flags` block of the json envelope; `output.SplitFields` is removed with them.
+**What changed.** The `--fields` and `--sort` flags are withdrawn. No printer ever read them and no command ever sorted on a supplied key, so they are gone from the flag set, from [`output.Option`](../cli/output/option.go) and from the `meta.flags` block of the JSON envelope; `output.SplitFields` is removed with them.
 
 **Symptom.** A custom command that constructed an `output.Option` literal naming `Fields` or `SortKey`, or that called `output.SplitFields`, no longer compiles. At runtime, an invocation passing `--fields` or `--sort` now fails as an unknown flag instead of being silently ignored.
 
@@ -1369,13 +1369,13 @@ func (instance *ExampleHttpMiddlewareModule) RegisterHttpMiddlewares(
 
 **Symptom.** A request that mentioned no field of a `*T` embed is now rejected with the constraint errors the embed's tags declare. It used to pass: naming any sibling field made `encoding/json` allocate the embed and re-arm the constraints, so a body of `{"status":"open"}` on a request whose `*Audit` embed declares `ActorId` as `notBlank` was accepted and then dereferenced nil in the handler.
 
-**Remedy.** Supply the fields, or stop declaring constraints on an embed the payload is allowed to omit. A promoted field shadowed by an outer field of the same json name stays unvalidated, so the `encoding/json` dominance rules are unchanged.
+**Remedy.** Supply the fields, or stop declaring constraints on an embed the payload is allowed to omit. A promoted field shadowed by an outer field of the same JSON name stays unvalidated, so the `encoding/json` dominance rules are unchanged.
 
 ### Validation: nesting past the depth cap is a validation error when the subtree could carry a tag
 
 **What changed.** Exceeding the nesting-depth cap is reported as [`ErrorNestingDepthExceeded`](../validation/const.go) (`nestingDepthExceeded`) when the truncated subtree could actually carry a `validate` tag, and passes silently when it could not. The walk previously returned an empty error list past the cap, which `Validate` converted to `nil`, so nesting a payload one level deeper than the cap bypassed every constraint in it. The reachability check follows pointers, slices, arrays and map elements and is memoized per type; the cap value is unchanged.
 
-**Symptom.** A deeply nested payload that used to validate now fails with a `nestingDepthExceeded` error naming the field. Tag-free free-form client json — a `map[string]any` metadata field, for example — is still accepted at any depth.
+**Symptom.** A deeply nested payload that used to validate now fails with a `nestingDepthExceeded` error naming the field. Tag-free free-form client JSON — a `map[string]any` metadata field, for example — is still accepted at any depth.
 
 **Remedy.** Flatten the request type, or keep the deep part of the payload tag-free so nothing below the cap declares a constraint.
 
@@ -1411,9 +1411,9 @@ func (instance *ExampleHttpMiddlewareModule) RegisterHttpMiddlewares(
 
 **Remedy.** Nothing, in the normal case. A caller who relied on the two-connection ceiling, or whose upstream caps connections per client, sets `MaxIdleConnsPerHost` explicitly.
 
-### CLI: json mode writes the document and nothing else
+### CLI: JSON mode writes the document and nothing else
 
-**What changed.** In json mode the ansi start/finish banner that [`cli.Register`](../cli/command.go) wraps around every registered command is suppressed, and `--format=json` implies `--no-color` through [`NormalizeOption`](../cli/output/option_parser.go).
+**What changed.** In JSON mode the ansi start/finish banner that [`cli.Register`](../cli/command.go) wraps around every registered command is suppressed, and `--format=json` implies `--no-color` through [`NormalizeOption`](../cli/output/option_parser.go).
 
 **Symptom.** `jq` and `json.Unmarshal` now consume `debug:*` output directly instead of failing on the first byte. A consumer that scraped the banner off stdout finds it gone.
 
@@ -1455,7 +1455,7 @@ func (instance *ExampleHttpMiddlewareModule) RegisterHttpMiddlewares(
 
 **What changed.** The bare listing runs no provider — names, lifetimes, built state and declared types, grouped into container and scoped blocks — where it used to resolve every windowed service, opening every pool and client of the application from a console command. The full diagnostic sweep — every service built, failures with cause chains — moved behind `--build`; `debug:container <name>` still builds, and a scoped name now resolves through the run's own scope instead of answering `debug.notFound`.
 
-**Symptom.** A consumer of the bare listing's json no longer receives `typeName`-with-error items — the items carry `name`, `lifetime`, `isBuilt`, `typeName` — and a table consumer sees two blocks. A pipeline that used the bare listing as a health sweep no longer probes anything.
+**Symptom.** A consumer of the bare listing's JSON no longer receives `typeName`-with-error items — the items carry `name`, `lifetime`, `isBuilt`, `typeName` — and a table consumer sees two blocks. A pipeline that used the bare listing as a health sweep no longer probes anything.
 
 **Remedy.** Pass `--build` where the sweep was the point; keep the bare listing where the question was "what is registered".
 
