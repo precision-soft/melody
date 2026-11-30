@@ -123,7 +123,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - Fixes a boot-ordering race: if the broker is not yet reachable when the consumer starts (common behind a load balancer or in a container stack), `Receive` previously failed immediately and the consumer never came up. It now re-dials and re-subscribes until the broker accepts the subscription, reusing the same reconnect machinery as the in-flight delivery loop.
     - The backoff wait honours context cancellation and `Close`, so a shutdown during the initial retry is not held hostage to the backoff.
     - When no `Dialer` is configured, the previous behaviour is preserved (the first subscribe error is returned).
-    - **Behavioural note:** `Receive` can now block until the first successful subscription or until the context/transport is cancelled.
+    - **Behavioural change**: `Receive` can now block until the first successful subscription or until the context/transport is cancelled.
     - The shared retry/backoff-wait logic (`retrySubscribe`, `waitForRetry`) is now used uniformly by the initial subscribe, the delivery-loop reconnect, and the consume loop. Covered by broker-free unit tests in `transport_test.go`.
 - `server_sent_event_backplane.go` — the backplane listen loop now **stops** instead of retrying forever when the connection is lost and no `Dialer` is configured.
     - Previously, a dropped connection with no dialer left the listen goroutine backing off up to `MaxBackoff` and logging a subscribe failure indefinitely, even though re-subscribing could never recover. It now detects this terminal condition and exits cleanly.

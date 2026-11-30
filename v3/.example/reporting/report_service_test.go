@@ -14,6 +14,7 @@ import (
     melodyclock "github.com/precision-soft/melody/v3/clock"
     melodycontainer "github.com/precision-soft/melody/v3/container"
     melodycontainercontract "github.com/precision-soft/melody/v3/container/contract"
+    melodyexception "github.com/precision-soft/melody/v3/exception"
     melodyhttp "github.com/precision-soft/melody/v3/http"
     melodyruntime "github.com/precision-soft/melody/v3/runtime"
     melodyruntimecontract "github.com/precision-soft/melody/v3/runtime/contract"
@@ -59,7 +60,7 @@ func newTestTrail(journalRepository repository.CatalogJournalRepository, request
         melodyclock.NewFrozenClock(time.Unix(1700000000, 0).UTC()),
     )
     if nil != buildErr {
-        panic(buildErr)
+        melodyexception.Panic(melodyexception.NewError("failed to build the request report trail", nil, buildErr))
     }
 
     return trail

@@ -13,7 +13,7 @@ New features go to **v3 only**, up to v3.14.0, its last feature release; after i
 # Checklist
 
 - [ ] Change is scoped to one logical change-set.
-- [ ] Tests added or updated for behavioral changes.
+- [ ] Tests added or updated for behavioural changes.
 - [ ] Verified under the full build-tag matrix (see [`CONTRIBUTING.md`](../CONTRIBUTING.md#build-tags-and-verification-matrix)).
 - [ ] Documentation updated where behavior, invariants, or public APIs changed.
 - [ ] `CHANGELOG.md` updated for each affected version line.

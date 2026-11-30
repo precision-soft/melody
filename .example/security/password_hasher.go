@@ -5,6 +5,8 @@ import (
     "fmt"
 
     "golang.org/x/crypto/bcrypt"
+
+    melodyexception "github.com/precision-soft/melody/exception"
 )
 
 /* PasswordMaximumBytes is bcrypt's input ceiling, counted in bytes rather than characters: a password of 19 four-byte runes is over it while 72 ascii letters are exactly on it, so the doors that admit a password validate against this constant and answer a 400 instead of letting the hasher fail. */
@@ -24,7 +26,7 @@ func HashPassword(plaintextPassword string) (string, error) {
 func MustHashPassword(plaintextPassword string) string {
     passwordHash, hashErr := HashPassword(plaintextPassword)
     if nil != hashErr {
-        panic(hashErr)
+        melodyexception.Panic(melodyexception.NewError("failed to hash a password", nil, hashErr))
     }
 
     return passwordHash
