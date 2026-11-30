@@ -611,11 +611,20 @@ func TestInMemoryTokenStore_ANonUtf8DeviceRevocationEndsTheDevicesToken(t *testi
     runtimeInstance := tokenStoreRuntime()
 
     store.Put("token-device", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone\xff"})
+    store.Put("token-other-device", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "tablet"})
+
+    if _, found, err := store.Lookup(runtimeInstance, "token-device"); nil != err || false == found {
+        t.Fatalf("expected the token stored under a device that is not valid UTF-8 to resolve before the revocation, found=%v err=%v", found, err)
+    }
 
     frozen.Advance(time.Minute)
     store.RevokeBefore("u1", "phone\xff", frozen.Now())
 
     if _, found, _ := store.Lookup(runtimeInstance, "token-device"); true == found {
         t.Fatalf("expected the revocation of a device that is not valid UTF-8 to end its token, the store keeping the raw bytes on both sides")
+    }
+
+    if _, found, err := store.Lookup(runtimeInstance, "token-other-device"); nil != err || false == found {
+        t.Fatalf("expected the token of another device to survive the device-scoped revocation, found=%v err=%v", found, err)
     }
 }

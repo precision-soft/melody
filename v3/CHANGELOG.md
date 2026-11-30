@@ -1040,7 +1040,7 @@ The example application inside this major keeps no changelog: it is not a projec
 ### Removed
 
 - `v3/.example/bootstrap/`, `v3/.example/domain/`, `v3/.example/infra/` — flattened into top-level packages (see "Changed")
-- `v3/.example/.example/` — duplicated nested copy of the example tree committed in error during the v3 bootstrap (commit `4e52f40`). Go silently skipped it because of the dot-prefix, so removing it has no behavioral impact
+- `v3/.example/.example/` — duplicated nested copy of the example tree committed in error during the v3 bootstrap. Go silently skipped it because of the dot-prefix, so removing it has no behavioural impact
 
 ## [v3.5.0] - 2026-04-20 - Harden HTTP Server Timeouts and Align RunHttp Signature
 
