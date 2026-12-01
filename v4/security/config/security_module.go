@@ -36,15 +36,16 @@ type GlobalConfig struct {
     Csrf security.CsrfConfig
 }
 
-/* FirewallCsrfConfig is how one firewall checks for forgery: Mode, HeaderName and FieldName left empty and TrustedOrigins left nil inherit GlobalConfig.Csrf field by field, an empty non-nil TrustedOrigins trusting none. TokenPath is the literal path the firewall answers its session's csrf token on, to GET, "" serving none; TokenName is its route name, security.<firewall>.csrfToken when left out. */
+/* FirewallCsrfConfig is how one firewall checks for forgery: Mode, HeaderName and FieldName left empty and TrustedOrigins left nil inherit GlobalConfig.Csrf field by field, an empty non-nil TrustedOrigins trusting none. TokenPath is the literal path the firewall answers its session's csrf token on, to GET, "" serving none; TokenName is its route name, security.<firewall>.csrfToken when left out. The token door spends from the login door's limiter, since it mints a session for a cookie-less client; a TokenPath on a firewall without a login door is refused unless TokenUnmetered declares that a limiter in front of the application meters it, and TokenUnmetered is refused without a TokenPath or next to a login door that declares a Limiter. */
 type FirewallCsrfConfig struct {
     Mode           security.CsrfMode
     HeaderName     string
     FieldName      string
     TrustedOrigins []string
 
-    TokenPath string
-    TokenName string
+    TokenPath      string
+    TokenName      string
+    TokenUnmetered bool
 }
 
 /* FirewallOverride is what one firewall declares against the global configuration; the zero value inherits the global access control, local rules first, and overrides nothing. A typed nil among the dependencies is refused naming the field. */
@@ -245,6 +246,10 @@ func validateFirewallCsrf(declaration firewallDeclaration) error {
     }
 
     if "" == csrf.TokenPath {
+        if true == csrf.TokenUnmetered {
+            return firewallDoorRefusal("a security firewall csrf token door declared unmetered needs a token path", declaration.name, "FirewallConfig.Csrf.TokenUnmetered", "")
+        }
+
         return nil
     }
 
@@ -257,6 +262,14 @@ func validateFirewallCsrf(declaration firewallDeclaration) error {
         if "" != doorPath && security.FirewallDoorPathForm(doorPath) == tokenPath {
             return firewallDoorRefusal("the csrf token path of a firewall may not coincide with a door's", declaration.name, "FirewallConfig.Csrf.TokenPath", csrf.TokenPath)
         }
+    }
+
+    if true == csrf.TokenUnmetered && false == internal.IsNilInterface(declaration.config.Login.Limiter) {
+        return firewallDoorRefusal("a security firewall csrf token door declared unmetered may not stand next to a login door that declares a limiter, which meters it", declaration.name, "FirewallConfig.Csrf.TokenUnmetered", csrf.TokenPath)
+    }
+
+    if false == loginDoorDeclaration(declaration.config.Login).declared && false == csrf.TokenUnmetered {
+        return firewallDoorRefusal("a security firewall csrf token door mints a session per cookie-less request, so it spends from the login door's limiter; declare FirewallConfig.Login with its Limiter, or FirewallConfig.Csrf.TokenUnmetered when a limiter in front of the application meters it", declaration.name, "FirewallConfig.Csrf.TokenPath", csrf.TokenPath)
     }
 
     return nil

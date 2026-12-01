@@ -178,6 +178,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Call `Err()`.
 
+### Security: the csrf token door spends the sign-in budget, and a token path needs a metered door
+
+**What changed.** The csrf token door, [`FirewallConfig.Csrf.TokenPath`](../security/config/security_module.go), spends from the login door's limiter, the same budget under the same key, before it reads or mints the session, after refusing a stated cross-site request `403` without spending it: a client over the budget is refused `429` with `Retry-After` and mints no session, where every cookie-less `GET` saved one, so a single client kept the default `MaxSessions` table full and every sign-in answered `503`. A token path on a firewall that declares no login door is refused at boot naming `FirewallConfig.Csrf.TokenPath`, unless `FirewallConfig.Csrf.TokenUnmetered` declares that a limiter in front of the application meters it; `TokenUnmetered` is refused without a `TokenPath` and next to a login door that declares a `Limiter`.
+
+**Symptom.** A single-page client that fetches the token and then signs in spends two units of the login budget per sign-in, and meets `429` sooner; a firewall that serves only the token route fails the boot with `a security firewall csrf token door mints a session per cookie-less request`.
+
+**Remedy.** Size the login limiter for two requests per sign-in, keyed by client address rather than by the submitted credentials, which the token's `GET` does not carry; a login door declared `LimiterDisabled` leaves the token route to the limiter in front of the application too. On a firewall that serves the token route without a login door, declare the login door with its `Limiter` on the same firewall, or set `Csrf.TokenUnmetered` when a limiter in front of the application meters the route.
+
 ### Security: a stateless firewall's doors leave the session alone
 
 **What changed.** The sign-in and sign-out doors of a firewall whose token source answers `Stateless()`, a bearer or an hmac source among them, neither read, rotate nor clear the request's session, where they did on every sign-in and sign-out: a successful sign-in sets no session cookie and spends no storage call, a session storage outage refuses neither door `503`, and `LoginInput.PreviousSessionId` stays empty.

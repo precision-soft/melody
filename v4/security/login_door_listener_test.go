@@ -1871,6 +1871,93 @@ func TestCsrfTokenDoor_SessionUnavailable_503(t *testing.T) {
     }
 }
 
+func meteredCsrfTokenFixture(t *testing.T, limit int) *csrfFixture {
+    t.Helper()
+
+    return newCsrfFixture(t, func(config *CompiledFirewallConfig) {
+        config.CsrfTokenPath = csrfTokenPath
+        config.LoginRateLimit = httpmiddleware.NewRateLimitGate(httpmiddleware.NewFixedWindowLimiter("test", limit, 60_000_000_000, httpmiddleware.LimiterConfig{}), httpmiddleware.RateLimitConfig{})
+    })
+}
+
+func TestCsrfTokenDoor_MeteredByTheLoginLimiter_TheRefusedRequestMintsNoSession(t *testing.T) {
+    fixture := meteredCsrfTokenFixture(t, 2)
+
+    for attempt := 1; attempt <= 2; attempt++ {
+        if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath}); nethttp.StatusOK != recorder.Code || nil == doorSessionCookie(recorder) {
+            t.Fatalf("expected attempt %d served with a session, got %d", attempt, recorder.Code)
+        }
+    }
+
+    recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath})
+    if nethttp.StatusTooManyRequests != recorder.Code || "" == recorder.Header().Get("Retry-After") {
+        t.Fatalf("expected the third cookie-less token request refused 429 with Retry-After, got %d", recorder.Code)
+    }
+
+    if cookie := doorSessionCookie(recorder); nil != cookie {
+        t.Fatalf("expected the refused token request to mint no session, got %+v", cookie)
+    }
+}
+
+func TestCsrfTokenDoor_SpendsTheLoginDoorsBudget(t *testing.T) {
+    fixture := meteredCsrfTokenFixture(t, 1)
+
+    if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath}); nethttp.StatusOK != recorder.Code {
+        t.Fatalf("expected the token request served, got %d", recorder.Code)
+    }
+
+    if recorder := fixture.serve(t, csrfProbe{path: doorLoginPath}); nethttp.StatusTooManyRequests != recorder.Code {
+        t.Fatalf("expected the sign-in refused 429 after the token request spent the budget, got %d", recorder.Code)
+    }
+}
+
+func TestCsrfTokenDoor_OverBudget_RefusedBeforeTheSessionIsRead(t *testing.T) {
+    fixture := meteredCsrfTokenFixture(t, 1)
+    fixture.container.MustOverrideProtectedInstance(session.ServiceSessionManager, &loadFailingSessionManager{Manager: fixture.manager, err: exception.MarkInfrastructureFailure(errors.New("session store is down"))}, container.OverrideOptions{})
+
+    if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath}); nethttp.StatusServiceUnavailable != recorder.Code {
+        t.Fatalf("expected the request within budget to reach the store and answer 503, got %d", recorder.Code)
+    }
+
+    if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath}); nethttp.StatusTooManyRequests != recorder.Code {
+        t.Fatalf("expected the request over budget refused 429 without reading the session, got %d", recorder.Code)
+    }
+}
+
+func TestCsrfTokenDoor_CrossSite_RefusedWithoutSpendingTheBudget(t *testing.T) {
+    fixture := meteredCsrfTokenFixture(t, 1)
+
+    if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath, headers: map[string]string{"Sec-Fetch-Site": "cross-site"}}); nethttp.StatusForbidden != recorder.Code || nil != doorSessionCookie(recorder) {
+        t.Fatalf("expected a cross-site token request refused 403 minting no session, got %d", recorder.Code)
+    }
+
+    if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath}); nethttp.StatusOK != recorder.Code {
+        t.Fatalf("expected the budget untouched by the cross-site request, got %d", recorder.Code)
+    }
+}
+
+func TestCsrfTokenDoor_HeadOverBudget_Refused(t *testing.T) {
+    fixture := meteredCsrfTokenFixture(t, 1)
+
+    fixture.serve(t, csrfProbe{method: nethttp.MethodHead, path: csrfTokenPath})
+
+    if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodHead, path: csrfTokenPath}); nethttp.StatusTooManyRequests != recorder.Code {
+        t.Fatalf("expected a HEAD over budget refused 429, got %d", recorder.Code)
+    }
+}
+
+func TestCsrfTokenDoor_WithoutALimiter_StaysOpen(t *testing.T) {
+    fixture := newCsrfFixture(t, func(config *CompiledFirewallConfig) {
+        config.CsrfTokenPath = csrfTokenPath
+    })
+
+    for attempt := 1; attempt <= 3; attempt++ {
+        if recorder := fixture.serve(t, csrfProbe{method: nethttp.MethodGet, path: csrfTokenPath}); nethttp.StatusOK != recorder.Code {
+            t.Fatalf("expected attempt %d served without a limiter, got %d", attempt, recorder.Code)
+        }
+    }
+}
+
 func lockedDoorFixture(t *testing.T) (*doorFixture, *[]error) {
     t.Helper()
 

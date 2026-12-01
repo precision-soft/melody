@@ -191,6 +191,18 @@ func serveCsrfTokenDoor(
 ) {
     request := requestEvent.Request()
 
+    /* judged before the limiter, as at the login door, so a cross-site page cannot spend the visitor's sign-in budget */
+    if forgeryErr := refuseForgedDoorRequest(runtimeInstance, requestEvent, firewall, firewall.csrfTokenDoor); nil != forgeryErr {
+        requestEvent.Refuse(forgeryErr)
+
+        return
+    }
+
+    /* metered from the sign-in budget before the door reads the session, since it mints one for a cookie-less client */
+    if nil != firewall.loginRateLimit && true == firewall.loginRateLimit.Apply(runtimeInstance, requestEvent) {
+        return
+    }
+
     if _, sessionErr := requestSessionAtFirewallDoor(request); nil != sessionErr {
         requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.csrfTokenDoor.name, sessionErr))
 

@@ -229,7 +229,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodysecurity.NewPathPrefixMatcher("/"),
         melodysecurity.NewResolverTokenSource(security.SessionTokenResolver(sessionUserLookup), melodysecurity.ResolverTokenSourceConfig{}),
         melodysecurityconfig.FirewallConfig{
-            /* the sign-in spends the same per-address budget as the nomenclature's writes: a password guessed in a loop is refused with 429 once the budget runs out, whichever replica each guess reaches. Both doors are exposed to the route manifest, since the frontend resolves their urls by name. */
+            /* the sign-in and the csrf token route spend the same per-address budget as the nomenclature's writes: a password guessed in a loop is refused with 429 once the budget runs out, whichever replica each guess reaches. Both doors are exposed to the route manifest, since the frontend resolves their urls by name. */
             Login: melodysecurityconfig.LoginConfig{
                 Path:          route.LoginDoorPattern,
                 Name:          route.LoginDoorName,

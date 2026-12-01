@@ -41,13 +41,13 @@ type LoginConfig struct {
     /* CsrfDisabled turns the door's forgery check off, the stated other origin refused without a session cookie included; a trusted origin in FirewallConfig.Csrf.TrustedOrigins is the narrower door. */
     CsrfDisabled bool
 
-    /* Limiter meters the door's own requests before they authenticate, credential guessing bounded per key; a door without one is refused unless LimiterDisabled. */
+    /* Limiter meters the door's own requests before they authenticate, credential guessing bounded per key, and the firewall's csrf token requests under the same key; a door without one is refused unless LimiterDisabled. */
     Limiter httpcontract.RateLimiter
 
-    /* LimiterDisabled declares the door unmetered on purpose, a limiter in front of the application metering it; refused beside a Limiter or a LimiterConfig. */
+    /* LimiterDisabled declares the door unmetered on purpose, a limiter in front of the application metering it and the firewall's csrf token path; refused beside a Limiter or a LimiterConfig. */
     LimiterDisabled bool
 
-    /* LimiterConfig declares the key and the answer of Limiter, and is refused without it. */
+    /* LimiterConfig declares the key and the answer of Limiter, and is refused without it; the csrf token door's GET carries no body, so a key read from the submitted credentials puts every token request on one key. */
     LimiterConfig httpmiddleware.RateLimitConfig
 }
 

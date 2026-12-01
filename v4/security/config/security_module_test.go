@@ -428,7 +428,7 @@ func TestAddFirewall_Csrf_InvalidHeaderName_Refused(t *testing.T) {
 func TestAddFirewall_Csrf_TokenPathNotLiteral_Refused(t *testing.T) {
     for _, path := range []string{"csrf", "/csrf/:id", "/csrf?x", "/a/../csrf"} {
         expectRefusalField(t, "FirewallConfig.Csrf.TokenPath", "main", func() {
-            NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Csrf: FirewallCsrfConfig{TokenPath: path}})
+            NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Csrf: FirewallCsrfConfig{TokenPath: path, TokenUnmetered: true}})
         })
     }
 }
@@ -444,4 +444,59 @@ func TestAddFirewall_Csrf_TokenPathOnADoorPath_Refused(t *testing.T) {
         config.Csrf = FirewallCsrfConfig{TokenPath: "/logout"}
         NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, config)
     })
+}
+
+func TestAddFirewall_Csrf_TokenPathWithoutAMeteredLoginDoor_Refused(t *testing.T) {
+    expectRefusalNamingField(t, "a security firewall csrf token door mints a session per cookie-less request, so it spends from the login door's limiter; declare FirewallConfig.Login with its Limiter, or FirewallConfig.Csrf.TokenUnmetered when a limiter in front of the application meters it", "FirewallConfig.Csrf.TokenPath", func() {
+        config := openFirewallConfig()
+        config.Csrf = FirewallCsrfConfig{TokenPath: "/csrf-token"}
+        NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, config)
+    })
+}
+
+func TestAddFirewall_Csrf_TokenUnmeteredMisplaced_Refused(t *testing.T) {
+    expectRefusalNamingField(t, "a security firewall csrf token door declared unmetered needs a token path", "FirewallConfig.Csrf.TokenUnmetered", func() {
+        config := openFirewallConfig()
+        config.Csrf = FirewallCsrfConfig{TokenUnmetered: true}
+        NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, config)
+    })
+
+    expectRefusalNamingField(t, "a security firewall csrf token door declared unmetered may not stand next to a login door that declares a limiter, which meters it", "FirewallConfig.Csrf.TokenUnmetered", func() {
+        config := openFirewallConfig()
+        config.Login = LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, Limiter: &allowingRateLimiter{}}
+        config.Csrf = FirewallCsrfConfig{TokenPath: "/csrf-token", TokenUnmetered: true}
+        NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, config)
+    })
+}
+
+func TestAddFirewall_Csrf_TokenPathMeteredOrDeclaredUnmetered_Accepted(t *testing.T) {
+    for name, mutate := range map[string]func(*FirewallConfig){
+        "login door with a limiter": func(config *FirewallConfig) {
+            config.Login = LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, Limiter: &allowingRateLimiter{}}
+        },
+        "login door declared unmetered": func(config *FirewallConfig) {
+            config.Login = LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, LimiterDisabled: true}
+        },
+        "login door declared unmetered, token declared unmetered": func(config *FirewallConfig) {
+            config.Login = LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, LimiterDisabled: true}
+            config.Csrf.TokenUnmetered = true
+        },
+        "no login door, token declared unmetered": func(config *FirewallConfig) {
+            config.Csrf.TokenUnmetered = true
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            config := openFirewallConfig()
+            config.Csrf = FirewallCsrfConfig{TokenPath: "/csrf-token"}
+            mutate(&config)
+
+            builder := NewBuilder()
+            builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, config)
+
+            doors := builder.BuildAndCompile().Firewalls()[0].Doors()
+            if 0 == len(doors) || "/csrf-token" != doors[len(doors)-1].Path {
+                t.Fatalf("expected the firewall compiled with its token door, got %+v", doors)
+            }
+        })
+    }
 }

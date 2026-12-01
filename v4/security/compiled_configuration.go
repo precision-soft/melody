@@ -55,7 +55,7 @@ type CompiledFirewallConfig struct {
     /* Csrf is how the firewall checks an unsafe request riding its session; the zero value checks in CsrfModeOrigin. A firewall whose token source answers Stateless checks none of its routes. */
     Csrf CsrfConfig
 
-    /* CsrfTokenPath is the literal path the firewall answers its session's csrf token on, to GET; "" serves none, and a path on a firewall that checks nothing is refused. */
+    /* CsrfTokenPath is the literal path the firewall answers its session's csrf token on, to GET, metered by LoginRateLimit when there is one; "" serves none, and a path on a firewall that checks nothing is refused. */
     CsrfTokenPath string
     CsrfTokenName string
 

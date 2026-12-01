@@ -225,7 +225,7 @@ func TestBootWarnings_StaySilentOverPrefixMatchers(t *testing.T) {
 
 func TestRefuseUnreachableFirewallDoors_TokenPathOutsideThePrefix_Refused(t *testing.T) {
     builder := NewBuilder()
-    builder.AddFirewall("main", security.NewPathPrefixMatcher("/app"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{AccessControl: openAccessControl()}, Csrf: FirewallCsrfConfig{TokenPath: "/csrf-token"}})
+    builder.AddFirewall("main", security.NewPathPrefixMatcher("/app"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{AccessControl: openAccessControl()}, Csrf: FirewallCsrfConfig{TokenPath: "/csrf-token", TokenUnmetered: true}})
 
     expectRefusalNamingField(t, "a security firewall door lies outside its firewall's prefix, so no request reaches it", "security.main.csrfToken", func() { builder.BuildAndCompile() })
 }
