@@ -178,6 +178,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Call `Err()`.
 
+### Opentelemetry: the lifecycle span carries the route pattern, not the raw path
+
+**What changed.** The span [`NewHandlerDecorator`](../../integrations/opentelemetry/v4/handler_decorator.go) opens carries `http.route`, the pattern of the route the kernel matched, read through the new [`http.WithMatchedRouteRecorder`](../http/matched_route_recorder.go), and is named `{method} {route}`, where it carried `url.path`, the raw path, and was named by the method alone. A path segment can be a secret, a password reset token or a signed link, that the tracing backend stored. A path no route claims, a method its route does not answer (`405`), an automatically answered `OPTIONS` and a refused path keep the method alone as the name and carry no `http.route`: no single route answered them. A request a `kernel.request` listener answers carries the pattern too, since the kernel matches the route before that event. Every decorator of one request reads the same recorder.
+
+**Symptom.** A trace query or a dashboard filtering the lifecycle span on `url.path` finds nothing, and one grouping by its name sees `GET /users/:id` where it saw `GET`. A head sampler that chose by `url.path` sees only the method when the span starts, since the route is known only once the kernel matched it.
+
+**Remedy.** Query `http.route`, and sample on it at the tail (in the collector) where a head sampler read the path. To keep the raw path, set `HandlerDecoratorConfig.RawPathRecorded`, knowing that a secret segment reaches the backend with it.
+
 ### Http: a static file on a protected path is answered private
 
 **What changed.** The [file server](../http/static/file_server.go) writes `Cache-Control: private` with its max age, where it wrote `public`, for a request the security listeners marked through the new [`http.MarkResponsePrivate`](../http/response_private_mark.go): one a rule of the firewall's own `Rules` admitted, one whose path an access rule whose attributes are not `PUBLIC_ACCESS` claims, or one a firewall covers with no access rule claiming it; with `CacheDisabled` such a file carries a bare `private`, where it carried no `Cache-Control`. A shared cache in front of the application kept a file one admitted client fetched and handed it to the next, signed in or not. A `PUBLIC_ACCESS` path no firewall rule gates and a path outside every firewall that no rule claims stay `public`. See [Cache-Control on protected paths](package/HTTP.md#cache-control-on-protected-paths).

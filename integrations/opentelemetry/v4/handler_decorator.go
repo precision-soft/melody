@@ -15,6 +15,7 @@ import (
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/exception"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
 )
 
 /* LifecycleDurationMetricName is the histogram a handler decorator built with HandlerDecoratorConfig.Meter records each request on, short-circuited ones included. */
@@ -29,6 +30,9 @@ type HandlerDecoratorConfig struct {
 
     /* DurationBoundaries are the lifecycle histogram's bucket boundaries in seconds, DefaultDurationBoundaries() when nil; an empty list, or a list set without Meter, is refused. */
     DurationBoundaries []float64
+
+    /* RawPathRecorded puts the request's raw url.path on the lifecycle span next to the route pattern; off by default, because a path segment can be a secret (a password reset token, a signed link) the tracing backend would then store. */
+    RawPathRecorded bool
 }
 
 /* NewHandlerDecorator builds the outermost observability seam: it wraps the full nethttp.Handler the http kernel produces (register it through Application.RegisterHttpHandlerDecorator or the module), so requests the middlewares never see, security denials and other kernel.request short-circuits, listener-written responses and the panic-recovery path, still produce a span, and a metric when HandlerDecoratorConfig.Meter is set; a nil tracer is refused. The tracing middleware's span becomes a child of the lifecycle span through the context this decorator injects. */
@@ -65,17 +69,21 @@ func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (ap
         return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
             parentContext := propagator.Extract(request.Context(), propagation.HeaderCarrier(request.Header))
 
-            /* the route is not resolved yet at this seam, so the span is named by the method alone, the OTel convention for an unmatched route, and the path travels as an attribute to keep cardinality bounded */
+            startAttributes := []attribute.KeyValue{attribute.String("http.request.method", normalizedMethod(request.Method))}
+            if true == config.RawPathRecorded {
+                startAttributes = append(startAttributes, attribute.String("url.path", request.URL.Path))
+            }
+
+            /* the route is not resolved yet at this seam, so the span starts named by the method alone, the OTel convention for an unmatched route, and takes the pattern the kernel records once it matched one */
             spanContext, span := tracer.Start(
                 parentContext,
                 normalizedMethod(request.Method),
                 trace.WithSpanKind(trace.SpanKindServer),
-                trace.WithAttributes(
-                    attribute.String("http.request.method", normalizedMethod(request.Method)),
-                    attribute.String("url.path", request.URL.Path),
-                ),
+                trace.WithAttributes(startAttributes...),
             )
             defer span.End()
+
+            spanContext, routeRecorder := melodyhttp.WithMatchedRouteRecorder(spanContext)
 
             recorder := &statusRecordingResponseWriter{ResponseWriter: writer, statusCode: nethttp.StatusOK}
             startedAt := time.Now()
@@ -84,6 +92,11 @@ func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (ap
                 recoveredValue := recover()
 
                 statusCode := recorder.observedStatusCode()
+
+                if routePattern := routeRecorder.Pattern(); "" != routePattern {
+                    span.SetName(normalizedMethod(request.Method) + " " + routePattern)
+                    span.SetAttributes(attribute.String("http.route", routePattern))
+                }
 
                 if nil != recoveredValue {
                     statusCode = nethttp.StatusInternalServerError

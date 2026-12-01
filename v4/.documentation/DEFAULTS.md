@@ -567,6 +567,7 @@ A failure the tree still carries is held by a line of `.dev/validate/defaults.ba
 
 | key | kind | protects against | default | door | reason | documented |
 |---|---|---|---|---|---|---|
+| `integrations/opentelemetry/v4.HandlerDecoratorConfig.RawPathRecorded` | protection | a secret path segment, a reset token or a signed link, stored by the tracing backend | the lifecycle span carries the route pattern, not the raw path | `off:integrations/opentelemetry/v4.HandlerDecoratorConfig.RawPathRecorded` | — | [integrations/opentelemetry/v4/README.md](../../integrations/opentelemetry/v4/README.md) |
 | `integrations/opentelemetry/v4.routeLabel` | protection | a metric label per raw path or per invented method, growing the series without bound | the route pattern and a normalised method | none | a label set a client can widen is an unbounded series count on the collector | [integrations/opentelemetry/v4/README.md](../../integrations/opentelemetry/v4/README.md) |
 
 ## `integrations/opentelemetry/v4/otlp`

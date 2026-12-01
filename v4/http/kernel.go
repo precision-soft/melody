@@ -385,6 +385,8 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         /* published after the route attributes, so a route cannot replace what the kernel owns */
         melodyRequest.Attributes().Set(RequestAttributeScheme, scheme)
 
+        recordMatchedRoutePattern(request.Context(), melodyRequest.RoutePattern())
+
         routeName := melodyRequest.RouteName()
 
         /* recorded when the kernel answers its 404, so a path a middleware serves leaves no warning */
