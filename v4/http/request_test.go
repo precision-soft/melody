@@ -197,7 +197,7 @@ func TestNewRequest_GetDoesNotParseForm(t *testing.T) {
     }
 }
 
-func TestRequest_Input_FallsBackToParameters(t *testing.T) {
+func TestRequest_Input_AnswersTheRouteParameter(t *testing.T) {
     httpRequest := httptest.NewRequest("GET", "/test", nil)
 
     request := NewRequest(httpRequest, nil, RequestConfig{RouteParameters: map[string]string{"pkey": "pval"}})
@@ -515,28 +515,52 @@ func TestRequest_LocaleAndRoutePatternComeFromTheRouteAttributes(t *testing.T) {
     }
 }
 
-func TestRequest_Input_PrefersThePostBodyOverTheQuery(t *testing.T) {
+func TestRequest_Input_PrefersTheQueryOverThePostBody(t *testing.T) {
     httpRequest := httptest.NewRequest("POST", "/submit?field=fromQuery", strings.NewReader("field=fromBody"))
     httpRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
     request := NewRequest(httpRequest, nil, formTestRequestConfig())
 
-    if field, _ := request.Input("field"); "fromBody" != field {
-        t.Fatalf("expected the post body to win over the query, got %q", field)
+    if field, _ := request.Input("field"); "fromQuery" != field {
+        t.Fatalf("expected the query to win over the post body, got %q", field)
     }
 }
 
-func TestRequest_Input_PrefersTheQueryOverTheRouteParameters(t *testing.T) {
+func TestRequest_Input_AnEmptyQueryValueWinsOverThePostBody(t *testing.T) {
+    httpRequest := httptest.NewRequest("POST", "/submit?field=", strings.NewReader("field=fromBody"))
+    httpRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+    request := NewRequest(httpRequest, nil, formTestRequestConfig())
+
+    if field, fieldErr := request.Input("field"); nil != fieldErr || "" != field {
+        t.Fatalf("expected the query key present but empty to answer, got %q %v", field, fieldErr)
+    }
+}
+
+func TestRequest_Input_PrefersTheRouteParameterOverTheQuery(t *testing.T) {
     httpRequest := httptest.NewRequest("GET", "/articles/fromParameters?id=fromQuery", nil)
 
     request := NewRequest(httpRequest, nil, RequestConfig{RouteParameters: map[string]string{"id": "fromParameters"}})
 
-    if id, _ := request.Input("id"); "fromQuery" != id {
-        t.Fatalf("expected the query to win over the route parameters, got %q", id)
+    if id, _ := request.Input("id"); "fromParameters" != id {
+        t.Fatalf("expected the route parameter to win over the query, got %q", id)
     }
 }
 
-func TestRequest_Input_FallsThroughToTheRouteParametersOnly(t *testing.T) {
+func TestRequest_Input_PrefersTheRouteParameterOverThePostBody(t *testing.T) {
+    httpRequest := httptest.NewRequest("POST", "/articles/fromParameters", strings.NewReader("id=fromBody"))
+    httpRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+    requestConfig := formTestRequestConfig()
+    requestConfig.RouteParameters = map[string]string{"id": "fromParameters"}
+    request := NewRequest(httpRequest, nil, requestConfig)
+
+    if id, _ := request.Input("id"); "fromParameters" != id {
+        t.Fatalf("expected the route parameter to win over the post body, got %q", id)
+    }
+}
+
+func TestRequest_Input_AnswersARouteOnlyKey(t *testing.T) {
     httpRequest := httptest.NewRequest("GET", "/articles/fromParameters", nil)
 
     request := NewRequest(httpRequest, nil, RequestConfig{RouteParameters: map[string]string{"id": "fromParameters"}})
@@ -806,9 +830,32 @@ func TestRequest_Post_GetRequest_EmptyAndBodyUntouched(t *testing.T) {
 func TestRequest_Input_FailedForm_AnswersTheError(t *testing.T) {
     request := NewRequest(newUrlEncodedRequest(io.NopCloser(strings.NewReader("value=%zz"))), nil, formTestRequestConfig())
 
-    value, inputErr := request.Input("page")
+    value, inputErr := request.Input("value")
     if nil == inputErr || "" != value {
-        t.Fatalf("expected the form's error before the query is consulted, got %q %v", value, inputErr)
+        t.Fatalf("expected the form's error for a key neither the route nor the query carries, got %q %v", value, inputErr)
+    }
+}
+
+func TestRequest_Input_FailedForm_RouteAndQueryAnswerWithoutReadingTheForm(t *testing.T) {
+    body := newCountingBody("value=%zz")
+    requestConfig := formTestRequestConfig()
+    requestConfig.RouteParameters = map[string]string{"id": "fromParameters"}
+    request := NewRequest(newUrlEncodedRequest(body), nil, requestConfig)
+
+    if id, idErr := request.Input("id"); nil != idErr || "fromParameters" != id {
+        t.Fatalf("expected the route parameter and no error, got %q %v", id, idErr)
+    }
+
+    if page, pageErr := request.Input("page"); nil != pageErr || "1" != page {
+        t.Fatalf("expected the query value and no error, got %q %v", page, pageErr)
+    }
+
+    if 0 != body.reads.Load() {
+        t.Fatalf("expected the form unread while the route and the query answer, got %d reads", body.reads.Load())
+    }
+
+    if _, valueErr := request.Input("value"); nil == valueErr {
+        t.Fatalf("expected the form's error once a key reaches it")
     }
 }
 

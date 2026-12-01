@@ -178,6 +178,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Call `Err()`.
 
+### Http: `Request.Input` reads the route parameter first
+
+**What changed.** [`Request.Input(key)`](../http/request.go) answers the route parameter of that name first, a route's `Defaults` included, then the query, then the urlencoded form, where it read the form, then the query, then the route parameters. The form is read only for a key neither the route nor the query carries, so a failed form read answers its error only for the keys that reach the form. See [Form parsing](package/HTTP.md#form-parsing).
+
+**Symptom.** A field a client sends through the form or the query under the name of a route parameter or a route default reads as the route's value; a key sent in both the form and the query reads as the query's; a handler whose `Input` keys the route or the query all answer no longer meets the form's `400` or `413`, so it serves a request whose urlencoded body is malformed or oversized.
+
+**Remedy.** Read a form value through `request.Post()` and a query value through `request.Query()` when the key is also a route parameter or default, or rename the field; a handler that must refuse a broken submission calls `request.Post()` and returns its error.
+
 ### Security: the csrf token door spends the sign-in budget, and a token path needs a metered door
 
 **What changed.** The csrf token door, [`FirewallConfig.Csrf.TokenPath`](../security/config/security_module.go), spends from the login door's limiter, the same budget under the same key, before it reads or mints the session, after refusing a stated cross-site request `403` without spending it: a client over the budget is refused `429` with `Retry-After` and mints no session, where every cookie-less `GET` saved one, so a single client kept the default `MaxSessions` table full and every sign-in answered `503`. A token path on a firewall that declares no login door is refused at boot naming `FirewallConfig.Csrf.TokenPath`, unless `FirewallConfig.Csrf.TokenUnmetered` declares that a limiter in front of the application meters it; `TokenUnmetered` is refused without a `TokenPath` and next to a login door that declares a `Limiter`.
@@ -715,11 +723,11 @@ naming the field.
 
 ### Http: a urlencoded body is parsed by its first reader
 
-**What changed.** `NewRequest` reads nothing of the body; the urlencoded form is parsed by the first `Post` or `Input`, and the kernel no longer answers a malformed or oversized form `400` or `413` before the handler.
+**What changed.** `NewRequest` reads nothing of the body; the urlencoded form is parsed by the first `Post`, or `Input` for a key that reaches the form, and the kernel no longer answers a malformed or oversized form `400` or `413` before the handler.
 
 **Symptom.** A `kernel.request` listener or a middleware reading `request.HttpRequest().PostForm` finds it nil; a route that never reads its form now serves a request whose urlencoded body is malformed or oversized; a request the firewall, the rate limiter or the access control refuses is refused without its body being read.
 
-**Remedy.** Call `request.Post()` before reading `PostForm`, and return its error; a handler that must refuse a broken submission reads its form.
+**Remedy.** Call `request.Post()` before reading `PostForm`, and return its error; a handler that must refuse a broken submission calls `request.Post()` and returns its error.
 
 ### Http: `Request.FormValue` and `Request.ParseFormBody` are gone
 

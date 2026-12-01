@@ -249,8 +249,19 @@ func (instance *Request) ContentType() string {
     return mediaType
 }
 
-/* Input answers a request parameter by name from the urlencoded form of a request whose method is not safe, then the query string, then the route parameters: the first source that has the key answers. A multipart or json body is not a source. The error is the failed form read's, answered before the query is consulted, so a broken submission is never read as a blank one. A handler that must have the value the router bound reads Parameters. A repeated key answers its first value; bag.StringSlice reads the whole array. */
+/* Input answers a request parameter by name from the route parameters, a route default included, then the query string, then the urlencoded form of a request whose method is not safe: the first source that has the key answers, so a query or form key never shadows the value the router matched and access control judged. A multipart or json body is not a source. The form is read only when neither the route nor the query carries the key, and its failed read answers the error, so a broken submission is never read as a blank one. A repeated key answers its first value; bag.StringSlice reads the whole array. */
 func (instance *Request) Input(key string) (string, error) {
+    if nil != instance.parameters {
+        value, exists := instance.parameters[key]
+        if true == exists {
+            return value, nil
+        }
+    }
+
+    if nil != instance.query && true == instance.query.Has(key) {
+        return firstStringValue(instance.query, key), nil
+    }
+
     postBag, formErr := instance.Post()
     if nil != formErr {
         return "", formErr
@@ -258,17 +269,6 @@ func (instance *Request) Input(key string) (string, error) {
 
     if true == postBag.Has(key) {
         return firstStringValue(postBag, key), nil
-    }
-
-    if nil != instance.query && true == instance.query.Has(key) {
-        return firstStringValue(instance.query, key), nil
-    }
-
-    if nil != instance.parameters {
-        value, exists := instance.parameters[key]
-        if true == exists {
-            return value, nil
-        }
     }
 
     return "", nil
