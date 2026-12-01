@@ -178,6 +178,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Call `Err()`.
 
+### Http: a json binding reads only a json body
+
+**What changed.** [`Request.BindJson`](../http/request_body.go), `BindJsonAndValidate` and [`JsonHandler`](../http/typed_handler.go) refuse `415 Unsupported Media Type` a body whose `Content-Type` is missing or is neither `application/json` nor an `application/<name>+json` type, before reading it, where they decoded any body whatever its type; the cause chain is headed by the new `http.ErrUnsupportedMediaType` and the context carries the stated `contentType`. An html form posts `text/plain` and a no-cors `fetch` an untyped body, both cross-site without a preflight, so a json route whose forgery check is off served them. See [JSON body media type](package/HTTP.md#json-body-media-type).
+
+**Symptom.** A client that posts json without the header, or under `text/plain`, or a call without a body and without the header, is answered `415`, where a bodyless call was refused `400 empty request body`; a `JsonHandler` with an `ErrorResponder` is handed a refusal whose `Status` is `415`.
+
+**Remedy.** Send `Content-Type: application/json`. A matched route whose clients cannot set it declares `RouteOptions.Protection.JsonMediaTypeUnchecked`, and a single json handler `JsonHandlerConfig.MediaTypeUnchecked`; a firewall door, which carries no route protection, reads such a body through a `JsonHandler` with that field or decodes it by hand.
+
 ### Http: `Request.Input` reads the route parameter first
 
 **What changed.** [`Request.Input(key)`](../http/request.go) answers the route parameter of that name first, a route's `Defaults` included, then the query, then the urlencoded form, where it read the form, then the query, then the route parameters. The form is read only for a key neither the route nor the query carries, so a failed form read answers its error only for the keys that reach the form. See [Form parsing](package/HTTP.md#form-parsing).
@@ -2464,7 +2472,7 @@ recorded and an override of those services reaches them.
 
 ### Http: `JsonHandler` takes a configuration struct
 
-**What changed.** [`JsonHandler`](../http/typed_handler.go)`[RequestBody](handle, JsonHandlerConfig)` takes the struct last, `ErrorResponder` its one field, nil leaving the refusals to the framework. `JsonHandlerOption` and `WithJsonHandlerErrorResponder` are removed.
+**What changed.** [`JsonHandler`](../http/typed_handler.go)`[RequestBody](handle, JsonHandlerConfig)` takes the struct last; a nil `ErrorResponder` leaves the refusals to the framework. `JsonHandlerOption` and `WithJsonHandlerErrorResponder` are removed.
 
 **Symptom.** `JsonHandler(handle)` and `JsonHandler(handle, WithJsonHandlerErrorResponder(responder))` no longer compile.
 

@@ -36,9 +36,12 @@ type JsonHandlerErrorResponder func(
 type JsonHandlerConfig struct {
     /* ErrorResponder renders the refusals made before the handler runs, handed the refusal; nil leaves them to the framework. */
     ErrorResponder JsonHandlerErrorResponder
+
+    /* MediaTypeUnchecked reads the body whatever its Content-Type, where a missing type or one that is neither application/json nor a +json type is refused 415; the route's RouteOptions.Protection.JsonMediaTypeUnchecked does the same for every binding of the route. */
+    MediaTypeUnchecked bool
 }
 
-/* JsonHandler binds the request body into RequestBody, validates it and calls handle, reading the body through the door Request.BindJson uses: the configured limit with its 413, the decoder's diagnosis as the refusal's cause, an empty or null body refused. A nil handle is refused at construction. */
+/* JsonHandler binds the request body into RequestBody, validates it and calls handle, reading the body through the door Request.BindJson uses: a Content-Type that is missing or not json refused 415, the configured limit with its 413, the decoder's diagnosis as the refusal's cause, an empty or null body refused. A nil handle is refused at construction. */
 func JsonHandler[RequestBody any](
     handle func(runtimeInstance containercontract.Runtime, request httpcontract.Request, body RequestBody) (httpcontract.Response, error),
     config JsonHandlerConfig,
@@ -52,7 +55,7 @@ func JsonHandler[RequestBody any](
     return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
         var body RequestBody
 
-        if bindErr := bindJsonBody(request, &body); nil != bindErr {
+        if bindErr := bindJsonBody(request, &body, true == config.MediaTypeUnchecked || true == RouteProtection(request).JsonMediaTypeUnchecked); nil != bindErr {
             return jsonHandlerError(config, runtimeInstance, request, bindErr)
         }
 

@@ -55,6 +55,9 @@ type RouteProtectionConfig struct {
 
     /* HmacCheckOrder replaces, for this route, the order its HMAC firewall checks the body and the nonce in; left out, the source's; a value outside the three is refused at registration. */
     HmacCheckOrder HmacCheckOrder
+
+    /* JsonMediaTypeUnchecked lets this route's Request.BindJson and JsonHandler read a body whatever its Content-Type, where a missing type or one that is neither application/json nor a +json type is refused 415. */
+    JsonMediaTypeUnchecked bool
 }
 
 /* HmacCheckOrder is the order an HMAC firewall checks a request's body and its nonce in. */

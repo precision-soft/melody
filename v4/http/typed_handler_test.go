@@ -100,7 +100,7 @@ func TestJsonHandler_DecodesValidBodyAndCallsHandle(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":"abc"}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name":"abc"}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     response, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -124,7 +124,7 @@ func TestJsonHandler_RejectsInvalidBody(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":""}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name":""}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -145,7 +145,7 @@ func TestJsonHandler_RejectsTrailingData(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":"abc"} garbage`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name":"abc"} garbage`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -171,7 +171,7 @@ func TestJsonHandler_RejectsANullBodyForAPointerRequest(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`null`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`null`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -196,7 +196,7 @@ func TestJsonHandler_AcceptsAPointerRequestBody(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":"abc"}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name":"abc"}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -219,7 +219,7 @@ func TestJsonHandler_RejectsAnEmptyObjectThatFailsValidation(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -241,7 +241,7 @@ func TestJsonHandler_AnswersAnOversizedBodyWith413RatherThanInvalidJson(t *testi
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":"a much longer name than the limit"}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name":"a much longer name than the limit"}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -263,7 +263,7 @@ func TestJsonHandler_CarriesTheDecoderDiagnosisAsTheRefusalCause(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name": 42}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name": 42}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -285,7 +285,7 @@ func TestJsonHandler_ServesValidationDetailUnderTheValidationErrorsKey(t *testin
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":""}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name":""}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -310,7 +310,7 @@ func TestJsonHandler_RefusesANullBodyBoundToASlice(t *testing.T) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`null`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`null`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -340,7 +340,7 @@ func jsonHandlerOutcome[T any](t *testing.T, body string) (bool, error) {
         return TextResponse(nethttp.StatusOK, "ok"), nil
     }, JsonHandlerConfig{})
 
-    request := NewRequest(httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(body)), runtimeInstance, RequestConfig{})
+    request := NewRequest(newJsonPostRequest("/x", strings.NewReader(body)), runtimeInstance, RequestConfig{})
 
     _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
 
@@ -400,7 +400,7 @@ func TestJsonHandler_KeepsTheRefusalWhenTheResponderAnswersNothing(t *testing.T)
         }},
     )
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     response, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -431,7 +431,7 @@ func TestJsonHandler_ContainsAPanickingResponder(t *testing.T) {
         }},
     )
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     response, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -482,7 +482,7 @@ func TestJsonHandler_HandsTheResponderTheCauseItNeedsToRenderTheDetail(t *testin
         }},
     )
 
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":""}`))
+    httpRequest := newJsonPostRequest("/x", strings.NewReader(`{"name":""}`))
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{})
 
     if _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), request); nil != handleErr {
@@ -529,12 +529,12 @@ func TestHandleJson_ServesThroughJsonHandler(t *testing.T) {
 
     runtimeInstance := newJsonHandlerRuntime()
 
-    response, handleErr := matchResult.Handler(runtimeInstance, httptest.NewRecorder(), NewRequest(httptest.NewRequest(nethttp.MethodPost, "/items", strings.NewReader(`{"name":"abc"}`)), runtimeInstance, RequestConfig{}))
+    response, handleErr := matchResult.Handler(runtimeInstance, httptest.NewRecorder(), NewRequest(newJsonPostRequest("/items", strings.NewReader(`{"name":"abc"}`)), runtimeInstance, RequestConfig{}))
     if nil != handleErr || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected the handle to answer, got %v %v", response, handleErr)
     }
 
-    _, refusedErr := matchResult.Handler(runtimeInstance, httptest.NewRecorder(), NewRequest(httptest.NewRequest(nethttp.MethodPost, "/items", strings.NewReader(`{"name":""}`)), runtimeInstance, RequestConfig{}))
+    _, refusedErr := matchResult.Handler(runtimeInstance, httptest.NewRecorder(), NewRequest(newJsonPostRequest("/items", strings.NewReader(`{"name":""}`)), runtimeInstance, RequestConfig{}))
     requireJsonHandlerBadRequest(t, refusedErr)
 }
 
@@ -579,5 +579,115 @@ func TestHandleJson_OnAGroup_KeepsTheTypeAndThePrefix(t *testing.T) {
     protection, _ := definition.Attributes()[RouteAttributeProtection].(RouteProtectionConfig)
     if false == protection.CsrfDisabled {
         t.Fatalf("expected the grouped route to keep its protection")
+    }
+}
+
+func TestJsonHandler_RefusesABodyThatIsNotJsonWith415ThroughTheResponder(t *testing.T) {
+    runtimeInstance := newJsonHandlerRuntime()
+
+    handled := false
+    var receivedRefusal JsonHandlerRefusal
+    handler := JsonHandler(
+        func(currentRuntime containercontract.Runtime, request httpcontract.Request, body jsonHandlerTestRequest) (httpcontract.Response, error) {
+            handled = true
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        JsonHandlerConfig{ErrorResponder: func(
+            currentRuntime containercontract.Runtime,
+            request httpcontract.Request,
+            refusal JsonHandlerRefusal,
+        ) (httpcontract.Response, error) {
+            receivedRefusal = refusal
+
+            return TextResponse(refusal.Status, refusal.Message), nil
+        }},
+    )
+
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":"abc"}`))
+    httpRequest.Header.Set("Content-Type", "text/plain")
+
+    response, handleErr := handler(runtimeInstance, httptest.NewRecorder(), NewRequest(httpRequest, runtimeInstance, RequestConfig{}))
+    if nil != handleErr || nil == response || nethttp.StatusUnsupportedMediaType != response.StatusCode() {
+        t.Fatalf("expected the responder's 415, got %v %v", response, handleErr)
+    }
+
+    if nethttp.StatusUnsupportedMediaType != receivedRefusal.Status || "unsupported media type" != receivedRefusal.Message || false == exception.ChainIs(receivedRefusal.Cause, ErrUnsupportedMediaType) {
+        t.Fatalf("expected the 415 refusal handed to the responder, got %+v", receivedRefusal)
+    }
+
+    if true == handled {
+        t.Fatalf("expected the handle not to run")
+    }
+}
+
+func TestJsonHandler_ReadsAnyBodyThroughItsMediaTypeDoor(t *testing.T) {
+    runtimeInstance := newJsonHandlerRuntime()
+
+    for name, config := range map[string]JsonHandlerConfig{
+        "checked":   {},
+        "unchecked": {MediaTypeUnchecked: true},
+    } {
+        t.Run(name, func(t *testing.T) {
+            var captured jsonHandlerTestRequest
+            handler := JsonHandler(func(currentRuntime containercontract.Runtime, request httpcontract.Request, body jsonHandlerTestRequest) (httpcontract.Response, error) {
+                captured = body
+
+                return TextResponse(nethttp.StatusOK, "ok"), nil
+            }, config)
+
+            httpRequest := httptest.NewRequest(nethttp.MethodPost, "/x", strings.NewReader(`{"name":"abc"}`))
+
+            _, handleErr := handler(runtimeInstance, httptest.NewRecorder(), NewRequest(httpRequest, runtimeInstance, RequestConfig{}))
+
+            if true == config.MediaTypeUnchecked {
+                if nil != handleErr || "abc" != captured.Name {
+                    t.Fatalf("expected the door to bind a body without a Content-Type, got %v %+v", handleErr, captured)
+                }
+
+                return
+            }
+
+            if httpException := exception.AsHttpException(handleErr); nil == httpException || nethttp.StatusUnsupportedMediaType != httpException.StatusCode() {
+                t.Fatalf("expected the 415 refusal of a body without a Content-Type, got %v", handleErr)
+            }
+        })
+    }
+}
+
+func TestHandleJson_ReadsAnyBodyOnARouteThatTurnsTheMediaTypeCheckOff(t *testing.T) {
+    router := NewRouter()
+
+    HandleJson(router, "/items", handleJsonTestHandle, RouteOptions{Methods: []string{nethttp.MethodPost}, Protection: RouteProtectionConfig{JsonMediaTypeUnchecked: true}}, JsonHandlerConfig{})
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithValidator())
+
+    recorder := httptest.NewRecorder()
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/items", strings.NewReader(`{"name":"abc"}`))
+    httpRequest.Header.Set("Content-Type", "text/plain")
+
+    handler.ServeHTTP(recorder, httpRequest)
+
+    if nethttp.StatusOK != recorder.Code {
+        t.Fatalf("expected the route's door to serve a text/plain json body, got %d %s", recorder.Code, recorder.Body.String())
+    }
+}
+
+func TestHandleJson_AnswersTheClient415ForABodyThatIsNotJson(t *testing.T) {
+    router := NewRouter()
+
+    HandleJson(router, "/items", handleJsonTestHandle, RouteOptions{Methods: []string{nethttp.MethodPost}}, JsonHandlerConfig{})
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithValidator())
+
+    recorder := httptest.NewRecorder()
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/items", strings.NewReader(`{"name":"abc"}`))
+    httpRequest.Header.Set("Content-Type", "text/plain")
+    httpRequest.Header.Set("Accept", "application/json")
+
+    handler.ServeHTTP(recorder, httpRequest)
+
+    if nethttp.StatusUnsupportedMediaType != recorder.Code || false == strings.Contains(recorder.Body.String(), "unsupported media type") {
+        t.Fatalf("expected the client to be answered 415, got %d %s", recorder.Code, recorder.Body.String())
     }
 }

@@ -6,11 +6,14 @@ import (
     "fmt"
     "io"
     "math"
+    "mime"
     nethttp "net/http"
     "reflect"
+    "strings"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/validation"
 )
@@ -31,18 +34,54 @@ func newRequestBodyTooLargeError(maxBodyBytes int, readErr error) error {
     return refusal
 }
 
-func (instance *Request) BindJson(target any) error {
-    return bindJsonBody(instance, target)
+/* ErrUnsupportedMediaType heads the cause chain of the 415 a json binding answers for a body whose Content-Type is missing or names neither application/json nor a +json type. */
+var ErrUnsupportedMediaType = errors.New("unsupported media type")
+
+/* newUnsupportedMediaTypeError builds the 415 of a body a json binding does not read, the stated Content-Type in its context */
+func newUnsupportedMediaTypeError(contentType string) error {
+    refusal := exception.NewHttpError(nethttp.StatusUnsupportedMediaType, exception.HttpErrorConfig{Message: "unsupported media type", Cause: ErrUnsupportedMediaType})
+    refusal.SetContextValue("contentType", internal.BoundDiagnosticText(contentType))
+
+    return refusal
 }
 
-/* bindJsonBody is the json-reading half Request.BindJson and JsonHandler share: the configured limit with its 413, the decoder's diagnosis as the refusal's cause, and the empty-body refusal. */
-func bindJsonBody(instance httpcontract.Request, target any) error {
+/* isJsonMediaType admits application/json and every application/<name>+json type with well-formed parameters; a missing or malformed Content-Type is not one */
+func isJsonMediaType(contentType string) bool {
+    mediaType, _, parseErr := mime.ParseMediaType(contentType)
+    if nil != parseErr {
+        return false
+    }
+
+    if "application/json" == mediaType {
+        return true
+    }
+
+    subtype, isApplication := strings.CutPrefix(mediaType, "application/")
+
+    return true == isApplication && len("+json") < len(subtype) && true == strings.HasSuffix(subtype, "+json")
+}
+
+func (instance *Request) BindJson(target any) error {
+    return bindJsonBody(instance, target, RouteProtection(instance).JsonMediaTypeUnchecked)
+}
+
+/* bindJsonBody is the json-reading half Request.BindJson and JsonHandler share: the 415 of a body that is not json, unless mediaTypeUnchecked, the configured limit with its 413, the decoder's diagnosis as the refusal's cause, and the empty-body refusal. */
+func bindJsonBody(instance httpcontract.Request, target any, mediaTypeUnchecked bool) error {
     if nil == target {
         return exception.NewError("bind target is nil", map[string]any{}, nil)
     }
 
     if nil == instance.HttpRequest() || nil == instance.HttpRequest().Body {
         return exception.NewHttpException(400, "invalid request body")
+    }
+
+    /* a cross-site form or no-cors fetch can send text/plain or no type without a preflight, so only a json type is read */
+    if false == mediaTypeUnchecked {
+        /* a second Content-Type line is refused, so no intermediary reading another line disagrees with the one judged here */
+        contentTypeList := instance.HttpRequest().Header.Values("Content-Type")
+        if 1 != len(contentTypeList) || false == isJsonMediaType(contentTypeList[0]) {
+            return newUnsupportedMediaTypeError(strings.Join(contentTypeList, ", "))
+        }
     }
 
     maxBytes := instance.MaxBodyBytes()

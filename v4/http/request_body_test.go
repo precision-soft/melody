@@ -3,6 +3,7 @@ package http
 import (
     "context"
     "errors"
+    "io"
     nethttp "net/http"
     "net/http/httptest"
     "strings"
@@ -12,11 +13,20 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/session"
     "github.com/precision-soft/melody/v4/validation"
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
+
+/* newJsonPostRequest builds a POST carrying a json Content-Type, the type a json binding reads */
+func newJsonPostRequest(target string, body io.Reader) *nethttp.Request {
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, target, body)
+    httpRequest.Header.Set("Content-Type", "application/json")
+
+    return httpRequest
+}
 
 func TestRequest_BindJsonOversizedBodyReturns413(t *testing.T) {
     var bindErr error
@@ -39,7 +49,7 @@ func TestRequest_BindJsonOversizedBodyReturns413(t *testing.T) {
     handler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
 
     oversizedBody := strings.Repeat("a", 2*1024*1024)
-    request := httptest.NewRequest(nethttp.MethodPost, "/bind", strings.NewReader(oversizedBody))
+    request := newJsonPostRequest("/bind", strings.NewReader(oversizedBody))
     recorder := httptest.NewRecorder()
 
     handler.ServeHTTP(recorder, request)
@@ -83,7 +93,7 @@ func TestRequest_BindJsonMaxIntBodyLimitStillBinds(t *testing.T) {
     )
     handler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
 
-    request := httptest.NewRequest(nethttp.MethodPost, "/bind", strings.NewReader(`{"name":"melody"}`))
+    request := newJsonPostRequest("/bind", strings.NewReader(`{"name":"melody"}`))
     recorder := httptest.NewRecorder()
 
     handler.ServeHTTP(recorder, request)
@@ -117,7 +127,7 @@ func TestRequest_BindJsonInvalidJsonCarriesTheDecoderCause(t *testing.T) {
     serviceContainer := newHttpTestContainer()
     handler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
 
-    request := httptest.NewRequest(nethttp.MethodPost, "/bind", strings.NewReader("{not json"))
+    request := newJsonPostRequest("/bind", strings.NewReader("{not json"))
     recorder := httptest.NewRecorder()
 
     handler.ServeHTTP(recorder, request)
@@ -180,7 +190,7 @@ func bindAndValidateOutcome(body string) (error, int, string) {
     recorder := httptest.NewRecorder()
     handler.ServeHTTP(
         recorder,
-        httptest.NewRequest(nethttp.MethodPost, "/articles", strings.NewReader(body)),
+        newJsonPostRequest("/articles", strings.NewReader(body)),
     )
 
     return bindErr, recorder.Code, recorder.Body.String()
@@ -208,7 +218,7 @@ func TestRequest_BindJsonAndValidateBindsAValidBody(t *testing.T) {
     recorder := httptest.NewRecorder()
     handler.ServeHTTP(
         recorder,
-        httptest.NewRequest(nethttp.MethodPost, "/articles", strings.NewReader(`{"email":"writer@example.com","name":"melody"}`)),
+        newJsonPostRequest("/articles", strings.NewReader(`{"email":"writer@example.com","name":"melody"}`)),
     )
 
     if nethttp.StatusOK != recorder.Code {
@@ -285,7 +295,7 @@ func TestRequest_BindJsonAndValidateBoundsTheViolationsOfABodyOfManyFailingEleme
     recorder := httptest.NewRecorder()
     handler.ServeHTTP(
         recorder,
-        httptest.NewRequest(nethttp.MethodPost, "/articles", strings.NewReader(`{"items":[{}`+strings.Repeat(`,{}`, 5000)+`]}`)),
+        newJsonPostRequest("/articles", strings.NewReader(`{"items":[{}`+strings.Repeat(`,{}`, 5000)+`]}`)),
     )
 
     if nethttp.StatusBadRequest != recorder.Code {
@@ -360,7 +370,7 @@ func serveBindJsonAndValidateIntoAPointer(t *testing.T, body string) (error, int
     recorder := httptest.NewRecorder()
     NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithValidator()).ServeHTTP(
         recorder,
-        httptest.NewRequest(nethttp.MethodPost, "/articles", strings.NewReader(body)),
+        newJsonPostRequest("/articles", strings.NewReader(body)),
     )
 
     return bindErr, recorder.Code
@@ -401,8 +411,7 @@ func TestRequest_BindJsonReturnsOnACyclicChainFromTheBody(t *testing.T) {
 
     handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
 
-    netRequest := httptest.NewRequest(nethttp.MethodPost, "/bind", &cyclicBodyReader{})
-    netRequest.Header.Set("Content-Type", "application/json")
+    netRequest := newJsonPostRequest("/bind", &cyclicBodyReader{})
 
     assertReturnsOnACyclicChain(t, func() {
         handler.ServeHTTP(httptest.NewRecorder(), netRequest)
@@ -419,8 +428,7 @@ func TestRequest_BindJsonOverANilRuntimeIsRefusedNamingTheRuntime(t *testing.T) 
         "BindJsonAndValidate": func(request *Request, target any) error { return request.BindJsonAndValidate(target) },
     } {
         t.Run(name, func(t *testing.T) {
-            httpRequest := httptest.NewRequest(nethttp.MethodPost, "/bind", strings.NewReader(`{"name":"value"}`))
-            httpRequest.Header.Set("Content-Type", "application/json")
+            httpRequest := newJsonPostRequest("/bind", strings.NewReader(`{"name":"value"}`))
             request := NewRequest(httpRequest, nil, RequestConfig{})
 
             defer func() {
@@ -515,5 +523,177 @@ func TestBoundBodyValidationAnswer_AValidatorErrorThatIsNoValidationIsAServerFai
     var validationException *exception.HttpException
     if false == errors.As(boundBodyValidationAnswer(validation.ValidationErrors{validation.NewValidationError("name", "is required", "required", nil)}), &validationException) || nethttp.StatusBadRequest != validationException.StatusCode() {
         t.Fatalf("expected validation errors answered as the client's 400")
+    }
+}
+
+/* readRecordingBody records whether anything read the body */
+type readRecordingBody struct {
+    reader io.Reader
+    read   bool
+}
+
+func (instance *readRecordingBody) Read(buffer []byte) (int, error) {
+    instance.read = true
+
+    return instance.reader.Read(buffer)
+}
+
+/* serveBindJson serves one POST through a kernel route whose handler calls BindJson, answering the binding's error and whether the body was read */
+func serveBindJson(t *testing.T, protection RouteProtectionConfig, contentType string, isContentTypeSet bool) (error, bool) {
+    t.Helper()
+
+    var bindErr error
+
+    router := NewRouter()
+    router.Handle(
+        "/bind",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            var target map[string]any
+            bindErr = request.(*Request).BindJson(&target)
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodPost}, Protection: protection},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
+
+    body := &readRecordingBody{reader: strings.NewReader(`{"name":"melody"}`)}
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/bind", body)
+    if true == isContentTypeSet {
+        httpRequest.Header.Set("Content-Type", contentType)
+    }
+
+    handler.ServeHTTP(httptest.NewRecorder(), httpRequest)
+
+    return bindErr, body.read
+}
+
+func TestRequest_BindJsonRefusesABodyThatIsNotJsonWith415BeforeReadingIt(t *testing.T) {
+    for name, contentType := range map[string]string{
+        "text/plain":             "text/plain",
+        "urlencoded form":        "application/x-www-form-urlencoded",
+        "multipart":              "multipart/form-data; boundary=x",
+        "malformed":              "application/json; charset",
+        "empty":                  "",
+        "bare +json subtype":     "application/+json",
+        "json outside app tree":  "text/json",
+        "json prefix only":       "application/jsonx",
+        "another application":    "application/xml",
+        "+json outside app tree": "text/vnd.x+json",
+    } {
+        t.Run(name, func(t *testing.T) {
+            bindErr, bodyRead := serveBindJson(t, RouteProtectionConfig{}, contentType, true)
+
+            httpException := exception.AsHttpException(bindErr)
+            if nil == httpException || nethttp.StatusUnsupportedMediaType != httpException.StatusCode() || "unsupported media type" != httpException.Message() {
+                t.Fatalf("expected the 415 refusal, got %v", bindErr)
+            }
+
+            if false == exception.ChainIs(bindErr, ErrUnsupportedMediaType) {
+                t.Fatalf("expected ErrUnsupportedMediaType in the cause chain, got %v", bindErr)
+            }
+
+            if contentType != httpException.Context()["contentType"] {
+                t.Fatalf("expected the stated Content-Type %q in the context, got %v", contentType, httpException.Context())
+            }
+
+            if true == bodyRead {
+                t.Fatalf("expected the refused body to stay unread")
+            }
+        })
+    }
+}
+
+func TestRequest_BindJsonRefusesABodyWithoutAContentTypeWith415(t *testing.T) {
+    bindErr, bodyRead := serveBindJson(t, RouteProtectionConfig{}, "", false)
+
+    httpException := exception.AsHttpException(bindErr)
+    if nil == httpException || nethttp.StatusUnsupportedMediaType != httpException.StatusCode() {
+        t.Fatalf("expected the 415 refusal of a body without a Content-Type, got %v", bindErr)
+    }
+
+    if true == bodyRead {
+        t.Fatalf("expected the refused body to stay unread")
+    }
+}
+
+func TestRequest_BindJsonReadsEveryJsonMediaType(t *testing.T) {
+    for _, contentType := range []string{
+        "application/json",
+        "application/json; charset=utf-8",
+        "APPLICATION/JSON",
+        "Application/Json ; Charset=UTF-8",
+        "application/problem+json",
+        "application/vnd.api+json",
+        "application/merge-patch+JSON",
+    } {
+        t.Run(contentType, func(t *testing.T) {
+            bindErr, bodyRead := serveBindJson(t, RouteProtectionConfig{}, contentType, true)
+            if nil != bindErr {
+                t.Fatalf("expected %q to bind, got %v", contentType, bindErr)
+            }
+
+            if false == bodyRead {
+                t.Fatalf("expected the body to be read")
+            }
+        })
+    }
+}
+
+func TestRequest_BindJsonReadsAnyBodyOnARouteThatTurnsTheMediaTypeCheckOff(t *testing.T) {
+    for _, contentType := range []string{"text/plain", ""} {
+        bindErr, bodyRead := serveBindJson(t, RouteProtectionConfig{JsonMediaTypeUnchecked: true}, contentType, "" != contentType)
+        if nil != bindErr {
+            t.Fatalf("expected the route's door to bind %q, got %v", contentType, bindErr)
+        }
+
+        if false == bodyRead {
+            t.Fatalf("expected the body to be read")
+        }
+    }
+}
+
+func TestRequest_BindJsonRefusesASecondContentTypeLine(t *testing.T) {
+    router := NewRouter()
+    var bindErr error
+    router.Handle(
+        "/bind",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            var target map[string]any
+            bindErr = request.(*Request).BindJson(&target)
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodPost}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
+
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/bind", strings.NewReader(`{"name":"melody"}`))
+    httpRequest.Header.Add("Content-Type", "application/json")
+    httpRequest.Header.Add("Content-Type", "text/plain")
+
+    handler.ServeHTTP(httptest.NewRecorder(), httpRequest)
+
+    httpException := exception.AsHttpException(bindErr)
+    if nil == httpException || nethttp.StatusUnsupportedMediaType != httpException.StatusCode() || "application/json, text/plain" != httpException.Context()["contentType"] {
+        t.Fatalf("expected the 415 naming both lines, got %v", bindErr)
+    }
+}
+
+func TestRequest_BindJsonBoundsTheStatedContentTypeInItsRefusal(t *testing.T) {
+    contentType := "text/plain; x=" + strings.Repeat("a", 100000)
+
+    bindErr, _ := serveBindJson(t, RouteProtectionConfig{}, contentType, true)
+
+    httpException := exception.AsHttpException(bindErr)
+    if nil == httpException {
+        t.Fatalf("expected the 415 refusal, got %v", bindErr)
+    }
+
+    stated, isString := httpException.Context()["contentType"].(string)
+    if false == isString || internal.BoundDiagnosticText(contentType) != stated || len(contentType) <= len(stated) {
+        t.Fatalf("expected the bounded Content-Type in the context, got %d bytes", len(stated))
     }
 }
