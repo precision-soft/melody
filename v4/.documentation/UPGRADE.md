@@ -178,6 +178,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Call `Err()`.
 
+### Http: a static file on a protected path is answered private
+
+**What changed.** The [file server](../http/static/file_server.go) writes `Cache-Control: private` with its max age, where it wrote `public`, for a request the security listeners marked through the new [`http.MarkResponsePrivate`](../http/response_private_mark.go): one a rule of the firewall's own `Rules` admitted, one whose path an access rule whose attributes are not `PUBLIC_ACCESS` claims, or one a firewall covers with no access rule claiming it; with `CacheDisabled` such a file carries a bare `private`, where it carried no `Cache-Control`. A shared cache in front of the application kept a file one admitted client fetched and handed it to the next, signed in or not. A `PUBLIC_ACCESS` path no firewall rule gates and a path outside every firewall that no rule claims stay `public`. See [Cache-Control on protected paths](package/HTTP.md#cache-control-on-protected-paths).
+
+**Symptom.** A CDN or a proxy stops caching static files served under a role rule or under a firewall no rule claims, and the browser keeps its own copy only.
+
+**Remedy.** Give the files that are the same for every client a `PUBLIC_ACCESS` rule, as the example does for `/assets` and `/favicon`, or serve them through a file server of your own built with `static.Config.PrivateMarkIgnored`.
+
 ### Http: a json binding reads only a json body
 
 **What changed.** [`Request.BindJson`](../http/request_body.go), `BindJsonAndValidate` and [`JsonHandler`](../http/typed_handler.go) refuse `415 Unsupported Media Type` a body whose `Content-Type` is missing or is neither `application/json` nor an `application/<name>+json` type, before reading it, where they decoded any body whatever its type; the cause chain is headed by the new `http.ErrUnsupportedMediaType` and the context carries the stated `contentType`. An html form posts `text/plain` and a no-cors `fetch` an untyped body, both cross-site without a preflight, so a json route whose forgery check is off served them. See [JSON body media type](package/HTTP.md#json-body-media-type).

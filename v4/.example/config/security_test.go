@@ -607,3 +607,40 @@ func TestRegisterSecurity_MainFirewall_CsrfOriginModeWithTheTokenRoute(t *testin
 
     t.Fatal("expected the main firewall declared")
 }
+
+func TestRegisterSecurity_TheFrontendAssetsStayPublicAndAProtectedFileIsAnsweredPrivate(t *testing.T) {
+    registry := melodysecurity.NewFirewallRegistry(compiledSecurityModule(t).BuildAndCompile())
+
+    for path, marked := range map[string]bool{
+        "/assets/app.css":    false,
+        "/assets/app.js":     false,
+        "/favicon.ico":       false,
+        "/index.html":        false,
+        "/reports/a.csv":     true,
+        "/unlisted/file.txt": true,
+    } {
+        t.Run(path, func(t *testing.T) {
+            containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+            melodycontainer.MustRegister[melodyloggingcontract.Logger](containerInstance, melodylogging.ServiceLogger, func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+                return melodylogging.NewNopLogger(), nil
+            }, melodycontainer.RegisterOptions{})
+            runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+
+            dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
+            kernel := &securityListenerKernel{dispatcher: dispatcher}
+            melodysecurity.RegisterKernelSecurityResolutionListener(kernel, registry)
+            melodysecurity.RegisterKernelAccessControlListener(kernel, registry)
+
+            request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, path, nil), runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("static-cache", time.Now())})
+
+            requestEvent := melodyhttp.NewKernelRequestEvent(runtimeInstance, request)
+            if _, dispatchErr := dispatcher.DispatchName(runtimeInstance, melodykernelcontract.EventKernelRequest, requestEvent); nil != dispatchErr {
+                t.Fatalf("dispatch: %v", dispatchErr)
+            }
+
+            if marked != melodyhttp.ResponseMarkedPrivate(request) {
+                t.Fatalf("expected %s marked private: %v", path, marked)
+            }
+        })
+    }
+}

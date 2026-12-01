@@ -1022,3 +1022,45 @@ func TestSecurityResolutionListener_RuleCheckRefusal_ComesFirst(t *testing.T) {
         t.Fatalf("expected the rule's refusal first, got %d", recorder.Code)
     }
 }
+
+type privateMarkTestRule struct {
+    applies bool
+}
+
+func (instance *privateMarkTestRule) Applies(request httpcontract.Request) bool { return instance.applies }
+
+func (instance *privateMarkTestRule) Check(runtimeInstance containercontract.Runtime, request httpcontract.Request) error {
+    return nil
+}
+
+func TestSecurityResolutionListener_AFirewallRuleThatAdmittedTheRequestMarksItsAnswerPrivate(t *testing.T) {
+    for _, applies := range []bool{true, false} {
+        kernel := newTestKernel()
+        runtimeInstance := newTestRuntime()
+
+        firewall := NewCompiledFirewall(CompiledFirewallConfig{
+            Name:               "partner",
+            Matcher:            &resolutionListenerTestMatcher{matches: true},
+            MatcherDescription: "matcher:partner",
+            Rules:              []securitycontract.Rule{&privateMarkTestRule{applies: applies}},
+            TokenSource:        &resolutionListenerTestTokenSource{resolveToken: NewAnonymousToken()},
+        })
+
+        RegisterKernelSecurityResolutionListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+
+        request := newSecurityTestRequest("GET", "/partner/pricelist.pdf", nil, runtimeInstance)
+        requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+        if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != err {
+            t.Fatalf("unexpected error: %v", err)
+        }
+
+        if nil != requestEvent.Refusal() {
+            t.Fatalf("expected the request admitted, got %v", requestEvent.Refusal())
+        }
+
+        if applies != httpPkg.ResponseMarkedPrivate(request) {
+            t.Fatalf("expected the request marked private when a firewall rule applied: %v", applies)
+        }
+    }
+}

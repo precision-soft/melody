@@ -41,6 +41,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/security"
     "github.com/precision-soft/melody/v4/security/accesscontrol"
+    securityconfig "github.com/precision-soft/melody/v4/security/config"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/precision-soft/melody/v4/session"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
@@ -2128,6 +2129,79 @@ func TestApplication_DefaultHeaders_OnAStaticFile(t *testing.T) {
     }
 
     assertDefaultSecurityHeaders(t, "static file", recorder.Result().Header)
+}
+
+type privateStaticTestModule struct {
+    fakeModule
+}
+
+func (instance *privateStaticTestModule) RegisterSecurity(builder *securityconfig.Builder) {
+    builder.SetGlobal(securityconfig.GlobalConfig{
+        AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}})}),
+        AccessDecisionManager: security.NewAccessDecisionManager(
+            securitycontract.DecisionStrategyAffirmative,
+            []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+    })
+    builder.AddFirewall(
+        "main",
+        security.NewPathPrefixMatcher("/"),
+        security.NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+            return security.NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil), nil
+        }, security.ResolverTokenSourceConfig{}),
+        securityconfig.FirewallConfig{},
+    )
+}
+
+func TestApplication_AStaticFileARoleRuleCoversIsAnsweredPrivate(t *testing.T) {
+    applicationInstance := bootServingTestApplication(t, config.EnvironmentDevelopment, ApplicationConfig{}, func(applicationInstance *Application) {
+        applicationInstance.RegisterModule(&privateStaticTestModule{fakeModule: fakeModule{name: "private-static"}})
+    })
+
+    recorder := serveTestRequest(t, applicationInstance, httptest.NewRequest(nethttp.MethodGet, "/"+servingTestStaticFile, nil))
+    if nethttp.StatusOK != recorder.Code || "body{}" != recorder.Body.String() {
+        t.Fatalf("expected the static file served to the admitted client, got %d %q", recorder.Code, recorder.Body.String())
+    }
+
+    if "private, max-age=3600" != recorder.Result().Header.Get("Cache-Control") {
+        t.Fatalf("expected the covered static file answered private, got %q", recorder.Result().Header.Get("Cache-Control"))
+    }
+}
+
+func TestApplication_AStaticFileARoleRuleCoversIsRevalidatedPrivate(t *testing.T) {
+    applicationInstance := bootServingTestApplication(t, config.EnvironmentDevelopment, ApplicationConfig{}, func(applicationInstance *Application) {
+        applicationInstance.RegisterModule(&privateStaticTestModule{fakeModule: fakeModule{name: "private-static"}})
+    })
+
+    first := serveTestRequest(t, applicationInstance, httptest.NewRequest(nethttp.MethodGet, "/"+servingTestStaticFile, nil))
+    entityTag := first.Result().Header.Get("ETag")
+    if "" == entityTag {
+        t.Fatalf("expected the first answer to carry an entity tag")
+    }
+
+    conditional := httptest.NewRequest(nethttp.MethodGet, "/"+servingTestStaticFile, nil)
+    conditional.Header.Set("If-None-Match", entityTag)
+
+    recorder := serveTestRequest(t, applicationInstance, conditional)
+    if nethttp.StatusNotModified != recorder.Code {
+        t.Fatalf("expected 304, got %d", recorder.Code)
+    }
+
+    if "private, max-age=3600" != recorder.Result().Header.Get("Cache-Control") {
+        t.Fatalf("expected the revalidated covered file answered private, got %q", recorder.Result().Header.Get("Cache-Control"))
+    }
+}
+
+func TestApplication_AStaticFileAPublicRuleCoversStaysPublic(t *testing.T) {
+    applicationInstance := bootHeadersTestApplication(t, config.EnvironmentDevelopment, ApplicationConfig{})
+
+    recorder := serveTestRequest(t, applicationInstance, httptest.NewRequest(nethttp.MethodGet, "/"+servingTestStaticFile, nil))
+    if nethttp.StatusOK != recorder.Code {
+        t.Fatalf("expected the static file served, got %d", recorder.Code)
+    }
+
+    if "public, max-age=3600" != recorder.Result().Header.Get("Cache-Control") {
+        t.Fatalf("expected the static file a public rule covers answered public, got %q", recorder.Result().Header.Get("Cache-Control"))
+    }
 }
 
 func TestApplication_DefaultHeaders_OnAJsonRoute(t *testing.T) {

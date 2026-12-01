@@ -8,6 +8,7 @@ import (
     "testing"
     "time"
 
+    bagcontract "github.com/precision-soft/melody/v4/bag/contract"
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/event"
@@ -1797,5 +1798,93 @@ func TestSecurityListeners_MaySkipTheRequiredListeners(t *testing.T) {
 
     if 2 != found {
         t.Fatalf("expected both security listeners on kernel.request, found %d", found)
+    }
+}
+
+func TestAccessControlListener_MarksTheResponsePrivateWhereAFirewallOrANonPublicRuleCoversThePath(t *testing.T) {
+    newRules := func() *AccessControl {
+        return NewAccessControl([]AccessControlRule{
+            accesscontrol.NewSegmentPrefixRule("/assets", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+            accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
+        })
+    }
+
+    newFirewall := func(accessControl *AccessControl) *CompiledFirewall {
+        return NewCompiledFirewall(CompiledFirewallConfig{
+            TokenSource:                 &doorTokenSource{},
+            Name:                        "main",
+            Matcher:                     NewPathPrefixMatcher("/"),
+            MatcherDescription:          "m",
+            AccessControl:               accessControl,
+            AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
+            RoleHierarchySource:         SourceFirewall,
+            AccessDecisionManagerSource: SourceFirewall,
+            AccessControlSource:         SourceFirewall,
+        })
+    }
+
+    for _, testCase := range []struct {
+        name          string
+        firewall      bool
+        firewallRules *AccessControl
+        globalRules   *AccessControl
+        path          string
+        marked        bool
+    }{
+        {name: "firewall and a role rule", firewall: true, firewallRules: newRules(), path: "/admin/a.txt", marked: true},
+        {name: "firewall and a public rule", firewall: true, firewallRules: newRules(), path: "/assets/a.css", marked: false},
+        {name: "firewall and no rule matching", firewall: true, firewallRules: newRules(), path: "/other/a.txt", marked: true},
+        {name: "firewall and no access control at all", firewall: true, path: "/other/a.txt", marked: true},
+        {name: "no firewall and a global role rule", globalRules: newRules(), path: "/admin/a.txt", marked: true},
+        {name: "no firewall and a global public rule", globalRules: newRules(), path: "/assets/a.css", marked: false},
+        {name: "no firewall and no global rule matching", globalRules: newRules(), path: "/other/a.txt", marked: false},
+        {name: "no firewall and no access control", path: "/other/a.txt", marked: false},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            kernel := newTestKernel()
+            runtimeInstance := newTestRuntime()
+
+            firewalls := []*CompiledFirewall{}
+            if true == testCase.firewall {
+                firewall := newFirewall(testCase.firewallRules)
+                firewalls = append(firewalls, firewall)
+                SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil)))
+            }
+
+            RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(firewalls, testCase.globalRules)))
+
+            request := newSecurityTestRequest("GET", testCase.path, nil, runtimeInstance)
+            requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+            if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != err {
+                t.Fatalf("unexpected error: %v", err)
+            }
+
+            if testCase.marked != httpPkg.ResponseMarkedPrivate(request) {
+                t.Fatalf("expected %q marked private: %v", testCase.path, testCase.marked)
+            }
+        })
+    }
+}
+
+type nilAttributesAccessControlRequest struct {
+    httpcontract.Request
+}
+
+func (instance *nilAttributesAccessControlRequest) Attributes() bagcontract.ParameterBag { return nil }
+
+func TestAccessControlListener_AMarkThatCannotBeWrittenFailsTheRequestClosed(t *testing.T) {
+    kernel := newTestKernel()
+    runtimeInstance := newTestRuntime()
+
+    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{
+        accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
+    }))))
+
+    request := &nilAttributesAccessControlRequest{Request: newSecurityTestRequest("GET", "/report.pdf", nil, runtimeInstance)}
+    requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+    if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil == err {
+        t.Fatalf("expected the unwritable mark to fail the request")
     }
 }

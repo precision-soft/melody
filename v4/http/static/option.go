@@ -22,7 +22,7 @@ const DefaultAllowedDotPrefix = ".well-known"
 /* AllowedDotPrefixAll is the AllowedDotPrefixList entry that admits every dot-prefixed element at any depth, for a deployment serving a tree whose dot directories it means to publish. */
 const AllowedDotPrefixAll = "*"
 
-/* Config is what a file server serves and how. A field left out takes its default: the filesystem mode, the "public" directory under the root ".", "index.html", no strip prefix, Cache-Control with a 3600s max-age and strong entity tags, ".well-known" the one dot-prefixed element retrieved, no path excluded. NewFileServer copies it, lists included, so the server is immutable once built. */
+/* Config is what a file server serves and how. A field left out takes its default: the filesystem mode, the "public" directory under the root ".", "index.html", no strip prefix, Cache-Control public with a 3600s max-age, private on a request http.MarkResponsePrivate marked, and strong entity tags, ".well-known" the one dot-prefixed element retrieved, no path excluded. NewFileServer copies it, lists included, so the server is immutable once built. */
 type Config struct {
     /* Mode is filesystem or embedded; "" reads as filesystem. */
     Mode Mode
@@ -36,11 +36,14 @@ type Config struct {
     /* StripPrefix is the leading path cut from a request before the file is looked up; it must start with a slash, refused otherwise naming the field, and "" strips nothing. */
     StripPrefix string
 
-    /* CacheDisabled sends no Cache-Control, ETag or Last-Modified, so no conditional request can be answered 304. */
+    /* CacheDisabled sends no ETag or Last-Modified, so no conditional request can be answered 304, and no Cache-Control but a bare private on a request http.MarkResponsePrivate marked. */
     CacheDisabled bool
 
     /* CacheMaxAge is the max-age in seconds written while the cache is on: 3600 by default, at least 0, which is "always revalidate", unlimited refused. It is refused beside CacheDisabled. */
     CacheMaxAge bound.Count
+
+    /* PrivateMarkIgnored answers a request http.MarkResponsePrivate marked as an unmarked one, public while the cache is on, for a server whose files are the same for every client and meant for a shared cache. The security listeners mark a request a firewall rule admitted, an access rule other than PUBLIC_ACCESS claims, or a firewall covers with no access rule claiming it. */
+    PrivateMarkIgnored bool
 
     WeakEtag bool
 
@@ -71,6 +74,8 @@ type fileServerConfig struct {
     enableCache     bool
     cacheMaxAge     int
     weakEtag        bool
+
+    privateMarkIgnored bool
 
     allowedDotPrefixList []string
     excludedPathList     []string
@@ -162,6 +167,7 @@ func resolveFileServerConfig(config Config) *fileServerConfig {
         enableCache:          false == config.CacheDisabled,
         cacheMaxAge:          cacheMaxAge.Value,
         weakEtag:             config.WeakEtag,
+        privateMarkIgnored:   config.PrivateMarkIgnored,
         allowedDotPrefixList: copyAllowedDotPrefixList(config.AllowedDotPrefixList),
         excludedPathList:     copyExcludedPathList(config.ExcludedPathList),
     }

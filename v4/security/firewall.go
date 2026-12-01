@@ -34,6 +34,17 @@ type Firewall struct {
     rules []securitycontract.Rule
 }
 
+/* appliesTo answers whether a rule of the firewall applies to the request, so an admitted request is known to have passed a gate of its own */
+func (instance *Firewall) appliesTo(request httpcontract.Request) bool {
+    for _, rule := range instance.rules {
+        if true == rule.Applies(request) {
+            return true
+        }
+    }
+
+    return false
+}
+
 /* Check refuses a nil runtime before the first rule. */
 func (instance *Firewall) Check(runtimeInstance containercontract.Runtime, request httpcontract.Request) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "security.Firewall.Check"); nil != refuseErr {
