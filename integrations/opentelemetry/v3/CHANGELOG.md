@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.2.3] - 2026-12-02 - Route Pattern on the Lifecycle Span
+
+### Changed
+
+- `go.mod`: requires `github.com/precision-soft/melody/v3` at `v3.14.7`, raised from `v3.14.3`, the lowest framework version that carries `http.WithMatchedRouteRecorder`; a module that requires this release is pulled up to it.
+
 ### Security
 
-- `handler_decorator.go`: **Behavioural change**: the lifecycle span carries `http.route` and is named `{method} {route}`, where it carried the raw `url.path`, so a secret path segment no longer reaches the tracing backend; an unrouted request keeps the method alone, and the new `HandlerDecoratorConfig.RawPathRecorded` puts `url.path` back. Needs the framework's `http.WithMatchedRouteRecorder`. See the framework's `UPGRADE.md`.
+- `handler_decorator.go`: **Behavioural change**: the lifecycle span carries `http.route` and is named `{method} {route}`, where it carried the raw `url.path`, so a secret path segment no longer reaches the tracing backend; an unrouted request keeps the method alone, and the new `HandlerDecoratorConfig.RawPathRecorded` puts `url.path` back. Needs the framework's `http.WithMatchedRouteRecorder`, from `v3.14.7`. See the framework's `UPGRADE.md`.
 
 ## [v3.2.2] - 2026-11-07 - Dependency Advisories
 
@@ -82,7 +88,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 [v3.0.0]: https://github.com/precision-soft/melody/releases/tag/integrations/opentelemetry/v3.0.0
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.2...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.3...HEAD
+
+[v3.2.3]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.2...integrations/opentelemetry/v3.2.3
 
 [v3.2.2]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.1...integrations/opentelemetry/v3.2.2
 
