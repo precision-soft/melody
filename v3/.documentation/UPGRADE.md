@@ -943,6 +943,14 @@ to an hour.
 
 **Remedy.** Configure `WithRevocationEpochRetention` to at least the longest token lifetime you mint — a boundary outliving every token it can refuse changes nothing thereafter. Fix any negative duration the boot now rejects; the sign was never doing what its author meant.
 
+### Bunorm audit: a field with an option-first tag is ignored by its Go name
+
+**What changed.** An `IgnoredFields` entry, on the registry or on an entity, also matches the Go name of a field whose bun tag starts with an option, `bun:"type:jsonb"`; such a field is still recorded under that token, and a tagged column is still ignored only by its column name.
+
+**Symptom.** A field ignored by its Go name was written to the trail in clear, because the trail recorded it under the tag token and the entry matched nothing.
+
+**Remedy.** None needed; an entry naming the token keeps working. A trail written before the upgrade may hold the values of such fields and is cleaned by the application.
+
 ### Bunorm: the registry refuses new callers while a pool is still closing
 
 **What changed.** `ManagerRegistry.Close` marked the registry closed and then held the registry lock for the whole teardown, closing every manager and every migration database inside the critical section. It now publishes the flag under the lock, takes a snapshot of the two maps, releases the lock, and closes the pools outside it.

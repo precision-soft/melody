@@ -1202,3 +1202,45 @@ func TestChangeSet_RedactsAnEmptyContainerOfAnEncryptedCarryingType(t *testing.T
         t.Fatalf("expected the encrypted-carrying container to be redacted by its type alone, got old=%v", changes[0].Old)
     }
 }
+
+func TestChangeSet_AnOptionFirstTagKeepsItsRecordedNameAndIsIgnoredByItsGoName(t *testing.T) {
+    type optionFirst struct {
+        Id       int64  `bun:"id,pk"`
+        Document string `bun:"type:jsonb"`
+        Counter  int64  `bun:"default:0"`
+    }
+
+    before := optionFirst{Id: 1, Document: "{\"a\":1}", Counter: 1}
+    after := optionFirst{Id: 1, Document: "{\"a\":2}", Counter: 2}
+
+    changes := changeSetWithIgnore(before, after, nil)
+    for _, name := range []string{"type:jsonb", "default:0"} {
+        if _, found := findChange(changes, name); false == found {
+            t.Fatalf("expected a change still recorded under %s, got %+v", name, changes)
+        }
+    }
+
+    for _, ignoreName := range []string{"Document", "type:jsonb"} {
+        ignored := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}})
+        if 1 != len(ignored) {
+            t.Fatalf("expected only Counter recorded when %s is ignored, got %+v", ignoreName, ignored)
+        }
+        for _, change := range ignored {
+            if "{\"a\":2}" == change.New {
+                t.Fatalf("expected the value ignored as %s absent from the trail, got %+v", ignoreName, ignored)
+            }
+        }
+    }
+}
+
+func TestChangeSet_ATaggedColumnIsNotIgnoredByItsGoName(t *testing.T) {
+    type taggedColumn struct {
+        Id     int64  `bun:"id,pk"`
+        Status string `bun:"state"`
+    }
+
+    changes := changeSetWithIgnore(taggedColumn{Id: 1, Status: "a"}, taggedColumn{Id: 1, Status: "b"}, map[string]struct{}{"Status": {}})
+    if _, found := findChange(changes, "state"); false == found {
+        t.Fatalf("expected the column ignored only by its recorded name, got %+v", changes)
+    }
+}

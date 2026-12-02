@@ -141,7 +141,13 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
             }
         }
 
-        if _, ignored := ignore[name]; true == ignored {
+        _, ignored := ignore[name]
+        /* a field recorded under an option-first tag token is also ignored by its Go name, the name a caller can know it by */
+        if false == ignored && true == strings.Contains(name, ":") {
+            _, ignored = ignore[field.Name]
+        }
+
+        if true == ignored {
             continue
         }
 

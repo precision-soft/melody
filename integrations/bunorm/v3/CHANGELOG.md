@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `audit`: **Behavioural change**: a field whose bun tag starts with an option, `bun:"type:jsonb"`, is ignored by its Go name as well as by the token the trail records it under, where an `IgnoredFields` entry naming the Go field matched nothing and the value reached the trail in clear; the recorded name is unchanged, and a tagged column is still ignored only by its column name.
+
 ## [v3.6.8] - 2026-11-17 - Encrypt Migrator Judges Its Spec
 
 ### Fixed

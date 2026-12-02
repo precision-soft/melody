@@ -87,6 +87,8 @@ registry := audit.NewRegistry("melody_audit", "updated_at"). // global ignored f
 registry.EnsureSchema(ctx, auditDb) // create audit + transaction tables if absent
 ```
 
+An ignored field is named as the trail records it, its column name. A field whose bun tag starts with an option, `bun:"type:jsonb"`, is recorded under that token and is ignored by it or by its Go name.
+
 Group one unit of work's entries under a shared `melody_audit_transaction` row:
 
 ```go
