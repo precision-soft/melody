@@ -202,6 +202,8 @@ services:
         image: localstack/localstack:3.8
         profiles: [ 'all' ]
         restart: 'no'
+        mem_limit: ${LOCALSTACK_MEMORY_LIMIT:-4g}
+        memswap_limit: ${LOCALSTACK_MEMORY_LIMIT:-4g}
         environment:
             SERVICES: s3
             DEFAULT_REGION: eu-central-1

@@ -234,3 +234,33 @@ func TestApiCreateHandlerEndsWithTheRequest(t *testing.T) {
         t.Fatal("the account reached the directory after its request had ended")
     }
 }
+
+func TestApiCreateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"))
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+    cases := []struct {
+        contentType string
+        body        string
+        status      int
+        message     string
+    }{
+        {"text/plain", `{"username":"typed-account","password":"a-password"}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
+        {"", `{"username":"typed-account","password":"a-password"}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
+        {"application/json", `{"username":"typed-account","password":"a-password"}{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", `{"username":"typed-account","password":"a-password"} ]`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", `{"username":"typed-account","password":["a-password"]}`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", ``, nethttp.StatusBadRequest, "empty request body"},
+    }
+
+    for _, testCase := range cases {
+        statusCode, body := callDoorSending(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil, testCase.body, 0, testCase.contentType)
+        if testCase.status != statusCode || false == strings.Contains(body, testCase.message) {
+            t.Fatalf("%s %q: expected %d with %q, got %d: %s", testCase.contentType, testCase.body, testCase.status, testCase.message, statusCode, body)
+        }
+    }
+
+    if _, exists, _ := userRepository.FindByUsername(context.Background(), "typed-account"); true == exists {
+        t.Fatal("expected nothing stored from a refused body")
+    }
+}

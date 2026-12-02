@@ -11,6 +11,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
 )
@@ -31,81 +32,82 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "id is required"), nil
         }
 
-        var dto adminUserUpdateRequest
-        decodeErr := decodeOneDocument(request.HttpRequest().Body, &dto)
-        if nil != decodeErr {
-            return presenter.ApiRefusalOfDecodedBody(runtimeInstance, request, decodeErr), nil
-        }
+        updateUser := melodyhttp.JsonHandler(
+            func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateRequest) (melodyhttpcontract.Response, error) {
+                /* the change carries only what the body names: an omitted username, password or role list is never written, so the directory keeps whatever it holds when the locked write runs */
+                change := repository.UserChange{}
 
-        /* the change carries only what the body names: an omitted username, password or role list is never written, so the directory keeps whatever it holds when the locked write runs */
-        change := repository.UserChange{}
+                normalizedUsername := strings.TrimSpace(dto.Username)
+                if "" != normalizedUsername {
+                    /* the username becomes a cache key component and a 255-byte column, so a longer spelling is turned away before the row lands */
+                    if false == service.CacheSafeIdentifier(repository.NormalizedUsername(normalizedUsername)) {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username must stay within 255 bytes"), nil
+                    }
 
-        normalizedUsername := strings.TrimSpace(dto.Username)
-        if "" != normalizedUsername {
-            /* the username becomes a cache key component and a 255-byte column, so a longer spelling is turned away before the row lands */
-            if false == service.CacheSafeIdentifier(repository.NormalizedUsername(normalizedUsername)) {
-                return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username must stay within 255 bytes"), nil
-            }
+                    change.Username = &normalizedUsername
+                }
 
-            change.Username = &normalizedUsername
-        }
+                normalizedPassword := strings.TrimSpace(dto.Password)
+                if "" != normalizedPassword {
+                    /* bcrypt reads at most 72 bytes of the plaintext, so a longer password is refused as the caller's mistake */
+                    if security.PasswordMaximumBytes < len(normalizedPassword) {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, security.PasswordTooLongMessage), nil
+                    }
 
-        normalizedPassword := strings.TrimSpace(dto.Password)
-        if "" != normalizedPassword {
-            /* bcrypt reads at most 72 bytes of the plaintext, so a longer password is refused as the caller's mistake */
-            if security.PasswordMaximumBytes < len(normalizedPassword) {
-                return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, security.PasswordTooLongMessage), nil
-            }
+                    /* hashed before the write door is entered, so the row's lock is never held across bcrypt */
+                    passwordHash, hashErr := security.HashPassword(normalizedPassword)
+                    if nil != hashErr {
+                        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to hash password", hashErr), nil
+                    }
 
-            /* hashed before the write door is entered, so the row's lock is never held across bcrypt */
-            passwordHash, hashErr := security.HashPassword(normalizedPassword)
-            if nil != hashErr {
-                return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to hash password", hashErr), nil
-            }
+                    change.PasswordHash = &passwordHash
+                }
 
-            change.PasswordHash = &passwordHash
-        }
+                if commaRole, hasCommaRole := roleContainingComma(dto.Roles); true == hasCommaRole {
+                    return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "role "+commaRole+" must not contain commas"), nil
+                }
 
-        if commaRole, hasCommaRole := roleContainingComma(dto.Roles); true == hasCommaRole {
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "role "+commaRole+" must not contain commas"), nil
-        }
+                if unknownRole, hasUnknownRole := roleOutsideTheVocabulary(dto.Roles); true == hasUnknownRole {
+                    return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "role "+unknownRole+" is not one this application knows ("+strings.Join(entity.KnownRoleList(), ", ")+")"), nil
+                }
 
-        if unknownRole, hasUnknownRole := roleOutsideTheVocabulary(dto.Roles); true == hasUnknownRole {
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "role "+unknownRole+" is not one this application knows ("+strings.Join(entity.KnownRoleList(), ", ")+")"), nil
-        }
+                change.Roles = rolesForUpdate(dto.Roles)
 
-        change.Roles = rolesForUpdate(dto.Roles)
+                actorUserId, _ := Actor(runtimeInstance)
 
-        actorUserId, _ := Actor(runtimeInstance)
+                updatedUser, updated, updateErr := service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).Update(
+                    runtimeInstance,
+                    id,
+                    change,
+                    refusingAnotherAdmin(actorUserId),
+                )
+                if nil != updateErr {
+                    if true == errors.Is(updateErr, errAnotherAdmin) {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusForbidden, "cannot modify another admin"), nil
+                    }
 
-        updatedUser, updated, updateErr := service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).Update(
-            runtimeInstance,
-            id,
-            change,
-            refusingAnotherAdmin(actorUserId),
+                    /* the locked read and the unique index both answer this refusal: a rename onto a taken name is the caller's 400 */
+                    if true == errors.Is(updateErr, repository.ErrUsernameAlreadyExists) {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username already exists"), nil
+                    }
+
+                    return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to update user", updateErr), nil
+                }
+
+                if false == updated {
+                    return presenter.ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"), nil
+                }
+
+                return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{
+                    "id":       updatedUser.Id,
+                    "username": updatedUser.Username,
+                    "roles":    append([]string{}, updatedUser.Roles...),
+                }), nil
+            },
+            melodyhttp.JsonHandlerConfig{ErrorResponder: presenter.ApiJsonErrorResponder},
         )
-        if nil != updateErr {
-            if true == errors.Is(updateErr, errAnotherAdmin) {
-                return presenter.ApiError(runtimeInstance, request, nethttp.StatusForbidden, "cannot modify another admin"), nil
-            }
 
-            /* the locked read and the unique index both answer this refusal: a rename onto a taken name is the caller's 400 */
-            if true == errors.Is(updateErr, repository.ErrUsernameAlreadyExists) {
-                return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username already exists"), nil
-            }
-
-            return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to update user", updateErr), nil
-        }
-
-        if false == updated {
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"), nil
-        }
-
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{
-            "id":       updatedUser.Id,
-            "username": updatedUser.Username,
-            "roles":    append([]string{}, updatedUser.Roles...),
-        }), nil
+        return updateUser(runtimeInstance, writer, request)
     }
 }
 
@@ -118,7 +120,8 @@ func Actor(runtimeInstance melodycontainercontract.Runtime) (string, []string) {
     return token.UserIdentifier(), token.Roles()
 }
 
-type adminUserUpdateRequest struct {
+/* bound by the openapi descriptor in config; keep it exported */
+type UpdateRequest struct {
     Username string   `json:"username"`
     Password string   `json:"password"`
     Roles    []string `json:"roles"`

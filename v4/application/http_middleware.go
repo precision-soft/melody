@@ -36,7 +36,6 @@ type httpMiddlewareRegistry struct {
     securityHeaders *middleware.SecurityHeaders
     definitions     []middlewarepipeline.HttpMiddlewareDefinition
     customIndex     int
-    lastBuildReport *middlewarepipeline.MiddlewareBuildReport
 }
 
 type httpMiddlewareChain = []httpcontract.Middleware
@@ -161,32 +160,21 @@ func (instance *httpMiddlewareRegistry) useFactories(moduleName string, priority
     }
 }
 
-/* lastPipelineBuildReport answers the report of the last pipeline build, an empty report before the first. */
-func (instance *httpMiddlewareRegistry) lastPipelineBuildReport() *middlewarepipeline.MiddlewareBuildReport {
-    if nil == instance.lastBuildReport {
-        return &middlewarepipeline.MiddlewareBuildReport{}
-    }
-
-    return instance.lastBuildReport
-}
-
 func (instance *httpMiddlewareRegistry) all(kernelInstance kernelcontract.Kernel) httpMiddlewareChain {
     builder := middlewarepipeline.NewBuilder(instance.defaultDefinitions(kernelInstance))
     builder.Add(instance.definitions)
 
-    middlewares, report, buildErr := builder.Build(kernelInstance, MiddlewareGroupHttp)
+    middlewares, _, buildErr := builder.Build(kernelInstance, MiddlewareGroupHttp)
     if nil != buildErr {
         exception.Panic(
             exception.NewError("failed to build middleware pipeline", nil, buildErr),
         )
     }
 
-    instance.lastBuildReport = report
-
     return middlewares
 }
 
-/* describe answers what all() would build without running any factory or touching the last build report, so a console command can list the pipeline of a process that never serves */
+/* describe answers what all() would build without running any factory, so a console command can list the pipeline of a process that never serves */
 func (instance *httpMiddlewareRegistry) describe(kernelInstance kernelcontract.Kernel) ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
     builder := middlewarepipeline.NewBuilder(instance.defaultDefinitions(kernelInstance))
     builder.Add(instance.definitions)
@@ -194,7 +182,7 @@ func (instance *httpMiddlewareRegistry) describe(kernelInstance kernelcontract.K
     return builder.Describe(kernelInstance.Environment(), MiddlewareGroupHttp)
 }
 
-/* buildForInspection runs the real build for an explicit --build request, answering the error instead of panicking and leaving the last build report to the serving path */
+/* buildForInspection runs the real build for an explicit --build request, answering the error instead of panicking */
 func (instance *httpMiddlewareRegistry) buildForInspection(kernelInstance kernelcontract.Kernel) ([]httpcontract.Middleware, error) {
     builder := middlewarepipeline.NewBuilder(instance.defaultDefinitions(kernelInstance))
     builder.Add(instance.definitions)

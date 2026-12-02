@@ -38,7 +38,7 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
 
             return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusCreated, MapCurrencies([]*entity.Currency{currency})[0]), nil
         },
-        melodyhttp.JsonHandlerConfig{ErrorResponder: apiJsonErrorResponder},
+        melodyhttp.JsonHandlerConfig{ErrorResponder: presenter.ApiJsonErrorResponder},
     )
 
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
@@ -73,15 +73,6 @@ func createRefusal(
     }
 
     return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to create currency", createErr)
-}
-
-/* apiJsonErrorResponder answers through ApiRefusal, so a validation failure is rendered field by field and any other refusal keeps its generic message with the decoder's diagnosis in the debug-gated context. */
-func apiJsonErrorResponder(
-    runtimeInstance melodycontainercontract.Runtime,
-    request melodyhttpcontract.Request,
-    refusal melodyhttp.JsonHandlerRefusal,
-) (melodyhttpcontract.Response, error) {
-    return presenter.ApiRefusal(runtimeInstance, request, refusal.Status, refusal.Message, refusal.Cause), nil
 }
 
 /* bound by the openapi descriptor in config; keep it exported */

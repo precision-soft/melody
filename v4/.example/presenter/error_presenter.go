@@ -245,18 +245,13 @@ func ApiRefusalOfInvalidBody(
     return ApiRefusal(runtimeInstance, request, nethttp.StatusBadRequest, "validation failed", validationErr)
 }
 
-/* ApiRefusalOfDecodedBody answers a body a door decoded by hand and could not read: one past the kernel's body limit is the client's too large a payload, answered 413 as the framework answers it on a bind, and any other failure is the client's unreadable json. */
-func ApiRefusalOfDecodedBody(
+/* ApiJsonErrorResponder is the ErrorResponder every json door of the example hands melodyhttp.JsonHandler: it answers through ApiRefusal, so a validation failure is rendered field by field and any other refusal keeps its generic message with the decoder's diagnosis in the debug-gated context. It returns the response: a responder that answers nothing leaves the framework's own refusal standing. */
+func ApiJsonErrorResponder(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
-    decodeErr error,
-) melodyhttpcontract.Response {
-    var maxBytesErr *nethttp.MaxBytesError
-    if true == errors.As(decodeErr, &maxBytesErr) {
-        return ApiError(runtimeInstance, request, nethttp.StatusRequestEntityTooLarge, "payload too large")
-    }
-
-    return ApiRefusal(runtimeInstance, request, nethttp.StatusBadRequest, "invalid json", decodeErr)
+    refusal melodyhttp.JsonHandlerRefusal,
+) (melodyhttpcontract.Response, error) {
+    return ApiRefusal(runtimeInstance, request, refusal.Status, refusal.Message, refusal.Cause), nil
 }
 
 /* ApiRefusal renders a refusal a json-binding door made before the handler ran, the decoder's or the validator's. A validation failure is rendered field by field, one errors entry per violated field, the same public collection the framework's exception listener projects. Every other refusal keeps its generic public message with the cause in the debug-gated context, because the decoder's diagnosis names internals. */

@@ -77,8 +77,8 @@ func TestHttpMiddlewareAll_BuildsWithAHealthyFactory(t *testing.T) {
         t.Fatalf("expected the static middleware and the factory's middleware in the chain, got %d", len(middlewares))
     }
 
-    if false == strings.Contains(strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","), "factory.1.0") {
-        t.Fatalf("expected the factory's definition among the selected names, got %v", middleware.lastPipelineBuildReport().SelectedNames())
+    if false == strings.Contains(strings.Join(describedSelectedNames(t, middleware), ","), "factory.1.0") {
+        t.Fatalf("expected the factory's definition among the selected names, got %v", describedSelectedNames(t, middleware))
     }
 }
 
@@ -125,8 +125,6 @@ func TestHttpMiddlewareDescribe_RunsNoFactoryAndNamesTheRegisteredFunction(t *te
 
     applicationInstance.Boot()
 
-    reportBefore := applicationInstance.httpMiddlewares.lastBuildReport
-
     descriptions, _, describeErr := applicationInstance.httpMiddlewares.describe(applicationInstance.kernel)
     if nil != describeErr {
         t.Fatalf("expected no error, got %v", describeErr)
@@ -134,10 +132,6 @@ func TestHttpMiddlewareDescribe_RunsNoFactoryAndNamesTheRegisteredFunction(t *te
 
     if 0 != factoryRuns {
         t.Fatalf("expected the description to run no factory, ran %d times", factoryRuns)
-    }
-
-    if reportBefore != applicationInstance.httpMiddlewares.lastBuildReport {
-        t.Fatal("expected the description to leave the last build report alone")
     }
 
     if 3 != len(descriptions) {
@@ -171,7 +165,7 @@ func TestHttpMiddlewareUse_TheZeroRegistrationInstallsNothing(t *testing.T) {
 
     middleware.all(newTestKernel())
 
-    if selectedNames := middleware.lastPipelineBuildReport().SelectedNames(); 1 != len(selectedNames) || MiddlewareNameStatic != selectedNames[0] {
+    if selectedNames := describedSelectedNames(t, middleware); 1 != len(selectedNames) || MiddlewareNameStatic != selectedNames[0] {
         t.Fatalf("expected only the static definition, got %v", selectedNames)
     }
 }
@@ -200,7 +194,7 @@ func TestHttpMiddlewareUse_InstallsTheMiddlewaresThenTheFactoriesInTheOrderGiven
 
     chain := middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","); "static,middleware.1.0,middleware.2.0,factory.3.0,factory.4.0" != selectedNames {
+    if selectedNames := strings.Join(describedSelectedNames(t, middleware), ","); "static,middleware.1.0,middleware.2.0,factory.3.0,factory.4.0" != selectedNames {
         t.Fatalf("expected the middlewares then the factories with consecutive indexes, got %s", selectedNames)
     }
 
@@ -250,7 +244,7 @@ func TestHttpMiddlewareUse_APriorityBelowTheStaticOneWrapsOutsideIt(t *testing.T
 
     middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","); "middleware.1.-2000,static,middleware.2.0" != selectedNames {
+    if selectedNames := strings.Join(describedSelectedNames(t, middleware), ","); "middleware.1.-2000,static,middleware.2.0" != selectedNames {
         t.Fatalf("expected the lower priority outside the static server and the default inside it, got %s", selectedNames)
     }
 }
@@ -290,7 +284,7 @@ func TestHttpMiddlewareUse_AFactoryTakesThePriorityOfItsRegistration(t *testing.
 
     middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","); "factory.1.-2000,static" != selectedNames {
+    if selectedNames := strings.Join(describedSelectedNames(t, middleware), ","); "factory.1.-2000,static" != selectedNames {
         t.Fatalf("expected the factory outside the static server, got %s", selectedNames)
     }
 }
@@ -455,4 +449,20 @@ func TestDefaultDefinitions_Disabled_OnlyStatic(t *testing.T) {
     if 1 != len(definitions) || MiddlewareNameStatic != definitions[0].Name {
         t.Fatalf("expected the static file server alone, got %+v", definitions)
     }
+}
+
+func describedSelectedNames(t *testing.T, registry *httpMiddlewareRegistry) []string {
+    t.Helper()
+
+    _, report, describeErr := registry.describe(newTestKernel())
+    if nil != describeErr {
+        t.Fatalf("expected no error describing the pipeline, got %v", describeErr)
+    }
+
+    /* the description stands in for the build only while both select the same definitions */
+    if chain := registry.all(newTestKernel()); len(chain) != len(report.SelectedNames()) {
+        t.Fatalf("expected the built chain to hold the %d described definitions, got %d", len(report.SelectedNames()), len(chain))
+    }
+
+    return report.SelectedNames()
 }

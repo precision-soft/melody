@@ -733,16 +733,24 @@ func TestApiErrorWithErr_FilesNothingForACauseAlreadyLogged(t *testing.T) {
     }
 }
 
-func TestApiRefusalOfDecodedBody_AnswersABodyPastTheLimit413AndAnyOtherFailure400(t *testing.T) {
+func TestApiJsonErrorResponder_KeepsTheRefusalsStatusAndHidesTheDecodersDiagnosis(t *testing.T) {
     runtimeInstance, request, _ := runtimeWithJournal(t)
 
-    _, readErr := io.ReadAll(nethttp.MaxBytesReader(httptest.NewRecorder(), io.NopCloser(strings.NewReader("a body longer than eight bytes")), 8))
-    if response := ApiRefusalOfDecodedBody(runtimeInstance, request, fmt.Errorf("decode: %w", readErr)); nethttp.StatusRequestEntityTooLarge != response.StatusCode() || false == strings.Contains(responseBodyOf(t, response), "payload too large") {
-        t.Fatalf("expected a body past the limit answered 413, got %d", response.StatusCode())
-    }
-
-    if response := ApiRefusalOfDecodedBody(runtimeInstance, request, errors.New("invalid character 'x' looking for beginning of value")); nethttp.StatusBadRequest != response.StatusCode() || false == strings.Contains(responseBodyOf(t, response), "invalid json") {
-        t.Fatalf("expected unreadable json answered 400, got %d", response.StatusCode())
+    for _, refusal := range []melodyhttp.JsonHandlerRefusal{
+        {Status: nethttp.StatusUnsupportedMediaType, Message: "unsupported media type"},
+        {Status: nethttp.StatusRequestEntityTooLarge, Message: "payload too large"},
+        {Status: nethttp.StatusBadRequest, Message: "invalid json", Cause: errors.New("invalid character 'x' looking for beginning of value")},
+    } {
+        response, responderErr := ApiJsonErrorResponder(runtimeInstance, request, refusal)
+        if nil != responderErr || nil == response {
+            t.Fatalf("expected a response, got %v", responderErr)
+        }
+        if refusal.Status != response.StatusCode() || false == strings.Contains(responseBodyOf(t, response), refusal.Message) {
+            t.Fatalf("expected %d with %q, got %d: %s", refusal.Status, refusal.Message, response.StatusCode(), responseBodyOf(t, response))
+        }
+        if true == strings.Contains(responseBodyOf(t, response), "looking for beginning") {
+            t.Fatalf("expected the decoder's diagnosis kept out of the public body, got %s", responseBodyOf(t, response))
+        }
     }
 }
 

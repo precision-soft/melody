@@ -50,7 +50,7 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
 
                 return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, MapCategories([]*entity.Category{category})[0]), nil
             },
-            melodyhttp.JsonHandlerConfig{ErrorResponder: apiJsonErrorResponder},
+            melodyhttp.JsonHandlerConfig{ErrorResponder: presenter.ApiJsonErrorResponder},
         )
 
         return updateCategory(runtimeInstance, writer, request)

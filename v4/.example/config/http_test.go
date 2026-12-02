@@ -549,11 +549,13 @@ func TestRegisterHttpRoutes_EveryJsonDoorDeclaresARequestTypeTheValidatorAdmits(
         route.CurrenciesApiUpdateName,
         route.ProductsApiCreateName,
         route.ProductsApiUpdateName,
+        route.UsersApiCreateName,
+        route.UsersApiUpdateName,
     }
 
     sort.Strings(declared)
     sort.Strings(expected)
     if strings.Join(expected, ",") != strings.Join(declared, ",") {
-        t.Fatalf("expected the nine json doors to declare their type, got %v", declared)
+        t.Fatalf("expected the eleven json doors to declare their type, got %v", declared)
     }
 }

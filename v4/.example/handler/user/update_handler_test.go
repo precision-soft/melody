@@ -344,3 +344,37 @@ func TestApiUpdateDoor_AnswersABodyPastTheLimit413(t *testing.T) {
         t.Fatal("expected nothing stored from a body never read")
     }
 }
+
+func TestApiUpdateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"), editor("editor-1"))
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+    cases := []struct {
+        contentType string
+        body        string
+        status      int
+        message     string
+    }{
+        {"text/plain", `{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
+        {"", `{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
+        {"application/json", `{"username":"renamed"}{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", `{"username":"renamed","roles":"` + entity.RoleAdmin + `"}`, nethttp.StatusBadRequest, "invalid json"},
+    }
+
+    for _, testCase := range cases {
+        statusCode, body := callDoorSending(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"}, testCase.body, 0, testCase.contentType)
+        if testCase.status != statusCode || false == strings.Contains(body, testCase.message) {
+            t.Fatalf("%s %q: expected %d with %q, got %d: %s", testCase.contentType, testCase.body, testCase.status, testCase.message, statusCode, body)
+        }
+    }
+
+    if _, exists, _ := userRepository.FindByUsername(context.Background(), "renamed"); true == exists {
+        t.Fatal("expected no rename from a refused body")
+    }
+
+    for _, role := range userRepository.storedRoles(t, "editor-1") {
+        if entity.RoleAdmin == role {
+            t.Fatalf("expected no role granted from a refused body, got %v", userRepository.storedRoles(t, "editor-1"))
+        }
+    }
+}

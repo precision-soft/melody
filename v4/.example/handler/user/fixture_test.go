@@ -2,6 +2,7 @@ package user
 
 import (
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
+    melodyvalidation "github.com/precision-soft/melody/v4/validation"
     "bytes"
     "context"
     "errors"
@@ -18,6 +19,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/service"
+    examplevalidation "github.com/precision-soft/melody/v4/.example/validation"
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
@@ -445,6 +447,15 @@ func adminRuntimeOverCache(t *testing.T, userRepository repository.UserRepositor
         t.Fatalf("register the user service: %v", registerErr)
     }
 
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodyvalidation.ServiceValidator,
+        func(resolver melodycontainercontract.Resolver) (*melodyvalidation.Validator, error) {
+            return examplevalidation.NewValidator(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
     runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
 
     firewall := melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{
@@ -488,9 +499,25 @@ func callDoorBoundedTo(
 ) (int, string) {
     t.Helper()
 
+    return callDoorSending(t, runtimeInstance, door, method, path, routeParameters, body, bodyLimit, "application/json")
+}
+
+func callDoorSending(
+    t *testing.T,
+    runtimeInstance melodycontainercontract.Runtime,
+    door melodyhttpcontract.Handler,
+    method string,
+    path string,
+    routeParameters map[string]string,
+    body string,
+    bodyLimit int64,
+    contentType string,
+) (int, string) {
+    t.Helper()
+
     recorder := httptest.NewRecorder()
     httpRequest := httptest.NewRequest(method, path, bytes.NewBufferString(body))
-    httpRequest.Header.Set("Content-Type", "application/json")
+    httpRequest.Header.Set("Content-Type", contentType)
     if 0 < bodyLimit {
         httpRequest.Body = nethttp.MaxBytesReader(recorder, httpRequest.Body, bodyLimit)
     }
@@ -501,6 +528,7 @@ func callDoorBoundedTo(
         melodyhttp.RequestConfig{
             RouteParameters: routeParameters,
             RequestContext:  melodyhttp.NewRequestContext("user-door-test", time.Now()),
+            MaxBodyBytes:    melodybound.Of(1 << 20),
         },
     )
 
