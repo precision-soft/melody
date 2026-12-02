@@ -6,6 +6,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 /* populated lazily, since tests assemble a bare Application without the constructor */
@@ -87,10 +88,14 @@ func (instance *moduleBootWarningRegistrar) DeclareBootWarning(name string, conf
 func (instance *moduleBootWarningRegistrar) AddBootWarning(warning applicationcontract.BootWarning) {
     instance.refuseSealed("AddBootWarning")
 
-    if owner, declaredByModule := instance.application.bootWarningOwners[warning.Name]; false == declaredByModule || owner != instance.moduleName {
+    instance.application.addModuleBootWarning(instance.moduleName, warning)
+}
+
+func (instance *Application) addModuleBootWarning(moduleName string, warning applicationcontract.BootWarning) {
+    if owner, declaredByModule := instance.bootWarningOwners[warning.Name]; false == declaredByModule || owner != moduleName {
         exception.Panic(exception.NewError(
             "a module added a boot warning under a name it did not declare",
-            exceptioncontract.Context{"module": instance.moduleName, "name": warning.Name},
+            exceptioncontract.Context{"module": moduleName, "name": warning.Name},
             nil,
         ))
     }
@@ -98,16 +103,73 @@ func (instance *moduleBootWarningRegistrar) AddBootWarning(warning applicationco
     if "" == warning.Message {
         exception.Panic(exception.NewError(
             "a module added a boot warning with an empty message",
-            exceptioncontract.Context{"module": instance.moduleName, "name": warning.Name},
+            exceptioncontract.Context{"module": moduleName, "name": warning.Name},
             nil,
         ))
     }
 
-    instance.application.bootWarnings = append(instance.application.bootWarnings, internal.BootWarning{
+    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
         Name:    warning.Name,
         Message: warning.Message,
         Context: warning.Context,
     })
+}
+
+func (instance *Application) bootModuleHttpRouteBootWarnings() {
+    instance.bootWarningRegistryOf()
+
+    for _, moduleInstance := range instance.modules {
+        /* the hook alone is asserted, so a module that declares no code is refused rather than skipped */
+        routeBootWarningModule, hasRouteBootWarnings := moduleInstance.(interface {
+            RegisterHttpRouteBootWarnings(registrar applicationcontract.HttpRouteBootWarningRegistrar)
+        })
+        if false == hasRouteBootWarnings {
+            continue
+        }
+
+        if _, isBootWarningModule := moduleInstance.(applicationcontract.BootWarningModule); false == isBootWarningModule {
+            exception.Panic(exception.NewError(
+                "a module adds http route boot warnings and declares no boot warning code: it implements RegisterHttpRouteBootWarnings without RegisterBootWarnings",
+                exceptioncontract.Context{"module": moduleInstance.Name()},
+                nil,
+            ))
+        }
+
+        routeBootWarningModule.RegisterHttpRouteBootWarnings(&httpRouteBootWarningRegistrar{
+            application: instance,
+            moduleName:  moduleInstance.Name(),
+        })
+    }
+
+    instance.httpRouteBootWarningRegistrarsSealed = true
+}
+
+type httpRouteBootWarningRegistrar struct {
+    application *Application
+    moduleName  string
+}
+
+/* a registrar kept past RegisterHttpRouteBootWarnings adds a warning no process writes */
+func (instance *httpRouteBootWarningRegistrar) refuseSealed(door string) {
+    if true == instance.application.httpRouteBootWarningRegistrarsSealed {
+        exception.Panic(exception.NewError(
+            "a module used its http route boot warning registrar after RegisterHttpRouteBootWarnings returned",
+            exceptioncontract.Context{"module": instance.moduleName, "door": door},
+            nil,
+        ))
+    }
+}
+
+func (instance *httpRouteBootWarningRegistrar) AddBootWarning(warning applicationcontract.BootWarning) {
+    instance.refuseSealed("AddBootWarning")
+
+    instance.application.addModuleBootWarning(instance.moduleName, warning)
+}
+
+func (instance *httpRouteBootWarningRegistrar) PathCoverage(path string) securitycontract.PathCoverage {
+    instance.refuseSealed("PathCoverage")
+
+    return instance.application.securityConfiguration.PathCoverage(path)
 }
 
 /* the codes are judged at boot, after the modules declared theirs; the syntax of the list was judged when the configuration was built */
@@ -131,3 +193,4 @@ func (instance *Application) refuseUnknownBootWarningCodes() {
 }
 
 var _ applicationcontract.BootWarningRegistrar = (*moduleBootWarningRegistrar)(nil)
+var _ applicationcontract.HttpRouteBootWarningRegistrar = (*httpRouteBootWarningRegistrar)(nil)

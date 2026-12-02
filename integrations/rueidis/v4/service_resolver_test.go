@@ -1,6 +1,7 @@
 package rueidis
 
 import (
+    "reflect"
     "context"
     "errors"
     "fmt"
@@ -216,6 +217,10 @@ func TestRegisterTokenStoreService_HandsTheConfigToTheStore(t *testing.T) {
 }
 
 func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
 

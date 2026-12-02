@@ -300,3 +300,17 @@ func TestNewFileStorage_RefusesAFileModeOutsideItsRuleNamingTheField(t *testing.
         }
     }
 }
+
+func TestFileStorage_LeavesOutAnIdTheStorageNeverAssigned(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "audit.log")
+
+    entry := Entry{Entity: "product", EntityId: "42", Operation: OperationInsert, Changes: `[]`, CreatedAt: time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)}
+    if saveErr := NewFileStorage(path, FileStorageConfig{}).Save(context.Background(), "melody_audit", []Entry{entry}); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    decodedEntry, _ := readFileStorageLine(t, path)["entry"].(map[string]any)
+    if _, present := decodedEntry["id"]; true == present {
+        t.Fatalf("expected no id key for an entry no storage numbered, got %v", decodedEntry)
+    }
+}

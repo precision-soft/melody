@@ -70,9 +70,7 @@ type LogoutConfig struct {
 }
 
 /* firewallDoorPathClaimer is the part of a matcher that can say at boot which paths it selects. */
-type firewallDoorPathClaimer interface {
-    ClaimsPath(path string) bool
-}
+type firewallDoorPathClaimer = securitycontract.PathClaimer
 
 type firewallDoorDeclaration struct {
     label             string

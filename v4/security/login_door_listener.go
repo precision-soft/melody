@@ -31,6 +31,19 @@ var ErrSecondFactorLocked = errors.New("second factor locked")
 /* ReasonSecondFactorLocked is the reason the 429 of a locked second factor carries in its context. */
 const ReasonSecondFactorLocked = "second_factor_locked"
 
+/* ErrConcurrentSignIn is the cause of the 409 a door answers when a concurrent sign-in rotated the session the request started from, a double submit's second request: the client reads the session the first one left. */
+var ErrConcurrentSignIn = errors.New("a concurrent sign-in rotated the session this request started from")
+
+/* ErrSessionEndedConcurrently is the cause of the 409 a door answers when a concurrent sign-out ended the session the request started from: the client is signed out and signs in again. */
+var ErrSessionEndedConcurrently = errors.New("a concurrent sign-out ended the session this request started from")
+
+const (
+    /* ReasonConcurrentSignIn is the reason the 409 of ErrConcurrentSignIn carries in its context. */
+    ReasonConcurrentSignIn = "concurrent_sign_in"
+    /* ReasonSessionEndedConcurrently is the reason the 409 of ErrSessionEndedConcurrently carries in its context. */
+    ReasonSessionEndedConcurrently = "session_ended_concurrently"
+)
+
 /* secondFactorLock answers the rejection of a locked second factor, nil for any other token */
 func secondFactorLock(token securitycontract.Token) securitycontract.TwoFactorRejection {
     rejection, reportsRejection := token.(securitycontract.TwoFactorRejection)
@@ -293,6 +306,12 @@ func serveLoginDoor(
             previousSessionId = sessionIdAtDoor
 
             if _, regenerateErr := http.RegenerateRequestSession(request); nil != regenerateErr {
+                if refusal := refuseConcurrentSessionChange(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, regenerateErr); nil != refusal {
+                    requestEvent.Refuse(refusal)
+
+                    return
+                }
+
                 requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, regenerateErr))
 
                 return
@@ -307,6 +326,12 @@ func serveLoginDoor(
             if currentSession, currentSessionErr := http.RequestSession(request); nil == currentSessionErr && sessionIdAtDoor != currentSession.Id() {
                 currentSession.Clear()
             }
+        }
+
+        if refusal := refuseConcurrentSessionChange(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, loginErr); nil != refusal {
+            requestEvent.Refuse(refusal)
+
+            return
         }
 
         /* a handler that rotated the session itself, the door without an authenticator, meets a session outage under its own reason */
@@ -462,6 +487,46 @@ func requestSessionAtFirewallDoor(request httpcontract.Request) (sessioncontract
     return sessionInstance, nil
 }
 
+/* refuseConcurrentSessionChange answers nil unless a concurrent request rotated or ended the session this one started from. The credentials were checked and a second factor may be spent by then, so the refusal is recorded once, at warning. */
+func refuseConcurrentSessionChange(
+    runtimeInstance containercontract.Runtime,
+    requestEvent *http.KernelRequestEvent,
+    firewall *CompiledFirewall,
+    doorName string,
+    cause error,
+) error {
+    sentinel, reason, message, logMessage := ErrConcurrentSignIn, ReasonConcurrentSignIn, "sign-in already in progress", "security firewall door refused a request: a concurrent sign-in rotated the session it started from"
+
+    /* a rotation refusal carries both causes, so the rotation is read first */
+    if false == exception.ChainIs(cause, session.ErrSessionRotated) {
+        if false == exception.ChainIs(cause, session.ErrSessionDeleted) {
+            return nil
+        }
+
+        sentinel, reason, message, logMessage = ErrSessionEndedConcurrently, ReasonSessionEndedConcurrently, "the session was ended by a concurrent sign-out", "security firewall door refused a request: a concurrent sign-out ended the session it started from"
+    }
+
+    logContext := exceptioncontract.Context{"firewallName": firewall.Name(), "reason": reason}
+    if "" != doorName {
+        logContext["doorName"] = doorName
+    }
+
+    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
+        logger.Warning(logMessage, resolutionLogContext(cause, requestEvent, logContext))
+    }
+
+    refusal := exception.NewHttpError(
+        nethttp.StatusConflict,
+        exception.HttpErrorConfig{Message: message, Cause: sentinel},
+    )
+    refusal.SetContextValue("reason", reason)
+    refusal.SetContextValue("firewallName", firewall.Name())
+
+    exception.MarkLogged(refusal)
+
+    return refusal
+}
+
 /* refuseSessionErrorAtFirewallDoor answers a session a door could not load or rotate: a storage that could not answer is refused 503 with the firewall's Retry-After and reason session_unavailable, its cause filed once, and any other error is refused as it is */
 func refuseSessionErrorAtFirewallDoor(
     runtimeInstance containercontract.Runtime,
@@ -525,6 +590,12 @@ func serveLogoutDoor(
 
     result, logoutErr := firewall.runLogoutHandler(runtimeInstance, request, securitycontract.LogoutInput{Token: token})
     if nil != logoutErr {
+        if refusal := refuseConcurrentSessionChange(runtimeInstance, requestEvent, firewall, firewall.logoutDoor.name, logoutErr); nil != refusal {
+            requestEvent.Refuse(refusal)
+
+            return
+        }
+
         requestEvent.Refuse(logoutErr)
 
         return

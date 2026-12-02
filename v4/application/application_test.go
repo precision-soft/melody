@@ -1109,7 +1109,7 @@ func TestBoot_RefusesAnHttpBootOverAnUnboundedSessionPairOrARetiredCliBootWarnin
             configuration:        configuration,
             runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
             kernel:               newTestKernel(),
-            httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+            httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
             cliCommands:          make([]clicontract.Command, 0),
             moduleConfigurations: make(map[string]any),
         }
@@ -1998,7 +1998,7 @@ func (instance *lateBootRuntimeFactoryModule) RegisterHttpMiddlewares(kernelInst
 func TestBuildForInspection_AFactoryResolvingUnderTheBootRuntimeAfterBootReadsErrBootFinished(t *testing.T) {
     applicationInstance := newEnvironmentKeyBootApplication(t, nil)
     applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeCli})
-    applicationInstance.httpMiddlewares = NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
+    applicationInstance.httpMiddlewares = newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
 
     probe := &lateBootRuntimeFactoryModule{fakeModule: fakeModule{name: "late-boot-runtime-factory"}}
     applicationInstance.RegisterModule(probe)

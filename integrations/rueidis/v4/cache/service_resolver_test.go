@@ -1,6 +1,7 @@
 package cache
 
 import (
+    "reflect"
     "context"
     "errors"
     "testing"
@@ -217,5 +218,9 @@ func TestRegisterBackendService_AnApplicationWithNoConnectionIsRefusedAtTheResol
 }
 
 func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }

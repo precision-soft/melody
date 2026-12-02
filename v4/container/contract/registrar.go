@@ -71,6 +71,9 @@ type Registrar interface {
 
     MustRegister(serviceName string, provider any, options RegisterOptions)
 
-    /* ReservePhaseService reserves a name a phase installs into its scopes, so a scope a runtime of another kind bound refuses it under ErrRuntimeKindRefused instead of answering it is not registered; Has stays false. A registration of the name wins over the reservation. The reservation carries no type, so a resolution by type answers that the type is not registered. */
+    /* ReservePhaseService reserves a name a phase installs into its scopes, so a scope a runtime of another kind bound refuses it under ErrRuntimeKindRefused instead of answering it is not registered; Has stays false. A registration of the name wins over the reservation. */
     ReservePhaseService(serviceName string, kind Kind) error
+
+    /* ReservePhaseServiceType binds a type to a reserved name, so a resolution of that type, a pointer for a struct, nothing registered answering it, is judged against the name's phase as a resolution of the name is. The name is reserved first, and a type is bound to one name. */
+    ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error
 }

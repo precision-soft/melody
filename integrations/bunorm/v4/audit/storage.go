@@ -147,7 +147,7 @@ type fileRecord struct {
 
 /* fileEntry is the line's own shape, so the json keys stay camelCase without tagging Entry, which an application may already marshal in its own documents. */
 type fileEntry struct {
-    Id            int64           `json:"id"`
+    Id            int64           `json:"id,omitempty"`
     TransactionId int64           `json:"transactionId"`
     Entity        string          `json:"entity"`
     EntityId      string          `json:"entityId"`

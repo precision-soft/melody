@@ -1027,7 +1027,7 @@ func TestAccessControlListener_AFailedDeniedHandlerKeepsItsErrorBesideTheDecisio
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
-        AccessDecisionManager:       NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter()}, AccessDecisionManagerConfig{}),
+        AccessDecisionManager:       NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}, AccessDecisionManagerConfig{}),
         AccessDeniedHandler:         &accessControlListenerTestAccessDeniedHandler{response: nil, err: handlerErr},
         LoginPath:                   "/admin/login",
         LoginHandler:                &doorLoginHandler{},
@@ -1614,7 +1614,7 @@ func TestAccessControlListener_AVotersOutageIsRefusedWith503AndTheFirewallDelay(
     decisionManager := NewAccessDecisionManager(
         securitycontract.DecisionStrategyAffirmative,
         []securitycontract.Voter{
-            NewRoleVoter(),
+            NewRoleVoter(RoleVoterConfig{}),
             &fallibleTestVoter{attribute: "ROLE_ADMIN", err: decisionStoreErr},
         },
         AccessDecisionManagerConfig{},

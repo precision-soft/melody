@@ -1,6 +1,7 @@
 package security
 
 import (
+    "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -11,20 +12,23 @@ import (
 /* DefaultApiKeyHeaderName is the header an api key authenticator or rule reads when its HeaderName is left empty. */
 const DefaultApiKeyHeaderName = "X-Api-Key"
 
-/* ApiKeyHeaderAuthenticatorConfig names the header (DefaultApiKeyHeaderName when empty) and the principal a match authenticates as. */
+/* ApiKeyHeaderAuthenticatorConfig names the header (DefaultApiKeyHeaderName when empty) and the principal a match authenticates as. MinimumKeyLength is the fewest bytes the expected value holds, the whole header value with any scheme in front of the key, DefaultApiKeyMinimumLength (32) when left out, at least 1, unlimited refused; a shorter value is refused at construction, never naming the key. */
 type ApiKeyHeaderAuthenticatorConfig struct {
-    HeaderName     string
-    UserIdentifier string
-    Roles          []string
+    HeaderName       string
+    UserIdentifier   string
+    Roles            []string
+    MinimumKeyLength bound.Count
 }
 
-/* NewApiKeyHeaderAuthenticator authenticates a request whose header carries expectedValue, panicking on an empty expectedValue naming the argument; the roles are copied. */
+/* NewApiKeyHeaderAuthenticator authenticates a request whose header carries expectedValue, panicking on an empty expectedValue or one shorter than MinimumKeyLength naming the argument; the roles are copied. */
 func NewApiKeyHeaderAuthenticator(expectedValue string, config ApiKeyHeaderAuthenticatorConfig) *ApiKeyHeaderAuthenticator {
     if "" == expectedValue {
         exception.Panic(
             exception.NewError("the expected value is empty in api key header authenticator", exceptioncontract.Context{"argument": "expectedValue"}, nil),
         )
     }
+
+    refuseShortApiKey(expectedValue, config.MinimumKeyLength, "ApiKeyHeaderAuthenticatorConfig.MinimumKeyLength", "NewApiKeyHeaderAuthenticator")
 
     headerName := config.HeaderName
     if "" == headerName {

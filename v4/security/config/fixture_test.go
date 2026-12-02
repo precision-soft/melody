@@ -55,7 +55,7 @@ func expectRefusalNamingField(t *testing.T, message string, field string, callba
 }
 
 func roleDecisionManager() securitycontract.AccessDecisionManager {
-    return security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{})
+    return security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{})
 }
 
 func testRuntime() containercontract.Runtime {

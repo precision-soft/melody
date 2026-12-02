@@ -18,7 +18,7 @@ func TestNewApiKeyHeaderRule_EmptyExpectedValuePanics(t *testing.T) {
 
 func TestNewApiKeyHeaderRule_NilMatcherPanics(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewApiKeyHeaderRule(nil, "secret", ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
+        _ = NewApiKeyHeaderRule(nil, testApiKey, ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
     }, "api key header rule matcher is nil")
 }
 
@@ -26,7 +26,7 @@ func TestNewApiKeyHeaderRule_TypedNilMatcherPanics(t *testing.T) {
     var typedNilMatcher *PathPrefixMatcher
 
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewApiKeyHeaderRule(typedNilMatcher, "secret", ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
+        _ = NewApiKeyHeaderRule(typedNilMatcher, testApiKey, ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
     }, "api key header rule matcher is nil")
 }
 
@@ -39,7 +39,7 @@ func (instance *alwaysApplyingMatcher) Matches(request httpcontract.Request) boo
 var _ securitycontract.Matcher = (*alwaysApplyingMatcher)(nil)
 
 func TestApiKeyHeaderRule_Check_ATypedNilRequestIsForbidden(t *testing.T) {
-    rule := NewApiKeyHeaderRule(&alwaysApplyingMatcher{}, "secret", ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
+    rule := NewApiKeyHeaderRule(&alwaysApplyingMatcher{}, testApiKey, ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
 
     var unassignedRequest *http.Request
 
@@ -60,10 +60,10 @@ func TestNewApiKeyHeaderRule_RefusesAMissingArgumentAndDefaultsTheHeaderName(t *
         expectedArgument   string
         expectedHeaderName string
     }{
-        {"a nil matcher", nil, "secret", ApiKeyHeaderRuleConfig{}, "matcher", ""},
+        {"a nil matcher", nil, testApiKey, ApiKeyHeaderRuleConfig{}, "matcher", ""},
         {"an empty expected value", matcher, "", ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"}, "expectedValue", ""},
-        {"an empty header name", matcher, "secret", ApiKeyHeaderRuleConfig{}, "", DefaultApiKeyHeaderName},
-        {"a declared header name", matcher, "secret", ApiKeyHeaderRuleConfig{HeaderName: "X-Service-Key"}, "", "X-Service-Key"},
+        {"an empty header name", matcher, testApiKey, ApiKeyHeaderRuleConfig{}, "", DefaultApiKeyHeaderName},
+        {"a declared header name", matcher, testApiKey, ApiKeyHeaderRuleConfig{HeaderName: "X-Service-Key"}, "", "X-Service-Key"},
     }
 
     for _, testCase := range cases {

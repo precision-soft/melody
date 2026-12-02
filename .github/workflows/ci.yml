@@ -232,6 +232,8 @@ jobs:
                         TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider \
                         TestRegisterServerSentEventHubService_ClosesTheHubBeforeTheRedisConnectionItsBackplaneCaptured \
                         TestOutboxSchema_EnsureSchemaAddsTheSendTimeOnMySql \
+                        TestOutboxSchema_ACreatedTableHoldsALongBlobPayloadAndAnExistingOneIsLeftOnMySql \
+                        TestAuditSchema_EnsureSchemaIndexesTheTrailByRowAndByTransactionOnMySql \
                         TestOutboxSchema_EnsureSchemaAddsTheHeadersAndTheTransportOnMySql \
                         TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql \
                         TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue)

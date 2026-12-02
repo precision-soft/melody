@@ -76,6 +76,7 @@ func (instance *PathPrefixMatcher) String() string {
 }
 
 var _ securitycontract.Matcher = (*PathPrefixMatcher)(nil)
+var _ securitycontract.PathClaimer = (*PathPrefixMatcher)(nil)
 
 /* NewSegmentPrefixMatcher selects a firewall for the request path prefix and every path beneath it under a "/" boundary: "/api" claims "/api" and "/api/users" but not "/api-admin" or "/apiary", the reach of accesscontrol.NewSegmentPrefixRule. Surrounding whitespace is trimmed and one trailing slash is folded away, so "/api/" and "/api" declare the same matcher, and "/" claims every path. An empty prefix, one that does not begin with a slash, and one that carries an empty, "." or ".." segment are refused naming the argument. The path is written as the router reads it, decoded, with %2F for a separator inside a segment: a percent escape other than %2F claims only a resource whose name holds the percent sign literally, and is refused when the security configuration is compiled, naming the entry. */
 func NewSegmentPrefixMatcher(prefix string) *SegmentPrefixMatcher {
@@ -131,6 +132,7 @@ func (instance *SegmentPrefixMatcher) String() string {
 }
 
 var _ securitycontract.Matcher = (*SegmentPrefixMatcher)(nil)
+var _ securitycontract.PathClaimer = (*SegmentPrefixMatcher)(nil)
 
 func segmentPrefixClaims(prefix string, path string) bool {
     if "/" == prefix {

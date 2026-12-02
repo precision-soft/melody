@@ -3,11 +3,14 @@ package config
 import (
     "context"
     "errors"
+    "fmt"
     nethttp "net/http"
     "net/http/httptest"
     "strings"
     "testing"
     "time"
+
+    melodyexception "github.com/precision-soft/melody/v4/exception"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     "github.com/precision-soft/melody/v4/.example/entity"
@@ -221,7 +224,7 @@ func TestRegisterSecurity_TheInternalFirewallCarriesItsOwnRuleAlone(t *testing.T
 
 func TestRegisterSecurity_TheMetricsTokenPutsTheExpositionBehindTheScraperRole(t *testing.T) {
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
-    moduleInstance.metricsToken = "scrape-secret"
+    moduleInstance.metricsToken = testMetricsToken
     moduleInstance.buildInternalAuth()
     moduleInstance.buildTokenAuth()
     moduleInstance.buildImpersonation()
@@ -248,7 +251,7 @@ func TestRegisterSecurity_TheMetricsTokenPutsTheExpositionBehindTheScraperRole(t
         t.Fatalf("expected a metrics firewall registered ahead of main, got %v", names)
     }
 
-    for credential, authenticated := range map[string]bool{"Bearer scrape-secret": true, "Bearer wrong": false, "scrape-secret": false} {
+    for credential, authenticated := range map[string]bool{"Bearer " + testMetricsToken: true, "Bearer wrong": false, testMetricsToken: false} {
         httpRequest := httptest.NewRequest(nethttp.MethodGet, "/metrics", nil)
         httpRequest.Header.Set("Authorization", credential)
         request := melodyhttp.NewRequest(httpRequest, nil, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("metrics-test", time.Now())})
@@ -450,7 +453,7 @@ func TestRegisterSecurity_TheInternalFirewallAnswersAGuardOutageWith503AndRetryA
 
 func TestRegisterSecurity_DeclaresWhichFirewallsAreStateless(t *testing.T) {
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
-    moduleInstance.metricsToken = "scrape-secret"
+    moduleInstance.metricsToken = testMetricsToken
     moduleInstance.buildInternalAuth()
     moduleInstance.buildTokenAuth()
     moduleInstance.buildImpersonation()
@@ -579,7 +582,7 @@ func TestRegisterSecurity_TheMainFirewallAnswersAnAccountLookupOutageWith503AndR
 
 func TestRegisterSecurity_MainFirewall_CsrfOriginModeWithTheTokenRoute(t *testing.T) {
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
-    moduleInstance.metricsToken = "scrape-secret"
+    moduleInstance.metricsToken = testMetricsToken
     moduleInstance.buildInternalAuth()
     moduleInstance.buildTokenAuth()
     moduleInstance.buildImpersonation()
@@ -642,5 +645,43 @@ func TestRegisterSecurity_TheFrontendAssetsStayPublicAndAProtectedFileIsAnswered
                 t.Fatalf("expected %s marked private: %v", path, marked)
             }
         })
+    }
+}
+
+const testMetricsToken = "melody-example-test-scrape-token-0001"
+
+func TestBuildMetricsAuth_AMetricsTokenShorterThanTheApiKeyMinimumRefusesTheBootNamingTheKey(t *testing.T) {
+    for token, refused := range map[string]bool{
+        strings.Repeat("t", melodysecurity.DefaultApiKeyMinimumLength-1): true,
+        strings.Repeat("t", melodysecurity.DefaultApiKeyMinimumLength):   false,
+    } {
+        moduleInstance := moduleWithEnvironment(t, map[string]string{environmentKeyMetricsToken: token})
+
+        var refusal map[string]any
+        func() {
+            defer func() {
+                if recoveredErr, isError := recover().(error); true == isError {
+                    refusal = melodyexception.LogContext(recoveredErr, melodyexception.LogContextOptions{})
+                }
+            }()
+
+            moduleInstance.buildMetricsAuth()
+            moduleInstance.buildInternalAuth()
+            moduleInstance.buildTokenAuth()
+            moduleInstance.buildImpersonation()
+            moduleInstance.RegisterSecurity(melodysecurityconfig.NewBuilder())
+        }()
+
+        if false == refused {
+            if nil != refusal {
+                t.Fatalf("a %d byte token: expected the boot admitted, got %v", len(token), refusal)
+            }
+
+            continue
+        }
+
+        if nil == refusal || environmentKeyMetricsToken != refusal["environmentKey"] || len(token) != refusal["tokenLength"] || strings.Contains(fmt.Sprint(refusal), token) {
+            t.Fatalf("a %d byte token: expected the refusal naming the key and the length, never the token, got %v", len(token), refusal)
+        }
     }
 }

@@ -1,6 +1,7 @@
 package outbox
 
 import (
+    "reflect"
     "fmt"
     "strings"
     "testing"
@@ -252,5 +253,9 @@ func TestModule_ARelayCommandConfigurationBesideARelayIsAdmitted(t *testing.T) {
 }
 
 func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }

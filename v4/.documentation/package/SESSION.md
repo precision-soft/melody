@@ -16,7 +16,7 @@ The [`session`](../../session) package provides a small session subsystem for Me
 
 - Create and load sessions through a `Manager` (`NewSession`, `Session`).
 - Rotate a session id without losing its values (`RegenerateSession`), the defence against session fixation.
-- Provide an in-memory `Storage` implementation for development/testing. The application registers it under `session.ServiceSessionStorage` when nothing else is, with no boot warning, and it is per process: two replicas of one deployment do not share a session, a sign-in on one is unknown to the next, and a restart signs every user out. An application running several replicas registers a `Storage` of its own over a store every replica reaches under `session.ServiceSessionStorage`.
+- Provide an in-memory `Storage` implementation for development/testing. The application registers it under `session.ServiceSessionStorage` when nothing else is, and an http process then writes the boot warning `http.session.inMemoryStorage`; it is per process: two replicas of one deployment do not share a session, a sign-in on one is unknown to the next, and a restart signs every user out. An application running several replicas registers a `Storage` of its own over a store every replica reaches under `session.ServiceSessionStorage`.
 - Persist session changes only when a session is modified (and delete when cleared).
 - Provide container helpers to resolve the session manager and storage.
 

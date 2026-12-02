@@ -306,6 +306,9 @@ func TestApplication_ForgedRequest_OneWarningRecord_RenderedByAccept(t *testing.
         applicationInstance.RegisterModule(&csrfApplicationTestModule{fakeModule: fakeModule{name: "csrf"}})
     })
 
+    /* the boot warnings of the default in-memory storage and cache are written once, before the first request is served */
+    serveTestRequest(t, applicationInstance, httptest.NewRequest(nethttp.MethodGet, "http://app.example.com/", nil))
+
     for _, testCase := range []struct {
         accept      string
         contentType string

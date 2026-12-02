@@ -11,7 +11,7 @@ It coordinates configuration resolution, container bootstrapping, module wiring 
 
 ## Subpackages
 
-- [`application/contract`](../../application/contract) Public module contracts (`Module`, `ModuleProvider`, `ParameterModule`, `ServiceModule`, `HttpModule`, `HttpMiddlewareModule`, `HttpMiddlewareRegistrar`, `MiddlewareRegistration`, `HttpHandlerDecoratorModule`, `CliModule`, `EventModule`, `ConfigModule`, `BootWarningModule`, `BootWarningRegistrar`, `BootWarning`, `EnvironmentKeyModule`, `EnvironmentKeyRegistrar`).
+- [`application/contract`](../../application/contract) Public module contracts (`Module`, `ModuleProvider`, `ParameterModule`, `ServiceModule`, `HttpModule`, `HttpMiddlewareModule`, `HttpMiddlewareRegistrar`, `MiddlewareRegistration`, `HttpHandlerDecoratorModule`, `CliModule`, `EventModule`, `ConfigModule`, `BootWarningModule`, `BootWarningRegistrar`, `BootWarning`, `HttpRouteBootWarningModule`, `HttpRouteBootWarningRegistrar`, `EnvironmentKeyModule`, `EnvironmentKeyRegistrar`).
 
 ## Responsibilities
 
@@ -20,7 +20,7 @@ It coordinates configuration resolution, container bootstrapping, module wiring 
     - resolves configuration before HTTP/CLI module wiring so modules can safely read config values during registration
     - boots the container and runs either CLI or HTTP mode based on runtime flags
 - Provide a small module system for application-level composition ([`application/contract`](../../application/contract)).
-- Provide an HTTP middleware wiring helper ([`HttpMiddleware`](../../application/http_middleware.go)) for user-registered middleware and middleware factories.
+- Wire the middleware the application and its modules register, middleware and middleware factories, into the serving chain.
 
 ## Lifecycle overview
 
@@ -28,7 +28,7 @@ The application boot is split around configuration resolve:
 
 1. **Pre-resolve**: modules declare the `.env` keys they own via [`EnvironmentKeyModule`](../../application/contract/environment_key_module.go), before any other hook, a [retired key](CONFIG.md#retired-keys) the `.env` artifacts still set then refusing the boot naming its successor, then may register module-level configurations via [`ConfigModule`](../../application/contract/config_module.go), then register parameters via [`ParameterModule`](../../application/contract/parameter_module.go), then declare their boot warning codes and add their boot warnings via [`BootWarningModule`](../../application/contract/boot_warning_module.go).
 2. **Resolve**: application configuration is resolved.
-3. **Post-resolve**: modules may register services via [`ServiceModule`](../../application/contract/service_module.go), then request-lifetime services via [`ScopedServiceModule`](../../application/contract/scoped_service_module.go), then register security, event subscribers, HTTP middlewares, HTTP handler decorators, HTTP routes and, last, CLI commands.
+3. **Post-resolve**: modules may register services via [`ServiceModule`](../../application/contract/service_module.go), then request-lifetime services via [`ScopedServiceModule`](../../application/contract/scoped_service_module.go), then register security, event subscribers, HTTP middlewares, HTTP handler decorators and HTTP routes, then add the boot warnings that read the compiled security configuration via [`HttpRouteBootWarningModule`](../../application/contract/boot_warning_module.go) and, last, register CLI commands.
 
 This allows HTTP/CLI module code to read resolved configuration values during registration, e.g. `kernelInstance.Config().MustGet("my.param").String()`.
 
@@ -62,9 +62,9 @@ Like `--mode`, the `--role` flag never implies CLI mode and is stripped from `os
 `Application` is itself a container registrar: [`ServiceRegistrar`](../../application/contract/service_module.go) embeds [`container/contract.Registrar`](../../container/contract/registrar.go), so a `RegisterServices` hook reaches the container's own typed helpers — `container.MustRegisterType` and anything generated on top of it (see [WIRING](WIRING.md)) — through `registrar.Register` / `registrar.MustRegister`, not only the name-based `RegisterService`. A duplicate registration is absorbed into the aggregated boot-collision report whichever entry point produced it, naming the user's registration call site.
 
 The framework registers its own services after every module boot hook ran, so that a module's registration of the same name wins: the logger, the configuration, the process role, the route registry, the url generator, the router, the event dispatcher, the serializer manager and serializer, the validator, the clock, the cache serializer, backend and cache, the session storage and manager, and the firewall manager. None of them exists during `RegisterServices`, `RegisterScopedServices`, `RegisterSecurity`, `RegisterEventSubscribers`, `RegisterHttpMiddlewares`, `RegisterHttpHandlerDecorators`, `RegisterHttpRoutes` or `RegisterCliCommands`: a hook resolving one through `kernel.BootRuntime()` fails the boot with `the framework service "<name>" is resolved in <hook>, before the framework registers it after every module boot hook`, naming the hook and the service, where it failed as `service is not registered`; a `Has` probe of one answers false there, and the framework registers its default
-afterwards. Resolve a framework service from a provider, which runs once the boot is over, or from a middleware factory or a service built at boot, which run after the registrations are sealed. A phase service reservation, `ReservePhaseService`, is refused by panic once the registrations are sealed, as a registration is.
+afterwards. Resolve a framework service from a provider, which runs once the boot is over, or from a middleware factory or a service built at boot, which run after the registrations are sealed. A phase service reservation, `ReservePhaseService` or `ReservePhaseServiceType`, is refused by panic once the registrations are sealed, as a registration is.
 
-A process holds the framework's default session storage and cache in its own memory: the in-memory session storage the application registers when none is, and the in-memory cache backend, are per process, so two replicas of one deployment, or one process restarted, do not share a session or a cache entry, and a sign-in on one replica is unknown to the next. An application running several replicas registers a session `Storage` of its own over a store every replica reaches under `session.ServiceSessionStorage`, and a shared backend under `cache.ServiceCacheBackend`, the redis one of the `rueidis` integration for instance (see [SESSION](SESSION.md) and [CACHE](CACHE.md)).
+A process holds the framework's default session storage and cache in its own memory: the in-memory session storage the application registers when none is, and the in-memory cache backend, are per process, so two replicas of one deployment, or one process restarted, do not share a session or a cache entry, and a sign-in on one replica is unknown to the next. An application running several replicas registers a session `Storage` of its own over a store every replica reaches under `session.ServiceSessionStorage`, and a shared backend under `cache.ServiceCacheBackend`, the redis one of the `rueidis` integration for instance (see [SESSION](SESSION.md) and [CACHE](CACHE.md)). An http process names each default it holds with a boot warning, `http.session.inMemoryStorage` and `cache.inMemoryBackend`, which `MELODY_BOOT_WARNINGS_IGNORED` may list where one process is the deployment.
 
 ## Middleware ordering
 
@@ -77,7 +77,7 @@ The order is decided when the pipeline is built, not at registration:
 2. Registrations at **equal priority** keep **registration order**, the first registered being the outer one. A factory registration and a direct one share one registration sequence, so they compete on the same footing.
 3. `Before` / `After` edges declared on a [`pipeline.HttpMiddlewareDefinition`](../../http/middleware/pipeline/definition.go) override both. The registrar exposes priority only; edges are for a pipeline assembled directly through [`pipeline.NewBuilder`](../../http/middleware/pipeline/builder.go), which takes a `[]HttpMiddlewareDefinition`, copies each definition's lists and refuses a definition with an empty `Name` with a panic naming its position.
 
-A middleware that answers a request itself, without calling `next`, short-circuits everything ordered inside it — the framework's own static middleware serves a matching file and returns without calling the rest of the chain. It is registered at a priority below the default, which keeps it outermost, so a request for a file that exists is answered before anything registered through the registrar observes it. [`(*HttpMiddleware).LastBuildReport`](../../application/http_middleware.go) reports the chain the serving process actually built, for in-process inspection; `debug:middleware` describes and — under `--build` — builds a report of its own rather than reading that record. See [HTTP](HTTP.md) for the full ordering contract and for what a `before`/`after` edge does to the build when it names a definition that is not there.
+A middleware that answers a request itself, without calling `next`, short-circuits everything ordered inside it — the framework's own static middleware serves a matching file and returns without calling the rest of the chain. It is registered at a priority below the default, which keeps it outermost, so a request for a file that exists is answered before anything registered through the registrar observes it. `debug:middleware` describes and — under `--build` — builds a report of its own rather than reading that record. See [HTTP](HTTP.md) for the full ordering contract and for what a `before`/`after` edge does to the build when it names a definition that is not there.
 
 In a filesystem build, `New` refuses an explicitly set `MELODY_PUBLIC_DIRECTORY` that is not an existing directory, in every process role, resolved against the project directory as the static file server resolves it, a blank value reading as `public`; the default `public` may be absent, for an application that serves no asset. An embedded build is checked by [`static.NewFileServer`](../../http/static/file_server.go) against the embedded filesystem instead.
 
@@ -375,6 +375,10 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
   `RegisterBootWarnings(registrar)` runs after the parameters are registered, before the configuration resolves. A declared code is one `MELODY_BOOT_WARNINGS_IGNORED` may list, in the http and the cli process alike; a warning added under it is written once with the framework's [boot warnings](SECURITY.md#boot-warnings) and honours that key. The code is declared even when the module's configuration calls for no warning, so the key may name it in every environment the module is registered in.
 - [`BootWarningRegistrar`](../../application/contract/boot_warning_module.go)\
   `DeclareBootWarning(name, config)`, [`BootWarningConfig`](../../application/contract/boot_warning_module.go), which holds no field yet, and `AddBootWarning(warning)`. A name the framework or another module holds, a warning under a name the module did not declare and an empty message fail the boot, naming the module.
+- [`HttpRouteBootWarningModule`](../../application/contract/boot_warning_module.go)\
+  `RegisterHttpRouteBootWarnings(registrar)` runs once the security configuration is compiled and every module registered its routes, after `RegisterHttpRoutes` and before `RegisterCliCommands`, in the http and the cli process alike; the module is a `BootWarningModule` too, since a warning it adds here is one of the codes it declared in `RegisterBootWarnings`, and a module that implements the hook without it is refused at boot, naming it.
+- [`HttpRouteBootWarningRegistrar`](../../application/contract/boot_warning_module.go)\
+  `AddBootWarning(warning)`, judged as the early registrar judges it, and `PathCoverage(path)`, the [`securitycontract.PathCoverage`](SECURITY.md#path-coverage) the compiled configuration states for the path. A registrar kept past the hooks, used once every module's hook returned, fails the boot, naming the module and the door.
 - [`BootWarningContextKey`](../../application/contract/boot_warning_module.go)\
   `bootWarning`, the context key every boot warning carries its code under, the framework's and a module's alike; a module that writes a coded warning outside the boot, as the cron runner's `Run` does, writes the code under it.
 - [`BootWarning`](../../application/contract/boot_warning_module.go)\
@@ -399,8 +403,6 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 
 - [`Application`](../../application/application.go)
 - [`RuntimeFlags`](../../application/cli.go)
-- [`RouteRegistrar`](../../application/application.go) — `func(kernelInstance kernelcontract.Kernel)` function alias used for deferred HTTP route registration
-- [`HttpMiddleware`](../../application/http_middleware.go)
 - [`SecurityModule`](../../application/security_module.go) — module contract for registering security configuration via `RegisterSecurity(builder *securityconfig.Builder)`
 
 ### Constants
@@ -423,7 +425,6 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 - [`NewRuntimeFlags(RuntimeFlagsConfig)`](../../application/cli.go) — the flags as given, an empty `Role` reading as `all`
 - [`ParseRuntimeFlags(RuntimeFlagsConfig)`](../../application/cli.go) — the mode and the role resolved from `os.Args` against the defaults given. An explicit `--role`/`-role` placed before the command name wins over `Role`; the flag exists because melody reads configuration only from `.env` artifacts and never from the process environment
 - [`NewSignalContext()`](../../application/signal_context.go) — the context to hand `Run`: cancelled by the first `SIGINT` or `SIGTERM`, giving the application its shutdown window, while a second one, arriving more than half a second after the first, prints a line to stderr and forces the conventional `128+signal` exit, so an operator facing a hung shutdown is never reduced to `SIGKILL`. The returned stop function unregisters the notifications and is safe to call more than once and concurrently. Call it whenever the process outlives the application: a watcher left armed makes the next application cycle in the same process run under two watchers, and the older one reads that cycle's first `SIGTERM` as its own escalation — a forced exit 143 where a graceful shutdown was owed
-- [`NewHttpMiddleware(staticConfig)`](../../application/http_middleware.go)
 
 ### Application lifecycle
 
@@ -506,7 +507,3 @@ Three container limits have no key, set in Go only: `ContainerTeardownWalk`, a `
 The two session keys only harden: `SessionCookieSecureFromScheme` and `SessionCookieSecureNever` have no key spelling, and neither has `EmptyOnOutage` on, since a key that wins over the field would let a deployment lower the `always` or turn on the empty session the composition root left off, so only the application's Go loosens either policy. `HttpKernel.Middlewares` is refused at `NewApplication`, naming the field and the count: the application's middlewares go through `RegisterHttpMiddlewares` or a module's registrar, which order them by priority, and the pipeline is installed on the kernel at Boot through a framework-only door. A `SameSite=None` cookie policy with `Secure` never and an unparsable trusted-proxy entry are refused at `NewApplication` too. A module cannot set a kernel policy: the composition root owns the kernel. The application keeps the kernel it built; `kernelcontract.Kernel` hands no http kernel out, and [`HttpHandler`](#serving-under-another-server) is the one
 door to the handler it serves.
 
-### Middleware helpers
-
-- [`(*HttpMiddleware).Use(registration applicationcontract.MiddlewareRegistration)`](../../application/http_middleware.go)
-- [`(*HttpMiddleware).LastBuildReport()`](../../application/http_middleware.go) — an empty report before the first build

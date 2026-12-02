@@ -49,7 +49,7 @@ Every credential this example needs is configuration, and `.env` commits a devel
 - `APP_JWT_SECRET` — the HS256 secret the `/secure` api verifies bearer tokens with (and `auth:token` signs them with). Signed with the committed value, a token carrying `scope: {roles: ["ROLE_ADMIN"]}` would be accepted anywhere that value is;
 - `APP_INTERNAL_AUTH_SECRET` — the shared secret of the HMAC envelopes the `/internal` firewall authenticates as `ROLE_SERVICE`, under the key id `APP_INTERNAL_AUTH_KEY_ID` for the caller `APP_INTERNAL_AUTH_APP` (those two name the caller and grant nothing; blank takes `wms-key-1` and `wms-service`);
 - `APP_ENCRYPT_KEYS` — the keys the two-factor columns are encrypted under; without a list the development key is the one key in development only, and outside it a list holding either committed key is refused, naming the entry's position;
-- `APP_METRICS_TOKEN` — the bearer token the scraper presents on `/metrics`. Its rule is its own: an empty value leaves `/metrics` public in every environment, outside development with the boot warning `example.metrics.public` (`config.MetricsPublicBootWarningName`), which a process may list in `MELODY_BOOT_WARNINGS_IGNORED`; the committed value is refused outside development, and a value is read trimmed.
+- `APP_METRICS_TOKEN` — the bearer token the scraper presents on `/metrics`, at least 32 bytes, a shorter one refused at boot naming the key. Its rule is its own: an empty value leaves `/metrics` public in every environment, outside development with the boot warning `example.metrics.public` (`config.MetricsPublicBootWarningName`), which a process may list in `MELODY_BOOT_WARNINGS_IGNORED`; the committed value is refused outside development, and a value is read trimmed.
 
 Leave the `main` firewall's forgery check in its default mode: a page served from another origin of the deployment, a sibling subdomain or a proxy that rewrites `Host`, is refused `403` until its origin is listed in `FirewallConfig.Csrf.TrustedOrigins` of [`config/security.go`](./config/security.go); never turn the check off to make such a page work.
 
@@ -329,6 +329,8 @@ The example wires **every v4 platform integration**. Each backend that needs ext
 | [`bunorm`](../../integrations/bunorm/v4/) — bun ORM `*bun.DB`, transparent column encryption, field-level audit trail                            | `MYSQL_HOST`                                      | —                        | every catalogue write: audited and journalled |
 | [`bunorm/migrate`](../../integrations/bunorm/migrate/v4/) — the `db:*` migration command family                                                  | always on (fails at `Run` without a database)     | —                        | `db:migrate`, `db:status`, `db:rollback`      |
 | [`bunorm/pgsql`](../../integrations/bunorm/pgsql/v4/) — the reading archive's PostgreSQL database and its advisory lock                          | `PGSQL_HOST`                                      | in-memory archive/lock   | `GET /reports/api/history/`                   |
+
+An http boot on a fallback says so: without `REDIS_ADDRESS` the in-memory cache backend writes the boot warning `cache.inMemoryBackend`, and with an empty `APP_SESSION_FILE` the in-memory session storage writes `http.session.inMemoryStorage`.
 
 The local filesystem storage writes under `APP_LOCAL_STORAGE_DIRECTORY`, relative to the project, or the system's temporary directory under `melody-example-storage` when the key is empty.
 

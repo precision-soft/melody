@@ -928,3 +928,5 @@ func (instance *stubJwtKeySet) queriesSeen() []securitycontract.JwtKeyQuery {
 
     return append([]securitycontract.JwtKeyQuery{}, instance.queries...)
 }
+
+const testApiKey = "melody-test-api-key-0123456789abcdef"

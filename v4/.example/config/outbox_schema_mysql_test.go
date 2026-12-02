@@ -143,3 +143,44 @@ func TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueO
         t.Fatalf("prune: %v (pruned %d)", pruneErr, pruned)
     }
 }
+
+func TestOutboxSchema_ACreatedTableHoldsALongBlobPayloadAndAnExistingOneIsLeftOnMySql(t *testing.T) {
+    database := outboxSchemaTestDatabase(t)
+    ctx := context.Background()
+    runtimeInstance := outboxSchemaTestRuntime(ctx)
+    t.Cleanup(func() { _, _ = database.NewRaw("DROP TABLE IF EXISTS payload_outbox").Exec(context.Background()) })
+
+    payloadType := func() string {
+        columnType := ""
+        if scanErr := database.NewRaw("SELECT data_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'payload_outbox' AND column_name = 'payload'").Scan(ctx, &columnType); nil != scanErr {
+            t.Fatalf("read the payload type: %v", scanErr)
+        }
+
+        return columnType
+    }
+
+    if _, dropErr := database.NewRaw("DROP TABLE IF EXISTS payload_outbox").Exec(ctx); nil != dropErr {
+        t.Fatalf("drop: %v", dropErr)
+    }
+
+    store := outbox.NewStore(database, &outboxNoticeCodec{}, outbox.StoreConfig{TableName: "payload_outbox"})
+    if schemaErr := store.EnsureSchema(runtimeInstance); nil != schemaErr {
+        t.Fatalf("ensure schema: %v", schemaErr)
+    }
+
+    if "longblob" != payloadType() {
+        t.Fatalf("expected a created table's payload a longblob, got %q", payloadType())
+    }
+
+    if _, alterErr := database.NewRaw("ALTER TABLE payload_outbox MODIFY COLUMN payload BLOB NOT NULL").Exec(ctx); nil != alterErr {
+        t.Fatalf("narrow the payload: %v", alterErr)
+    }
+
+    if schemaErr := store.EnsureSchema(runtimeInstance); nil != schemaErr {
+        t.Fatalf("ensure schema again: %v", schemaErr)
+    }
+
+    if "blob" != payloadType() {
+        t.Fatalf("expected an existing table's payload left as it was, got %q", payloadType())
+    }
+}

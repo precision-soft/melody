@@ -187,7 +187,6 @@ var runtimeHeldResolverCallAllowed = map[string]runtimeHeldResolverAllowance{
     "v4/openapi/generate_command.go:InfoFromResolver":                                {count: 1, decision: "provider"},
     "v4/openapi/generate_command.go:RegistryMustFromResolver":                        {count: 1, decision: "provider"},
     "v4/messagebus/consume_command.go:ConsumeBusFromResolver":                        {count: 1, decision: "provider"},
-    "v4/messagebus/consume_command.go:TransportsMustFromResolver":                    {count: 1, decision: "provider"},
     "v4/.example/cli/currency_refresh_rates_command.go:MustGetRateRefreshService":    {count: 1, decision: exampleOwnAccessor},
     "v4/.example/cli/database_reset_command.go:TokenNamespaceFromResolver":           {count: 1, decision: exampleOwnAccessor},
     "v4/.example/cli/product_list_command.go:MustGetCategoryService":                 {count: 1, decision: exampleOwnAccessor},
@@ -573,6 +572,71 @@ func probe(runtimeInstance Runtime) {
     for index, call := range expected {
         if call != callList[index] {
             t.Fatalf("expected %v at %d, got %v", call, index, callList[index])
+        }
+    }
+}
+
+/* softDoorShapeExceptions are the doors named FromRuntime or FromResolver without Must that do not answer (T, error), each with why: a seam where absence is a normal state or a value with a default, and the bound view constructors of a handle, which panic as their Must twin would; a bound package's own FromRuntime is no service door and is not walked */
+var softDoorShapeExceptions = map[string]string{
+    "LoggerFromRuntime":          "best-effort journal seam: nil means no journal",
+    "SecurityContextFromRuntime": "(T, bool): no security context is a normal state",
+    "NamespaceFromRuntime":       "a value with a default",
+    "InfoFromResolver":           "optional document metadata with a default",
+    "TokenStoreFromRuntime":      "bound view constructor",
+    "BackendFromRuntime":         "bound view constructor",
+}
+
+func TestSourceWalk_EverySoftResolveDoorAnswersAValueAndAnError(t *testing.T) {
+    seen := map[string]bool{}
+
+    for _, source := range fourthMajorSourceList(t) {
+        slashed := filepath.ToSlash(source)
+        if true == strings.HasSuffix(source, "_test.go") || true == strings.Contains(slashed, "/.example/") || true == strings.Contains(slashed, "/.dev/") {
+            continue
+        }
+
+        file, parseErr := parser.ParseFile(token.NewFileSet(), source, nil, parser.SkipObjectResolution)
+        if nil != parseErr {
+            t.Fatalf("parse %s: %v", source, parseErr)
+        }
+
+        for _, declaration := range file.Decls {
+            function, isFunction := declaration.(*ast.FuncDecl)
+            if false == isFunction || nil != function.Recv || false == function.Name.IsExported() {
+                continue
+            }
+
+            name := function.Name.Name
+            if false == strings.HasSuffix(name, "FromRuntime") && false == strings.HasSuffix(name, "FromResolver") {
+                continue
+            }
+
+            if true == strings.Contains(name, "Must") || "FromRuntime" == name || "FromResolver" == name {
+                continue
+            }
+
+            if _, excepted := softDoorShapeExceptions[name]; true == excepted {
+                seen[name] = true
+
+                continue
+            }
+
+            results := function.Type.Results
+            if nil == results || 2 != results.NumFields() {
+                t.Errorf("%s in %s answers %d values; a soft resolve door answers (T, error), or is listed with its reason", name, source, results.NumFields())
+
+                continue
+            }
+
+            if errorIdent, isIdent := results.List[len(results.List)-1].Type.(*ast.Ident); false == isIdent || "error" != errorIdent.Name {
+                t.Errorf("%s in %s does not answer an error last", name, source)
+            }
+        }
+    }
+
+    for name := range softDoorShapeExceptions {
+        if false == seen[name] {
+            t.Errorf("%s is listed as an exception and no longer exists; drop it from the list", name)
         }
     }
 }

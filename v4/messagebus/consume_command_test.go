@@ -1437,3 +1437,27 @@ func TestConsumeCommand_ARunOfTheFailureTransportOfValueKindDoesNotSendItBack(t 
         t.Fatalf("expected nothing sent back to the failure transport, got %d sends", failure.sent.Load())
     }
 }
+
+func TestConsumeCommand_ASessionWithoutABusOrTransportsAnswersTheResolutionError(t *testing.T) {
+    withTransports := container.NewContainer(container.ContainerConfig{})
+    RegisterTransports(
+        transportRegistrarAdapter{serviceContainer: withTransports},
+        map[string]messagebuscontract.Transport{"async": NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})},
+    )
+
+    withBus := container.NewContainer(container.ContainerConfig{})
+    withBus.MustRegister(ServiceBus, func(containercontract.Resolver) (messagebuscontract.Bus, error) {
+        return NewManager("dispatch", nil), nil
+    }, container.RegisterOptions{})
+
+    for name, serviceContainer := range map[string]containercontract.Container{"no bus": withTransports, "no transports": withBus} {
+        session, sessionErr := NewConsumeCommand(ConsumeCommandConfig{}).newConsumeSession(runtime.NewRun(context.Background(), serviceContainer.NewScope()))
+        if nil != session || false == errors.Is(sessionErr, container.ErrServiceNotRegistered) {
+            t.Fatalf("%s: expected no session and the not-registered error, got %v %v", name, session, sessionErr)
+        }
+    }
+
+    if bus, busErr := ConsumeBusFromResolver(context.Background(), nil); nil != bus || nil == busErr {
+        t.Fatalf("expected a nil resolver refused, got %v %v", bus, busErr)
+    }
+}

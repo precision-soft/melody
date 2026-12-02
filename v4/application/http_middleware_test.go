@@ -17,12 +17,12 @@ import (
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
-func newHttpMiddlewareUnderTest(t *testing.T) *HttpMiddleware {
+func newHttpMiddlewareUnderTest(t *testing.T) *httpMiddlewareRegistry {
     t.Helper()
 
     configuration := newCollisionTestConfiguration(t)
 
-    return NewHttpMiddleware(
+    return newHttpMiddlewareRegistry(
         newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration),
     )
 }
@@ -30,7 +30,7 @@ func newHttpMiddlewareUnderTest(t *testing.T) *HttpMiddleware {
 func TestHttpMiddlewareAll_RefusesAFactoryThatYieldsNil(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
         return nil, nil
     }}})
 
@@ -42,7 +42,7 @@ func TestHttpMiddlewareAll_RefusesAFactoryThatYieldsNil(t *testing.T) {
 func TestHttpMiddlewareAll_RefusesAFactoryThatYieldsATypedNil(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
         var typedNil httpcontract.Middleware
         return typedNil, nil
     }}})
@@ -58,14 +58,14 @@ func TestHttpMiddlewareUse_RefusesATypedNilMiddleware(t *testing.T) {
     var nilFunction func(next httpcontract.Handler) httpcontract.Handler
 
     testhelper.AssertPanicsWithError(t, func() {
-        middleware.Use(applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{nilFunction}})
+        middleware.useFor("", applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{nilFunction}})
     }, "middleware is nil in a middleware registration")
 }
 
 func TestHttpMiddlewareAll_BuildsWithAHealthyFactory(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
         return func(next httpcontract.Handler) httpcontract.Handler {
             return next
         }, nil
@@ -77,8 +77,8 @@ func TestHttpMiddlewareAll_BuildsWithAHealthyFactory(t *testing.T) {
         t.Fatalf("expected the static middleware and the factory's middleware in the chain, got %d", len(middlewares))
     }
 
-    if false == strings.Contains(strings.Join(middleware.LastBuildReport().SelectedNames(), ","), "factory.1.0") {
-        t.Fatalf("expected the factory's definition among the selected names, got %v", middleware.LastBuildReport().SelectedNames())
+    if false == strings.Contains(strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","), "factory.1.0") {
+        t.Fatalf("expected the factory's definition among the selected names, got %v", middleware.lastPipelineBuildReport().SelectedNames())
     }
 }
 
@@ -167,11 +167,11 @@ func passThroughFactory(kernelInstance kernelcontract.Kernel) (httpcontract.Midd
 func TestHttpMiddlewareUse_TheZeroRegistrationInstallsNothing(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{})
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{})
 
     middleware.all(newTestKernel())
 
-    if selectedNames := middleware.LastBuildReport().SelectedNames(); 1 != len(selectedNames) || MiddlewareNameStatic != selectedNames[0] {
+    if selectedNames := middleware.lastPipelineBuildReport().SelectedNames(); 1 != len(selectedNames) || MiddlewareNameStatic != selectedNames[0] {
         t.Fatalf("expected only the static definition, got %v", selectedNames)
     }
 }
@@ -193,14 +193,14 @@ func TestHttpMiddlewareUse_InstallsTheMiddlewaresThenTheFactoriesInTheOrderGiven
         }
     }
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{
         Middlewares: []httpcontract.Middleware{labelled("first"), labelled("second")},
         Factories:   []middlewarepipeline.MiddlewareFactory{labelledFactory("third"), labelledFactory("fourth")},
     })
 
     chain := middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(middleware.LastBuildReport().SelectedNames(), ","); "static,middleware.1.0,middleware.2.0,factory.3.0,factory.4.0" != selectedNames {
+    if selectedNames := strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","); "static,middleware.1.0,middleware.2.0,factory.3.0,factory.4.0" != selectedNames {
         t.Fatalf("expected the middlewares then the factories with consecutive indexes, got %s", selectedNames)
     }
 
@@ -237,7 +237,7 @@ func TestHttpMiddlewareUse_ANilEntryPanicsNamingTheFieldAndTheIndex(t *testing.T
                 }
             }()
 
-            middleware.Use(testCase.registration)
+            middleware.useFor("", testCase.registration)
         })
     }
 }
@@ -245,12 +245,12 @@ func TestHttpMiddlewareUse_ANilEntryPanicsNamingTheFieldAndTheIndex(t *testing.T
 func TestHttpMiddlewareUse_APriorityBelowTheStaticOneWrapsOutsideIt(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{Priority: -2000, Middlewares: []httpcontract.Middleware{passThroughMiddleware}})
-    middleware.Use(applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{passThroughMiddleware}})
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Priority: -2000, Middlewares: []httpcontract.Middleware{passThroughMiddleware}})
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{passThroughMiddleware}})
 
     middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(middleware.LastBuildReport().SelectedNames(), ","); "middleware.1.-2000,static,middleware.2.0" != selectedNames {
+    if selectedNames := strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","); "middleware.1.-2000,static,middleware.2.0" != selectedNames {
         t.Fatalf("expected the lower priority outside the static server and the default inside it, got %s", selectedNames)
     }
 }
@@ -259,7 +259,7 @@ func TestHttpMiddlewareUse_RefusesANilFactory(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
     testhelper.AssertPanicsWithError(t, func() {
-        middleware.Use(applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{nil}})
+        middleware.useFor("", applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{nil}})
     }, "middleware factory is nil in a middleware registration")
 }
 
@@ -268,7 +268,7 @@ func TestHttpMiddlewareRegistrar_AModuleRegistersAFactoryThroughTheContract(t *t
 
     var builtAgainst kernelcontract.Kernel
 
-    var registrar applicationcontract.HttpMiddlewareRegistrar = middleware
+    registrar := middleware.forModule("module")
     registrar.Use(applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
         builtAgainst = kernelInstance
 
@@ -286,11 +286,11 @@ func TestHttpMiddlewareRegistrar_AModuleRegistersAFactoryThroughTheContract(t *t
 func TestHttpMiddlewareUse_AFactoryTakesThePriorityOfItsRegistration(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{Priority: -2000, Factories: []middlewarepipeline.MiddlewareFactory{passThroughFactory}})
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Priority: -2000, Factories: []middlewarepipeline.MiddlewareFactory{passThroughFactory}})
 
     middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(middleware.LastBuildReport().SelectedNames(), ","); "factory.1.-2000,static" != selectedNames {
+    if selectedNames := strings.Join(middleware.lastPipelineBuildReport().SelectedNames(), ","); "factory.1.-2000,static" != selectedNames {
         t.Fatalf("expected the factory outside the static server, got %s", selectedNames)
     }
 }
@@ -299,7 +299,7 @@ func TestHttpMiddlewareBuild_AFactoryErrorRefusesTheBuildCarryingIt(t *testing.T
     middleware := newHttpMiddlewareUnderTest(t)
     factoryFailure := errors.New("the factory cannot reach its store")
 
-    middleware.Use(applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Factories: []middlewarepipeline.MiddlewareFactory{func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
         return nil, factoryFailure
     }}})
 
@@ -343,7 +343,7 @@ func (instance *failingFactoryModule) RegisterHttpMiddlewares(kernelInstance ker
 func TestBoot_AModulesFailingMiddlewareFactoryIsRefusedNamingTheModule(t *testing.T) {
     applicationInstance := newEnvironmentKeyBootApplication(t, nil)
     applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeCli})
-    applicationInstance.httpMiddlewares = NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
+    applicationInstance.httpMiddlewares = newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
 
     applicationInstance.RegisterModule(&failingFactoryModule{fakeModule: fakeModule{name: "billing"}})
 
@@ -368,7 +368,7 @@ func TestBoot_AModulesFailingMiddlewareFactoryIsRefusedNamingTheModule(t *testin
 
 func TestHttpMiddleware_AnApplicationFactoryIsRefusedNamingTheApplication(t *testing.T) {
     applicationInstance := newEnvironmentKeyBootApplication(t, nil)
-    applicationInstance.httpMiddlewares = NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
+    applicationInstance.httpMiddlewares = newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
 
     applicationInstance.RegisterHttpMiddlewareFactories([]middlewarepipeline.MiddlewareFactory{moduleNameTestFailingFactory})
 
@@ -403,7 +403,7 @@ func TestHttpMiddleware_ARegistrationRefusalNamesTheModuleOnlyWhenOneRegisters(t
         t.Fatalf("expected the module named in the registration refusal")
     }
 
-    if _, present := refusalContext(middleware)["moduleName"]; true == present {
+    if _, present := refusalContext(middleware.forModule(""))["moduleName"]; true == present {
         t.Fatalf("expected no module key when no module registers")
     }
 }

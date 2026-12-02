@@ -16,6 +16,10 @@ const (
     BootWarningNameServiceBuiltAtBootFailed                   = "application.service.builtAtBootFailed"
     BootWarningNameCsrfDisabledOnLoginFirewall                = "security.csrfDisabledOnLoginFirewall"
     BootWarningNameMessageBusConfigIgnored                    = "messagebus.configIgnored"
+    BootWarningNameRoleHierarchyNotApplied                    = "security.roleHierarchyNotApplied"
+    BootWarningNameSessionInMemoryStorage                     = "http.session.inMemoryStorage"
+    BootWarningNameCacheInMemoryBackend                       = "cache.inMemoryBackend"
+    BootWarningNameAttributeOutsideRolePrefix                 = "security.attributeOutsideRolePrefix"
 )
 
 /* BootWarningRegistry holds the codes one application writes: the framework's own rows, then the ones its modules declare at boot, so two applications in one process never see each other's declarations */
@@ -35,6 +39,10 @@ func NewBootWarningRegistry() *BootWarningRegistry {
             BootWarningNameServiceBuiltAtBootFailed,
             BootWarningNameCsrfDisabledOnLoginFirewall,
             BootWarningNameMessageBusConfigIgnored,
+            BootWarningNameRoleHierarchyNotApplied,
+            BootWarningNameSessionInMemoryStorage,
+            BootWarningNameCacheInMemoryBackend,
+            BootWarningNameAttributeOutsideRolePrefix,
         },
     }
 }

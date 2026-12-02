@@ -103,7 +103,7 @@ func (instance *Store) TableName() string {
     return instance.tableName
 }
 
-/* EnsureSchema creates the outbox table for demos and tests, and adds sent_at, headers and transport to a table created before those columns existed. Production code would express this through the bunorm migrate package. */
+/* EnsureSchema creates the outbox table for demos and tests, its payload a LONGBLOB on MySQL, and adds sent_at, headers and transport to a table created before those columns existed. Production code would express this through the bunorm migrate package. */
 func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.EnsureSchema"); nil != refuseErr {
         return refuseErr
@@ -111,12 +111,31 @@ func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) e
 
     ctx := runtimeInstance.Context()
 
+    isMySql := dialect.MySQL == instance.database.Dialect().Name()
+
+    tableExisted := false
+    if true == isMySql {
+        existed, existedErr := instance.mysqlTablePresent(ctx)
+        if nil != existedErr {
+            return existedErr
+        }
+
+        tableExisted = existed
+    }
+
     if _, execErr := instance.database.NewCreateTable().
         Model((*Message)(nil)).
         ModelTableExpr(bareTableExpression, instance.table).
         IfNotExists().
         Exec(ctx); nil != execErr {
         return execErr
+    }
+
+    /* bun maps []byte to BLOB on MySQL, 64 KiB; a table this call created takes LONGBLOB, and an existing one is migrated by hand, since altering it rewrites every row */
+    if true == isMySql && false == tableExisted {
+        if _, alterErr := instance.database.NewRaw("ALTER TABLE ? MODIFY COLUMN payload LONGBLOB NOT NULL", instance.table).Exec(ctx); nil != alterErr {
+            return alterErr
+        }
     }
 
     /* DATETIME, the type bun gives every time column of the table on MySQL, so a created and an upgraded table agree */
@@ -161,6 +180,18 @@ func (instance *Store) ensureColumn(ctx context.Context, name string, mysqlType 
     }
 
     return nil
+}
+
+func (instance *Store) mysqlTablePresent(ctx context.Context) (bool, error) {
+    tables := 0
+    if scanErr := instance.database.NewRaw(
+        "SELECT count(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
+        instance.tableName,
+    ).Scan(ctx, &tables); nil != scanErr {
+        return false, scanErr
+    }
+
+    return 0 < tables, nil
 }
 
 func (instance *Store) mysqlColumnPresent(ctx context.Context, name string) (bool, error) {

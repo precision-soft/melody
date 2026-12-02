@@ -383,8 +383,8 @@ func buildApiResponse(
         acceptHeader = strings.Join(request.HttpRequest().Header.Values("Accept"), ", ")
     }
 
-    serializerManager := melodyserializer.SerializerManagerFromRuntime(runtimeInstance)
-    if nil != serializerManager {
+    serializerManager, serializerManagerErr := melodyserializer.SerializerManagerFromRuntime(runtimeInstance)
+    if nil == serializerManagerErr && nil != serializerManager {
         serializerInstance, err := serializerManager.ResolveByAcceptHeader(acceptHeader)
 
         /* a header that refuses every media type is answered 406 on the success path, as the result handler answers it, while a refusal keeps the status it earned, as the framework's error renderer does: a 401 or 404 rendered as an empty 406 tells the client nothing. The flag is read off the envelope being rendered, so the two cannot disagree. */
@@ -397,8 +397,8 @@ func buildApiResponse(
         }
     }
 
-    serializerInstance := melodyserializer.SerializerFromRuntime(runtimeInstance)
-    if nil != serializerInstance {
+    serializerInstance, serializerErr := melodyserializer.SerializerFromRuntime(runtimeInstance)
+    if nil == serializerErr && nil != serializerInstance {
         return renderEnvelopeWith(statusCode, payload, serializerInstance)
     }
 

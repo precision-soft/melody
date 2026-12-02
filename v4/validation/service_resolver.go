@@ -16,21 +16,12 @@ func ValidatorMustFromResolver(ctx context.Context, resolver containercontract.R
     return container.MustFromResolver[*Validator](ctx, resolver, ServiceValidator)
 }
 
-/* ValidatorFromRuntime answers nil when the service cannot be resolved, as ValidatorFromResolver does. */
-func ValidatorFromRuntime(runtimeInstance containercontract.Runtime) *Validator {
-    validatorInstance, err := runtime.FromRuntime[*Validator](runtimeInstance, ServiceValidator)
-    if nil == validatorInstance || nil != err {
-        return nil
-    }
-
-    return validatorInstance
+/* ValidatorFromRuntime answers the validator, or the resolution's error when it cannot. */
+func ValidatorFromRuntime(runtimeInstance containercontract.Runtime) (*Validator, error) {
+    return runtime.FromRuntime[*Validator](runtimeInstance, ServiceValidator)
 }
 
-func ValidatorFromResolver(ctx context.Context, resolver containercontract.Resolver) *Validator {
-    validatorInstance, err := container.FromResolver[*Validator](ctx, resolver, ServiceValidator)
-    if nil == validatorInstance || nil != err {
-        return nil
-    }
-
-    return validatorInstance
+/* ValidatorFromResolver answers the validator, or the resolution's error when it cannot. */
+func ValidatorFromResolver(ctx context.Context, resolver containercontract.Resolver) (*Validator, error) {
+    return container.FromResolver[*Validator](ctx, resolver, ServiceValidator)
 }

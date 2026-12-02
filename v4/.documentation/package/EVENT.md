@@ -195,4 +195,5 @@ A listener receives the event and writes to its payload, and the payload has no 
 
 - [`const ServiceEventDispatcher`](../../event/service_resolver.go)
 - [`EventDispatcherMustFromRuntime(containercontract.Runtime) eventcontract.EventDispatcher`](../../event/service_resolver.go)
+- [`EventDispatcherFromRuntime(containercontract.Runtime) (eventcontract.EventDispatcher, error)`](../../event/service_resolver.go) and [`EventDispatcherFromResolver`](../../event/service_resolver.go) — the resolution's error where the `Must…` twin panics
 - [`EventDispatcherMustFromResolver(context.Context, containercontract.Resolver) eventcontract.EventDispatcher`](../../event/service_resolver.go)

@@ -36,12 +36,13 @@ func BusMustFromResolver(ctx context.Context, resolver containercontract.Resolve
 }
 
 /* ConsumeBusFromResolver returns the bus the consumer dispatches received messages into, preferring a dedicated consume bus and falling back to the shared bus so single-bus applications need no extra wiring. */
-func ConsumeBusFromResolver(ctx context.Context, resolver containercontract.Resolver) messagebuscontract.Bus {
-    if true == resolver.Has(ServiceConsumeBus) {
-        return container.MustFromResolver[messagebuscontract.Bus](ctx, resolver, ServiceConsumeBus)
+func ConsumeBusFromResolver(ctx context.Context, resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
+    /* a nil resolver is refused by the door it would reach, not dereferenced by Has */
+    if false == internal.IsNilInterface(resolver) && true == resolver.Has(ServiceConsumeBus) {
+        return container.FromResolver[messagebuscontract.Bus](ctx, resolver, ServiceConsumeBus)
     }
 
-    return BusMustFromResolver(ctx, resolver)
+    return container.FromResolver[messagebuscontract.Bus](ctx, resolver, ServiceBus)
 }
 
 /* RegisterTransports registers the named transports the consume command resolves at run time, which is enough for the framework to expose melody:messagebus:consume. It also registers a TransportsCloser as a dependency of the map, since the ordered teardown closes what answers CloseWithContext and a map answers nothing, so the transports close after every consumer that depends on them. */
@@ -148,6 +149,16 @@ func (instance *TransportsCloser) closeOne(closeContext context.Context, name st
 
 func TransportsMustFromResolver(ctx context.Context, resolver containercontract.Resolver) map[string]messagebuscontract.Transport {
     return container.MustFromResolver[map[string]messagebuscontract.Transport](ctx, resolver, ServiceTransports)
+}
+
+/* TransportsFromRuntime answers the named transports, or the resolution's error when they cannot be resolved. */
+func TransportsFromRuntime(runtimeInstance containercontract.Runtime) (map[string]messagebuscontract.Transport, error) {
+    return runtime.FromRuntime[map[string]messagebuscontract.Transport](runtimeInstance, ServiceTransports)
+}
+
+/* TransportsFromResolver answers the named transports, or the resolution's error when they cannot be resolved. */
+func TransportsFromResolver(ctx context.Context, resolver containercontract.Resolver) (map[string]messagebuscontract.Transport, error) {
+    return container.FromResolver[map[string]messagebuscontract.Transport](ctx, resolver, ServiceTransports)
 }
 
 func HandlerLocatorMustFromResolver(ctx context.Context, resolver containercontract.Resolver) messagebuscontract.HandlerLocator {

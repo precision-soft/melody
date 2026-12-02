@@ -125,9 +125,9 @@ A value deeper than `MaxDepth` maps, structs and lists is written as `...`, whil
     - [`ServiceSerializerManager`](../../serializer/service_resolver.go)
 - Runtime resolvers:
     - [`SerializerMustFromRuntime`](../../serializer/service_resolver.go)
-    - [`SerializerFromRuntime`](../../serializer/service_resolver.go)
+    - [`SerializerFromRuntime`](../../serializer/service_resolver.go), `(Serializer, error)`, a typed nil answered as an error
     - [`SerializerManagerMustFromRuntime`](../../serializer/service_resolver.go)
-    - [`SerializerManagerFromRuntime`](../../serializer/service_resolver.go)
+    - [`SerializerManagerFromRuntime`](../../serializer/service_resolver.go), `(*SerializerManager, error)`
 
 Which id answers what. `ServiceSerializer` is the **default serializer** — the JSON one, registered by the application boot behind a `Has` gate, so an application or module registering the id first substitutes it; it is what the two `Serializer*FromRuntime` resolvers answer, and nothing else reads it. `ServiceSerializerManager` is what **content negotiation** reads: a response's media type is chosen by the manager from the request's `Accept` header, so registering a serializer of your own under the first id changes what those two resolvers hand a caller, and what a request is served only on the fallback path [`NormalizeResultToResponse`](../../http/result_handler.go) takes when the manager is absent or the negotiation itself failed. To add a media type — xml, msgpack, cbor, `application/vnd.api+json` — register the manager id with a manager built by `NewSerializerManager` carrying the wider map; the boot gates that id too, so the registration is a substitution rather than a
 duplicate-registration exit.

@@ -5,6 +5,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container"
     "context"
+    "fmt"
     "strings"
     "testing"
 
@@ -12,6 +13,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
+    securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 type spyMiddlewareRegistrar struct {
@@ -215,5 +217,90 @@ func TestModule_PrometheusIsRegisteredAndTheContainersCloseClosesIt(t *testing.T
 
     if false == prometheusMetrics.closed {
         t.Fatal("expected the container's close to close the prometheus metrics")
+    }
+}
+
+type spyBootWarningRegistrar struct {
+    declared []string
+}
+
+func (instance *spyBootWarningRegistrar) DeclareBootWarning(name string, config applicationcontract.BootWarningConfig) {
+    instance.declared = append(instance.declared, name)
+}
+
+func (instance *spyBootWarningRegistrar) AddBootWarning(warning applicationcontract.BootWarning) {
+    panic("RegisterBootWarnings adds no warning")
+}
+
+type spyRouteBootWarningRegistrar struct {
+    coverage securitycontract.PathCoverage
+    asked    []string
+    warnings []applicationcontract.BootWarning
+}
+
+func (instance *spyRouteBootWarningRegistrar) AddBootWarning(warning applicationcontract.BootWarning) {
+    instance.warnings = append(instance.warnings, warning)
+}
+
+func (instance *spyRouteBootWarningRegistrar) PathCoverage(path string) securitycontract.PathCoverage {
+    instance.asked = append(instance.asked, path)
+
+    return instance.coverage
+}
+
+func TestModule_RegisterBootWarningsDeclaresTheUncoveredRouteCodeWithOrWithoutARoute(t *testing.T) {
+    for _, config := range []ModuleConfig{{}, {Prometheus: newTestPrometheusMetrics(t), MetricsPath: "/metrics"}} {
+        registrar := &spyBootWarningRegistrar{}
+        NewModule(config).RegisterBootWarnings(registrar)
+
+        if 1 != len(registrar.declared) || MetricsRouteUncoveredBootWarningName != registrar.declared[0] {
+            t.Fatalf("expected the code %q declared once, got %v", MetricsRouteUncoveredBootWarningName, registrar.declared)
+        }
+    }
+}
+
+func TestModule_RegisterHttpRouteBootWarningsWarnsOnlyForARegisteredRouteNoConfigurationCovers(t *testing.T) {
+    prometheusMetrics := newTestPrometheusMetrics(t)
+    routed := ModuleConfig{Prometheus: prometheusMetrics, MetricsPath: "/internal/metrics", MetricsRouteName: "ops.metrics"}
+    uncovered := securitycontract.PathCoverage{Verdict: securitycontract.PathUncovered}
+
+    cases := []struct {
+        name     string
+        config   ModuleConfig
+        coverage securitycontract.PathCoverage
+        context  map[string]any
+        message  string
+    }{
+        {"no route", ModuleConfig{}, uncovered, nil, ""},
+        {"a covered route", routed, securitycontract.PathCoverage{Verdict: securitycontract.PathCovered, Firewall: "ops", RuleMatched: true}, nil, ""},
+        {"an uncovered route", routed, uncovered, map[string]any{"path": "/internal/metrics", "route": "ops.metrics"}, metricsRouteUncoveredMessage},
+        {"an uncovered route under the default name", ModuleConfig{Prometheus: prometheusMetrics, MetricsPath: "/metrics"}, uncovered, map[string]any{"path": "/metrics", "route": DefaultMetricsRouteName}, metricsRouteUncoveredMessage},
+        {"a route behind a firewall's public fallback", routed, securitycontract.PathCoverage{Verdict: securitycontract.PathUncovered, Firewall: "main", RuleMatched: true, RulePublicAccess: true}, map[string]any{"path": "/internal/metrics", "route": "ops.metrics", "firewall": "main"}, metricsRouteUncoveredMessage},
+        {"a route whose cover is unknown", routed, securitycontract.PathCoverage{Verdict: securitycontract.PathCoverageUnknown, Firewall: "hosts"}, map[string]any{"path": "/internal/metrics", "route": "ops.metrics", "reach": "unknown", "firewall": "hosts"}, metricsRouteCoverUnknownMessage},
+    }
+
+    for _, testCase := range cases {
+        registrar := &spyRouteBootWarningRegistrar{coverage: testCase.coverage}
+        NewModule(testCase.config).RegisterHttpRouteBootWarnings(registrar)
+
+        if nil == testCase.context {
+            if 0 != len(registrar.warnings) {
+                t.Fatalf("%s: expected no warning, got %v", testCase.name, registrar.warnings)
+            }
+
+            continue
+        }
+
+        if 1 != len(registrar.asked) || testCase.config.MetricsPath != registrar.asked[0] {
+            t.Fatalf("%s: expected the coverage of the metrics path asked once, got %v", testCase.name, registrar.asked)
+        }
+
+        if 1 != len(registrar.warnings) || MetricsRouteUncoveredBootWarningName != registrar.warnings[0].Name || testCase.message != registrar.warnings[0].Message {
+            t.Fatalf("%s: expected one warning under %q saying %q, got %v", testCase.name, MetricsRouteUncoveredBootWarningName, testCase.message, registrar.warnings)
+        }
+
+        if fmt.Sprint(testCase.context) != fmt.Sprint(registrar.warnings[0].Context) {
+            t.Fatalf("%s: expected context %v, got %v", testCase.name, testCase.context, registrar.warnings[0].Context)
+        }
     }
 }

@@ -186,9 +186,10 @@ type exampleContainerBuildItem struct {
     Name        string `json:"name"`
     TypeName    string `json:"typeName"`
     ErrorString string `json:"error"`
+    NotBuilt    string `json:"notBuilt"`
 }
 
-/* runExampleCommandTolerantOfExit answers a command's output whatever its exit status, since debug:container --build exits 1 after writing its document while a scoped service resolves a request-phase service by type; a binary that could not start still fails. */
+/* runExampleCommandTolerantOfExit answers a command's output whatever its exit status, since the third major's debug:container --build exits 1 after writing its document while a scoped service resolves a request-phase service by type; a binary that could not start still fails. */
 func runExampleCommandTolerantOfExit(major exampleMajor, workspace string, arguments ...string) string {
     command := exec.Command(filepath.Join(workspace, "application"), arguments...)
     command.Dir = workspace
@@ -229,7 +230,13 @@ func assertExampleProcessServicesAreClassified(major exampleMajor, workspace str
     }
     pass("[%s] the %d service(s) the composition root builds at boot are built before the first request", major.label, len(exampleBootServiceNameList))
 
-    buildOutput := runExampleCommandTolerantOfExit(major, workspace, "debug:container", "--build", "--format=json")
+    /* the fourth major judges a request-phase type at boot against its phase, so its sweep exits 0 */
+    buildOutput := ""
+    if 4 <= major.number {
+        buildOutput = runExampleCommand(major, workspace, "debug:container", "--build", "--format=json")
+    } else {
+        buildOutput = runExampleCommandTolerantOfExit(major, workspace, "debug:container", "--build", "--format=json")
+    }
     buildEnvelope := struct {
         Data struct {
             Items []exampleContainerBuildItem `json:"items"`
@@ -242,6 +249,29 @@ func assertExampleProcessServicesAreClassified(major exampleMajor, workspace str
     concreteTypeByName := map[string]string{}
     for _, item := range buildEnvelope.Data.Items {
         concreteTypeByName[item.Name] = item.TypeName
+    }
+
+    /* an exit of 0 is only as good as the rows behind it: the scoped request trail is listed as not built for a request, and nothing failed */
+    if 4 <= major.number {
+        requestTrailRows := 0
+        for _, item := range buildEnvelope.Data.Items {
+            if "" != item.ErrorString {
+                fail("[%s] debug:container --build reported %s as failed: %s", major.label, item.Name, item.ErrorString)
+            }
+
+            if true == strings.HasSuffix(item.Name, "reporting-request-trail") {
+                requestTrailRows++
+                if "not built: needs a request" != item.NotBuilt {
+                    fail("[%s] debug:container --build listed %s as %q, not as needing a request", major.label, item.Name, item.NotBuilt)
+                }
+            }
+        }
+
+        if 1 != requestTrailRows {
+            fail("[%s] debug:container --build listed the scoped request trail %d time(s)", major.label, requestTrailRows)
+        }
+
+        pass("[%s] debug:container --build lists the scoped request trail as needing a request and fails no service", major.label)
     }
 
     problems, processServices, scopedServices := exampleProcessServiceProblems(describeEnvelope.Data.Items, concreteTypeByName, exampleProcessServiceInventoryOf(major))

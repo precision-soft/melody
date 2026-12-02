@@ -76,10 +76,6 @@ func (instance *CreateCommand) runCreate(
             return registryErr
         }
 
-        if nil == registry {
-            return exception.NewError("manager registry service is nil", nil, nil)
-        }
-
         if false == registry.HasProviderDefinition(managerName) {
             return exception.NewError(
                 "manager is not registered in the manager registry",

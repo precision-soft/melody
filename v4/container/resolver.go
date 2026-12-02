@@ -80,6 +80,13 @@ func resolvedAs[T any](serviceName string, value any, getErr error) (T, error) {
         )
     }
 
+    /* a resolver of another implementation may answer a typed nil the framework's container refuses, and the caller's nil check would not see it */
+    if true == internal.IsNilInterface(typedValue) {
+        var zero T
+
+        return zero, exception.NewError("resolver returned nil value", map[string]any{"serviceName": serviceName}, nil)
+    }
+
     return typedValue, nil
 }
 
@@ -88,12 +95,6 @@ func MustFromResolver[T any](ctx context.Context, resolver containercontract.Res
     if nil != fromResolverErr {
         exception.Panic(
             exception.FromError(fromResolverErr),
-        )
-    }
-
-    if true == internal.IsNilInterface(typedValue) {
-        exception.Panic(
-            exception.NewError("resolver returned nil value", map[string]any{"serviceName": serviceName}, nil),
         )
     }
 
@@ -174,6 +175,12 @@ func resolvedByTypeAs[T any](value any, getByTypeErr error) (T, error) {
         )
     }
 
+    if true == internal.IsNilInterface(typedValue) {
+        var zero T
+
+        return zero, exception.NewError("resolver returned nil value", map[string]any{"type": reflect.TypeOf((*T)(nil)).Elem().String()}, nil)
+    }
+
     return typedValue, nil
 }
 
@@ -182,16 +189,6 @@ func MustFromResolverByType[T any](ctx context.Context, resolver containercontra
     if nil != fromResolverByTypeErr {
         exception.Panic(
             exception.FromError(fromResolverByTypeErr),
-        )
-    }
-
-    if true == internal.IsNilInterface(castValue) {
-        exception.Panic(
-            exception.NewError(
-                "resolver returned nil value",
-                map[string]any{"type": reflect.TypeOf((*T)(nil)).Elem().String()},
-                nil,
-            ),
         )
     }
 

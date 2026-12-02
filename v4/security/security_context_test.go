@@ -14,7 +14,7 @@ func TestSecurityContext_IsGranted_TypedNilTokenAnswersFalse(t *testing.T) {
         Matcher:                     NewPathPrefixMatcher("/"),
         TokenSource:                 NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) { return nil, nil }, ResolverTokenSourceConfig{}),
         AccessControl:               NewAccessControl(nil),
-        AccessDecisionManager:       NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter()}, AccessDecisionManagerConfig{}),
+        AccessDecisionManager:       NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}, AccessDecisionManagerConfig{}),
         AccessDecisionManagerSource: SourceFirewall,
         AccessControlSource:         SourceFirewall,
     })
@@ -30,7 +30,7 @@ func TestSecurityContext_IsGranted_TypedNilTokenAnswersFalse(t *testing.T) {
 func TestSecurityContext_IsGranted_RefusesAnUnauthenticatedTokenTheVotersRefuse(t *testing.T) {
     token := &unauthenticatedRoledToken{roles: []string{"ROLE_ADMIN"}}
 
-    accessDecisionManager := NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter()}, AccessDecisionManagerConfig{})
+    accessDecisionManager := NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}, AccessDecisionManagerConfig{})
 
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
         Name:                        "main",

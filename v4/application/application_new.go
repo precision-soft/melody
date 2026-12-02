@@ -244,7 +244,7 @@ func NewApplication(
 
     httpKernel := http.NewKernel(httpRouter, httpKernelConfig)
 
-    httpMiddleware := NewHttpMiddleware(
+    httpMiddleware := newHttpMiddlewareRegistry(
         newStaticFileServerConfig(embeddedPublicFiles, configuration),
     )
     /* built when disabled too, so a malformed value is refused although nothing is sent */
@@ -274,7 +274,7 @@ func NewApplication(
         embeddedPublicFiles:  embeddedPublicFiles,
         modules:              make([]applicationcontract.Module, 0),
         cliCommands:          make([]clicontract.Command, 0),
-        httpRouteRegistrars:  make([]RouteRegistrar, 0),
+        httpRouteRegistrars:  make([]routeRegistrar, 0),
         httpMiddlewares:      httpMiddleware,
         routeRegistry:        routeRegistry,
         moduleConfigurations: make(map[string]any),

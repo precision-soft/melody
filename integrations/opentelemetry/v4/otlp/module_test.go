@@ -1,6 +1,7 @@
 package otlp
 
 import (
+    "reflect"
     "context"
     "strings"
     "testing"
@@ -259,6 +260,10 @@ func TestProviderHandle_ACloseWithoutADeadlineHandsShutdownNoDeadline(t *testing
 }
 
 func (instance *moduleSpyRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *moduleSpyRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
 

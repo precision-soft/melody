@@ -41,6 +41,20 @@ func (instance Rule) Attributes() []string {
     return append([]string{}, instance.attributes...)
 }
 
+/* ClaimsEveryPath answers whether the rule matches every path, the fallback the security compiler asks every access control to end with. */
+func (instance Rule) ClaimsEveryPath() bool {
+    switch instance.Matching() {
+    case MatchingRawPrefix:
+        return "" == instance.PathPrefix() || "/" == instance.PathPrefix()
+    case MatchingSegmentPrefix:
+        return "/" == instance.PathPrefix()
+    case MatchingRegex:
+        return "^/" == instance.Pattern()
+    }
+
+    return false
+}
+
 /* Matching answers the mode the rule compares its path with. */
 func (instance Rule) Matching() Matching {
     if true == instance.isExact {

@@ -26,7 +26,7 @@ func TestBuilder_GlobalAccessControlWithoutFirewallStillCompiles(t *testing.T) {
     builder.SetGlobal(
         GlobalConfig{
             AccessControl:         globalAccessControl,
-            AccessDecisionManager: security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+            AccessDecisionManager: security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{}),
         },
     )
 
@@ -654,7 +654,7 @@ func TestCompile_TheRoleHierarchyUpgradeKeepsTheManagersStrategyAndConfig(t *tes
     config.Override.AccessDecisionManager = security.NewAccessDecisionManager(
         securitycontract.DecisionStrategyConsensus,
         []securitycontract.Voter{
-            security.NewRoleVoter(),
+            security.NewRoleVoter(security.RoleVoterConfig{}),
             &fixedVoteVoter{attribute: "ROLE_USER", result: securitycontract.VoteDenied},
         },
         security.AccessDecisionManagerConfig{AllowIfTied: true},

@@ -140,6 +140,7 @@ type scriptedDatabase struct {
     rowValues  []driver.Value
     statements []string
     commitErr  error
+    execErr    func(query string) error
 }
 
 type scriptedConnector struct {
@@ -206,6 +207,12 @@ func (instance *scriptedConnection) QueryContext(_ context.Context, query string
 
 func (instance *scriptedConnection) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
     instance.database.statements = append(instance.database.statements, query)
+
+    if nil != instance.database.execErr {
+        if execErr := instance.database.execErr(query); nil != execErr {
+            return nil, execErr
+        }
+    }
 
     if true == strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "DELETE") {
         affected := int64(0)

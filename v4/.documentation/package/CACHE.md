@@ -38,7 +38,7 @@ Defined in [`cache/service_resolver.go`](../../cache/service_resolver.go):
 
 ### Default backend configuration (in-memory)
 
-Melody’s default wiring uses [`cache.NewInMemoryBackend`](../../cache/in_memory.go), built from an `InMemoryBackendConfig` whose zero value is the default. The default backend is per process: two replicas of one deployment each hold their own entries, a process restarted holds none, and whatever reads the application's cache, the second-factor throttle among them, is shared between replicas exactly when the backend is. An application running several replicas registers a shared backend under `cache.ServiceCacheBackend`, a redis one of the `rueidis` integration for instance; the framework installs the in-memory one silently, with no boot warning.
+Melody’s default wiring uses [`cache.NewInMemoryBackend`](../../cache/in_memory.go), built from an `InMemoryBackendConfig` whose zero value is the default. The default backend is per process: two replicas of one deployment each hold their own entries, a process restarted holds none, and whatever reads the application's cache, the second-factor throttle among them, is shared between replicas exactly when the backend is. An application running several replicas registers a shared backend under `cache.ServiceCacheBackend`, a redis one of the `rueidis` integration for instance; when the framework installs the in-memory one, an http process writes the boot warning `cache.inMemoryBackend`.
 
 ```go
 package main

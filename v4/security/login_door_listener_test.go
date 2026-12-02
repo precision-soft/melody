@@ -2099,3 +2099,112 @@ func TestLoginDoor_AHandlerAnsweringAnUnauthenticatedTokenIsRefused(t *testing.T
         t.Fatalf("expected an unauthenticated token from the handler refused with no success raised, got %d, %d calls, %d successes", recorder.Code, handler.calls, *fixture.successes)
     }
 }
+
+type concurrentRotationSessionManager struct {
+    sessioncontract.Manager
+    seeded        bool
+    firstDeletes bool
+}
+
+/* the client's session was stored by an earlier visit, so both requests of the double submit read it */
+func (instance *concurrentRotationSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (sessioncontract.Session, error) {
+    sessionInstance, sessionErr := instance.Manager.Session(runtimeInstance, sessionId)
+    if nil != sessionErr || true == instance.seeded {
+        return sessionInstance, sessionErr
+    }
+
+    instance.seeded = true
+    if nil == sessionInstance {
+        sessionInstance, sessionErr = instance.Manager.NewSession(runtimeInstance)
+        if nil != sessionErr {
+            return nil, sessionErr
+        }
+    }
+
+    sessionInstance.Set("visited", true)
+    if saveErr := instance.Manager.SaveSession(runtimeInstance, sessionInstance); nil != saveErr {
+        return nil, saveErr
+    }
+
+    return instance.Manager.Session(runtimeInstance, sessionInstance.Id())
+}
+
+/* the first request of the double submit rotates its own copy, or a concurrent sign-out ends the session, before this one rotates */
+func (instance *concurrentRotationSessionManager) RegenerateSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (sessioncontract.Session, error) {
+    if true == instance.firstDeletes {
+        if deleteErr := instance.Manager.DeleteSession(runtimeInstance, sessionInstance.Id()); nil != deleteErr {
+            return nil, deleteErr
+        }
+
+        return instance.Manager.RegenerateSession(runtimeInstance, sessionInstance)
+    }
+
+    firstRequestCopy, loadErr := instance.Manager.Session(runtimeInstance, sessionInstance.Id())
+    if nil != loadErr {
+        return nil, loadErr
+    }
+
+    if _, firstErr := instance.Manager.RegenerateSession(runtimeInstance, firstRequestCopy); nil != firstErr {
+        return nil, firstErr
+    }
+
+    return instance.Manager.RegenerateSession(runtimeInstance, sessionInstance)
+}
+
+func TestDoors_AConcurrentSessionChangeAnswers409UnderItsReasonAndWritesNothing(t *testing.T) {
+    for _, variant := range []struct {
+        name         string
+        path         string
+        authenticate bool
+        rotate       bool
+        firstDeletes bool
+        sentinel     error
+        reason       string
+        logMessage   string
+    }{
+        {"a double submit at the door", doorLoginPath, true, false, false, ErrConcurrentSignIn, ReasonConcurrentSignIn, "security firewall door refused a request: a concurrent sign-in rotated the session it started from"},
+        {"a double submit through the handler", doorLoginPath, false, true, false, ErrConcurrentSignIn, ReasonConcurrentSignIn, "security firewall door refused a request: a concurrent sign-in rotated the session it started from"},
+        {"a sign-in during a sign-out at the door", doorLoginPath, true, false, true, ErrSessionEndedConcurrently, ReasonSessionEndedConcurrently, "security firewall door refused a request: a concurrent sign-out ended the session it started from"},
+        {"a sign-in during a sign-out through the handler", doorLoginPath, false, true, true, ErrSessionEndedConcurrently, ReasonSessionEndedConcurrently, "security firewall door refused a request: a concurrent sign-out ended the session it started from"},
+        {"a sign-out during a sign-in", doorLogoutPath, false, true, false, ErrConcurrentSignIn, ReasonConcurrentSignIn, "security firewall door refused a request: a concurrent sign-in rotated the session it started from"},
+        {"a double sign-out", doorLogoutPath, false, true, true, ErrSessionEndedConcurrently, ReasonSessionEndedConcurrently, "security firewall door refused a request: a concurrent sign-out ended the session it started from"},
+    } {
+        authenticator := &doorAuthenticator{token: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}
+
+        fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+            config.Csrf = CsrfConfig{Mode: CsrfModeDisabled}
+            if true == variant.authenticate {
+                config.LoginAuthenticator = authenticator
+            }
+        })
+        fixture.login.rotate = variant.rotate
+        fixture.logout.rotate = variant.rotate
+
+        recorded := fixture.refusals()
+
+        recorder := serveDoorOverSessionManager(t, fixture, nethttp.MethodPost, variant.path, func(manager sessioncontract.Manager) sessioncontract.Manager {
+            return &concurrentRotationSessionManager{Manager: manager, firstDeletes: variant.firstDeletes}
+        })
+
+        if nethttp.StatusConflict != recorder.Code {
+            t.Fatalf("%s: expected 409, got %d %s", variant.name, recorder.Code, recorder.Body.String())
+        }
+
+        var httpException *exception.HttpException
+        if 1 != len(*recorded) || false == errors.Is((*recorded)[0], variant.sentinel) || false == exception.ChainAs((*recorded)[0], &httpException) || variant.reason != httpException.Context()["reason"] || "main" != httpException.Context()["firewallName"] {
+            t.Fatalf("%s: expected one refusal carrying %v under reason %s naming the firewall, got %v", variant.name, variant.sentinel, variant.reason, *recorded)
+        }
+
+        if true == variant.authenticate && (1 != authenticator.calls || 0 != fixture.login.calls) {
+            t.Fatalf("%s: expected the credentials checked once and the handler never reached, got %d checks, %d calls", variant.name, authenticator.calls, fixture.login.calls)
+        }
+
+        if 0 != *fixture.failures || 0 != *fixture.successes || 0 != fixture.errorRecords() || 1 != fixture.recordsAt(loggingcontract.LevelWarning, "") || 1 != fixture.recordsAt(loggingcontract.LevelWarning, variant.logMessage) {
+            t.Fatalf("%s: expected no sign-in event, no error and the one warning, got %d failures, %d successes, %d errors, %d warnings", variant.name, *fixture.failures, *fixture.successes, fixture.errorRecords(), fixture.recordsAt(loggingcontract.LevelWarning, ""))
+        }
+
+        if "" != recorder.Header().Get("Set-Cookie") {
+            t.Fatalf("%s: expected no session cookie, got %q", variant.name, recorder.Header().Get("Set-Cookie"))
+        }
+    }
+}

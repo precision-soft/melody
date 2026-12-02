@@ -245,10 +245,17 @@ type consumeSession struct {
 func (instance *ConsumeCommand) newConsumeSession(runtimeInstance containercontract.Runtime) (*consumeSession, error) {
     scope := runtimeInstance.Scope()
 
-    return instance.sessionOver(
-        ConsumeBusFromResolver(runtimeInstance.Context(), scope),
-        TransportsMustFromResolver(runtimeInstance.Context(), scope),
-    )
+    consumeBus, consumeBusErr := ConsumeBusFromResolver(runtimeInstance.Context(), scope)
+    if nil != consumeBusErr {
+        return nil, consumeBusErr
+    }
+
+    transports, transportsErr := TransportsFromRuntime(runtimeInstance)
+    if nil != transportsErr {
+        return nil, transportsErr
+    }
+
+    return instance.sessionOver(consumeBus, transports)
 }
 
 func (instance *ConsumeCommand) sessionOver(

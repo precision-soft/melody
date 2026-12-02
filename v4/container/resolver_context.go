@@ -896,6 +896,14 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
         return nil, newContainerClosedError(typeKey)
     }
 
+    /* judged as the name is: a registration or a held instance of the reserved name wins over the reservation */
+    if reservedName, bound := instance.containerInstance.phaseTypeReservation(canonicalTargetType); true == bound {
+        _, providerExists := instance.containerInstance.providers[reservedName]
+        if refusal := instance.uncoalescedPhaseRefusalLocked(reservedName, providerExists); nil != refusal {
+            return nil, refusal
+        }
+    }
+
     return nil, exception.NewError(
         "service type is not registered",
         exceptioncontract.Context{

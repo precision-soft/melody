@@ -190,6 +190,7 @@ type container struct {
     /* the kind each phase name is installed under, read where a scope answers that a name is not registered */
     phaseReservationMutex sync.RWMutex
     phaseReservations     map[string]containercontract.Kind
+    phaseTypeReservations map[reflect.Type]string
     builtAtBootMutex      sync.Mutex
     builtAtBootRegistrations []containercontract.BuiltAtBootRegistration
     providers                   map[string]providerAny
@@ -611,6 +612,50 @@ func (instance *container) ReservePhaseService(serviceName string, kind containe
     instance.phaseReservations[serviceName] = kind
 
     return nil
+}
+
+func (instance *container) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
+    if nil == serviceType {
+        return exception.NewError("a phase service type is required", exceptioncontract.Context{"serviceName": serviceName}, nil)
+    }
+
+    canonicalType := canonicalServiceType(serviceType)
+
+    instance.phaseReservationMutex.Lock()
+    defer instance.phaseReservationMutex.Unlock()
+
+    if _, reserved := instance.phaseReservations[serviceName]; false == reserved {
+        return exception.NewError(
+            "a phase service type is bound to a name the phase did not reserve",
+            exceptioncontract.Context{"serviceName": serviceName, "type": canonicalType.String()},
+            nil,
+        )
+    }
+
+    if boundName, bound := instance.phaseTypeReservations[canonicalType]; true == bound && boundName != serviceName {
+        return exception.NewError(
+            "the phase service type is already bound to another name",
+            exceptioncontract.Context{"serviceName": serviceName, "boundName": boundName, "type": canonicalType.String()},
+            nil,
+        )
+    }
+
+    if nil == instance.phaseTypeReservations {
+        instance.phaseTypeReservations = make(map[reflect.Type]string)
+    }
+
+    instance.phaseTypeReservations[canonicalType] = serviceName
+
+    return nil
+}
+
+func (instance *container) phaseTypeReservation(canonicalType reflect.Type) (string, bool) {
+    instance.phaseReservationMutex.RLock()
+    defer instance.phaseReservationMutex.RUnlock()
+
+    serviceName, bound := instance.phaseTypeReservations[canonicalType]
+
+    return serviceName, bound
 }
 
 func (instance *container) phaseReservation(serviceName string) (containercontract.Kind, bool) {

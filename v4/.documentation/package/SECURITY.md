@@ -137,7 +137,7 @@ The mark is [`exception.MarkInfrastructureFailure`](../../exception/infrastructu
 
 `IsGranted(runtimeInstance, role)` checks for a resolved `SecurityContext` token in the runtime and returns whether the token has the requested role.
 
-[`RoleVoter`](../../security/voter.go) supports every attribute and denies one the token does not hold as a role, so beside a voter of the application's own for an attribute that is not a role, under `DecisionStrategyUnanimous` or `DecisionStrategyConsensus`, it votes against that attribute on every decision; such a voter sits under the affirmative strategy, or in a manager without `RoleVoter`. A firewall's `RoleHierarchy` is wrapped into the decision manager only when that manager is the framework's [`*security.AccessDecisionManager`](../../security/access_decision_manager.go): a manager of the application's own decides access control on the token's raw roles, while `SecurityContext.IsGranted` expands them through the hierarchy, so such a manager expands the roles itself, through a [`RoleHierarchyVoter`](../../security/role_hierarchy_voter.go).
+[`RoleVoter`](../../security/voter.go) judges only an attribute that begins with `RoleVoterConfig.RolePrefix`, [`DefaultRolePrefix`](../../security/voter.go) (`ROLE_`) when left out: it grants one the token holds as a role and denies one it does not, and abstains on any other attribute. A voter of the application's own then decides an attribute that is not a role under every strategy. `RoleVoterConfig.EveryAttributeSupported` judges every attribute, as the third major's voter did; beside such a voter, under `DecisionStrategyUnanimous` or `DecisionStrategyConsensus`, it votes against an attribute no role names. A [`RoleHierarchyVoter`](../../security/role_hierarchy_voter.go) asks the voter it wraps.
 
 - [`IsGranted`](../../security/is_granted.go)
 
@@ -216,7 +216,10 @@ func (instance *adminSecurityModule) RegisterHttpRoutes(kernelInstance kernelcon
 func (instance *adminSecurityModule) RegisterSecurity(builder *securityconfig.Builder) {
     matcher := security.NewSegmentPrefixMatcher("/admin")
 
-    authenticator := security.NewApiKeyHeaderAuthenticator("secret", security.ApiKeyHeaderAuthenticatorConfig{
+    /* at least 32 bytes, read from the configuration */
+    adminApiKey := instance.adminApiKey
+
+    authenticator := security.NewApiKeyHeaderAuthenticator(adminApiKey, security.ApiKeyHeaderAuthenticatorConfig{
         UserIdentifier: "system",
         Roles:          []string{"ROLE_ADMIN"},
     })
@@ -235,7 +238,7 @@ func (instance *adminSecurityModule) RegisterSecurity(builder *securityconfig.Bu
         AllowAnonymous("/").
         Build()
 
-    roleVoter := security.NewRoleVoter()
+    roleVoter := security.NewRoleVoter(security.RoleVoterConfig{})
     accessDecisionManager := security.NewAccessDecisionManager(
         securitycontract.DecisionStrategyAffirmative,
         []securitycontract.Voter{roleVoter},
@@ -516,6 +519,10 @@ Inside an http handler the two steps above are one call: [`http.RegenerateReques
 
 The rotation drops the session's csrf secret, `_csrf`, so a token rendered before the sign-in does not verify after it.
 
+A session id is rotated once. Two requests that sign in from one session, a double submit, race at the rotation. The second meets the id the first retired (`session.ErrSessionRotated`), and the login door answers it `409 Conflict`, its cause [`security.ErrConcurrentSignIn`](../../security/login_door_listener.go), its context reason `concurrent_sign_in`; the client keeps the session the first request left. A rotation that meets an id a concurrent sign-out ended (`session.ErrSessionDeleted`) answers `409` with `security.ErrSessionEndedConcurrently` and reason `session_ended_concurrently`; the client is signed out and signs in again. The logout door answers a handler's rotation that meets either case the same way. Each refusal records one warning naming the firewall, the door when it is named, and the reason. No sign-in event is raised, and no cookie is sent when nothing touched the session before the rotation; a value an authenticator or a handler wrote before it is still saved on the stale copy, which the response path refuses with its own warning.
+
+The credentials were checked before the rotation. A second factor is spent too, except with `TotpSecondFactorAuthenticator`: its replay guard refuses the second request's identical code before the rotation, with `401` and a `security.login.failure` event. The rotation refusal relies on the tombstones one process keeps, so on several instances over a shared storage a second request served by another instance signs in on a second session.
+
 Rotate on the way out too: logout should clear the session ([`Session.Clear`](../../session/session.go)), which deletes the stored entry and expires the browser cookie. See [SESSION](SESSION.md#rotating-the-session-id) for the full contract and its footguns, and the [session cookie](HTTP.md#session-cookie) section for the `Secure`/`SameSite` attributes that keep the rotated cookie from leaking in the first place.
 
 ### Boot warnings
@@ -533,10 +540,22 @@ A configuration the framework admits but that is very likely a mistake is named 
 | `application.service.builtAtBootFailed`            | a service registered `BuiltAtBoot` with the default `BootFailureWarns` whose provider failed at boot, built again by its first resolution (`serviceName`, `cause`)                                                         | http         |
 | `aws.s3.plaintextEndpoint`                         | an aws/s3 client over plain http to an endpoint off this machine, declared by the aws/s3 module (`endpoint`)                                                                                                               | http and cli |
 | `security.csrfDisabledOnLoginFirewall`             | a firewall that declares a login door and checks no request for forgery, its mode `CsrfModeDisabled` (`firewall`, `declaredBy`: `firewall` or `global`)                                                                    |
+| `security.roleHierarchyNotApplied`                 | a firewall whose role hierarchy its access control does not apply, its decision manager the application's own or without a role voter; `IsGranted` and the switch user check still expand the roles (`firewall`, `reason`: `customDecisionManager` or `noRoleVoter`); a `RoleHierarchyVoter` the application built over another hierarchy counts as applied|
+| `security.attributeOutsideRolePrefix`              | an access rule attribute no role voter of the firewall's framework decision manager judges, since it lacks the role prefix (`firewall`, `ruleIndex`, `attribute`, `decidedBy`: `decidedByOtherVoters` or `neverGranted`)   |
 
-A module adds codes of its own through [`BootWarningModule`](APPLICATION.md): it declares each code before the configuration resolves, and adds the warnings its configuration calls for, which are written beside the framework's. A code has one owner: a name the framework or another module holds, a warning under a name the module did not declare and an empty message fail the boot, naming the module. The [aws/s3 module](../../../integrations/aws/s3/v4/README.md) declares `aws.s3.plaintextEndpoint`, written by http and cli.
+A module adds codes of its own through [`BootWarningModule`](APPLICATION.md): it declares each code before the configuration resolves, and adds the warnings its configuration calls for, which are written beside the framework's. A code has one owner: a name the framework or another module holds, a warning under a name the module did not declare and an empty message fail the boot, naming the module. The [aws/s3 module](../../../integrations/aws/s3/v4/README.md) declares `aws.s3.plaintextEndpoint`, written by http and cli. A warning that depends on the compiled security configuration or on the registered routes is added later, through [`HttpRouteBootWarningModule`](APPLICATION.md), under a code the module declared early: the [opentelemetry module](../../../integrations/opentelemetry/v4/README.md) declares `opentelemetry.metricsRouteUncovered` and adds it for a metrics route the configuration does not cover, read through the [path coverage](#path-coverage).
 
 A process, http or cli, leaves out the codes `MELODY_BOOT_WARNINGS_IGNORED` lists, comma-separated: one key for both shapes, so a `.env` they share silences a code in each. The configuration refuses an empty or repeated code and the boot a code neither the framework nor a registered module writes. No key silences every boot warning: each code is listed by name, so a code a later release adds is written until it is read. The `written by` column says which shape can raise a code; a code listed for the other shape silences nothing there. See [CONFIG](CONFIG.md#boot-warnings-ignored).
+
+### Path coverage
+
+[`CompiledConfiguration.PathCoverage(path)`](../../security/path_coverage.go) states at boot which access rule decides a request on a path, read the way the listeners read it, and answers a [`securitycontract.PathCoverage`](../../security/contract/path_coverage.go). The deciding control is the first firewall whose matcher claims the path; outside every firewall, or for a firewall that holds no control, it is the global one.
+
+- `PathCovered`: the rule that decides the path names it, a `PUBLIC_ACCESS` rule included, since naming the path public is a decision.
+- `PathUncovered`, the zero value: no rule decides the path, or the deciding rule is the `PUBLIC_ACCESS` fallback the compiler asks every control to end with, a rule over every path (`accesscontrol.Rule.ClaimsEveryPath`) or, in a firewall, over its whole prefix, which judges no path in particular.
+- `PathCoverageUnknown`: a firewall whose matcher is no [`securitycontract.PathClaimer`](../../security/contract/path_coverage.go) comes first and may select the path.
+
+`Firewall` names the deciding firewall, or the first firewall whose matcher is no claimer for `PathCoverageUnknown`; `RuleMatched`, `RuleIndex` and `RulePublicAccess` describe the deciding rule. A firewall's own `Rules` are not read. The argument is a request path, and a missing leading slash is added, as the router adds it. An application that declares no security leaves every path uncovered. `NewPathPrefixMatcher` and `NewSegmentPrefixMatcher` are claimers. A matcher of the application's is one only when it selects by the path alone, `ClaimsPath` answering what `Matches` answers for every request on the path: the boot refuses a door and judges a path's cover by it. A module reads the verdict through `HttpRouteBootWarningRegistrar.PathCoverage`.
 
 ### Refused at boot
 
@@ -553,6 +572,8 @@ A configuration whose hazard has no legitimate reading is refused where it is co
 | `NewSegmentPrefixMatcher.prefix`                                                             | the prefix is empty, relative or not canonical                                                                                                                                                                                               |
 | `NewJwtSecretKeySet` argument `secret`                                                       | the secret is empty, or shorter than `JwtSecretKeySetConfig.MinimumSecretLength`, 32 bytes by default                                                                                                                                        |
 | `HmacKeyRing.Keys`                                                                           | a key's secret is shorter than `HmacKeyRing.MinimumSecretLength`, 32 bytes by default (`keyId`)                                                                                                                                              |
+| `FirewallConfig.Override.AccessControl`, `GlobalConfig.AccessControl`                        | a rule attribute names a role of the effective role hierarchy and no role voter of the framework's decision manager judges it, since it lacks the role prefix (`firewallName`, `ruleIndex`, `attribute`)                                     |
+| `NewApiKeyHeaderAuthenticator`, `NewApiKeyHeaderRule` argument `expectedValue`               | the key is shorter than `MinimumKeyLength`, 32 bytes unless lowered; the refusal names the door and both lengths, never the key                                                                                                              |
 | `cors.Config.AllowOrigins`                                                                   | a credentialed service holds an origin without a scheme (`entry`)                                                                                                                                                                            |
 | `cors.Config.AllowOrigins`                                                                   | an origin without a scheme without `Config.SchemelessOriginsAdmitted` (`index`, `entry`, `door`)                                                                                                                                             |
 | `cors.Config.AllowOrigins`                                                                   | an entry is blank, or `"*"` stands beside other entries (`index`), or the list stands beside `AllowOrigin`                                                                                                                               |
@@ -658,8 +679,8 @@ A configuration whose hazard has no legitimate reading is refused where it is co
 - [`NewToken(user securitycontract.Token)`](../../security/token.go)
 - [`NewSegmentPrefixMatcher(prefix string)`](../../security/matcher.go) — the prefix and its tree under a `/` boundary; an empty, relative or non-canonical prefix is refused
 - [`NewPathPrefixMatcher(prefix string)`](../../security/matcher.go) — a string prefix; a prefix no canonical request path can carry is refused
-- [`NewApiKeyHeaderRule(matcher securitycontract.Matcher, expectedValue string, config ApiKeyHeaderRuleConfig)`](../../security/rule.go) — `HeaderName` is [`DefaultApiKeyHeaderName`](../../security/api_key_authenticator.go) (`X-Api-Key`) when empty; a nil matcher or an empty expected value refused naming the argument
-- [`NewApiKeyHeaderAuthenticator(expectedValue string, config ApiKeyHeaderAuthenticatorConfig)`](../../security/api_key_authenticator.go) — `HeaderName` is `DefaultApiKeyHeaderName` when empty; an empty expected value refused naming the argument
+- [`NewApiKeyHeaderRule(matcher securitycontract.Matcher, expectedValue string, config ApiKeyHeaderRuleConfig)`](../../security/rule.go) — `HeaderName` is [`DefaultApiKeyHeaderName`](../../security/api_key_authenticator.go) (`X-Api-Key`) when empty; a nil matcher, an empty expected value or one shorter than `MinimumKeyLength` refused naming the argument; `MinimumKeyLength` is [`DefaultApiKeyMinimumLength`](../../security/api_key_length.go) (32 bytes) when left out, at least 1, unlimited refused, a lower value the door for a key another system imposes; the length counts the whole header value, so a key behind a scheme (`"Bearer " + token`) raises the minimum by the scheme's length to hold the token itself to 32 bytes
+- [`NewApiKeyHeaderAuthenticator(expectedValue string, config ApiKeyHeaderAuthenticatorConfig)`](../../security/api_key_authenticator.go) — `HeaderName` is `DefaultApiKeyHeaderName` when empty; an empty expected value or one shorter than `MinimumKeyLength`, as for the rule, refused naming the argument
 - [`NewHmacTokenSource(secrets HmacSecretProvider, applications HmacApplicationRegistry, config HmacTokenSourceConfig)`](../../security/hmac_token_source.go) — a nil secrets provider or application registry refused naming the argument
 - [`NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, enrollments securitycontract.TwoFactorEnrollmentStore, config TotpSecondFactorAuthenticatorConfig)`](../../security/totp_second_factor_authenticator.go) — a nil primary or enrollment store refused naming the argument; `MaxFailedAttempts` (5), `LockoutWindow` (5m) and `FailedAttemptStore` (the application's cache) throttle the presented factors, a limit outside its rule or a typed nil store refused naming the field
 - [`(*TotpSecondFactorAuthenticator).ResetFailedAttempts(runtimeInstance containercontract.Runtime, userIdentifier string)`](../../security/totp_second_factor_authenticator.go) — unlocks an account; nothing to forget with the throttle off
@@ -683,7 +704,7 @@ A configuration whose hazard has no legitimate reading is refused where it is co
 - [`NewJsonEntryPoint(config JsonEntryPointConfig)`](../../security/json_entry_point.go) — `Challenge`, the `WWW-Authenticate` value of the 401, [`DefaultJsonEntryPointChallenge`](../../security/json_entry_point.go) (`Bearer`) when left out; a control character or a line break refused naming `JsonEntryPointConfig.Challenge`
 - [`NewJsonAccessDeniedHandler()`](../../security/json_access_denied_handler.go)
 - [`NewAccessDecisionManager(strategy securitycontract.DecisionStrategy, voters []securitycontract.Voter, config AccessDecisionManagerConfig)`](../../security/access_decision_manager.go) — `DecisionStrategyUnspecified`, the zero value, refused; `AccessDecisionManagerConfig{AllowIfAllAbstain, AllowIfTied}`, the zero value refusing where no vote decided; `WithVoters(voters)` answers a copy under the same strategy and config
-- [`NewRoleVoter()`](../../security/voter.go)
+- [`NewRoleVoter(config RoleVoterConfig)`](../../security/voter.go) — judges an attribute that begins with `RolePrefix`, [`DefaultRolePrefix`](../../security/voter.go) (`ROLE_`) when left out, and abstains on any other; `EveryAttributeSupported` judges every attribute
 - [`NewRoleHierarchyVoter(roleHierarchy *RoleHierarchy, delegate *RoleVoter)`](../../security/role_hierarchy_voter.go)
 - [`NewSecurityContext(firewall *CompiledFirewall, token securitycontract.Token)`](../../security/security_context.go)
 - [`NewFirewall(rules []securitycontract.Rule)`](../../security/firewall.go)
@@ -702,8 +723,8 @@ A configuration whose hazard has no legitimate reading is refused where it is co
 - [`const ServiceFirewallManager`](../../security/service_resolver.go)
 - [`FirewallManagerMustFromRuntime(containercontract.Runtime)`](../../security/service_resolver.go)
 - [`FirewallManagerMustFromResolver(context.Context, containercontract.Resolver)`](../../security/service_resolver.go)
-- [`FirewallManagerFromRuntime(containercontract.Runtime)`](../../security/service_resolver.go) — answers `nil` when the manager cannot be resolved, as `FirewallManagerFromResolver` does
-- [`FirewallManagerFromResolver(context.Context, containercontract.Resolver)`](../../security/service_resolver.go)
+- [`FirewallManagerFromRuntime(containercontract.Runtime)`](../../security/service_resolver.go) — `(FirewallManager, error)`, the resolution's error when the manager cannot be resolved
+- [`FirewallManagerFromResolver(context.Context, containercontract.Resolver)`](../../security/service_resolver.go) — the same from a resolver
 - [`SecurityContextSetOnRuntime(containercontract.Runtime, *SecurityContext)`](../../security/service_resolver.go)
 - [`SecurityContextFromRuntime(containercontract.Runtime)`](../../security/service_resolver.go)
 

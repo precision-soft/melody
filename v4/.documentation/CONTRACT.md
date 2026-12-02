@@ -26,6 +26,8 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`application.SecurityModule`](../application/security_module.go) | application | a module hook an application module implements to hand the security configuration to the boot |
 | [`application/contract.BootWarningModule`](../application/contract/boot_warning_module.go) | application | a module hook: an application module implements it to add boot warnings |
 | [`application/contract.BootWarningRegistrar`](../application/contract/boot_warning_module.go) | framework | the boot hands it to a module; only the application builder implements it |
+| [`application/contract.HttpRouteBootWarningModule`](../application/contract/boot_warning_module.go) | application | a module hook: an application module implements it to add boot warnings that read the compiled security configuration |
+| [`application/contract.HttpRouteBootWarningRegistrar`](../application/contract/boot_warning_module.go) | framework | the boot hands it to a module; only the application builder implements it |
 | [`application/contract.CliModule`](../application/contract/cli_module.go) | application | a module hook: an application module implements it to register its commands |
 | [`application/contract.ConfigModule`](../application/contract/config_module.go) | application | a module hook: an application module implements it to declare its configuration |
 | [`application/contract.ConfigRegistrar`](../application/contract/config_module.go) | framework | the boot hands it to a module; only the application builder implements it |
@@ -132,6 +134,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.LoginHandler`](../security/contract/login_handler.go) | application | an application writes its login answer |
 | [`security/contract.LogoutHandler`](../security/contract/logout_handler.go) | application | an application writes its logout answer |
 | [`security/contract.Matcher`](../security/contract/matcher.go) | application | an application writes its own request matcher |
+| [`security/contract.PathClaimer`](../security/contract/path_coverage.go) | application | a matcher that selects by the path alone, the framework's prefix matchers or an application's, states its reach at boot |
 | [`security/contract.NonceGuard`](../security/contract/nonce_guard.go) | application | a shared nonce store is written by the application or an integration |
 | [`security/contract.RevocableTokenStore`](../security/contract/token_store.go) | application | a token store is written by the application or an integration |
 | [`security/contract.RevocationEpochStore`](../security/contract/token_store.go) | application | an epoch store is written by the application or an integration |

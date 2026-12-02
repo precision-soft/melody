@@ -73,13 +73,13 @@ func TestNewStaticFileServerConfig_ExcludedPrefixReachesTheMiddlewareRegisteredW
         config.StaticCacheDisabledKey: "true",
     })
 
-    httpMiddleware := NewHttpMiddleware(
+    httpMiddleware := newHttpMiddlewareRegistry(
         newStaticFileServerConfig(newStaticExclusionTestEmbeddedFiles(), configuration),
     )
 
     reached := false
 
-    httpMiddleware.Use(applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{func(next httpcontract.Handler) httpcontract.Handler {
+    httpMiddleware.useFor("", applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{func(next httpcontract.Handler) httpcontract.Handler {
         return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
             reached = true
 
@@ -126,13 +126,13 @@ func TestNewStaticFileServerConfig_PathOutsideTheExclusionIsStillServedFromTheBi
         config.StaticCacheDisabledKey: "true",
     })
 
-    httpMiddleware := NewHttpMiddleware(
+    httpMiddleware := newHttpMiddlewareRegistry(
         newStaticFileServerConfig(newStaticExclusionTestEmbeddedFiles(), configuration),
     )
 
     reached := false
 
-    httpMiddleware.Use(applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{func(next httpcontract.Handler) httpcontract.Handler {
+    httpMiddleware.useFor("", applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{func(next httpcontract.Handler) httpcontract.Handler {
         return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
             reached = true
 

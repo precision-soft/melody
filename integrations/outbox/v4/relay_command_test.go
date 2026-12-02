@@ -392,7 +392,7 @@ func TestRelayCommand_ANilRelayYieldIsAnErrorNotAPanic(t *testing.T) {
         t.Fatalf("expected no relay, got %v", relay)
     }
 
-    if nil == resolveErr || false == strings.Contains(resolveErr.Error(), "resolved to nil") {
+    if nil == resolveErr || false == strings.Contains(resolveErr.Error(), "resolver returned nil value") {
         t.Fatalf("expected the nil yield reported as an error the run loop can back off on, got %v", resolveErr)
     }
 }

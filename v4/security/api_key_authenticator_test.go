@@ -20,7 +20,7 @@ func TestNewApiKeyHeaderAuthenticator_EmptyExpectedValuePanics(t *testing.T) {
 }
 
 func TestApiKeyHeaderAuthenticator_SupportsReturnsFalseWhenHeaderMissing(t *testing.T) {
-    auth := NewApiKeyHeaderAuthenticator("expected", ApiKeyHeaderAuthenticatorConfig{
+    auth := NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
         HeaderName:     "X-Api-Key",
         UserIdentifier: "u1",
         Roles:          []string{"ROLE_API"},
@@ -34,7 +34,7 @@ func TestApiKeyHeaderAuthenticator_SupportsReturnsFalseWhenHeaderMissing(t *test
 }
 
 func TestApiKeyHeaderAuthenticator_SupportsReturnsTrueWhenHeaderPresent(t *testing.T) {
-    auth := NewApiKeyHeaderAuthenticator("expected", ApiKeyHeaderAuthenticatorConfig{
+    auth := NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
         HeaderName:     "X-Api-Key",
         UserIdentifier: "u1",
         Roles:          []string{"ROLE_API"},
@@ -53,7 +53,7 @@ func TestApiKeyHeaderAuthenticator_SupportsReturnsTrueWhenHeaderPresent(t *testi
 }
 
 func TestApiKeyHeaderAuthenticator_AuthenticateReturnsAnonymousOnMismatch(t *testing.T) {
-    auth := NewApiKeyHeaderAuthenticator("expected", ApiKeyHeaderAuthenticatorConfig{
+    auth := NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
         HeaderName:     "X-Api-Key",
         UserIdentifier: "u1",
         Roles:          []string{"ROLE_API"},
@@ -76,7 +76,7 @@ func TestApiKeyHeaderAuthenticator_AuthenticateReturnsAnonymousOnMismatch(t *tes
 }
 
 func TestApiKeyHeaderAuthenticator_AuthenticateReturnsAuthenticatedOnMatch(t *testing.T) {
-    auth := NewApiKeyHeaderAuthenticator("expected", ApiKeyHeaderAuthenticatorConfig{
+    auth := NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
         HeaderName:     "X-Api-Key",
         UserIdentifier: "u1",
         Roles:          []string{"ROLE_API"},
@@ -85,7 +85,7 @@ func TestApiKeyHeaderAuthenticator_AuthenticateReturnsAuthenticatedOnMatch(t *te
     request := newSecurityTestRequest(
         nethttp.MethodGet,
         "/x",
-        map[string]string{"X-Api-Key": "expected"},
+        map[string]string{"X-Api-Key": testApiKey},
         nil,
     )
 
@@ -116,8 +116,8 @@ func TestNewApiKeyHeaderAuthenticator_RefusesAnEmptyExpectedValueAndDefaultsTheH
         expectedHeaderName string
     }{
         {"an empty expected value", "", ApiKeyHeaderAuthenticatorConfig{HeaderName: "X-Api-Key"}, "expectedValue", ""},
-        {"an empty header name", "secret", ApiKeyHeaderAuthenticatorConfig{}, "", DefaultApiKeyHeaderName},
-        {"a declared header name", "secret", ApiKeyHeaderAuthenticatorConfig{HeaderName: "X-Service-Key"}, "", "X-Service-Key"},
+        {"an empty header name", testApiKey, ApiKeyHeaderAuthenticatorConfig{}, "", DefaultApiKeyHeaderName},
+        {"a declared header name", testApiKey, ApiKeyHeaderAuthenticatorConfig{HeaderName: "X-Service-Key"}, "", "X-Service-Key"},
     }
 
     for _, testCase := range cases {

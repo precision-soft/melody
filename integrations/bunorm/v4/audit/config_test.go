@@ -2,11 +2,17 @@ package audit
 
 import (
     "context"
+    "database/sql"
     "errors"
     "fmt"
+    "slices"
     "strings"
     "sync"
     "testing"
+
+    "github.com/go-sql-driver/mysql"
+    "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -160,5 +166,90 @@ func TestRegistry_RegisterCopiesTheIgnoredFields(t *testing.T) {
 
     if _, isIgnored := ignored["email"]; true == isIgnored {
         t.Fatalf("expected the caller's later write not to reach the registry, got %v", ignored)
+    }
+}
+
+func TestRegistry_EnsureSchemaIndexesEveryAuditTableByRowAndByTransaction(t *testing.T) {
+    registry := NewRegistry(RegistryConfig{})
+    registry.Register("billing_invoice", EntityOptions{Table: "billing_audit"})
+
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+
+    if schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), database); nil != schemaErr {
+        t.Fatalf("ensure schema: %v", schemaErr)
+    }
+
+    for _, expected := range []string{
+        "CREATE INDEX melody_audit_entity_idx ON melody_audit (entity, entity_id)",
+        "CREATE INDEX melody_audit_transaction_idx ON melody_audit (transaction_id)",
+        "CREATE INDEX billing_audit_entity_idx ON billing_audit (entity, entity_id)",
+        "CREATE INDEX billing_audit_transaction_idx ON billing_audit (transaction_id)",
+    } {
+        if false == slices.Contains(scripted.statements, expected) {
+            t.Fatalf("expected %q, got %q", expected, scripted.statements)
+        }
+    }
+
+    duplicate := &scriptedDatabase{execErr: func(query string) error {
+        if true == strings.HasPrefix(query, "CREATE INDEX") {
+            return &mysql.MySQLError{Number: 1061, Message: "Duplicate key name"}
+        }
+
+        return nil
+    }}
+    if schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), bun.NewDB(sql.OpenDB(&scriptedConnector{database: duplicate}), mysqldialect.New())); nil != schemaErr {
+        t.Fatalf("expected an index already there read as done, got %v", schemaErr)
+    }
+
+    refused := &scriptedDatabase{execErr: func(query string) error {
+        if true == strings.HasPrefix(query, "CREATE INDEX") {
+            return &mysql.MySQLError{Number: 1142, Message: "INDEX command denied"}
+        }
+
+        return nil
+    }}
+    schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), bun.NewDB(sql.OpenDB(&scriptedConnector{database: refused}), mysqldialect.New()))
+    if nil == schemaErr || "melody_audit_entity_idx" != exception.LogContext(schemaErr, exception.LogContextOptions{})["index"] {
+        t.Fatalf("expected any other refusal to fail naming the index, got %v", schemaErr)
+    }
+}
+
+func TestAuditIndexName_CutsALongTableAndTellsTwoApart(t *testing.T) {
+    if "melody_audit_entity_idx" != auditIndexName("melody_audit", "entity_idx") {
+        t.Fatalf("expected a short name kept, got %q", auditIndexName("melody_audit", "entity_idx"))
+    }
+
+    first := auditIndexName(strings.Repeat("a", 60)+"_one", "transaction_idx")
+    second := auditIndexName(strings.Repeat("a", 60)+"_two", "transaction_idx")
+    if auditIndexMaximumLength < len(first) || false == strings.HasSuffix(first, "_transaction_idx") || first == second {
+        t.Fatalf("expected two long names cut apart within the limit, got %q and %q", first, second)
+    }
+}
+
+func TestRegistry_EnsureSchemaLeavesTheIndexesToTheApplicationWhenUnmanaged(t *testing.T) {
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+
+    if schemaErr := NewRegistry(RegistryConfig{IndexesUnmanaged: true}).EnsureSchema(auditTestRuntime(context.Background()), database); nil != schemaErr {
+        t.Fatalf("ensure schema: %v", schemaErr)
+    }
+
+    for _, statement := range scripted.statements {
+        if true == strings.HasPrefix(statement, "CREATE INDEX") {
+            t.Fatalf("expected no index created, got %q", scripted.statements)
+        }
+    }
+}
+
+func TestIndexNames_AnswerTheNamesEnsureSchemaGivesWithinSixtyThreeCharacters(t *testing.T) {
+    entityIndex, transactionIndex := IndexNames("melody_audit")
+    if "melody_audit_entity_idx" != entityIndex || "melody_audit_transaction_idx" != transactionIndex {
+        t.Fatalf("unexpected names %q %q", entityIndex, transactionIndex)
+    }
+
+    longEntity, longTransaction := IndexNames(strings.Repeat("t", 64))
+    if 63 != len(longEntity) || 63 != len(longTransaction) {
+        t.Fatalf("expected a long table's names cut to 63 characters, got %d and %d", len(longEntity), len(longTransaction))
     }
 }

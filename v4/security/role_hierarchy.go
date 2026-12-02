@@ -72,6 +72,28 @@ func (instance *RoleHierarchy) ExpandRoles(roles []string) []string {
     return result
 }
 
+/* Names answers every role the hierarchy names, an inheriting role or an inherited one, sorted. */
+func (instance *RoleHierarchy) Names() []string {
+    named := map[string]bool{}
+    for role, inheritedRoles := range instance.inheritedRolesByRole {
+        named[role] = true
+        for _, inheritedRole := range inheritedRoles {
+            named[inheritedRole] = true
+        }
+    }
+
+    names := make([]string, 0, len(named))
+    for role := range named {
+        if "" != role {
+            names = append(names, role)
+        }
+    }
+
+    sort.Strings(names)
+
+    return names
+}
+
 func deepCopyRoleHierarchy(inheritedRolesByRole map[string][]string) map[string][]string {
     if nil == inheritedRolesByRole {
         return map[string][]string{}

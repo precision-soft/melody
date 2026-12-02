@@ -9,7 +9,7 @@ import (
 
 func TestRoleHierarchyVoter_PanicsOnANilRoleHierarchy(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewRoleHierarchyVoter(nil, NewRoleVoter())
+        _ = NewRoleHierarchyVoter(nil, NewRoleVoter(RoleVoterConfig{}))
     }, "the role hierarchy is nil for role hierarchy voter")
 }
 
@@ -26,7 +26,7 @@ func TestRoleHierarchyVoter_ExpandsRolesBeforeVoting(t *testing.T) {
         },
     )
 
-    delegate := NewRoleVoter()
+    delegate := NewRoleVoter(RoleVoterConfig{})
     voter := NewRoleHierarchyVoter(hierarchy, delegate)
 
     token := NewAuthenticatedToken("u1", []string{"ROLE_ADMIN"}, nil)
@@ -39,7 +39,7 @@ func TestRoleHierarchyVoter_ExpandsRolesBeforeVoting(t *testing.T) {
 
 func TestRoleHierarchyVoter_DeniesWhenTokenNotAuthenticated(t *testing.T) {
     hierarchy := NewRoleHierarchy(map[string][]string{"ROLE_ADMIN": {"ROLE_USER"}})
-    voter := NewRoleHierarchyVoter(hierarchy, NewRoleVoter())
+    voter := NewRoleHierarchyVoter(hierarchy, NewRoleVoter(RoleVoterConfig{}))
 
     result, _ := voter.Vote(nil, &unauthenticatedRoledToken{roles: []string{"ROLE_ADMIN"}}, "ROLE_USER", nil)
 
@@ -49,7 +49,7 @@ func TestRoleHierarchyVoter_DeniesWhenTokenNotAuthenticated(t *testing.T) {
 }
 
 func TestRoleHierarchyVoter_DeniesATypedNilToken(t *testing.T) {
-    voter := NewRoleHierarchyVoter(NewRoleHierarchy(map[string][]string{"ROLE_ADMIN": {"ROLE_USER"}}), NewRoleVoter())
+    voter := NewRoleHierarchyVoter(NewRoleHierarchy(map[string][]string{"ROLE_ADMIN": {"ROLE_USER"}}), NewRoleVoter(RoleVoterConfig{}))
 
     var unassignedToken *AuthenticatedToken
 

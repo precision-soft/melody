@@ -1,6 +1,7 @@
 package awss3
 
 import (
+    "reflect"
     "context"
     "io"
     nethttp "net/http"
@@ -160,6 +161,10 @@ func TestModule_ABucketOrAStorageWithNoClientIsRefusedNamingIt(t *testing.T) {
 }
 
 func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
 

@@ -157,7 +157,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
 
     accessDecisionManager := melodysecurity.NewAccessDecisionManager(
         melodysecuritycontract.DecisionStrategyAffirmative,
-        []melodysecuritycontract.Voter{melodysecurity.NewRoleVoter()},
+        []melodysecuritycontract.Voter{melodysecurity.NewRoleVoter(melodysecurity.RoleVoterConfig{})},
         melodysecurity.AccessDecisionManagerConfig{},
     )
 
@@ -301,6 +301,8 @@ func (instance *Module) metricsAccessAttribute() string {
     return metricsScraperRole
 }
 
+const metricsBearerPrefix = "Bearer "
+
 /* registerMetricsFirewall declares the stateless door the scraper authenticates on: prometheus 2.x presents a credential only as an Authorization header, so the door reads Authorization and accepts exactly Bearer followed by the configured token, as the scraper named prometheus holding the scraper role. It is registered before "main", since matching is first-registered-wins and "main" matches every path; a missing or wrong credential authenticates as nobody and the json entry point answers 401. An empty token leaves the door unwired and /metrics public. */
 func (instance *Module) registerMetricsFirewall(builder *melodysecurityconfig.Builder) {
     if "" == instance.metricsToken {
@@ -312,7 +314,7 @@ func (instance *Module) registerMetricsFirewall(builder *melodysecurityconfig.Bu
         melodysecurity.NewSegmentPrefixMatcher(metricsPath),
         melodysecurity.NewAuthenticatorTokenSource(
             melodysecurity.NewAuthenticatorManager([]melodysecuritycontract.Authenticator{
-                melodysecurity.NewApiKeyHeaderAuthenticator("Bearer " + instance.metricsToken, melodysecurity.ApiKeyHeaderAuthenticatorConfig{
+                melodysecurity.NewApiKeyHeaderAuthenticator(metricsBearerPrefix + instance.metricsToken, melodysecurity.ApiKeyHeaderAuthenticatorConfig{
                     HeaderName:     "Authorization",
                     UserIdentifier: "prometheus",
                     Roles:          []string{metricsScraperRole},

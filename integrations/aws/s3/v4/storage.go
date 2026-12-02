@@ -4,6 +4,8 @@ import (
     "bufio"
     "bytes"
     "context"
+    "crypto/md5"
+    "encoding/base64"
     "errors"
     "io"
     "net/http"
@@ -42,13 +44,13 @@ func normalizeObjectKey(key string) (string, error) {
 
 /* StorageConfig declares the storage's bounds. A limit outside its rule is refused at NewStorage, and at the module's registration, naming the field. */
 type StorageConfig struct {
-    /* PutSpoolLimit is what a Put may hold in memory: a body that cannot seek, declared at or below it, is spooled and sized in full before the upload, while a larger one is streamed under an over-read check that cuts the upload off. 16 MiB by default, minio's part size, at least 1, unlimited refused, since it is a memory bound. Whether the upload goes up as one request or multipart is minio's decision by its own part size, whatever the limit. */
+    /* PutSpoolLimit is what a Put may hold in memory: a body that cannot seek, declared at or below it, is spooled and sized in full before the upload, while a larger one is streamed under an over-read check that cuts the upload off. 16 MiB by default, minio's part size, at least 1, unlimited refused, since it is a memory bound. A body at or below 16 MiB goes up as one request and a larger one, or one of unknown size, as a multipart upload this storage drives, whatever the limit. */
     PutSpoolLimit bound.Count
 
-    /* MultipartAbortTimeout bounds the detached abort of the multipart upload a cancelled Put leaves behind: 10s by default, at least 1ms, unlimited refused. The abort is a single DELETE preceded by one list, so a bucket that is answering at all finishes it in milliseconds; the window only has to survive one slow round trip, and be short enough that an unresponsive bucket cannot hold the caller's goroutine after the request it belonged to is already gone. */
+    /* MultipartAbortTimeout bounds the detached abort of the multipart upload a failed Put started: 10s by default, at least 1ms, unlimited refused. The abort is one DELETE of that upload's id, so a bucket that is answering at all finishes it in milliseconds; the window only has to survive one slow round trip, and be short enough that an unresponsive bucket cannot hold the caller's goroutine after the request it belonged to is already gone. */
     MultipartAbortTimeout bound.Duration
 
-    /* UnknownSizePartSize is the part size of a Put whose size is negative, unknown: the buffer one such put holds, and a tenth of a thousandth of the largest object it can write, s3 taking ten thousand parts. 16 MiB by default, 5 MiB, the smallest part s3 takes, to 5 GiB, the largest, unlimited refused. A body of a known size is parted by minio. */
+    /* UnknownSizePartSize is the part size of a Put whose size is negative, unknown: the buffer one such put holds, and a tenth of a thousandth of the largest object it can write, s3 taking ten thousand parts. 16 MiB by default, 5 MiB, the smallest part s3 takes, to 5 GiB, the largest, unlimited refused. A body of a known size is parted at 16 MiB, raised in whole MiB so it fits ten thousand parts. */
     UnknownSizePartSize bound.Count
 }
 
@@ -159,18 +161,22 @@ func (instance *Storage) Put(
         return bodyErr
     }
 
-    /* minio's single-shot putObject uploads an io.ReaderAt and io.Seeker body through ReadAt, so the body is handed over as an io.LimitReader, which takes the sequential path and consumes exactly size bytes; a negative size means unknown length and is streamed whole */
-    _, putErr := instance.client.PutObject(
-        runtimeInstance.Context(),
-        instance.bucket,
-        normalizedKey,
-        boundedPutReader(body, size),
-        size,
-        putObjectOptions(size, options.ContentType, instance.config.unknownSizePartSize),
-    )
-    if nil != putErr {
-        instance.abortOrphanedMultipartUpload(runtimeInstance.Context(), normalizedKey, size)
+    var putErr error
+    if 0 > size || minioPartSize < size {
+        putErr = instance.putMultipart(runtimeInstance.Context(), key, normalizedKey, body, size, options.ContentType)
+    } else {
+        /* minio's single-shot putObject uploads an io.ReaderAt and io.Seeker body through ReadAt, so the body is handed over as an io.LimitReader, which takes the sequential path and consumes exactly size bytes */
+        _, putErr = instance.client.PutObject(
+            runtimeInstance.Context(),
+            instance.bucket,
+            normalizedKey,
+            boundedPutReader(body, size),
+            size,
+            minio.PutObjectOptions{ContentType: options.ContentType},
+        )
+    }
 
+    if nil != putErr {
         /* the body cut the upload off itself: report the size mismatch the caller can act on, not the transport failure it surfaced as */
         if nil != streaming && true == streaming.rejected.Load() {
             return declaredSizeMismatchError(key, size)
@@ -185,33 +191,161 @@ func (instance *Storage) Put(
 /* minioPartSize is minio's part size for a body of a known size, which goes up as one request below it and multipart above, and the default of StorageConfig.UnknownSizePartSize */
 const minioPartSize = 16 * 1024 * 1024
 
-/* putObjectOptions names the part size of a body of unknown size: left to minio, it is sized for the largest object s3 holds, one buffer of about 528 MiB a put, where a named part bounds the buffer and the object at ten thousand parts of it. */
-func putObjectOptions(size int64, contentType string, unknownSizePartSize uint64) minio.PutObjectOptions {
-    options := minio.PutObjectOptions{ContentType: contentType}
+/* maximumMultipartParts is the most parts one upload holds */
+const maximumMultipartParts = 10000
+
+/* multipartPartSize is minio's part for a known size, raised in whole MiB so the body fits ten thousand parts, and the configured part for an unknown size, whose object is bounded at ten thousand of them */
+func multipartPartSize(size int64, unknownSizePartSize uint64) int64 {
     if 0 > size {
-        options.PartSize = unknownSizePartSize
+        return int64(unknownSizePartSize)
     }
 
-    return options
+    partSize := int64(minioPartSize)
+    if size > partSize*maximumMultipartParts {
+        const mebibyte = 1024 * 1024
+        partSize = ((size/maximumMultipartParts)/mebibyte + 1) * mebibyte
+    }
+
+    return partSize
 }
 
-/* abortOrphanedMultipartUpload removes the multipart upload a failed Put leaves behind when the request context killed it: minio aborts on that same context, already cancelled, so the abort runs on a detached context under StorageConfig.MultipartAbortTimeout. Only a multipart body can leave anything behind, and a live request context needs nothing. The abort is addressed by key, since minio never hands back the upload id, so a concurrent upload of the same key is aborted too; a failed abort is not reported. */
-func (instance *Storage) abortOrphanedMultipartUpload(ctx context.Context, normalizedKey string, size int64) {
-    if nil == ctx.Err() {
-        return
+/* maximumObjectSize is the largest object an S3 bucket stores, 5 TiB */
+const maximumObjectSize = int64(5) * 1024 * 1024 * 1024 * 1024
+
+/* sourceFailureReader records the failure of the body itself, so a body cut mid-read with io.ErrUnexpectedEOF is told apart from io.ReadFull's short last part */
+type sourceFailureReader struct {
+    source  io.Reader
+    failure error
+}
+
+func (instance *sourceFailureReader) Read(buffer []byte) (int, error) {
+    read, readErr := instance.source.Read(buffer)
+    if nil != readErr && false == errors.Is(readErr, io.EOF) {
+        instance.failure = readErr
     }
 
-    if 0 <= size && minioPartSize >= size {
-        return
+    return read, readErr
+}
+
+/* readPart fills the buffer from the body and answers whether the body ended, a failure of the body itself answered as the error */
+func readPart(body *sourceFailureReader, buffer []byte) (int, bool, error) {
+    read, readErr := io.ReadFull(body, buffer)
+    if nil != body.failure {
+        return read, true, body.failure
     }
 
+    if nil == readErr {
+        return read, false, nil
+    }
+
+    if true == errors.Is(readErr, io.EOF) || true == errors.Is(readErr, io.ErrUnexpectedEOF) {
+        return read, true, nil
+    }
+
+    return read, true, readErr
+}
+
+/* putMultipart drives the upload through its own upload id, so a failure aborts this upload alone, never another upload of the same key a concurrent Put runs. Parts are read whole into one buffer of the part size and each carries its Content-MD5, which the bucket checks. A known size is read through a limit one byte past it, so a body longer than declared is refused before its tail is uploaded, and a body shorter is refused before the upload completes. A body that ends inside its first part, at most 16 MiB, is stored in one request; a failure of the body itself refuses the put. */
+func (instance *Storage) putMultipart(ctx context.Context, key string, normalizedKey string, source io.Reader, size int64, contentType string) error {
+    if maximumObjectSize < size {
+        return exception.NewError("object storage put is larger than an object can be", map[string]any{"key": key, "size": size, "maximumSize": maximumObjectSize}, nil)
+    }
+
+    if 0 <= size {
+        source = io.LimitReader(source, size+1)
+    }
+
+    body := &sourceFailureReader{source: source}
+    partSize := multipartPartSize(size, instance.config.unknownSizePartSize)
+    buffer := make([]byte, partSize)
+
+    read, ended, readErr := readPart(body, buffer)
+    if nil != readErr {
+        return readErr
+    }
+
+    if true == ended && int64(read) <= minioPartSize {
+        if 0 <= size && int64(read) != size {
+            return declaredSizeMismatchError(key, size)
+        }
+
+        _, putErr := instance.client.PutObject(ctx, instance.bucket, normalizedKey, bytes.NewReader(buffer[:read]), int64(read), minio.PutObjectOptions{ContentType: contentType})
+
+        return putErr
+    }
+
+    core := minio.Core{Client: instance.client}
+
+    uploadId, initiateErr := core.NewMultipartUpload(ctx, instance.bucket, normalizedKey, minio.PutObjectOptions{ContentType: contentType})
+    if nil != initiateErr {
+        return initiateErr
+    }
+
+    parts := make([]minio.CompletePart, 0)
+    total := int64(0)
+
+    for partNumber := 1; ; partNumber++ {
+        if 0 < read {
+            if maximumMultipartParts < partNumber {
+                instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
+
+                return exception.NewError("object storage body holds more than ten thousand parts", map[string]any{"key": key, "partSize": partSize}, nil)
+            }
+
+            total += int64(read)
+            if 0 <= size && total > size {
+                instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
+
+                return declaredSizeMismatchError(key, size)
+            }
+
+            digest := md5.Sum(buffer[:read])
+            part, partErr := core.PutObjectPart(ctx, instance.bucket, normalizedKey, uploadId, partNumber, bytes.NewReader(buffer[:read]), int64(read), minio.PutObjectPartOptions{Md5Base64: base64.StdEncoding.EncodeToString(digest[:])})
+            if nil != partErr {
+                instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
+
+                return partErr
+            }
+
+            parts = append(parts, minio.CompletePart{PartNumber: part.PartNumber, ETag: part.ETag})
+        }
+
+        if true == ended {
+            break
+        }
+
+        read, ended, readErr = readPart(body, buffer)
+        if nil != readErr {
+            instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
+
+            return readErr
+        }
+    }
+
+    if 0 <= size && total != size {
+        instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
+
+        return declaredSizeMismatchError(key, size)
+    }
+
+    if _, completeErr := core.CompleteMultipartUpload(ctx, instance.bucket, normalizedKey, uploadId, parts, minio.PutObjectOptions{ContentType: contentType}); nil != completeErr {
+        instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
+
+        return completeErr
+    }
+
+    return nil
+}
+
+/* abortMultipartUpload aborts this Put's own upload on a context detached from the request, which may be the very cancellation that failed it, under StorageConfig.MultipartAbortTimeout; a failed abort is not reported, the bucket's lifecycle rule sweeping what it leaves */
+func (instance *Storage) abortMultipartUpload(ctx context.Context, normalizedKey string, uploadId string) {
     abortContext, cancelAbort := context.WithTimeout(context.WithoutCancel(ctx), instance.config.multipartAbortTimeout)
     defer cancelAbort()
 
-    _ = instance.client.RemoveIncompleteUpload(abortContext, instance.bucket, normalizedKey)
+    _ = minio.Core{Client: instance.client}.AbortMultipartUpload(abortContext, instance.bucket, normalizedKey, uploadId)
 }
 
-/* validatedPutBody prepares the body handed to minio so a declared size shorter than the body never leaves a truncated object at the key. A seekable body is sized in place and streamed; one that cannot seek is wrapped in a reader that withholds the last declared byte once it finds more behind it, drained first when its declared size is at or below putSpoolLimit, streamed with the over-read cutting the upload off above it. A negative size is streamed unvalidated, and a body shorter than declared is left to minio, which refuses it. */
+/* validatedPutBody prepares the body handed to minio so a declared size shorter than the body never leaves a truncated object at the key. A seekable body is sized in place and streamed; one that cannot seek is wrapped in a reader that withholds the last declared byte once it finds more behind it, drained first when its declared size is at or below putSpoolLimit, streamed with the over-read cutting the upload off above it. A negative size is streamed unvalidated; a body shorter than declared is refused by minio on the single-request path and by the total check on the multipart path. */
 func validatedPutBody(ctx context.Context, key string, reader io.Reader, size int64, putSpoolLimit int64) (io.Reader, *sizeCheckedReader, error) {
     if 0 > size {
         return reader, nil, nil

@@ -1,6 +1,7 @@
 package pgsql
 
 import (
+    "reflect"
     "context"
     "database/sql"
     "database/sql/driver"
@@ -232,6 +233,10 @@ func newReleaseRecordingDatabase(t *testing.T, connector *releaseRecordingConnec
 }
 
 func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
 

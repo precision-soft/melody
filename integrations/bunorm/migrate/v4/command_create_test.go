@@ -312,7 +312,7 @@ func TestCreateCommand_RefusesANilRegistryAsNil(t *testing.T) {
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(t.TempDir()))
 
     _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "--manager=primary", "create_users")
-    if nil == runErr || false == strings.Contains(runErr.Error(), "manager registry service is nil") {
+    if nil == runErr || false == strings.Contains(runErr.Error(), "resolver returned nil value") {
         t.Fatalf("expected the nil registry refused as nil, got: %v", runErr)
     }
 }

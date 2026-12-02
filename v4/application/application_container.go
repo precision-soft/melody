@@ -109,6 +109,19 @@ func (instance *Application) ReservePhaseService(serviceName string, kind contai
     return instance.kernel.ServiceContainer().ReservePhaseService(serviceName, kind)
 }
 
+/* ReservePhaseServiceType binds a type to an application's own reserved name; the framework binds the types of its own phase names itself, and refuses them here */
+func (instance *Application) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
+    if true == instance.registrationClosed() {
+        exception.Panic(exception.NewError("may not reserve phase services after boot", exceptioncontract.Context{"serviceName": serviceName}, nil))
+    }
+
+    if http.ServiceRequestContext == serviceName || securitycontract.ServiceSecurityContext == serviceName || ServiceProcessContext == serviceName {
+        return exception.NewError("the framework reserves this phase service", exceptioncontract.Context{"serviceName": serviceName}, nil)
+    }
+
+    return instance.kernel.ServiceContainer().ReservePhaseServiceType(serviceName, serviceType)
+}
+
 /* RegisterScopedService declares a service the application's scopes own, one instance per http request or command run, closed with it. */
 func (instance *Application) RegisterScopedService(
     serviceName string,
@@ -178,6 +191,17 @@ func (instance *Application) reservePhaseServices() {
     } {
         if reserveErr := serviceContainer.ReservePhaseService(serviceName, kind); nil != reserveErr {
             exception.Panic(exception.NewError("could not reserve a phase service", exceptioncontract.Context{"serviceName": serviceName}, reserveErr))
+        }
+    }
+
+    /* the concrete type each phase installs, the one a resolution by type finds in that phase; a contract type is not exposed by type there, so it is not bound */
+    for serviceType, serviceName := range map[reflect.Type]string{
+        reflect.TypeOf((*http.RequestContext)(nil)):     http.ServiceRequestContext,
+        reflect.TypeOf((*security.SecurityContext)(nil)): securitycontract.ServiceSecurityContext,
+        reflect.TypeOf((*ProcessContext)(nil)):           ServiceProcessContext,
+    } {
+        if reserveErr := serviceContainer.ReservePhaseServiceType(serviceName, serviceType); nil != reserveErr {
+            exception.Panic(exception.NewError("could not reserve a phase service type", exceptioncontract.Context{"serviceName": serviceName}, reserveErr))
         }
     }
 }
@@ -438,6 +462,8 @@ func (instance *Application) registerCache() {
     }
 
     if false == serviceContainer.Has(cache.ServiceCacheBackend) {
+        instance.defaultInMemoryCacheBackend = true
+
         instance.RegisterService(
             cache.ServiceCacheBackend,
             func(resolver containercontract.Resolver) (cachecontract.Backend, error) {

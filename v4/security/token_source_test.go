@@ -499,7 +499,7 @@ func TestAuthenticatorTokenSource_AWrongApiKeyIsAnnouncedAsALoginFailure(t *test
 
     tokenSource := NewAuthenticatorTokenSource(
         NewAuthenticatorManager([]securitycontract.Authenticator{
-            NewApiKeyHeaderAuthenticator("right", ApiKeyHeaderAuthenticatorConfig{
+            NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
                 HeaderName:     "X-Api-Key",
                 UserIdentifier: "service",
                 Roles:          []string{"ROLE_SERVICE"},
@@ -532,7 +532,7 @@ func TestAuthenticatorTokenSource_TheFirstSupportingAuthenticatorDecides(t *test
 
     tokenSource := NewAuthenticatorTokenSource(
         NewAuthenticatorManager([]securitycontract.Authenticator{
-            NewApiKeyHeaderAuthenticator("right", ApiKeyHeaderAuthenticatorConfig{
+            NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
                 HeaderName:     "X-Api-Key",
                 UserIdentifier: "service",
                 Roles:          []string{"ROLE_SERVICE"},
@@ -576,7 +576,7 @@ func TestAuthenticatorTokenSource_ResolveFailsWhenTheRejectedCredentialsDispatch
 
     tokenSource := NewAuthenticatorTokenSource(
         NewAuthenticatorManager([]securitycontract.Authenticator{
-            NewApiKeyHeaderAuthenticator("right", ApiKeyHeaderAuthenticatorConfig{
+            NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
                 HeaderName:     "X-Api-Key",
                 UserIdentifier: "service",
                 Roles:          []string{"ROLE_SERVICE"},
@@ -650,7 +650,7 @@ func TestAuthenticatorTokenSource_AFailedRejectedCredentialsDispatchKeepsTheReje
 
     tokenSource := NewAuthenticatorTokenSource(
         NewAuthenticatorManager([]securitycontract.Authenticator{
-            NewApiKeyHeaderAuthenticator("right", ApiKeyHeaderAuthenticatorConfig{
+            NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
                 HeaderName:     "X-Api-Key",
                 UserIdentifier: "service",
                 Roles:          []string{"ROLE_SERVICE"},

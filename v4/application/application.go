@@ -37,7 +37,7 @@ import (
     "github.com/precision-soft/melody/v4/security"
 )
 
-type RouteRegistrar func(kernelInstance kernelcontract.Kernel)
+type routeRegistrar func(kernelInstance kernelcontract.Kernel)
 
 const secretMarkUnmatchedMessage = "a secret marking matched no parameter, so the credential it meant stays in clear; the name may be misspelled or name an environment key, which is declared Secret rather than marked; a parameter this environment may not define is marked with MarkParameterSecretOptional"
 
@@ -57,6 +57,7 @@ type Application struct {
     bootHookPhase string
     /* set once every module's RegisterBootWarnings returned */
     bootWarningRegistrarsSealed bool
+    httpRouteBootWarningRegistrarsSealed bool
     ctx                 context.Context
     applicationConfig   ApplicationConfig
     consumeCommand      *messagebus.ConsumeCommand
@@ -70,8 +71,8 @@ type Application struct {
     /* each registered module's identity, its name folded to lower case, to the spelling registered first. Populated lazily, since tests assemble a bare Application without the constructor. */
     registeredModuleNames     map[string]string
     cliCommands               []clicontract.Command
-    httpRouteRegistrars       []RouteRegistrar
-    httpMiddlewares           *HttpMiddleware
+    httpRouteRegistrars       []routeRegistrar
+    httpMiddlewares           *httpMiddlewareRegistry
     httpHandlerDecorators     []applicationcontract.HttpHandlerDecorator
     httpShutdownHooks         []func(shutdownContext context.Context)
     /* guards the handler HttpHandler builds once and answers on every call, or the refusal it answers instead, and Run's claim while a build decides it */
@@ -100,6 +101,7 @@ type Application struct {
     optionalSecretMarks       []string
     /* set when the framework supplied the session storage; with an unbounded session ttl it grows from the request path */
     defaultInMemorySessionStorage bool
+    defaultInMemoryCacheBackend   bool
     /* two concurrent closes both see the container open, so one Once performs the teardown; the zero value works for a literal Application */
     closePerformerOnce sync.Once
     /* finishes the boot runtime once: at the tail of Boot, or at the teardown of a refused boot */
@@ -206,6 +208,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     instance.bootContainer()
 
     instance.checkDefaultSessionStorageBound()
+    instance.collectDefaultInMemoryBackendWarnings()
 
     instance.bootWarnings = append(instance.bootWarnings, ignoredProcessEnvironmentBootWarnings(configuration, os.Environ())...)
 

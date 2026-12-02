@@ -159,7 +159,7 @@ func TestBoot_AnHttpBootBuildsThePipelineOnceAndACliBootBuildsNone(t *testing.T)
     } {
         applicationInstance := newEnvironmentKeyBootApplication(t, map[string]string{config.HttpAddressKey: freeLoopbackAddress(t)})
         applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: testCase.mode})
-        applicationInstance.httpMiddlewares = NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
+        applicationInstance.httpMiddlewares = newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
 
         built := 0
         applicationInstance.RegisterModule(&factoryCountingModule{fakeModule: fakeModule{name: "factory-counting"}, built: &built})
@@ -668,7 +668,7 @@ func TestBoot_AMiddlewareFactoryOverAWarnedServiceFailsTheBootAfterTheWarningIsW
     if projectDirectory := os.Getenv(builtAtBootFactoryProbeMarker); "" != projectDirectory {
         applicationInstance := newEnvironmentKeyBootApplicationIn(t, map[string]string{config.HttpAddressKey: freeLoopbackAddress(t)}, projectDirectory)
         applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})
-        applicationInstance.httpMiddlewares = NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
+        applicationInstance.httpMiddlewares = newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
         applicationInstance.RegisterService("app.built.factory", func(resolver containercontract.Resolver) (*warnedBootProbe, error) {
             return nil, errors.New("the factory's service is down")
         }, containercontract.RegisterOptions{BuiltAtBoot: true})

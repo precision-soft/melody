@@ -1,6 +1,7 @@
 package security
 
 import (
+    "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -9,12 +10,13 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* ApiKeyHeaderRuleConfig names the header the rule checks, DefaultApiKeyHeaderName when empty. */
+/* ApiKeyHeaderRuleConfig names the header the rule checks, DefaultApiKeyHeaderName when empty. MinimumKeyLength is the fewest bytes the expected value holds, the whole header value with any scheme in front of the key, DefaultApiKeyMinimumLength (32) when left out, at least 1, unlimited refused. */
 type ApiKeyHeaderRuleConfig struct {
-    HeaderName string
+    HeaderName       string
+    MinimumKeyLength bound.Count
 }
 
-/* NewApiKeyHeaderRule checks that the header carries expectedValue on the requests the matcher claims; a nil matcher or an empty expectedValue panics naming the argument. */
+/* NewApiKeyHeaderRule checks that the header carries expectedValue on the requests the matcher claims; a nil matcher, an empty expectedValue or one shorter than MinimumKeyLength panics naming the argument. */
 func NewApiKeyHeaderRule(matcher securitycontract.Matcher, expectedValue string, config ApiKeyHeaderRuleConfig) *ApiKeyHeaderRule {
     if true == internal.IsNilInterface(matcher) {
         exception.Panic(exception.NewError("api key header rule matcher is nil", exceptioncontract.Context{"argument": "matcher"}, nil))
@@ -23,6 +25,8 @@ func NewApiKeyHeaderRule(matcher securitycontract.Matcher, expectedValue string,
     if "" == expectedValue {
         exception.Panic(exception.NewError("api key header rule expected value is empty", exceptioncontract.Context{"argument": "expectedValue"}, nil))
     }
+
+    refuseShortApiKey(expectedValue, config.MinimumKeyLength, "ApiKeyHeaderRuleConfig.MinimumKeyLength", "NewApiKeyHeaderRule")
 
     headerName := config.HeaderName
     if "" == headerName {

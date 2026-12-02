@@ -1,7 +1,12 @@
 package config
 
 import (
+    "fmt"
     "testing"
+
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/internal"
+    securitycontract "github.com/precision-soft/melody/v4/security/contract"
 
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/security"
@@ -56,5 +61,123 @@ func TestBuilder_AdmitsAFirewallADeclaredAccessControlReaches(t *testing.T) {
 
     if compiled := openGlobalBuilder.BuildAndCompile(); 2 != len(compiled.Firewalls()) {
         t.Fatalf("expected the two open firewalls compiled, got %d", len(compiled.Firewalls()))
+    }
+}
+
+type ownDecisionManager struct{}
+
+func (instance *ownDecisionManager) DecideAll(runtimeInstance containercontract.Runtime, token securitycontract.Token, attributes []string, subject any) error {
+    return nil
+}
+
+func (instance *ownDecisionManager) DecideAny(runtimeInstance containercontract.Runtime, token securitycontract.Token, attributes []string, subject any) error {
+    return nil
+}
+
+func TestBuilder_WarnsOfARoleHierarchyNoVoterApplies(t *testing.T) {
+    hierarchy := security.NewRoleHierarchy(map[string][]string{"ROLE_ADMIN": {"ROLE_USER"}})
+    noRoleVoter := security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{&fixedVoteVoter{attribute: "EDIT_POST", result: securitycontract.VoteGranted}}, security.AccessDecisionManagerConfig{})
+
+    for _, testCase := range []struct {
+        name            string
+        hierarchy       *security.RoleHierarchy
+        decisionManager securitycontract.AccessDecisionManager
+        reason          string
+    }{
+        {"the framework's manager with a role voter", hierarchy, roleDecisionManager(), ""},
+        {"no hierarchy", nil, &ownDecisionManager{}, ""},
+        {"a decision manager of the application's own", hierarchy, &ownDecisionManager{}, "customDecisionManager"},
+        {"the framework's manager without a role voter", hierarchy, noRoleVoter, "noRoleVoter"},
+    } {
+        builder := NewBuilder()
+        builder.SetGlobal(GlobalConfig{AccessControl: openAccessControl(), RoleHierarchy: testCase.hierarchy, AccessDecisionManager: testCase.decisionManager})
+        builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{})
+        builder.BuildAndCompile()
+
+        reasons := make([]string, 0)
+        for _, warning := range builder.BootWarnings() {
+            if internal.BootWarningNameRoleHierarchyNotApplied == warning.Name {
+                if "main" != warning.Context["firewall"] {
+                    t.Fatalf("%s: expected the warning to name the firewall, got %v", testCase.name, warning.Context)
+                }
+
+                reasons = append(reasons, fmt.Sprint(warning.Context["reason"]))
+            }
+        }
+
+        if ("" == testCase.reason && 0 != len(reasons)) || ("" != testCase.reason && (1 != len(reasons) || testCase.reason != reasons[0])) {
+            t.Fatalf("%s: expected the reason %q, got %v", testCase.name, testCase.reason, reasons)
+        }
+    }
+}
+
+func TestBuilder_JudgesARuleAttributeNoRoleVoterSupports(t *testing.T) {
+    hierarchy := security.NewRoleHierarchy(map[string][]string{"ROLE_ADMIN": {"editor"}})
+    editPost := &fixedVoteVoter{attribute: "EDIT_POST", result: securitycontract.VoteGranted}
+    rules := func(attribute string) *security.AccessControl {
+        return security.NewAccessControl([]security.AccessControlRule{
+            accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{attribute}}),
+            accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+        })
+    }
+    managerWith := func(voters ...securitycontract.Voter) securitycontract.AccessDecisionManager {
+        return security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, voters, security.AccessDecisionManagerConfig{})
+    }
+
+    for _, testCase := range []struct {
+        name      string
+        attribute string
+        hierarchy *security.RoleHierarchy
+        manager   securitycontract.AccessDecisionManager
+        override  bool
+        decidedBy string
+        refused   bool
+    }{
+        {"a prefixed role", "ROLE_ADMIN", nil, managerWith(security.NewRoleVoter(security.RoleVoterConfig{})), false, "", false},
+        {"an attribute another voter decides", "EDIT_POST", nil, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), editPost), false, "decidedByOtherVoters", false},
+        {"an attribute no voter grants", "admin", nil, managerWith(security.NewRoleVoter(security.RoleVoterConfig{})), false, "neverGranted", false},
+        {"a firewall's own manager", "admin", nil, managerWith(security.NewRoleVoter(security.RoleVoterConfig{})), true, "neverGranted", false},
+        {"a role voter judging every attribute", "admin", nil, managerWith(security.NewRoleVoter(security.RoleVoterConfig{EveryAttributeSupported: true})), false, "", false},
+        {"a manager of the application's own", "admin", nil, &ownDecisionManager{}, false, "", false},
+        {"an unprefixed role of the hierarchy", "editor", hierarchy, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), editPost), false, "", true},
+        {"a prefixed role of the hierarchy", "ROLE_ADMIN", hierarchy, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), editPost), false, "", false},
+        {"an attribute outside the hierarchy beside it", "EDIT_POST", hierarchy, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), editPost), false, "decidedByOtherVoters", false},
+    } {
+        builder := NewBuilder()
+        firewallConfig := FirewallConfig{}
+        if true == testCase.override {
+            builder.SetGlobal(GlobalConfig{AccessControl: openAccessControl(), RoleHierarchy: testCase.hierarchy, AccessDecisionManager: roleDecisionManager()})
+            firewallConfig.Override = FirewallOverride{MergeStrategy: AccessControlMergeOverrideOnly, AccessControl: rules(testCase.attribute), AccessDecisionManager: testCase.manager}
+        } else {
+            builder.SetGlobal(GlobalConfig{AccessControl: rules(testCase.attribute), RoleHierarchy: testCase.hierarchy, AccessDecisionManager: testCase.manager})
+        }
+        builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, firewallConfig)
+
+        if true == testCase.refused {
+            if _, compileErr := Compile(Configuration{global: builder.global, firewalls: builder.firewalls}); nil == compileErr {
+                t.Fatalf("%s: expected the compile refused", testCase.name)
+            } else if refusal, isRefusal := compileErr.(*exception.Error); false == isRefusal || testCase.attribute != refusal.Context()["attribute"] || "main" != refusal.Context()["firewallName"] {
+                t.Fatalf("%s: expected the refusal to name the attribute and the firewall, got %v", testCase.name, compileErr)
+            }
+
+            continue
+        }
+
+        builder.BuildAndCompile()
+
+        decidedBy := ""
+        for _, warning := range builder.BootWarnings() {
+            if internal.BootWarningNameAttributeOutsideRolePrefix == warning.Name {
+                if "" != decidedBy || "main" != warning.Context["firewall"] || testCase.attribute != warning.Context["attribute"] || 0 != warning.Context["ruleIndex"] {
+                    t.Fatalf("%s: expected one warning naming the firewall, the attribute and the rule, got %v", testCase.name, builder.BootWarnings())
+                }
+
+                decidedBy = fmt.Sprint(warning.Context["decidedBy"])
+            }
+        }
+
+        if testCase.decidedBy != decidedBy {
+            t.Fatalf("%s: expected %q, got %q", testCase.name, testCase.decidedBy, decidedBy)
+        }
     }
 }

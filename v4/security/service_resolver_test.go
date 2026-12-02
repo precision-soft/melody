@@ -176,9 +176,9 @@ func TestSecurityContextFromRuntime_AnswersNotFoundOnAnEmptyScope(t *testing.T) 
     }
 }
 
-func TestFirewallManagerFromResolver_AnswersNilWhenUnregistered(t *testing.T) {
-    if nil != FirewallManagerFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{})) {
-        t.Fatalf("expected nil when no firewall manager is registered")
+func TestFirewallManagerFromResolver_AnswersTheErrorWhenUnregistered(t *testing.T) {
+    if manager, resolveErr := FirewallManagerFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{})); nil != manager || false == errors.Is(resolveErr, container.ErrServiceNotRegistered) {
+        t.Fatalf("expected no firewall manager and the not-registered error when none is registered")
     }
 }
 
@@ -198,7 +198,7 @@ func TestFirewallManagerFromResolver_AnswersTheRegisteredManager(t *testing.T) {
         t.Fatalf("unexpected error: %v", registerErr)
     }
 
-    if manager != FirewallManagerFromResolver(t.Context(), serviceContainer) {
+    if resolved, resolveErr := FirewallManagerFromResolver(t.Context(), serviceContainer); nil != resolveErr || manager != resolved {
         t.Fatalf("expected the registered firewall manager to be answered")
     }
 
@@ -217,9 +217,9 @@ func TestFirewallManagerMustFromResolver_PanicsWhenUnregistered(t *testing.T) {
     _ = FirewallManagerMustFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{}))
 }
 
-func TestFirewallManagerFromResolver_AnswersNilWhenUnregisteredThroughAScope(t *testing.T) {
-    if nil != FirewallManagerFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{}).NewScope()) {
-        t.Fatalf("expected nil when no firewall manager is registered")
+func TestFirewallManagerFromResolver_AnswersTheErrorWhenUnregisteredThroughAScope(t *testing.T) {
+    if manager, resolveErr := FirewallManagerFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{}).NewScope()); nil != manager || false == errors.Is(resolveErr, container.ErrServiceNotRegistered) {
+        t.Fatalf("expected no firewall manager and the not-registered error when none is registered")
     }
 }
 
@@ -241,7 +241,7 @@ func TestFirewallManagerFromResolver_AnswersTheRegisteredManagerThroughAScope(t 
 
     scope := serviceContainer.NewScope()
 
-    if manager != FirewallManagerFromResolver(t.Context(), scope) {
+    if resolved, resolveErr := FirewallManagerFromResolver(t.Context(), scope); nil != resolveErr || manager != resolved {
         t.Fatalf("expected the registered firewall manager to be answered through the scope")
     }
 

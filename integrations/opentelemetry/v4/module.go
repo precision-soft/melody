@@ -9,10 +9,19 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
+    securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 /* DefaultMetricsRouteName names the metrics route when ModuleConfig.MetricsRouteName is left out. */
 const DefaultMetricsRouteName = "melody.metrics"
+
+/* MetricsRouteUncoveredBootWarningName is the boot warning the module writes when it registers the metrics route on a path no firewall claims and no global access rule matches, or on a path whose cover a firewall matcher that is no prefix leaves unknown; MELODY_BOOT_WARNINGS_IGNORED may name it. */
+const MetricsRouteUncoveredBootWarningName = "opentelemetry.metricsRouteUncovered"
+
+const (
+    metricsRouteUncoveredMessage    = "the metrics route is decided by no access rule that names it: every client that reaches the application's http listener reads every route and its traffic; cover the path with an access rule, PUBLIC_ACCESS to keep it open on purpose"
+    metricsRouteCoverUnknownMessage = "the metrics route's cover is not known at boot: a firewall whose matcher is no prefix may select it, and its access control decides it"
+)
 
 /* ServicePrometheusMetrics is the container name ModuleConfig.Prometheus is registered under. */
 const ServicePrometheusMetrics = "service.opentelemetry.prometheus_metrics"
@@ -83,6 +92,47 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     )
 }
 
+/* the code is declared whether or not the route is registered, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment */
+func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
+    registrar.DeclareBootWarning(MetricsRouteUncoveredBootWarningName, applicationcontract.BootWarningConfig{})
+}
+
+func (instance *Module) RegisterHttpRouteBootWarnings(registrar applicationcontract.HttpRouteBootWarningRegistrar) {
+    if nil == instance.config.Prometheus || "" == instance.config.MetricsPath {
+        return
+    }
+
+    coverage := registrar.PathCoverage(instance.config.MetricsPath)
+    if securitycontract.PathCovered == coverage.Verdict {
+        return
+    }
+
+    context := map[string]any{"path": instance.config.MetricsPath, "route": instance.metricsRouteName()}
+    if "" != coverage.Firewall {
+        context["firewall"] = coverage.Firewall
+    }
+
+    message := metricsRouteUncoveredMessage
+    if securitycontract.PathCoverageUnknown == coverage.Verdict {
+        context["reach"] = "unknown"
+        message = metricsRouteCoverUnknownMessage
+    }
+
+    registrar.AddBootWarning(applicationcontract.BootWarning{
+        Name:    MetricsRouteUncoveredBootWarningName,
+        Message: message,
+        Context: context,
+    })
+}
+
+func (instance *Module) metricsRouteName() string {
+    if "" == instance.config.MetricsRouteName {
+        return DefaultMetricsRouteName
+    }
+
+    return instance.config.MetricsRouteName
+}
+
 func (instance *Module) RegisterHttpRoutes(kernelInstance kernelcontract.Kernel) {
     hasHandler := nil != instance.config.Prometheus
     hasPath := "" != instance.config.MetricsPath
@@ -115,10 +165,7 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance kernelcontract.Kernel)
         ))
     }
 
-    routeName := instance.config.MetricsRouteName
-    if "" == routeName {
-        routeName = DefaultMetricsRouteName
-    }
+    routeName := instance.metricsRouteName()
 
     /* the resolution builds the service, so the container tracks it for its teardown */
     prometheusMetrics := runtime.MustFromRuntime[*PrometheusMetrics](kernelInstance.BootRuntime(), ServicePrometheusMetrics)
@@ -144,4 +191,5 @@ var (
     _ applicationcontract.HttpMiddlewareModule       = (*Module)(nil)
     _ applicationcontract.HttpModule                 = (*Module)(nil)
     _ applicationcontract.HttpHandlerDecoratorModule = (*Module)(nil)
+    _ applicationcontract.HttpRouteBootWarningModule = (*Module)(nil)
 )

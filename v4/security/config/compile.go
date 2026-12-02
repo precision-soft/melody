@@ -184,6 +184,10 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
             return nil, managerErr
         }
 
+        if roleErr := refuseHierarchyRoleOutsideRolePrefix(firewall.name, effectiveAccessControl, effectiveDecisionManager, effectiveRoleHierarchy); nil != roleErr {
+            return nil, roleErr
+        }
+
         if fallbackErr := refuseAccessControlWithoutFallback(firewall.name, "FirewallConfig.Override.AccessControl", effectiveAccessControl, firewall.matcher); nil != fallbackErr {
             return nil, fallbackErr
         }
@@ -282,7 +286,7 @@ func refuseAccessControlWithoutFallback(firewallName string, field string, acces
     matcherPrefix, isMatcherSegment, isPrefixMatcher := firewallPrefix(matcher)
 
     for _, rule := range accessControl.Rules() {
-        if true == ruleClaimsEveryPath(rule) {
+        if true == rule.ClaimsEveryPath() {
             return nil
         }
 
@@ -304,19 +308,6 @@ func refuseAccessControlWithoutFallback(firewallName string, field string, acces
 }
 
 const accessControlWithoutFallbackMessage = "security access control holds no rule claiming every path, so a path no rule names would reach its handler undecided; declare the fallback, a segment prefix rule on \"/\" (PUBLIC_ACCESS to keep the rest open, a role to refuse it), the empty raw prefix, a last \"^/\" regex rule or, in a firewall, a prefix rule claiming the firewall's whole prefix"
-
-func ruleClaimsEveryPath(rule security.AccessControlRule) bool {
-    switch rule.Matching() {
-    case accesscontrol.MatchingRawPrefix:
-        return "" == rule.PathPrefix() || "/" == rule.PathPrefix()
-    case accesscontrol.MatchingSegmentPrefix:
-        return "/" == rule.PathPrefix()
-    case accesscontrol.MatchingRegex:
-        return "^/" == rule.Pattern()
-    }
-
-    return false
-}
 
 /* refuseTypedNilDependency refuses a dependency that reads as declared and holds a typed nil: the fallback to the global one would be skipped and the first request behind the firewall would dereference it. The refusal names whether the value came from the global configuration or from the firewall's override. */
 func refuseTypedNilDependency(firewallName string, dependencyName string, source security.Source, dependency any) error {
@@ -550,4 +541,69 @@ func mergeAccessControls(
     }
 
     return security.NewAccessControl(mergedRules), nil
+}
+
+/* a rule attribute the hierarchy names is a role, and one no role voter supports is decided by the other voters alone, which may grant it to a token that does not hold it */
+func refuseHierarchyRoleOutsideRolePrefix(firewallName string, accessControl *security.AccessControl, decisionManager securitycontract.AccessDecisionManager, roleHierarchy *security.RoleHierarchy) error {
+    if nil == accessControl || nil == roleHierarchy {
+        return nil
+    }
+
+    roleVoters, _ := splitRoleVoters(decisionManager)
+    if 0 == len(roleVoters) {
+        return nil
+    }
+
+    hierarchyRoles := make(map[string]bool)
+    for _, role := range roleHierarchy.Names() {
+        hierarchyRoles[role] = true
+    }
+
+    for ruleIndex, rule := range accessControl.Rules() {
+        for _, attribute := range rule.Attributes() {
+            if securitycontract.AttributePublicAccess == attribute || false == hierarchyRoles[attribute] || true == anyVoterSupports(roleVoters, attribute) {
+                continue
+            }
+
+            return exception.NewError(
+                "security access rule names a role of the role hierarchy that no role voter judges, since it lacks the voter's role prefix: the other voters alone would decide it; name the role with the prefix, or set the voter's RolePrefix or EveryAttributeSupported",
+                exceptioncontract.Context{"firewallName": firewallName, "ruleIndex": ruleIndex, "attribute": attribute},
+                nil,
+            )
+        }
+    }
+
+    return nil
+}
+
+/* splitRoleVoters answers the role voters and the other voters of the framework's decision manager; a manager of the application's own answers neither */
+func splitRoleVoters(decisionManager securitycontract.AccessDecisionManager) ([]securitycontract.Voter, []securitycontract.Voter) {
+    frameworkManager, isFrameworkManager := decisionManager.(*security.AccessDecisionManager)
+    if false == isFrameworkManager || nil == frameworkManager {
+        return nil, nil
+    }
+
+    roleVoters := make([]securitycontract.Voter, 0)
+    otherVoters := make([]securitycontract.Voter, 0)
+
+    for _, voter := range frameworkManager.Voters() {
+        switch voter.(type) {
+        case *security.RoleVoter, *security.RoleHierarchyVoter:
+            roleVoters = append(roleVoters, voter)
+        default:
+            otherVoters = append(otherVoters, voter)
+        }
+    }
+
+    return roleVoters, otherVoters
+}
+
+func anyVoterSupports(voters []securitycontract.Voter, attribute string) bool {
+    for _, voter := range voters {
+        if true == voter.Supports(attribute, nil) {
+            return true
+        }
+    }
+
+    return false
 }

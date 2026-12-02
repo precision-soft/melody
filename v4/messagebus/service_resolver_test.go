@@ -1,6 +1,7 @@
 package messagebus
 
 import (
+    "errors"
     "context"
     "strings"
     "sync/atomic"
@@ -40,7 +41,7 @@ func TestConsumeBusFromResolver_PrefersDedicatedConsumeBus(t *testing.T) {
         return consumeBus, nil
     }, container.RegisterOptions{TypeRegistrationDisabled: true})
 
-    if consumeBus != ConsumeBusFromResolver(t.Context(), serviceContainer) {
+    if resolved, resolveErr := ConsumeBusFromResolver(t.Context(), serviceContainer); nil != resolveErr || consumeBus != resolved {
         t.Fatalf("expected the dedicated consume bus to win over the shared bus")
     }
 }
@@ -53,7 +54,7 @@ func TestConsumeBusFromResolver_FallsBackToSharedBus(t *testing.T) {
         return dispatchBus, nil
     }, container.RegisterOptions{})
 
-    if dispatchBus != ConsumeBusFromResolver(t.Context(), serviceContainer) {
+    if resolved, resolveErr := ConsumeBusFromResolver(t.Context(), serviceContainer); nil != resolveErr || dispatchBus != resolved {
         t.Fatalf("expected fallback to the shared bus when no dedicated consume bus is registered")
     }
 }
@@ -345,5 +346,11 @@ func TestTransportsCloser_ATypedNilCloseErrorIsReadAsAClose(t *testing.T) {
 
     if false == transport.closed.Load() {
         t.Fatalf("expected the transport's Close to have run")
+    }
+}
+
+func TestConsumeBusFromResolver_AnswersTheErrorWhenNoBusIsRegistered(t *testing.T) {
+    if resolved, resolveErr := ConsumeBusFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{})); nil != resolved || false == errors.Is(resolveErr, container.ErrServiceNotRegistered) {
+        t.Fatalf("expected no bus and the not-registered error, got %v %v", resolved, resolveErr)
     }
 }

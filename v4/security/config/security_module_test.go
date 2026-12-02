@@ -99,7 +99,7 @@ func TestBuilder_RoleHierarchy_AutoUpgradesRoleVoterToRoleHierarchyVoter(t *test
             RoleHierarchy: roleHierarchy,
             AccessDecisionManager: security.NewAccessDecisionManager(
                 securitycontract.DecisionStrategyAffirmative,
-                []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+                []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{}),
         },
     )
 
@@ -164,7 +164,7 @@ func TestBuilder_ZeroValueOverrideInheritsGlobalAccessControl(t *testing.T) {
     builder.SetGlobal(
         GlobalConfig{
             AccessControl:         globalAccessControl,
-            AccessDecisionManager: security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+            AccessDecisionManager: security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{}),
         },
     )
 
@@ -290,7 +290,7 @@ func TestFirewallOverride_GlobalAccessControlDisabledEnforcesOnlyTheFirewallsOwn
     builder.SetGlobal(
         GlobalConfig{
             AccessControl:         security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}), accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}})}),
-            AccessDecisionManager: security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+            AccessDecisionManager: security.NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{}),
         },
     )
 

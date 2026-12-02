@@ -151,4 +151,5 @@ The example application wires a translator (`config/translation.go`) and exposes
 
 - [`const ServiceTranslator`](../../translation/service_resolver.go)
 - [`TranslatorMustFromRuntime(containercontract.Runtime) translationcontract.Translator`](../../translation/service_resolver.go)
+- [`TranslatorFromRuntime(containercontract.Runtime) (translationcontract.Translator, error)`](../../translation/service_resolver.go) and [`TranslatorFromResolver`](../../translation/service_resolver.go) — the resolution's error where the `Must…` twin panics
 - [`TranslatorMustFromResolver(context.Context, containercontract.Resolver) translationcontract.Translator`](../../translation/service_resolver.go)

@@ -1,18 +1,19 @@
 package validation
 
 import (
+    "errors"
     "testing"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
-func TestValidatorFromResolver_ReturnsNilWhenMissing(t *testing.T) {
+func TestValidatorFromResolver_AnswersTheErrorWhenMissing(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
-    validatorInstance := ValidatorFromResolver(t.Context(), serviceContainer)
-    if nil != validatorInstance {
-        t.Fatalf("expected nil")
+    validatorInstance, resolveErr := ValidatorFromResolver(t.Context(), serviceContainer)
+    if nil != validatorInstance || false == errors.Is(resolveErr, container.ErrServiceNotRegistered) {
+        t.Fatalf("expected no validator and the not-registered error, got %v %v", validatorInstance, resolveErr)
     }
 }
 
@@ -44,7 +45,7 @@ func TestValidatorFromResolver_AnswersTheRegisteredValidator(t *testing.T) {
         t.Fatalf("unexpected register error: %v", registerErr)
     }
 
-    if registeredValidator != ValidatorFromResolver(t.Context(), serviceContainer) {
+    if resolved, resolveErr := ValidatorFromResolver(t.Context(), serviceContainer); nil != resolveErr || registeredValidator != resolved {
         t.Fatalf("expected the registered validator to be handed back")
     }
 

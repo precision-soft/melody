@@ -1,6 +1,7 @@
 package serializer
 
 import (
+    "errors"
     "context"
     "strings"
     "testing"
@@ -9,47 +10,8 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/logging"
-    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
-
-func TestSoftResolvers_AnswerNilWhenTheLoggerIsMissingToo(t *testing.T) {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
-
-    resolvedSerializer := SerializerFromRuntime(runtimeInstance)
-    if nil != resolvedSerializer {
-        t.Fatalf("expected a nil serializer from an empty container, got %T", resolvedSerializer)
-    }
-
-    resolvedManager := SerializerManagerFromRuntime(runtimeInstance)
-    if nil != resolvedManager {
-        t.Fatalf("expected a nil serializer manager from an empty container, got %T", resolvedManager)
-    }
-}
-
-func TestSerializerFromRuntime_RefusesATypedNilSerializer(t *testing.T) {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-
-    registerErr := serviceContainer.Register(
-        ServiceSerializer,
-        func(resolver containercontract.Resolver) (serializercontract.Serializer, error) {
-            return (*JsonSerializer)(nil), nil
-        },
-        container.RegisterOptions{},
-    )
-    if nil != registerErr {
-        t.Fatalf("unexpected register error: %v", registerErr)
-    }
-
-    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
-
-    resolvedSerializer := SerializerFromRuntime(runtimeInstance)
-    if nil != resolvedSerializer {
-        t.Fatalf("expected the typed-nil serializer to be refused, got %T", resolvedSerializer)
-    }
-}
 
 func TestSoftResolvers_AnswerTheRegisteredServices(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
@@ -86,50 +48,12 @@ func TestSoftResolvers_AnswerTheRegisteredServices(t *testing.T) {
 
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 
-    if registeredSerializer != SerializerFromRuntime(runtimeInstance) {
+    if resolved, resolveErr := SerializerFromRuntime(runtimeInstance); nil != resolveErr || registeredSerializer != resolved {
         t.Fatalf("expected the registered serializer to be handed back")
     }
 
-    if registeredManager != SerializerManagerFromRuntime(runtimeInstance) {
+    if resolved, resolveErr := SerializerManagerFromRuntime(runtimeInstance); nil != resolveErr || registeredManager != resolved {
         t.Fatalf("expected the registered serializer manager to be handed back")
-    }
-}
-
-func TestSoftResolvers_RecordTheResolutionFailureThroughTheLogger(t *testing.T) {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-
-    recordingLogger := &recordingSerializerLogger{}
-    registerErr := serviceContainer.Register(
-        logging.ServiceLogger,
-        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
-            return recordingLogger, nil
-        },
-        container.RegisterOptions{},
-    )
-    if nil != registerErr {
-        t.Fatalf("unexpected register error: %v", registerErr)
-    }
-
-    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
-
-    if nil != SerializerFromRuntime(runtimeInstance) {
-        t.Fatalf("expected a nil serializer from a container that has none")
-    }
-
-    if nil != SerializerManagerFromRuntime(runtimeInstance) {
-        t.Fatalf("expected a nil serializer manager from a container that has none")
-    }
-
-    if 2 != len(recordingLogger.errorMessages) {
-        t.Fatalf("expected both failures to be recorded, got %d: %v", len(recordingLogger.errorMessages), recordingLogger.errorMessages)
-    }
-
-    if false == strings.Contains(recordingLogger.errorMessages[0], "failed to resolve the serializer") {
-        t.Fatalf("unexpected first record: %q", recordingLogger.errorMessages[0])
-    }
-
-    if false == strings.Contains(recordingLogger.errorMessages[1], "failed to resolve the serializer manager") {
-        t.Fatalf("unexpected second record: %q", recordingLogger.errorMessages[1])
     }
 }
 
@@ -228,33 +152,37 @@ func assertMustResolverPanicsForService(t *testing.T, expectedServiceName string
     callback(runtimeInstance)
 }
 
-type recordingSerializerLogger struct {
-    errorMessages []string
+func TestSoftResolvers_AnswerTheErrorFromAContainerThatHasNone(t *testing.T) {
+    runtimeInstance := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+
+    if resolved, resolveErr := SerializerFromRuntime(runtimeInstance); nil != resolved || false == errors.Is(resolveErr, container.ErrServiceNotRegistered) {
+        t.Fatalf("expected no serializer and the not-registered error, got %v %v", resolved, resolveErr)
+    }
+
+    if resolved, resolveErr := SerializerManagerFromRuntime(runtimeInstance); nil != resolved || false == errors.Is(resolveErr, container.ErrServiceNotRegistered) {
+        t.Fatalf("expected no serializer manager and the not-registered error, got %v %v", resolved, resolveErr)
+    }
 }
 
-func (instance *recordingSerializerLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+func TestSerializerFromRuntime_RefusesATypedNilSerializer(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    registerErr := serviceContainer.Register(
+        ServiceSerializer,
+        func(resolver containercontract.Resolver) (serializercontract.Serializer, error) {
+            return (*JsonSerializer)(nil), nil
+        },
+        container.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    resolvedSerializer, resolveErr := SerializerFromRuntime(runtimeInstance)
+    if nil != resolvedSerializer || nil == resolveErr {
+        t.Fatalf("expected the typed-nil serializer to be refused, got %T", resolvedSerializer)
+    }
 }
 
-func (instance *recordingSerializerLogger) Debug(message string, context loggingcontract.Context) {}
-
-func (instance *recordingSerializerLogger) Info(message string, context loggingcontract.Context) {}
-
-func (instance *recordingSerializerLogger) Warning(message string, context loggingcontract.Context) {
-}
-
-func (instance *recordingSerializerLogger) Error(message string, context loggingcontract.Context) {
-    instance.errorMessages = append(instance.errorMessages, message)
-}
-
-func (instance *recordingSerializerLogger) Emergency(message string, context loggingcontract.Context) {
-}
-
-func (instance *recordingSerializerLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *recordingSerializerLogger) CauseChainDepth() int {
-    return 8
-}
-
-var _ loggingcontract.Logger = (*recordingSerializerLogger)(nil)

@@ -614,7 +614,7 @@ func hmacE2EFirewall(source securitycontract.TokenSource) *FirewallRegistry {
         AccessControl:      NewAccessControl(nil),
         AccessDecisionManager: NewAccessDecisionManager(
             securitycontract.DecisionStrategyAffirmative,
-            []securitycontract.Voter{NewRoleHierarchyVoter(NewRoleHierarchy(map[string][]string{}), NewRoleVoter())}, AccessDecisionManagerConfig{}),
+            []securitycontract.Voter{NewRoleHierarchyVoter(NewRoleHierarchy(map[string][]string{}), NewRoleVoter(RoleVoterConfig{}))}, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
         LoginPath:                   "/login",
         LoginHandler:                &doorLoginHandler{},

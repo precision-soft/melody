@@ -75,10 +75,6 @@ func (instance *RelayCommand) resolveRelay(runtimeInstance containercontract.Run
         return nil, resolveErr
     }
 
-    if nil == relay {
-        return nil, exception.NewError("outbox: the registered relay resolved to nil", nil, nil)
-    }
-
     return relay, nil
 }
 

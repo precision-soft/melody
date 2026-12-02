@@ -64,9 +64,10 @@ func NormalizeResultToResponse(
     }
 
     if nil != runtimeInstance {
-        serializerManager := serializer.SerializerManagerFromRuntime(runtimeInstance)
+        serializerManager, serializerManagerErr := serializer.SerializerManagerFromRuntime(runtimeInstance)
+        logUnresolvedSerializer(runtimeInstance, "failed to resolve the serializer manager", serializerManagerErr)
 
-        if nil != serializerManager {
+        if nil == serializerManagerErr && nil != serializerManager {
             /* every Accept line is joined before parsing, since the header is list-typed */
             acceptHeader := joinedAcceptHeader(request)
 
@@ -111,8 +112,10 @@ func NormalizeResultToResponse(
             }
         }
 
-        serializerInstance := serializer.SerializerFromRuntime(runtimeInstance)
-        if nil != serializerInstance {
+        serializerInstance, serializerErr := serializer.SerializerFromRuntime(runtimeInstance)
+        logUnresolvedSerializer(runtimeInstance, "failed to resolve the serializer", serializerErr)
+
+        if nil == serializerErr && false == internal.IsNilInterface(serializerInstance) {
             serializedBytes, err := serializerInstance.Serialize(value)
             if nil != err {
                 return nil, exception.NewError("failed to serialize controller result", map[string]any{}, err)
@@ -134,4 +137,15 @@ func NormalizeResultToResponse(
     }
 
     return response, nil
+}
+
+/* an unresolved serializer falls through to the default representation, so its failure is only journaled */
+func logUnresolvedSerializer(runtimeInstance containercontract.Runtime, message string, resolveErr error) {
+    if nil == resolveErr {
+        return
+    }
+
+    if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
+        logger.Error(message, exception.LogContext(resolveErr, exception.LogContextOptions{}))
+    }
 }

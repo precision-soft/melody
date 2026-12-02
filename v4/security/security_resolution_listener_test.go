@@ -85,7 +85,7 @@ func TestSecurityResolutionListener_SetsSecurityContextOnRuntime_OnSuccess(t *te
             securitycontract.DecisionStrategyAffirmative,
             []securitycontract.Voter{NewRoleHierarchyVoter(
                 NewRoleHierarchy(map[string][]string{}),
-                NewRoleVoter(),
+                NewRoleVoter(RoleVoterConfig{}),
             ),
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
@@ -453,7 +453,7 @@ func dispatchResolutionFailureWithSourceAtPath(t *testing.T, tokenSourceErr erro
             securitycontract.DecisionStrategyAffirmative,
             []securitycontract.Voter{NewRoleHierarchyVoter(
                 NewRoleHierarchy(map[string][]string{}),
-                NewRoleVoter(),
+                NewRoleVoter(RoleVoterConfig{}),
             ),
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
@@ -556,7 +556,7 @@ func TestSecurityResolutionListener_MarksTheRecordItWrites(t *testing.T) {
             securitycontract.DecisionStrategyAffirmative,
             []securitycontract.Voter{NewRoleHierarchyVoter(
                 NewRoleHierarchy(map[string][]string{}),
-                NewRoleVoter(),
+                NewRoleVoter(RoleVoterConfig{}),
             ),
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
@@ -664,7 +664,7 @@ func TestSecurityResolutionListener_AnAbsoluteFormTargetIsResolvedByTheRootFirew
             securitycontract.DecisionStrategyAffirmative,
             []securitycontract.Voter{NewRoleHierarchyVoter(
                 NewRoleHierarchy(map[string][]string{}),
-                NewRoleVoter(),
+                NewRoleVoter(RoleVoterConfig{}),
             ),
             }, AccessDecisionManagerConfig{}),
         RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),
@@ -738,7 +738,7 @@ func TestSecurityResolutionListener_AnAsteriskFormTargetIsResolvedByTheRootFirew
                 securitycontract.DecisionStrategyAffirmative,
                 []securitycontract.Voter{NewRoleHierarchyVoter(
                     NewRoleHierarchy(map[string][]string{}),
-                    NewRoleVoter(),
+                    NewRoleVoter(RoleVoterConfig{}),
                 ),
                 }, AccessDecisionManagerConfig{}),
             RoleHierarchy:               NewRoleHierarchy(map[string][]string{}),

@@ -184,10 +184,6 @@ func (instance *baseCommand) resolveDatabase(
         return nil, "", noRelease, registryErr
     }
 
-    if nil == registry {
-        return nil, "", noRelease, exception.NewError("manager registry service is nil", nil, nil)
-    }
-
     managerName := commandContext.String(instance.config.ManagerFlagName)
     if "" == managerName {
         managerName = instance.config.ManagerName

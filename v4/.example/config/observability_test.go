@@ -51,12 +51,12 @@ func TestBuildMetricsAuth_RefusesTheCommittedTokenOutsideDevelopment(t *testing.
         }
     }
 
-    moduleInstance := productionMetricsModule(t, "a-scrape-token-of-its-own")
+    moduleInstance := productionMetricsModule(t, "a-scrape-token-of-its-own-0123456789")
     if refusal := recoveredRefusal(t, func() { moduleInstance.buildMetricsAuth() }); nil != refusal {
         t.Fatalf("expected a token of its own to boot outside development, got %v", refusal)
     }
 
-    if "a-scrape-token-of-its-own" != moduleInstance.metricsToken || metricsScraperRole != moduleInstance.metricsAccessAttribute() {
+    if "a-scrape-token-of-its-own-0123456789" != moduleInstance.metricsToken || metricsScraperRole != moduleInstance.metricsAccessAttribute() {
         t.Fatalf("expected the token of its own guarding /metrics, got %q %q", moduleInstance.metricsToken, moduleInstance.metricsAccessAttribute())
     }
 }
@@ -118,9 +118,9 @@ func TestBuildMetricsAuth_ReadsAWhitespaceTokenAsEmpty(t *testing.T) {
         }
     }
 
-    moduleInstance := productionMetricsModule(t, " padded-token ")
+    moduleInstance := productionMetricsModule(t, " padded-token-0123456789abcdef-0001 ")
     moduleInstance.buildMetricsAuth()
-    if "padded-token" != moduleInstance.metricsToken {
+    if "padded-token-0123456789abcdef-0001" != moduleInstance.metricsToken {
         t.Fatalf("expected the token trimmed, got %q", moduleInstance.metricsToken)
     }
 }
@@ -145,7 +145,7 @@ func TestRegisterBootWarnings_WarnsOfAPublicExpositionOutsideDevelopmentOnly(t *
         expected int
     }{
         {"production, empty token", productionMetricsModule(t, ""), 1},
-        {"production, token of its own", productionMetricsModule(t, "a-scrape-token-of-its-own"), 0},
+        {"production, token of its own", productionMetricsModule(t, "a-scrape-token-of-its-own-0123456789"), 0},
         {"development, empty token", moduleWithEnvironment(t, map[string]string{environmentKeyMetricsToken: ""}), 0},
         {"development, committed token", moduleWithEnvironment(t, map[string]string{environmentKeyMetricsToken: developmentMetricsToken}), 0},
     } {

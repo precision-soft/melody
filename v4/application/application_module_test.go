@@ -461,7 +461,7 @@ func TestBootModulesPreConfigurationResolve_RunsTheConfigurationAndParameterHook
 
 func TestBootModulesPostConfigurationResolve_RunsEveryLaterHook(t *testing.T) {
     applicationInstance := newCollisionTestApplication(t)
-    applicationInstance.httpMiddlewares = NewHttpMiddleware(static.Config{})
+    applicationInstance.httpMiddlewares = newHttpMiddlewareRegistry(static.Config{})
 
     moduleInstance := &hookRecordingModule{fakeModule: fakeModule{name: "recording"}}
     applicationInstance.RegisterModule(moduleInstance)

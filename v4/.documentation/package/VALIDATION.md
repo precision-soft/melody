@@ -139,8 +139,8 @@ func validateInput(runtimeInstance containercontract.Runtime, input CreateUserIn
 - [`const ServiceValidator`](../../validation/const.go)
 - [`ValidatorMustFromRuntime(runtimeInstance containercontract.Runtime)`](../../validation/service_resolver.go)
 - [`ValidatorMustFromResolver(ctx context.Context, resolver containercontract.Resolver)`](../../validation/service_resolver.go)
-- [`ValidatorFromRuntime(runtimeInstance containercontract.Runtime) *Validator`](../../validation/service_resolver.go) — returns `nil` when the validator cannot be resolved, as `ValidatorFromResolver` does
-- [`ValidatorFromResolver(ctx context.Context, resolver containercontract.Resolver) *Validator`](../../validation/service_resolver.go) — returns `nil` rather than an error when the service cannot be resolved; the `Must` variant panics instead
+- [`ValidatorFromRuntime(runtimeInstance containercontract.Runtime) (*Validator, error)`](../../validation/service_resolver.go) — answers the resolution's error when the validator cannot be resolved, a typed nil included
+- [`ValidatorFromResolver(ctx context.Context, resolver containercontract.Resolver) (*Validator, error)`](../../validation/service_resolver.go) — the same from a resolver
 
 ### Constants
 

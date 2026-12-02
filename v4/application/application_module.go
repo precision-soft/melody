@@ -201,6 +201,9 @@ func (instance *Application) bootModulesPostConfigurationResolve() {
         }
     }
 
+    instance.bootHookPhase = "RegisterHttpRouteBootWarnings"
+    instance.bootModuleHttpRouteBootWarnings()
+
     instance.bootHookPhase = "RegisterCliCommands"
     for _, moduleInstance := range instance.modules {
         if cliModule, isCliModule := moduleInstance.(applicationcontract.CliModule); true == isCliModule {

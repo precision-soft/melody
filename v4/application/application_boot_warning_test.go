@@ -163,7 +163,8 @@ func TestBootModuleBootWarnings_AdmitsTheSameModuleRegisteredTwice(t *testing.T)
         t.Fatalf("expected a second instance of one module admitted, got %v", refusal)
     }
 
-    if names := applicationInstance.bootWarningRegistryOf().Names(); 9 != len(names) || "test.module.hazard" != names[8] {
+    frameworkCodes := len(internal.NewBootWarningRegistry().Names())
+    if names := applicationInstance.bootWarningRegistryOf().Names(); frameworkCodes+1 != len(names) || "test.module.hazard" != names[frameworkCodes] {
         t.Fatalf("expected the code declared once, got %v", names)
     }
 }
@@ -306,7 +307,7 @@ func TestBoot_JudgesTheCliCodesAfterTheModulesDeclaredTheirs(t *testing.T) {
             configuration:        configuration,
             runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeCli}),
             kernel:               newTestKernel(),
-            httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+            httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
             cliCommands:          make([]clicontract.Command, 0),
             moduleConfigurations: make(map[string]any),
             modules:              []applicationcontract.Module{newModuleHazardModule("storage")},
@@ -511,7 +512,7 @@ func TestRun_AnHttpRunRefusedBeforeItsWriterWritesTheBootWarningsBeforeItsExitRe
             configuration:        configuration,
             runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
             kernel:               newTestKernel(),
-            httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+            httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
             cliCommands:          make([]clicontract.Command, 0),
             moduleConfigurations: make(map[string]any),
         }

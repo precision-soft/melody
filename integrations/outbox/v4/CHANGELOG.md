@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `store.go`: **Behavioural change**: `EnsureSchema` creates the payload column as `LONGBLOB` on MySQL, where bun gave it `BLOB` and capped a message at 64 KiB; a table that already exists keeps its column, migrated by hand. See the framework's `UPGRADE.md`.
 - **Breaking** — `relay_command.go`: `melody:outbox:relay --interval` and `--idle-backoff`, named by `RelayIntervalFlagName` and `RelayIdleBackoffFlagName`, are duration flags of the framework's `clicontract.DurationFlag`, a value that is not a go duration or not positive refused by the flag parse before the run, naming the flag, and an empty value refused where it read as left out; left out, the interval is 1s and the idle backoff the interval, as before. See the framework's `UPGRADE.md`.
 - `relay.go`: the default lock name reads the namespace through the framework's `config.NamespaceFromRuntime`, so a configuration resolved as a typed nil reads `melody` as an absent one does.
 - **Breaking** — `store.go`: `NewStore(database, codec, config)` takes a `StoreConfig`: `TableName`, `DefaultTableName` when left out, a plain identifier refused naming `StoreConfig.TableName`, bound in every query; `Headers`, a `messagebus.HeaderLimitsConfig` bounding one enqueue. A nil database or codec is refused naming the argument.

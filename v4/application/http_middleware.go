@@ -31,7 +31,7 @@ const (
     MiddlewarePriorityDefault = 0
 )
 
-type HttpMiddleware struct {
+type httpMiddlewareRegistry struct {
     staticConfig    static.Config
     securityHeaders *middleware.SecurityHeaders
     definitions     []middlewarepipeline.HttpMiddlewareDefinition
@@ -41,28 +41,23 @@ type HttpMiddleware struct {
 
 type httpMiddlewareChain = []httpcontract.Middleware
 
-func NewHttpMiddleware(staticConfig static.Config) *HttpMiddleware {
-    return &HttpMiddleware{
+func newHttpMiddlewareRegistry(staticConfig static.Config) *httpMiddlewareRegistry {
+    return &httpMiddlewareRegistry{
         definitions:  make([]middlewarepipeline.HttpMiddlewareDefinition, 0),
         staticConfig: staticConfig,
         customIndex:  0,
     }
 }
 
-/* Use registers under no module: a refusal of what it registers names no module. The application hands each module, and its own registrations, a registrar bound to the owner's name through forModule. */
-func (instance *HttpMiddleware) Use(registration applicationcontract.MiddlewareRegistration) {
-    instance.useFor("", registration)
-}
-
 /* forModule answers a registrar whose registrations carry the owner's name, so a module declares nothing to be named in a refusal */
-func (instance *HttpMiddleware) forModule(moduleName string) applicationcontract.HttpMiddlewareRegistrar {
+func (instance *httpMiddlewareRegistry) forModule(moduleName string) applicationcontract.HttpMiddlewareRegistrar {
     return &moduleMiddlewareRegistrar{
         target:     instance,
         moduleName: moduleName,
     }
 }
 
-func (instance *HttpMiddleware) useFor(moduleName string, registration applicationcontract.MiddlewareRegistration) {
+func (instance *httpMiddlewareRegistry) useFor(moduleName string, registration applicationcontract.MiddlewareRegistration) {
     instance.useMiddlewares(moduleName, registration.Priority, registration.Middlewares)
     instance.useFactories(moduleName, registration.Priority, registration.Factories)
 }
@@ -79,7 +74,7 @@ func registrationContext(moduleName string, field string, index int) exceptionco
 }
 
 type moduleMiddlewareRegistrar struct {
-    target     *HttpMiddleware
+    target     *httpMiddlewareRegistry
     moduleName string
 }
 
@@ -89,7 +84,7 @@ func (instance *moduleMiddlewareRegistrar) Use(registration applicationcontract.
 
 var _ applicationcontract.HttpMiddlewareRegistrar = (*moduleMiddlewareRegistrar)(nil)
 
-func (instance *HttpMiddleware) useMiddlewares(moduleName string, priority int, middlewares []httpcontract.Middleware) {
+func (instance *httpMiddlewareRegistry) useMiddlewares(moduleName string, priority int, middlewares []httpcontract.Middleware) {
     for middlewareIndex, currentMiddleware := range middlewares {
         middlewareInstance := currentMiddleware
 
@@ -116,7 +111,7 @@ func (instance *HttpMiddleware) useMiddlewares(moduleName string, priority int, 
     }
 }
 
-func (instance *HttpMiddleware) useFactories(moduleName string, priority int, factories []middlewarepipeline.MiddlewareFactory) {
+func (instance *httpMiddlewareRegistry) useFactories(moduleName string, priority int, factories []middlewarepipeline.MiddlewareFactory) {
     for factoryIndex, currentFactory := range factories {
         factoryInstance := currentFactory
 
@@ -166,8 +161,8 @@ func (instance *HttpMiddleware) useFactories(moduleName string, priority int, fa
     }
 }
 
-/* LastBuildReport answers the report of the last pipeline build, an empty report before the first. */
-func (instance *HttpMiddleware) LastBuildReport() *middlewarepipeline.MiddlewareBuildReport {
+/* lastPipelineBuildReport answers the report of the last pipeline build, an empty report before the first. */
+func (instance *httpMiddlewareRegistry) lastPipelineBuildReport() *middlewarepipeline.MiddlewareBuildReport {
     if nil == instance.lastBuildReport {
         return &middlewarepipeline.MiddlewareBuildReport{}
     }
@@ -175,7 +170,7 @@ func (instance *HttpMiddleware) LastBuildReport() *middlewarepipeline.Middleware
     return instance.lastBuildReport
 }
 
-func (instance *HttpMiddleware) all(kernelInstance kernelcontract.Kernel) httpMiddlewareChain {
+func (instance *httpMiddlewareRegistry) all(kernelInstance kernelcontract.Kernel) httpMiddlewareChain {
     builder := middlewarepipeline.NewBuilder(instance.defaultDefinitions(kernelInstance))
     builder.Add(instance.definitions)
 
@@ -192,7 +187,7 @@ func (instance *HttpMiddleware) all(kernelInstance kernelcontract.Kernel) httpMi
 }
 
 /* describe answers what all() would build without running any factory or touching the last build report, so a console command can list the pipeline of a process that never serves */
-func (instance *HttpMiddleware) describe(kernelInstance kernelcontract.Kernel) ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
+func (instance *httpMiddlewareRegistry) describe(kernelInstance kernelcontract.Kernel) ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
     builder := middlewarepipeline.NewBuilder(instance.defaultDefinitions(kernelInstance))
     builder.Add(instance.definitions)
 
@@ -200,7 +195,7 @@ func (instance *HttpMiddleware) describe(kernelInstance kernelcontract.Kernel) (
 }
 
 /* buildForInspection runs the real build for an explicit --build request, answering the error instead of panicking and leaving the last build report to the serving path */
-func (instance *HttpMiddleware) buildForInspection(kernelInstance kernelcontract.Kernel) ([]httpcontract.Middleware, error) {
+func (instance *httpMiddlewareRegistry) buildForInspection(kernelInstance kernelcontract.Kernel) ([]httpcontract.Middleware, error) {
     builder := middlewarepipeline.NewBuilder(instance.defaultDefinitions(kernelInstance))
     builder.Add(instance.definitions)
 
@@ -229,7 +224,7 @@ func registeredFunctionName(value any) string {
     return function.Name()
 }
 
-func (instance *HttpMiddleware) defaultDefinitions(kernelInstance kernelcontract.Kernel) []middlewarepipeline.HttpMiddlewareDefinition {
+func (instance *httpMiddlewareRegistry) defaultDefinitions(kernelInstance kernelcontract.Kernel) []middlewarepipeline.HttpMiddlewareDefinition {
     definitions := make([]middlewarepipeline.HttpMiddlewareDefinition, 0, 5)
 
     if nil != instance.securityHeaders {
@@ -261,4 +256,3 @@ func (instance *HttpMiddleware) defaultDefinitions(kernelInstance kernelcontract
     return definitions
 }
 
-var _ applicationcontract.HttpMiddlewareRegistrar = (*HttpMiddleware)(nil)

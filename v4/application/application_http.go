@@ -1,6 +1,7 @@
 package application
 
 import (
+    "github.com/precision-soft/melody/v4/cache"
     "context"
     "errors"
     "maps"
@@ -679,4 +680,27 @@ func (instance *Application) checkDefaultSessionStorageBound() {
             "maxSessions":      httpConfiguration.SessionMaxSessions().Value,
         },
     })
+}
+
+/* the fallbacks hold their state in this process, so a second replica or a restart loses what one request stored; a command shares no state across replicas, so only the http process writes them */
+func (instance *Application) collectDefaultInMemoryBackendWarnings() {
+    if config.ModeHttp != instance.runtimeFlags.Mode() {
+        return
+    }
+
+    if true == instance.defaultInMemorySessionStorage {
+        instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+            Name:    internal.BootWarningNameSessionInMemoryStorage,
+            Message: "sessions are kept by the default in-memory storage of this process: a second replica does not see them and a restart ends them; register `" + session.ServiceSessionStorage + "` with a shared storage",
+            Context: loggingcontract.Context{"serviceName": session.ServiceSessionStorage},
+        })
+    }
+
+    if true == instance.defaultInMemoryCacheBackend {
+        instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+            Name:    internal.BootWarningNameCacheInMemoryBackend,
+            Message: "the cache is the default in-memory backend of this process: each replica caches apart and a restart empties it; register `" + cache.ServiceCacheBackend + "` with a shared backend, the rueidis cache module's for one",
+            Context: loggingcontract.Context{"serviceName": cache.ServiceCacheBackend},
+        })
+    }
 }

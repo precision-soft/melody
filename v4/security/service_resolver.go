@@ -24,23 +24,14 @@ func FirewallManagerMustFromResolver(ctx context.Context, resolver containercont
     return container.MustFromResolver[securitycontract.FirewallManager](ctx, resolver, ServiceFirewallManager)
 }
 
-/* FirewallManagerFromRuntime answers nil when the service cannot be resolved, as FirewallManagerFromResolver does. */
-func FirewallManagerFromRuntime(runtimeInstance containercontract.Runtime) securitycontract.FirewallManager {
-    firewallManagerInstance, err := runtime.FromRuntime[securitycontract.FirewallManager](runtimeInstance, ServiceFirewallManager)
-    if nil == firewallManagerInstance || nil != err {
-        return nil
-    }
-
-    return firewallManagerInstance
+/* FirewallManagerFromRuntime answers the firewall manager, or the resolution's error when it cannot. */
+func FirewallManagerFromRuntime(runtimeInstance containercontract.Runtime) (securitycontract.FirewallManager, error) {
+    return runtime.FromRuntime[securitycontract.FirewallManager](runtimeInstance, ServiceFirewallManager)
 }
 
-func FirewallManagerFromResolver(ctx context.Context, resolver containercontract.Resolver) securitycontract.FirewallManager {
-    firewallManagerInstance, err := container.FromResolver[securitycontract.FirewallManager](ctx, resolver, ServiceFirewallManager)
-    if nil == firewallManagerInstance || nil != err {
-        return nil
-    }
-
-    return firewallManagerInstance
+/* FirewallManagerFromResolver answers the firewall manager, or the resolution's error when it cannot. */
+func FirewallManagerFromResolver(ctx context.Context, resolver containercontract.Resolver) (securitycontract.FirewallManager, error) {
+    return container.FromResolver[securitycontract.FirewallManager](ctx, resolver, ServiceFirewallManager)
 }
 
 func SecurityContextSetOnRuntime(runtimeInstance containercontract.Runtime, securityContext *SecurityContext) {

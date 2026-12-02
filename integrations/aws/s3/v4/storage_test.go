@@ -12,7 +12,6 @@ import (
     "strconv"
     "strings"
     "sync"
-    "sync/atomic"
     "testing"
 
     "time"
@@ -915,14 +914,14 @@ func (instance *multipartAbortServer) deletedUploadIds() []string {
     return append([]string(nil), instance.deletedUploadIdList...)
 }
 
-func TestAbortOrphanedMultipartUpload_LeavesEvenWhenTheRequestContextIsAlreadyCancelled(t *testing.T) {
+func TestAbortMultipartUpload_AbortsItsOwnUploadEvenOnACancelledRequestContext(t *testing.T) {
     server := newMultipartAbortServer(t, "uploads/large.bin", "upload-id-42")
     store := server.newStorage(t)
 
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    store.abortOrphanedMultipartUpload(cancelledContext, "uploads/large.bin", 40*1024*1024)
+    store.abortMultipartUpload(cancelledContext, "uploads/large.bin", "upload-id-42")
 
     deleted := server.deletedUploadIds()
     if 1 != len(deleted) || "upload-id-42" != deleted[0] {
@@ -930,28 +929,25 @@ func TestAbortOrphanedMultipartUpload_LeavesEvenWhenTheRequestContextIsAlreadyCa
     }
 }
 
-func TestAbortOrphanedMultipartUpload_StaysQuietWhenThereIsNothingToSweep(t *testing.T) {
-    cancelledContext, cancel := context.WithCancel(context.Background())
-    cancel()
+func TestMultipartPartSize_FitsTenThousandPartsAndTakesTheConfiguredPartForAnUnknownSize(t *testing.T) {
+    const mebibyte = 1024 * 1024
 
-    cases := []struct {
-        name string
-        ctx  context.Context
-        size int64
+    for _, testCase := range []struct {
+        size     int64
+        expected int64
     }{
-        {name: "live request context", ctx: context.Background(), size: 40 * 1024 * 1024},
-        {name: "declared size on the single-shot path", ctx: cancelledContext, size: minioPartSize},
-        {name: "empty body", ctx: cancelledContext, size: 0},
-    }
+        {size: -1, expected: 8 * mebibyte},
+        {size: 40 * mebibyte, expected: minioPartSize},
+        {size: minioPartSize * maximumMultipartParts, expected: minioPartSize},
+        {size: minioPartSize*maximumMultipartParts + 1, expected: minioPartSize + mebibyte},
+    } {
+        partSize := multipartPartSize(testCase.size, 8*mebibyte)
+        if testCase.expected != partSize {
+            t.Fatalf("size %d: expected a part of %d, got %d", testCase.size, testCase.expected, partSize)
+        }
 
-    for _, testCase := range cases {
-        server := newMultipartAbortServer(t, "uploads/large.bin", "upload-id-42")
-        store := server.newStorage(t)
-
-        store.abortOrphanedMultipartUpload(testCase.ctx, "uploads/large.bin", testCase.size)
-
-        if deleted := server.deletedUploadIds(); 0 != len(deleted) {
-            t.Fatalf("%s: expected no abort request, got %v", testCase.name, deleted)
+        if 0 < testCase.size && testCase.size > partSize*maximumMultipartParts {
+            t.Fatalf("size %d: %d parts of %d do not hold it", testCase.size, maximumMultipartParts, partSize)
         }
     }
 }
@@ -1180,7 +1176,7 @@ func TestStorage_TheMultipartAbortTimeoutBoundsTheDetachedAbort(t *testing.T) {
     cancel()
 
     started := time.Now()
-    storage.abortOrphanedMultipartUpload(cancelledContext, "uploads/orphan.bin", -1)
+    storage.abortMultipartUpload(cancelledContext, "uploads/orphan.bin", "upload-id-orphan")
 
     if elapsed := time.Since(started); elapsed > 2*time.Second {
         t.Fatalf("expected the abort bounded by the 50ms window, it took %v", elapsed)
@@ -1233,41 +1229,6 @@ func TestObjectStorage_AStreamedSingleShotPutThatOverReadsLeavesTheObjectUntouch
     }
 }
 
-func TestStorage_TheDetachedAbortFollowsMinioPartSizeWhateverTheSpoolLimit(t *testing.T) {
-    var requests atomic.Int64
-
-    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-        requests.Add(1)
-        writer.WriteHeader(http.StatusOK)
-        _, _ = writer.Write([]byte(`<ListMultipartUploadsResult></ListMultipartUploadsResult>`))
-    }))
-    defer server.Close()
-
-    client, clientErr := NewClient(strings.TrimPrefix(server.URL, "http://"), Config{AccessKey: "access", SecretKey: "secret", Insecure: true, Region: "us-east-1"})
-    if nil != clientErr {
-        t.Fatalf("could not build the client: %v", clientErr)
-    }
-
-    cancelledContext, cancel := context.WithCancel(context.Background())
-    cancel()
-
-    NewStorage(client, "bucket", StorageConfig{PutSpoolLimit: bound.Of(64 << 20)}).abortOrphanedMultipartUpload(cancelledContext, "uploads/large.bin", 32<<20)
-    if 0 == requests.Load() {
-        t.Fatal("expected a cancelled put above minio's part size to be aborted although it is below the spool limit")
-    }
-
-    requests.Store(0)
-
-    NewStorage(client, "bucket", StorageConfig{PutSpoolLimit: bound.Of(1024)}).abortOrphanedMultipartUpload(cancelledContext, "uploads/small.bin", 2048)
-    if 0 != requests.Load() {
-        t.Fatalf("expected a cancelled single-request put to ask nothing of the bucket, got %d requests", requests.Load())
-    }
-}
-
-type cyclicChainError struct {
-    next error
-}
-
 func (instance *cyclicChainError) Error() string {
     return "cyclic link"
 }
@@ -1314,34 +1275,6 @@ func TestSizeCheckedReader_ReturnsOnACyclicChainFromTheBody(t *testing.T) {
         }
     })
 }
-
-func TestPutObjectOptions_NamesThePartSizeOfABodyOfUnknownSize(t *testing.T) {
-    if unknown := putObjectOptions(-1, "text/plain", minioPartSize); minioPartSize != unknown.PartSize || "text/plain" != unknown.ContentType {
-        t.Fatalf("expected a body of unknown size put in parts of %d, got %d (%q)", minioPartSize, unknown.PartSize, unknown.ContentType)
-    }
-
-    for _, size := range []int64{0, 1, minioPartSize, 10 * minioPartSize} {
-        if known := putObjectOptions(size, "", minioPartSize); 0 != known.PartSize {
-            t.Fatalf("expected the part size of a body of %d bytes left to minio, got %d", size, known.PartSize)
-        }
-    }
-}
-
-type scriptedObjectRequest struct {
-    method      string
-    path        string
-    rangeHeader string
-}
-
-type scriptedObjectServer struct {
-    server        *httptest.Server
-    mutex         sync.Mutex
-    requestList   []scriptedObjectRequest
-    bucketStatus  int
-    noContentType bool
-}
-
-const scriptedLastModified = "Mon, 05 Oct 2026 10:00:00 GMT"
 
 func newScriptedObjectServer(t *testing.T, headStatus int, getStatus int, body string) *scriptedObjectServer {
     recorder := &scriptedObjectServer{}
@@ -1782,34 +1715,166 @@ func TestStorage_EveryDoorRefusesANilRuntimeFirst(t *testing.T) {
     }
 }
 
-func TestNewStorage_ResolvesTheUnknownSizePartSize(t *testing.T) {
-    client, clientErr := NewClient("127.0.0.1:1", Config{AccessKey: "test", SecretKey: "test", Insecure: true, Region: "us-east-1"})
+const scriptedLastModified = "Mon, 05 Oct 2026 10:00:00 GMT"
+
+type cyclicChainError struct {
+    next error
+}
+
+type scriptedObjectRequest struct {
+    method      string
+    path        string
+    rangeHeader string
+}
+
+type scriptedObjectServer struct {
+    server        *httptest.Server
+    mutex         sync.Mutex
+    requestList   []scriptedObjectRequest
+    bucketStatus  int
+    noContentType bool
+}
+
+func TestObjectStorage_AFailedMultipartPutAbortsItsOwnUploadAndLeavesAConcurrentOne(t *testing.T) {
+    endpoint := os.Getenv("MINIO_ENDPOINT")
+    if "" == endpoint {
+        t.Skip("MINIO_ENDPOINT not set; skipping object storage integration test")
+    }
+
+    client, clientErr := NewClient(endpoint, Config{AccessKey: os.Getenv("MINIO_ACCESS_KEY"), SecretKey: os.Getenv("MINIO_SECRET_KEY"), Insecure: true})
     if nil != clientErr {
         t.Fatalf("client: %v", clientErr)
     }
 
-    if uint64(minioPartSize) != NewStorage(client, "bucket", StorageConfig{}).config.unknownSizePartSize {
-        t.Fatal("expected the unknown-size part size to default to minio's part size")
+    bucket := "melody-test"
+    if ensureErr := EnsureBucket(bucketTestRuntime(), client, bucket, EnsureBucketOptions{}); nil != ensureErr {
+        t.Fatalf("ensure bucket: %v", ensureErr)
     }
 
-    if uint64(8*1024*1024) != NewStorage(client, "bucket", StorageConfig{UnknownSizePartSize: bound.Of(8 * 1024 * 1024)}).config.unknownSizePartSize {
-        t.Fatal("expected the configured part size kept")
+    key := "uploads/concurrent.bin"
+    if removeErr := client.RemoveIncompleteUpload(context.Background(), bucket, key); nil != removeErr {
+        t.Fatalf("clear incomplete uploads: %v", removeErr)
+    }
+    t.Cleanup(func() { _ = client.RemoveIncompleteUpload(context.Background(), bucket, key) })
+
+    concurrentUploadId, initiateErr := minio.Core{Client: client}.NewMultipartUpload(context.Background(), bucket, key, minio.PutObjectOptions{})
+    if nil != initiateErr {
+        t.Fatalf("start the concurrent upload: %v", initiateErr)
     }
 
-    if unknown := putObjectOptions(-1, "", 8*1024*1024); uint64(8*1024*1024) != unknown.PartSize {
-        t.Fatalf("expected the configured part size on a body of unknown size, got %d", unknown.PartSize)
+    declared := int64(40 * 1024 * 1024)
+    requestContext, cancelRequest := context.WithCancel(context.Background())
+    defer cancelRequest()
+
+    body := &disconnectingBodyReader{remaining: declared, filler: 'c', cancelAfter: declared / 2, cancel: cancelRequest}
+    putErr := NewStorage(client, bucket, StorageConfig{}).Put(runtime.NewRun(requestContext, container.NewContainer(container.ContainerConfig{}).NewScope()), key, body, declared, storagecontract.PutOptions{})
+    if nil == putErr {
+        t.Fatalf("expected a put whose client disconnected mid-body to fail")
     }
 
-    for _, size := range []int{1024, 6 * 1024 * 1024 * 1024} {
-        func() {
-            defer func() {
-                recoveredErr, isError := recover().(error)
-                if false == isError || "StorageConfig.UnknownSizePartSize" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["field"] {
-                    t.Fatalf("expected %d refused naming the field, got %v", size, recoveredErr)
-                }
-            }()
+    remaining := []string{}
+    listContext, cancelList := context.WithTimeout(context.Background(), 30*time.Second)
+    defer cancelList()
+    for upload := range client.ListIncompleteUploads(listContext, bucket, key, true) {
+        if nil != upload.Err {
+            t.Fatalf("list incomplete uploads: %v", upload.Err)
+        }
 
-            NewStorage(client, "bucket", StorageConfig{UnknownSizePartSize: bound.Of(size)})
-        }()
+        if key == upload.Key {
+            remaining = append(remaining, upload.UploadID)
+        }
+    }
+
+    if 1 != len(remaining) || concurrentUploadId != remaining[0] {
+        t.Fatalf("expected only the concurrent upload %s left, got %v", concurrentUploadId, remaining)
+    }
+}
+
+type cancellingDeliveringReader struct {
+    remaining   int64
+    cancelAfter int64
+    delivered   int64
+    cancel      context.CancelFunc
+    /* cancelOnCrossing cancels inside the read that crosses cancelAfter, after its bytes are delivered, so a part completes and its upload meets the cancellation */
+    cancelOnCrossing bool
+}
+
+func (instance *cancellingDeliveringReader) Read(buffer []byte) (int, error) {
+    if 0 == instance.remaining {
+        return 0, io.EOF
+    }
+
+    if instance.cancelAfter <= instance.delivered {
+        instance.cancel()
+    }
+
+    limit := int64(len(buffer))
+    if instance.remaining < limit {
+        limit = instance.remaining
+    }
+
+    for index := int64(0); index < limit; index++ {
+        buffer[index] = 'p'
+    }
+
+    instance.remaining -= limit
+    instance.delivered += limit
+
+    if true == instance.cancelOnCrossing && instance.cancelAfter <= instance.delivered {
+        instance.cancel()
+    }
+
+    return int(limit), nil
+}
+
+func TestObjectStorage_AMultipartPutThatCannotCompleteCommitsNothingAndLeavesNoUpload(t *testing.T) {
+    endpoint := os.Getenv("MINIO_ENDPOINT")
+    if "" == endpoint {
+        t.Skip("MINIO_ENDPOINT not set; skipping object storage integration test")
+    }
+
+    client, clientErr := NewClient(endpoint, Config{AccessKey: os.Getenv("MINIO_ACCESS_KEY"), SecretKey: os.Getenv("MINIO_SECRET_KEY"), Insecure: true})
+    if nil != clientErr {
+        t.Fatalf("client: %v", clientErr)
+    }
+
+    bucket := "melody-test"
+    if ensureErr := EnsureBucket(bucketTestRuntime(), client, bucket, EnsureBucketOptions{}); nil != ensureErr {
+        t.Fatalf("ensure bucket: %v", ensureErr)
+    }
+
+    declared := int64(40 * 1024 * 1024)
+
+    for name, body := range map[string]func(cancel context.CancelFunc) io.Reader{
+        "a body shorter than declared": func(cancel context.CancelFunc) io.Reader {
+            return io.LimitReader(&cancellingDeliveringReader{remaining: declared, cancelAfter: declared * 2, cancel: cancel}, declared-1)
+        },
+        "a read refused by a cancelled request": func(cancel context.CancelFunc) io.Reader {
+            return &cancellingDeliveringReader{remaining: declared, cancelAfter: 20 * 1024 * 1024, cancel: cancel}
+        },
+        "a part upload refused by a cancelled request": func(cancel context.CancelFunc) io.Reader {
+            return &cancellingDeliveringReader{remaining: declared, cancelAfter: 2 * minioPartSize, cancel: cancel, cancelOnCrossing: true}
+        },
+    } {
+        key := "uploads/" + strings.ReplaceAll(name, " ", "-") + ".bin"
+        _ = client.RemoveIncompleteUpload(context.Background(), bucket, key)
+        _ = client.RemoveObject(context.Background(), bucket, key, minio.RemoveObjectOptions{})
+
+        requestContext, cancelRequest := context.WithCancel(context.Background())
+        /* a spool limit below the body streams it, so a part is uploaded while the body is still being read */
+        putErr := NewStorage(client, bucket, StorageConfig{PutSpoolLimit: bound.Of(1024)}).Put(runtime.NewRun(requestContext, container.NewContainer(container.ContainerConfig{}).NewScope()), key, body(cancelRequest), declared, storagecontract.PutOptions{})
+        cancelRequest()
+
+        if nil == putErr {
+            t.Fatalf("%s: expected the put refused", name)
+        }
+
+        if _, statErr := client.StatObject(context.Background(), bucket, key, minio.StatObjectOptions{}); nil == statErr {
+            t.Fatalf("%s: expected nothing committed at the key", name)
+        }
+
+        if left := countIncompleteUploads(t, client, bucket, key); 0 != left {
+            t.Fatalf("%s: expected no incomplete upload left, found %d", name, left)
+        }
     }
 }

@@ -28,3 +28,13 @@ func ClockMustFromResolver(ctx context.Context, resolver containercontract.Resol
 
     return container.MustFromResolver[clockcontract.Clock](ctx, resolver, ServiceClock)
 }
+
+/* ClockFromRuntime answers the clock, or the resolution's error when it cannot. */
+func ClockFromRuntime(runtimeInstance containercontract.Runtime) (clockcontract.Clock, error) {
+    return runtime.FromRuntime[clockcontract.Clock](runtimeInstance, ServiceClock)
+}
+
+/* ClockFromResolver answers the clock, or the resolution's error when it cannot. */
+func ClockFromResolver(ctx context.Context, resolver containercontract.Resolver) (clockcontract.Clock, error) {
+    return container.FromResolver[clockcontract.Clock](ctx, resolver, ServiceClock)
+}

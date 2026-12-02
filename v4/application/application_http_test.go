@@ -358,7 +358,7 @@ func newCacheWarningTestApplicationOver(t *testing.T, mode string, extraValues m
         configuration:        configuration,
         runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: mode}),
         kernel:               newTestKernel(),
-        httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
         moduleConfigurations: make(map[string]any),
     }
 
@@ -431,7 +431,7 @@ func newSessionBoundTestApplication(t *testing.T, mode string, sessionValues map
         configuration:        configuration,
         runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: mode}),
         kernel:               newTestKernel(),
-        httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
         moduleConfigurations: make(map[string]any),
     }
 
@@ -656,7 +656,7 @@ func assertRunHttpCutsTheShutdownAtTheBudget(t *testing.T, values map[string]str
         configuration:        configuration,
         runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
         kernel:               newTestKernel(),
-        httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
         moduleConfigurations: make(map[string]any),
     }
 
@@ -1050,7 +1050,7 @@ func TestRunHttp_RefusesToReportACleanStopWhileAHijackedHandlerIsStillServed(t *
         configuration:        configuration,
         runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
         kernel:               kernelInstance,
-        httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
         moduleConfigurations: make(map[string]any),
     }
 
@@ -1526,7 +1526,7 @@ func TestRunHttp_ServesThroughTheRegisteredDecorators(t *testing.T) {
         configuration:        configuration,
         runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
         kernel:               newTestKernel(),
-        httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
         moduleConfigurations: make(map[string]any),
     }
 
@@ -1626,7 +1626,7 @@ func TestServeHttp_AnAsteriskFormTargetAnswersTheRootFirewallsRefusal(t *testing
         }),
         AccessDecisionManager: security.NewAccessDecisionManager(
             securitycontract.DecisionStrategyAffirmative,
-            []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+            []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{}),
         RoleHierarchy:               security.NewRoleHierarchy(map[string][]string{}),
         RoleHierarchySource:         security.SourceFirewall,
         AccessDecisionManagerSource: security.SourceFirewall,
@@ -1703,7 +1703,7 @@ func TestServeHttp_ASlashLessPathThatFoldsIsRefusedBeforeTheFirewallAndTheRouter
         }),
         AccessDecisionManager: security.NewAccessDecisionManager(
             securitycontract.DecisionStrategyAffirmative,
-            []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+            []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{}),
         RoleHierarchy:               security.NewRoleHierarchy(map[string][]string{}),
         RoleHierarchySource:         security.SourceFirewall,
         AccessDecisionManagerSource: security.SourceFirewall,
@@ -1850,7 +1850,7 @@ func TestRunHttp_RefusesAScopeTeardownTimeoutOutlastingTheShutdownBeforeServing(
         configuration:        configuration,
         runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
         kernel:               newTestKernel(),
-        httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
         moduleConfigurations: make(map[string]any),
     }
 
@@ -1886,7 +1886,7 @@ func TestBootHttpPipeline_RefusesAManagerDeclaringAStorageTimeoutTheRuleRefusesI
         configuration:        configuration,
         runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
         kernel:               newTestKernel(),
-        httpMiddlewares:      NewHttpMiddleware(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
+        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
         moduleConfigurations: make(map[string]any),
     }
 
@@ -2140,7 +2140,7 @@ func (instance *privateStaticTestModule) RegisterSecurity(builder *securityconfi
         AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}})}),
         AccessDecisionManager: security.NewAccessDecisionManager(
             securitycontract.DecisionStrategyAffirmative,
-            []securitycontract.Voter{security.NewRoleVoter()}, security.AccessDecisionManagerConfig{}),
+            []securitycontract.Voter{security.NewRoleVoter(security.RoleVoterConfig{})}, security.AccessDecisionManagerConfig{}),
     })
     builder.AddFirewall(
         "main",

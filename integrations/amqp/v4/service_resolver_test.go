@@ -1,6 +1,7 @@
 package amqp
 
 import (
+    "reflect"
     "context"
     "errors"
     "fmt"
@@ -90,6 +91,10 @@ func (instance *containerRegistrar) MustRegister(serviceName string, provider an
 
 func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
     return instance.serviceContainer.ReservePhaseService(serviceName, kind)
+}
+
+func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
+    return nil
 }
 
 func TestRegisterConnectionService_TheContainerClosesTheConnectionUnderItsDeadlineWhileTheClientShutdownIsStalled(t *testing.T) {

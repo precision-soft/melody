@@ -144,4 +144,5 @@ func example(ctx context.Context) (time.Time, error) {
 
 - [`const ServiceClock`](../../clock/service_resolver.go)
 - [`ClockMustFromRuntime(containercontract.Runtime) clockcontract.Clock`](../../clock/service_resolver.go)
+- [`ClockFromRuntime(containercontract.Runtime) (clockcontract.Clock, error)`](../../clock/service_resolver.go) and [`ClockFromResolver`](../../clock/service_resolver.go) — the resolution's error where the `Must…` twin panics
 - [`ClockMustFromResolver(context.Context, containercontract.Resolver) clockcontract.Clock`](../../clock/service_resolver.go)

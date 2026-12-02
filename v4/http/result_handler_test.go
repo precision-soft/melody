@@ -1,6 +1,7 @@
 package http
 
 import (
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "context"
     "io"
     nethttp "net/http"
@@ -304,5 +305,67 @@ func TestNormalizeResultToResponse_AFailedResolutionIsRecordedBeforeTheFallback(
 
     if 1 != capture.warningCalls {
         t.Fatalf("expected the refused resolution to be recorded at warning, got %d", capture.warningCalls)
+    }
+}
+
+func TestNormalizeResultToResponse_AnUnresolvedSerializerFallsBackAndIsJournaled(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    logger := &errorContextRecordingLogger{}
+    if registerErr := serviceContainer.Register(logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logger, nil
+    }, container.RegisterOptions{}); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+    request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
+
+    response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+    if nil != err || nil == response || nethttp.StatusOK != response.StatusCode() {
+        t.Fatalf("expected the default representation, got %v %v", response, err)
+    }
+
+    logger.mutex.Lock()
+    defer logger.mutex.Unlock()
+
+    if 2 != len(logger.errorMessages) || "failed to resolve the serializer manager" != logger.errorMessages[0] || "failed to resolve the serializer" != logger.errorMessages[1] {
+        t.Fatalf("expected both resolution failures journaled, got %v", logger.errorMessages)
+    }
+}
+
+func TestNormalizeResultToResponse_AResolvedSerializerJournalsNothing(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    logger := &errorContextRecordingLogger{}
+    serviceContainer.MustRegister(logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logger, nil
+    }, container.RegisterOptions{})
+    serviceContainer.MustRegister(serializer.ServiceSerializer, func(resolver containercontract.Resolver) (serializercontract.Serializer, error) {
+        return serializer.NewJsonSerializer(), nil
+    }, container.RegisterOptions{})
+    serviceContainer.MustRegister(serializer.ServiceSerializerManager, func(resolver containercontract.Resolver) (*serializer.SerializerManager, error) {
+        return serializer.NewSerializerManager(map[string]serializercontract.Serializer{serializer.MimeApplicationJson: serializer.NewJsonSerializer()}, serializer.SerializerManagerConfig{})
+    }, container.RegisterOptions{})
+
+    runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+    request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
+
+    if response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"}); nil != err || nil == response {
+        t.Fatalf("expected a response, got %v %v", response, err)
+    }
+
+    logger.mutex.Lock()
+    defer logger.mutex.Unlock()
+
+    if 0 != len(logger.errorMessages) {
+        t.Fatalf("expected nothing journaled, got %v", logger.errorMessages)
+    }
+}
+
+func TestNormalizeResultToResponse_AnEmptyContainerWithoutALoggerFallsBack(t *testing.T) {
+    runtimeInstance := runtime.NewRequest(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+    request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
+
+    if response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"}); nil != err || nil == response || nethttp.StatusOK != response.StatusCode() {
+        t.Fatalf("expected the default representation, got %v %v", response, err)
     }
 }

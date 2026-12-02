@@ -178,6 +178,111 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Call `Err()`.
 
+### Container: the soft resolve doors answer an error
+
+**What changed.** The doors that resolve one service without panicking take one shape, `(T, error)`.
+- `ValidatorFromRuntime` and `ValidatorFromResolver` answered nil.
+- `SerializerManagerFromRuntime` and `SerializerFromRuntime` answered nil and logged the failure; the record is now the caller's, and the result handler writes it before falling back.
+- `messagebus.ConsumeBusFromResolver` panicked; `melody:messagebus:consume` without a bus or without transports now ends on the resolution's error.
+- `FirewallManagerFromRuntime` and `FromResolver` answered nil.
+
+Each now answers the resolution's error, and `container.FromResolver`, `FromResolverByType` and `runtime.FromRuntime` refuse a typed nil a resolver of another implementation hands back, as the `Must…` doors did. `ClockFromRuntime`, `EventDispatcherFromRuntime`, `TranslatorFromRuntime` and `messagebus.TransportsFromRuntime`, with their `FromResolver` siblings, are added. `LoggerFromRuntime`, `SecurityContextFromRuntime`, `NamespaceFromRuntime`, `openapi.InfoFromResolver` and the bound views' `TokenStoreFromRuntime` and `BackendFromRuntime` keep their shapes.
+
+**Symptom.** `assignment mismatch: 1 variable but ValidatorFromRuntime returns 2 values` and the like; a direct caller of a serializer door no longer finds its "failed to resolve" record.
+
+**Remedy.** `validatorInstance, err := validation.ValidatorFromRuntime(runtimeInstance)`, and branch on `err` where the code branched on nil; journal the error where the record is wanted.
+
+### Container: a phase type resolved in another phase is refused by its phase
+
+**What changed.** A resolution by type of the request context, the security context or the process context under a scope of another kind is refused under `containercontract.ErrRuntimeKindRefused`, naming the reserved name, where it answered `ErrServiceNotRegistered`. `ServiceRegistrar` and the container's registrar gain `ReservePhaseServiceType`.
+
+**Symptom.** A check that read `ErrServiceNotRegistered` for such a lookup reads `ErrRuntimeKindRefused`, and `debug:container --build` exits 0 where a scoped service resolving one of them by type made it exit 1. A test double of `ServiceRegistrar` does not compile until it declares `ReservePhaseServiceType`.
+
+**Remedy.** Read `ErrRuntimeKindRefused`, and add `ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error` to the double.
+
+### Application: the middleware registry and the route registrar type are unexported
+
+**What changed.** `application.HttpMiddleware`, `NewHttpMiddleware`, its `Use` and `LastBuildReport`, and `application.RouteRegistrar` are unexported. No public door handed out the registry, so a value could only be built beside the application, never one it served.
+
+**Symptom.** `undefined: application.NewHttpMiddleware`, `application.HttpMiddleware` or `application.RouteRegistrar`.
+
+**Remedy.** Register middleware through `HttpMiddlewareModule` and its `HttpMiddlewareRegistrar`, or `Application.RegisterHttpMiddlewares`. Read the chain with `debug:middleware`. A route registers through `Application.RegisterHttpRoute` or an `HttpModule`.
+
+### Aws s3: a failed multipart put aborts its own upload only
+
+**What changed.** A [`Put`](../../integrations/aws/s3/v4/storage.go) above 16 MiB, or of unknown size, drives its multipart upload itself and aborts that upload by its id when it fails. Before, a `Put` whose request was cancelled removed every incomplete upload of the key, a concurrent `Put` of the same key included, and any other failure aborted nothing. Each part carries its `Content-MD5`. A known size is read no further than one byte past it, and a body of unknown size that ends inside its first part, at most 16 MiB, is stored in one request.
+
+**Symptom.** Two writers of one key no longer cancel each other's upload. A body of unknown size past ten thousand parts is refused and its upload aborted, where minio committed it truncated. A body that fails mid-read, an `http.Request.Body` cut with `io.ErrUnexpectedEOF`, is refused where a body of unknown size was committed truncated. A known size above 5 TiB is refused before anything is read.
+
+**Remedy.** None.
+
+### Bunorm audit: the trail is indexed, and a file line drops the constant id
+
+**What changed.** [`Registry.EnsureSchema`](../../integrations/bunorm/v4/audit/config.go) indexes every audit table on `(entity, entity_id)` and on `transaction_id`, on a table it creates and on one that already exists. The names come from [`audit.IndexNames(table)`](../../integrations/bunorm/v4/audit/config.go), `<table>_entity_idx` and `<table>_transaction_idx`, cut and hashed past 63 characters, and an index already present under its name is trusted. On PostgreSQL the whole call runs in one transaction behind an advisory lock, so replicas booting together build each table and index once. A [`FileStorage`](../../integrations/bunorm/v4/audit/storage.go) line leaves the `id` key out for an entry no storage numbered, where every line carried `"id":0`. The column widths are unchanged.
+
+**Symptom.** The first boot after the upgrade builds the two indexes on an existing trail. That build holds the table while it runs, a SHARE lock on PostgreSQL that blocks the audited writes of replicas still serving, and it fails a boot whose database role may not create an index. The `(entity, entity_id)` key of two `VARCHAR(255)` columns is about 2 KB in utf8mb4, refused by an existing MySQL table on the COMPACT or REDUNDANT row format; on PostgreSQL an `entity_id` past the btree row limit, about 2.7 KB, is refused on insert. A reader of the audit file that required the `id` key finds it absent.
+
+**Remedy.** On a large trail set `RegistryConfig.IndexesUnmanaged` and build the indexes in a migration, under the names `IndexNames` answers, `CREATE INDEX CONCURRENTLY IF NOT EXISTS` on PostgreSQL. Move a MySQL trail to the DYNAMIC row format first. A file reader treats an absent `id` as no id.
+
+### Outbox: the payload is a LONGBLOB on MySQL
+
+**What changed.** [`Store.EnsureSchema`](../../integrations/outbox/v4/store.go) creates the `payload` column as `LONGBLOB` on MySQL, where bun gave it `BLOB`, which holds at most 64 KiB. A table that already exists keeps its column: altering it rewrites every row, so it is left to a migration.
+
+**Symptom.** None for a new table. On an existing MySQL table, an encoded message over 64 KiB is still refused by the database at enqueue.
+
+**Remedy.** Migrate an existing table once, in a maintenance window: `ALTER TABLE melody_outbox MODIFY COLUMN payload LONGBLOB NOT NULL`, under the table's configured name.
+
+### Boot: four new boot warnings
+
+**What changed.** The boot writes four new codes:
+- `security.roleHierarchyNotApplied`, in http and cli, when a firewall declares a role hierarchy no voter applies: the compiler wraps only the role voters of the framework's `AccessDecisionManager`, so a decision manager of the application's own, or one without a role voter, never saw the inherited roles.
+- `http.session.inMemoryStorage` and `cache.inMemoryBackend`, in http, when the framework installs its in-memory session storage or cache backend, the application having registered no `session.ServiceSessionStorage` or `cache.ServiceCacheBackend`.
+- `security.attributeOutsideRolePrefix`, in http and cli, for an access rule attribute no role voter judges (see the role voter's section).
+
+**Symptom.** New `WARNING` lines at boot.
+
+**Remedy.** For the hierarchy, give the decision manager a role voter, or wrap the voters in `security.NewRoleHierarchyVoter` yourself. For the in-memory defaults, register a shared session storage and the `rueidis` cache module where several replicas serve. List the code in `MELODY_BOOT_WARNINGS_IGNORED` where the configuration is meant.
+
+### Security: the role voter judges only role attributes
+
+**What changed.** [`NewRoleVoter`](../security/voter.go) takes a `RoleVoterConfig`. The voter judges only an attribute that begins with `RolePrefix`, `DefaultRolePrefix` (`ROLE_`) when left out, and abstains on any other, where it judged every attribute. Under `DecisionStrategyUnanimous` or `DecisionStrategyConsensus` it therefore no longer vetoes an attribute a voter of the application's own decides.
+
+**Symptom.** `NewRoleVoter()` does not compile. An access rule naming a role without the `ROLE_` prefix (`admin`) changes its answer in either direction:
+- With the role voter alone, no voter supports the attribute, and an unsupported attribute is refused, `AllowIfAllAbstain` included; it was granted to a token holding the role.
+- Beside a voter of the application's own that supports every attribute, the role voter's denial leaves the count. A token that does not hold the role may then be granted under the unanimous and consensus strategies, or under any strategy with `AllowIfAllAbstain` when that voter abstains.
+
+The boot writes `security.attributeOutsideRolePrefix` for each such attribute and refuses one the role hierarchy names. `IsGranted` reads the token's roles directly and is unchanged.
+
+**Remedy.** `security.NewRoleVoter(security.RoleVoterConfig{})`. Name roles with the prefix, set `RolePrefix` to the one the application uses, or set `EveryAttributeSupported` to keep the third major's voter.
+
+### Security: a concurrent sign-in or sign-out answers 409
+
+**What changed.** A session id is rotated once. When a door's rotation, the login door's own or one a login or logout handler makes through `http.RegenerateRequestSession`, meets an id a concurrent request rotated or ended, the [door](../security/login_door_listener.go) answers `409 Conflict`, where it answered `500`.
+- A concurrent sign-in, a double submit's second request, carries the cause `security.ErrConcurrentSignIn` and the reason `concurrent_sign_in`; the client keeps the session the first request left.
+- A concurrent sign-out carries `security.ErrSessionEndedConcurrently` and `session_ended_concurrently`; the client is signed out.
+
+One warning names the firewall, the door when it is named, and the reason, and no sign-in event is raised. With `TotpSecondFactorAuthenticator` a double submit stops earlier: the replay guard answers the second request's identical code `401`, as before.
+
+**Symptom.** A double-clicked sign-in form gets a `409` on its second request where it got a `500`. The error journal loses that line, and a warning takes its place.
+
+**Remedy.** Nothing for most applications. A client may treat `concurrent_sign_in` as "already signed in" and reload, and `session_ended_concurrently` as "sign in again". A `kernel.exception` listener can render them by `errors.Is(err, security.ErrConcurrentSignIn)` or `security.ErrSessionEndedConcurrently`.
+
+### Security: an api key shorter than 32 bytes is refused
+
+**What changed.** [`NewApiKeyHeaderAuthenticator`](../security/api_key_authenticator.go) and [`NewApiKeyHeaderRule`](../security/rule.go) refuse an expected value shorter than `MinimumKeyLength`, the new [`bound.Count`](../bound/limit.go) on their configs, [`DefaultApiKeyMinimumLength`](../security/api_key_length.go) (32 bytes) when left out, the same 32 bytes the HMAC and JWT secrets are held to, since a short key is guessed by enumeration; unlike theirs, this floor may be lowered, and it counts the whole header value, a scheme in front of the key included. The refusal names the argument, the door and both lengths, never the key.
+
+**Symptom.** The boot panics with `api key is shorter than its minimum`.
+
+**Remedy.** Use a longer random key. Where another system imposes the key, set `MinimumKeyLength: bound.Of(n)` to its length, at least 1. A key carried behind a scheme, `"Bearer " + token`, raises the minimum by the scheme's length, or checks the token's own length where it is read, as the example does with `APP_METRICS_TOKEN`, so the token itself is held to 32 bytes.
+
+### Opentelemetry: a metrics route the security configuration does not cover writes a boot warning
+
+**What changed.** The [opentelemetry module](../../integrations/opentelemetry/v4/module.go) writes the boot warning `opentelemetry.metricsRouteUncovered`, in the http and the cli process, when it registers the metrics route on a path no access rule names, since the exposition names every route and its traffic to whoever reaches the listener. The deciding rule is the claiming firewall's or the global one; a `PUBLIC_ACCESS` rule naming the path is a cover, the public fallback over every path or a firewall's whole prefix is not, and a firewall whose matcher is no prefix leaves the cover unknown, which the warning says with `reach: unknown`. The module reads the cover through the new [`HttpRouteBootWarningModule`](../application/contract/boot_warning_module.go) hook, which runs after `RegisterHttpRoutes`, and the new [`CompiledConfiguration.PathCoverage`](../security/path_coverage.go). Nothing else changes: the route is still registered only when `Prometheus` and `MetricsPath` are both set.
+
+**Symptom.** A new `WARNING` line with `bootWarning: opentelemetry.metricsRouteUncovered` at boot.
+
+**Remedy.** Name `MetricsPath` in an access rule, a role the scraper holds, as the example does with its token, or `PUBLIC_ACCESS` to keep it open on purpose. Where only scrapers reach the listener, list `opentelemetry.metricsRouteUncovered` in `MELODY_BOOT_WARNINGS_IGNORED`.
+
 ### Opentelemetry: the lifecycle span carries the route pattern, not the raw path
 
 **What changed.** The span [`NewHandlerDecorator`](../../integrations/opentelemetry/v4/handler_decorator.go) opens carries `http.route`, the pattern of the route the kernel matched, read through the new [`http.WithMatchedRouteRecorder`](../http/matched_route_recorder.go), and is named `{method} {route}`, where it carried `url.path`, the raw path, and was named by the method alone. A path segment can be a secret, a password reset token or a signed link, that the tracing backend stored. A path no route claims, a method its route does not answer (`405`), an automatically answered `OPTIONS` and a refused path keep the method alone as the name and carry no `http.route`: no single route answered them. A request a `kernel.request` listener answers carries the pattern too, since the kernel matches the route before that event. Every decorator of one request reads the same recorder.
@@ -918,9 +1023,9 @@ and `{MaxWidth: bound.Of(width)}` for a width, and `registrar.DeclareBootWarning
 
 ### Framework-only constructors left the surface
 
-**What changed.** Seven constructors of values only the framework builds are unexported: `http.NewRouteDefinition`, `http.NewHttpRequestProfile`, `http.NewErrorResponsePayload`, `pipeline.NewMiddlewareBuildReport`, `config.NewParameter`, `security.NewMatchedAccessControlRule` and `event.NewRequiredListenerSkippedError`; [`kernel.NewKernel`](../kernel/kernel.go) takes as its first argument a token only the framework can build and refuses any other, so the application builds its kernel and userland does not. The types stay exported and readable. [`(*HttpMiddleware).LastBuildReport`](../application/http_middleware.go) answers an empty report before the first build, its kernel environment empty.
+**What changed.** Seven constructors of values only the framework builds are unexported: `http.NewRouteDefinition`, `http.NewHttpRequestProfile`, `http.NewErrorResponsePayload`, `pipeline.NewMiddlewareBuildReport`, `config.NewParameter`, `security.NewMatchedAccessControlRule` and `event.NewRequiredListenerSkippedError`; [`kernel.NewKernel`](../kernel/kernel.go) takes as its first argument a token only the framework can build and refuses any other, so the application builds its kernel and userland does not. The types stay exported and readable. `(*HttpMiddleware).LastBuildReport` answers an empty report before the first build, its kernel environment empty.
 
-The doors the framework alone writes at boot follow: `MiddlewareBuildReport.SetSelectedNames`, `SetInactive`, `SetMissingReference` and `SetCycleDetected`, `pipeline.NewInactiveMiddleware`, `http.NewUrlGenerationRouteDefinition` and `SecurityContext.SetMatchedRule` are unexported. `RouteRegistry.SetBootCollisionRecorder` is [`RouteRegistry.InstallBootCollisionRecorder`](../http/route_registry.go), and [`Configuration.MarkServing`](../config/configuration.go) and [`openapi.Registry.MarkServing`](../openapi/registry.go) take a token only the framework can build, and each refuses any other with a panic naming the door, so an application can neither arm nor disarm the boot collision recorder nor end its own wiring phase early. [`application.NewHttpMiddleware`](../application/http_middleware.go) takes the static file server config alone, the configuration it never read dropped.
+The doors the framework alone writes at boot follow: `MiddlewareBuildReport.SetSelectedNames`, `SetInactive`, `SetMissingReference` and `SetCycleDetected`, `pipeline.NewInactiveMiddleware`, `http.NewUrlGenerationRouteDefinition` and `SecurityContext.SetMatchedRule` are unexported. `RouteRegistry.SetBootCollisionRecorder` is [`RouteRegistry.InstallBootCollisionRecorder`](../http/route_registry.go), and [`Configuration.MarkServing`](../config/configuration.go) and [`openapi.Registry.MarkServing`](../openapi/registry.go) take a token only the framework can build, and each refuses any other with a panic naming the door, so an application can neither arm nor disarm the boot collision recorder nor end its own wiring phase early. `application.NewHttpMiddleware` takes the static file server config alone, the configuration it never read dropped.
 
 **Symptom.** `undefined: http.NewRouteDefinition`, `http.NewHttpRequestProfile`, `http.NewErrorResponsePayload`, `pipeline.NewMiddlewareBuildReport`, `config.NewParameter`, `security.NewMatchedAccessControlRule` or `event.NewRequiredListenerSkippedError`; `not enough arguments in call to kernel.NewKernel`; `report.SetInactive undefined`, `undefined: pipeline.NewInactiveMiddleware`, `http.NewUrlGenerationRouteDefinition`, `registry.SetBootCollisionRecorder undefined`; `not enough arguments in call to configuration.MarkServing` or `registry.MarkServing`; `too many arguments in call to application.NewHttpMiddleware`.
 
@@ -4700,7 +4805,7 @@ func (instance *ExampleHttpMiddlewareModule) RegisterHttpMiddlewares(
 }
 ```
 
-`Before`/`After` edges live on [`pipeline.HttpMiddlewareDefinition`](../http/middleware/pipeline/definition.go) for a pipeline assembled directly through [`pipeline.NewBuilder`](../http/middleware/pipeline/builder.go); the module registrar exposes priority. [`(*HttpMiddleware).LastBuildReport`](../application/http_middleware.go) reports the order a serving process actually built; `debug:middleware` lists the pipeline through its own description pass, leaving that report alone.
+`Before`/`After` edges live on [`pipeline.HttpMiddlewareDefinition`](../http/middleware/pipeline/definition.go) for a pipeline assembled directly through [`pipeline.NewBuilder`](../http/middleware/pipeline/builder.go); the module registrar exposes priority. `debug:middleware` lists the pipeline through its own description pass, leaving that report alone.
 
 ### Object storage: `awss3` `Put` enforces the declared size
 

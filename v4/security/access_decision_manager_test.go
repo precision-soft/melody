@@ -78,7 +78,7 @@ func TestAccessDecisionManager_Unanimous_DeniesIfAnyDenied(t *testing.T) {
 }
 
 func TestAccessDecisionManager_DecideAllRefusesAnEmptyAttributeList(t *testing.T) {
-    manager := NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter()}, AccessDecisionManagerConfig{})
+    manager := NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}, AccessDecisionManagerConfig{})
 
     err := manager.DecideAll(testRuntime(), NewAuthenticatedToken("u1", []string{"ROLE_ADMIN"}, nil), []string{}, nil)
     if nil == err {
@@ -87,7 +87,7 @@ func TestAccessDecisionManager_DecideAllRefusesAnEmptyAttributeList(t *testing.T
 }
 
 func TestNewAccessDecisionManager_CopiesTheCallersVoters(t *testing.T) {
-    voters := []securitycontract.Voter{NewRoleVoter()}
+    voters := []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}
     manager := NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, voters, AccessDecisionManagerConfig{})
 
     voters[0] = &securityTestVoter{attribute: "ROLE_X", result: securitycontract.VoteGranted}
@@ -356,7 +356,7 @@ func TestNewAccessDecisionManager_AnUnspecifiedStrategyIsRefused(t *testing.T) {
                 }
             }()
 
-            _ = NewAccessDecisionManager(strategy, []securitycontract.Voter{NewRoleVoter()}, AccessDecisionManagerConfig{})
+            _ = NewAccessDecisionManager(strategy, []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}, AccessDecisionManagerConfig{})
         })
     }
 }
@@ -461,7 +461,7 @@ func TestAccessDecisionManager_AllowIfTiedGrantsAConsensusTieOnly(t *testing.T) 
 func TestAccessDecisionManager_WithVoters_CopiesAndRefusesANilVoter(t *testing.T) {
     original := NewAccessDecisionManager(
         securitycontract.DecisionStrategyConsensus,
-        []securitycontract.Voter{NewRoleVoter()},
+        []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})},
         AccessDecisionManagerConfig{AllowIfTied: true},
     )
 
@@ -589,7 +589,7 @@ func TestAccessDecisionManager_AnEmptyAttributeIsRefusedBeforeAnyVoter(t *testin
             voter := &fallibleTestVoter{attribute: "", result: securitycontract.VoteAbstain}
             manager := NewAccessDecisionManager(
                 strategy,
-                []securitycontract.Voter{NewRoleVoter(), voter},
+                []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{}), voter},
                 AccessDecisionManagerConfig{AllowIfAllAbstain: true},
             )
 
@@ -611,7 +611,7 @@ func TestAccessDecisionManager_AnEmptyAttributeIsRefusedBeforeAnyVoter(t *testin
 func TestAccessDecisionManager_WithVotersKeepsAllowIfAllAbstain(t *testing.T) {
     original := NewAccessDecisionManager(
         securitycontract.DecisionStrategyUnanimous,
-        []securitycontract.Voter{NewRoleVoter()},
+        []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})},
         AccessDecisionManagerConfig{AllowIfAllAbstain: true},
     )
 

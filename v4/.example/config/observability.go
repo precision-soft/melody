@@ -5,6 +5,7 @@ import (
 
     melodyopentelemetry "github.com/precision-soft/melody/integrations/opentelemetry/v4"
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
     "github.com/precision-soft/melody/v4/exception"
     tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
@@ -45,12 +46,20 @@ func (instance *Module) buildObservability() {
     instance.lifecycleDecorator = decorator
 }
 
-/* buildMetricsAuth reads the credential the metrics scraper presents. The exposition names every route and its traffic, so with a token set /metrics answers only a caller presenting it; an empty value leaves the door public in every environment, outside development with a boot warning (see RegisterBootWarnings). Outside development the committed token is public and refuses the boot. */
+/* buildMetricsAuth reads the credential the metrics scraper presents. The exposition names every route and its traffic, so with a token set /metrics answers only a caller presenting it; an empty value leaves the door public in every environment, outside development with a boot warning (see RegisterBootWarnings). Outside development the committed token is public and refuses the boot; a token shorter than the api key minimum refuses it in every environment. */
 func (instance *Module) buildMetricsAuth() {
     token := strings.TrimSpace(instance.parameterValue(parameterMetricsToken))
 
     if "" != token && false == instance.isDevelopment() {
         refuseDevelopmentCredential(environmentKeyMetricsToken, token, []string{developmentMetricsToken}, nil)
+    }
+
+    if "" != token && melodysecurity.DefaultApiKeyMinimumLength > len(token) {
+        exception.Panic(exception.NewError(
+            "the metrics token is shorter than the api key minimum: a short token is guessed by enumeration",
+            map[string]any{"environmentKey": environmentKeyMetricsToken, "tokenLength": len(token), "minimumLength": melodysecurity.DefaultApiKeyMinimumLength},
+            nil,
+        ))
     }
 
     instance.metricsToken = token

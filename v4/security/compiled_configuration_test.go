@@ -325,7 +325,7 @@ func TestNewCompiledFirewall_NamesTheFirewallOfANilRule(t *testing.T) {
         }
     }()
 
-    _ = NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "api", Matcher: NewPathPrefixMatcher("/api"), Rules: []securitycontract.Rule{NewApiKeyHeaderRule(NewPathPrefixMatcher("/api"), "key", ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"}), nil}})
+    _ = NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "api", Matcher: NewPathPrefixMatcher("/api"), Rules: []securitycontract.Rule{NewApiKeyHeaderRule(NewPathPrefixMatcher("/api"), testApiKey, ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"}), nil}})
 }
 
 func TestNewCompiledFirewall_RefusesANilRule(t *testing.T) {
