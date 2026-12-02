@@ -86,8 +86,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `metrics_middleware.go` + `tracing_middleware.go` — the `http.request.method` metric label and the span name now normalise a non-standard HTTP method to the OpenTelemetry `_OTHER` sentinel. Go's HTTP server accepts any RFC 7230 token as a method, so an unauthenticated caller emitting many distinct methods would otherwise create unbounded metric time-series and span names (an observability denial of service); only the nine standard verbs are kept verbatim.
 
-[v3.0.0]: https://github.com/precision-soft/melody/releases/tag/integrations/opentelemetry/v3.0.0
-
 [Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.3...HEAD
 
 [v3.2.3]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.2...integrations/opentelemetry/v3.2.3
@@ -99,3 +97,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 [v3.2.0]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.1.0...integrations/opentelemetry/v3.2.0
 
 [v3.1.0]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.0.0...integrations/opentelemetry/v3.1.0
+
+[v3.0.0]: https://github.com/precision-soft/melody/releases/tag/integrations/opentelemetry/v3.0.0
