@@ -12,6 +12,7 @@ import (
     "time"
 
     "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
 )
@@ -1095,6 +1096,106 @@ func TestChangeSet_AnOptionFirstTagRecordsTheGoNameAndHonoursItsIgnore(t *testin
     for _, change := range ignored {
         if "{\"a\":2}" == change.New {
             t.Fatalf("expected the ignored value absent from the trail, got %+v", ignored)
+        }
+    }
+}
+
+func TestChangeSet_ATaggedColumnIsNotIgnoredByItsGoName(t *testing.T) {
+    type taggedColumn struct {
+        Id     int64  `bun:"id,pk"`
+        Status string `bun:"state"`
+    }
+
+    changes := changeSetWithIgnore(taggedColumn{Id: 1, Status: "a"}, taggedColumn{Id: 1, Status: "b"}, map[string]struct{}{"Status": {}}, false)
+    if _, found := findChange(changes, "state"); false == found {
+        t.Fatalf("expected the column ignored only by its recorded name, got %+v", changes)
+    }
+}
+
+func TestChangeSet_AFieldWithoutAColumnTokenIsIgnoredByTheColumnBunDerives(t *testing.T) {
+    type derivedColumns struct {
+        Id          int64 `bun:"id,pk"`
+        LastLogin   string
+        UpdatedAt   string `bun:",nullzero"`
+        Document    string `bun:"type:jsonb"`
+        PhoneNumber string `bun:",notnull"`
+        Status      string `bun:"state"`
+    }
+
+    before := derivedColumns{Id: 1, LastLogin: "a", UpdatedAt: "a", Document: "a", PhoneNumber: "a", Status: "a"}
+    after := derivedColumns{Id: 1, LastLogin: "b", UpdatedAt: "b", Document: "b", PhoneNumber: "b", Status: "b"}
+
+    ignoredFields := map[string]string{"last_login": "LastLogin", "updated_at": "UpdatedAt", "document": "Document", "phone_number": "PhoneNumber", "LastLogin": "LastLogin", "UpdatedAt": "UpdatedAt", "Document": "Document", "PhoneNumber": "PhoneNumber"}
+    for ignoreName, recordedName := range ignoredFields {
+        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, false)
+        if _, found := findChange(changes, recordedName); 4 != len(changes) || true == found {
+            t.Fatalf("expected %s ignored as %s, got %+v", recordedName, ignoreName, changes)
+        }
+    }
+
+    changes := changeSetWithIgnore(before, after, map[string]struct{}{"status": {}}, false)
+    if _, found := findChange(changes, "state"); false == found {
+        t.Fatalf("expected a tagged column not ignored by a derived name, got %+v", changes)
+    }
+}
+
+func TestBunColumnName_AnswersTheColumnBunDerives(t *testing.T) {
+    type namedFields struct {
+        LastLogin   string
+        UpdatedAt   string
+        ID          int64
+        UserID      int64
+        HTTPServer  string
+        APIKey      string
+        A           string
+        AB          string
+        ABc         string
+        X1Y         string
+        Version2    string
+        S3Bucket    string
+        OAuthToken  string
+        IPv4Address string
+        Foo_Bar     string
+        FooB        string
+        URL         string
+        AAa         string
+        Über        string
+        StraßeNr    string
+    }
+
+    table := mysqldialect.New().Tables().Get(reflect.TypeFor[namedFields]())
+    for _, field := range table.Fields {
+        if field.Name != bunColumnName(field.GoName) {
+            t.Fatalf("expected %s to derive %s as bun does, got %s", field.GoName, field.Name, bunColumnName(field.GoName))
+        }
+    }
+    if 20 != len(table.Fields) {
+        t.Fatalf("expected 20 fields read from bun, got %d", len(table.Fields))
+    }
+}
+
+func TestChangeSet_AColumnOptionIsIgnoredByThatColumnAloneAndAnEmbedByNoDerivedName(t *testing.T) {
+    type address struct {
+        City string
+    }
+    type renamedColumns struct {
+        Id        int64   `bun:"id,pk"`
+        LastLogin string  `bun:"column:login_at"`
+        PrevLogin string  `bun:"last_login"`
+        Address   address `bun:"embed:addr_"`
+        Home      string  `bun:"address"`
+    }
+
+    before := renamedColumns{Id: 1, LastLogin: "a", PrevLogin: "a", Address: address{City: "a"}, Home: "a"}
+    after := renamedColumns{Id: 1, LastLogin: "b", PrevLogin: "b", Address: address{City: "b"}, Home: "b"}
+
+    for ignoreName, recordedName := range map[string]string{"login_at": "LastLogin", "last_login": "last_login", "address": "address"} {
+        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, false)
+        if _, found := findChange(changes, recordedName); true == found {
+            t.Fatalf("expected %s ignored as %s, got %+v", recordedName, ignoreName, changes)
+        }
+        if 3 != len(changes) {
+            t.Fatalf("expected only %s ignored as %s, got %+v", recordedName, ignoreName, changes)
         }
     }
 }

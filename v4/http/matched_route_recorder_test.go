@@ -98,6 +98,18 @@ func TestMatchedRouteRecorder_AMethodNoRouteAnswersLeavesThePatternEmpty(t *test
     }
 }
 
+func TestMatchedRouteRecorder_ARefusedPathLeavesThePatternEmpty(t *testing.T) {
+    for _, method := range []string{nethttp.MethodGet, nethttp.MethodHead} {
+        for _, target := range []string{"/reset/SECRET%20", "/reset/%2e%2e", "/reset/.", "/reset/x%0a"} {
+            routeRecorder, statusCode := serveWithMatchedRouteRecorder(t, method, target, false)
+
+            if nethttp.StatusBadRequest != statusCode || "" != routeRecorder.Pattern() {
+                t.Fatalf("%s %s: expected 400 with an empty pattern, got %d with %q", method, target, statusCode, routeRecorder.Pattern())
+            }
+        }
+    }
+}
+
 func TestMatchedRouteRecorder_AnInnerWrapperReadsTheRecorderTheOuterInstalled(t *testing.T) {
     outerContext, outerRecorder := WithMatchedRouteRecorder(context.Background())
     innerContext, innerRecorder := WithMatchedRouteRecorder(outerContext)

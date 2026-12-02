@@ -129,7 +129,13 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
             continue
         }
 
-        if _, ignored := ignore[name]; true == ignored {
+        _, ignored := ignore[name]
+        /* a field recorded under its Go name is also ignored by the column bun reads it into */
+        if column, named := bunColumnOf(field); false == ignored && true == named {
+            _, ignored = ignore[column]
+        }
+
+        if true == ignored {
             continue
         }
 
@@ -483,13 +489,37 @@ func auditFieldName(field reflect.StructField) (string, bool) {
         }
     }
 
-    /* bun reads a leading key:value token as an option, never a column name, so such a field keeps its Go-derived name as an untagged one does */
-    first := splitBunTag(tag)[0]
-    if "" == first || true == strings.Contains(first, ":") {
+    if true == bunTagNamesNoColumn(tag) {
         return field.Name, false
     }
 
-    return first, false
+    return splitBunTag(tag)[0], false
+}
+
+/* bunColumnOf answers the column bun reads a field into, as bun's newField decides it: a column: option, else a leading token naming one, else the name derived from the Go name; an embed has none of its own */
+func bunColumnOf(field reflect.StructField) (string, bool) {
+    tag := field.Tag.Get("bun")
+    options := parseBunTagOptions(tag)
+    if _, embedded := options["embed"]; true == embedded {
+        return "", false
+    }
+
+    if column := options["column"]; "" != column {
+        return column, true
+    }
+
+    if false == bunTagNamesNoColumn(tag) {
+        return splitBunTag(tag)[0], true
+    }
+
+    return bunColumnName(field.Name), true
+}
+
+/* bun reads a leading key:value token as an option, never a column name, so such a field keeps its Go-derived name as an untagged one does */
+func bunTagNamesNoColumn(tag string) bool {
+    first := splitBunTag(tag)[0]
+
+    return "" == first || true == strings.Contains(first, ":")
 }
 
 /* parseBunTagOptions answers the options of a bun tag, every token after the column name, keyed by the part before a colon; a comma inside parentheses or a quoted value does not split, as bun's own tag parser reads it */
@@ -537,4 +567,33 @@ func splitBunTag(tag string) []string {
     }
 
     return append(tokens, tag[start:])
+}
+
+/* bunColumnName answers the column bun derives from a Go field name, an upper-case letter starting a word after a lower-case one or before one */
+func bunColumnName(goName string) string {
+    column := make([]byte, 0, len(goName)+5)
+
+    for position := 0; position < len(goName); position++ {
+        character := goName[position]
+        if 'A' > character || 'Z' < character {
+            column = append(column, character)
+
+            continue
+        }
+
+        lower := character + 32
+        if 0 < position && position+1 < len(goName) && (true == isLowerAscii(goName[position-1]) || true == isLowerAscii(goName[position+1])) {
+            column = append(column, '_', lower)
+
+            continue
+        }
+
+        column = append(column, lower)
+    }
+
+    return string(column)
+}
+
+func isLowerAscii(character byte) bool {
+    return 'a' <= character && 'z' >= character
 }
