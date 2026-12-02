@@ -1,7 +1,7 @@
 package version
 
 /* buildVersion is the release default, bumped per release; -ldflags overrides it at build time */
-var buildVersion = "v3.14.6"
+var buildVersion = "v3.14.7"
 
 func BuildVersion() string {
     return buildVersion

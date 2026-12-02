@@ -8,6 +8,16 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v3.14.7] - 2026-12-02 - Private Static Answers and the Matched Route
+
+### Added
+
+- http: `WithMatchedRouteRecorder`, `MatchedRouteRecorder`, `MarkResponsePrivate`, `ResponseMarkedPrivate` and `static.FileServerConfig.SetPrivateMarkIgnored`: public symbols on a patch release, a deliberate exception to `CONTRIBUTING.md`: the first two let the `opentelemetry` integration stop sending the raw path to the tracing backend, the other three carry the repair under Security.
+
+### Security
+
+- http: **Behavioural change**: the static file server answers `Cache-Control: private` with its max age, where it answered `public`, for a request the security listeners mark: one a firewall rule admitted, one an access rule other than `PUBLIC_ACCESS` claims, or one a firewall covers with no rule claiming it; a bare `private` with the cache disabled. A shared cache no longer hands one admitted client's file to another. See `UPGRADE.md`.
+
 ## [v3.14.6] - 2026-11-17 - Declared Closer of a Shared Instance
 
 ### Fixed
@@ -1217,7 +1227,9 @@ Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0`
 - `application/application.go`, `application/application_new.go` — application context in constructor; `New(ctx context.Context, ...)` takes a caller-supplied context used for the full application lifecycle
 - `application/contract/service_module.go` — `ServiceModule` simplification; single `Register(container)` method replacing split register/configure lifecycle
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.6...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.7...HEAD
+
+[v3.14.7]: https://github.com/precision-soft/melody/compare/v3.14.6...v3.14.7
 
 [v3.14.6]: https://github.com/precision-soft/melody/compare/v3.14.5...v3.14.6
 

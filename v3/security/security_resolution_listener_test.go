@@ -659,7 +659,6 @@ func TestSecurityResolutionListener_MarksTheRecordItWrites(t *testing.T) {
     }
 }
 
-/* the twin above hands back an UNWRAPPED nil, which a bare comparison catches just as well — so the guard this listener carries, which reads the interface rather than the word nil, has no test of its own. A token source is the application's code, and a nil pointer of its own token type arrives here as a non-nil interface: read as live, it is published into the security context every voter then reads, and the first Roles() call dereferences it. */
 func TestSecurityResolutionListener_WhenTokenSourceReturnsATypedNilToken_SetsAnonymousToken(t *testing.T) {
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
@@ -710,7 +709,6 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsATypedNilToken_SetsAno
         t.Fatalf("expected security context to be set on runtime")
     }
 
-    /* the anonymous token answers Roles without panicking, which the typed nil would not: this is the assertion the bare-nil twin cannot make */
     if 0 != len(securityContext.Token().Roles()) {
         t.Fatalf("expected the anonymous token to carry no roles")
     }
@@ -720,7 +718,6 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsATypedNilToken_SetsAno
     }
 }
 
-/* "GET http://host" reaches the kernel with an empty path: the firewall on "/" resolves it and its token source runs, where the path read as nothing selected no firewall and the request went through with no security context */
 func TestSecurityResolutionListener_AnAbsoluteFormTargetIsResolvedByTheRootFirewall(t *testing.T) {
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
@@ -869,6 +866,64 @@ func TestSecurityResolutionListener_AnAsteriskFormTargetIsResolvedByTheRootFirew
         }
         if false == securityContext.Token().IsAuthenticated() {
             t.Fatalf("expected the root firewall's token source to run for the path %q", path)
+        }
+    }
+}
+
+type privateMarkTestRule struct {
+    applies bool
+}
+
+func (instance *privateMarkTestRule) Applies(request httpcontract.Request) bool {
+    return instance.applies
+}
+
+func (instance *privateMarkTestRule) Check(request httpcontract.Request) error {
+    return nil
+}
+
+func TestSecurityResolutionListener_AFirewallRuleThatAdmittedTheRequestMarksItsAnswerPrivate(t *testing.T) {
+    for _, applies := range []bool{true, false} {
+        kernel := newTestKernel()
+        runtimeInstance := newTestRuntime()
+
+        firewall := NewCompiledFirewall(
+            "partner",
+            &resolutionListenerTestMatcher{matches: true},
+            "matcher:partner",
+            []securitycontract.Rule{&privateMarkTestRule{applies: applies}},
+            &resolutionListenerTestTokenSource{resolveToken: NewAnonymousToken()},
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            "",
+            "",
+            nil,
+            nil,
+            SourceNone,
+            SourceNone,
+            SourceNone,
+            SourceNone,
+            SourceNone,
+        )
+
+        RegisterKernelSecurityResolutionListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+
+        request := newSecurityTestRequest("GET", "/partner/pricelist.pdf", nil, runtimeInstance)
+        requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+        if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != err {
+            t.Fatalf("unexpected error: %v", err)
+        }
+
+        if nil != requestEvent.Response() {
+            t.Fatalf("expected the request admitted, got a %d answer", requestEvent.Response().StatusCode())
+        }
+
+        if applies != httpPkg.ResponseMarkedPrivate(request) {
+            t.Fatalf("expected the request marked private when a firewall rule applied: %v", applies)
         }
     }
 }

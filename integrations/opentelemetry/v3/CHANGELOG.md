@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- `handler_decorator.go`: **Behavioural change**: the lifecycle span carries `http.route` and is named `{method} {route}`, where it carried the raw `url.path`, so a secret path segment no longer reaches the tracing backend; an unrouted request keeps the method alone, and the new `HandlerDecoratorConfig.RawPathRecorded` puts `url.path` back. Needs the framework's `http.WithMatchedRouteRecorder`. See the framework's `UPGRADE.md`.
+
 ## [v3.2.2] - 2026-11-07 - Dependency Advisories
 
 ### Security
