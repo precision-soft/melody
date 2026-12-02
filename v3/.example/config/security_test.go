@@ -323,7 +323,9 @@ func (instance *securityListenerKernel) Environment() string { return "test" }
 
 func (instance *securityListenerKernel) DebugMode() bool { return false }
 
-func (instance *securityListenerKernel) ServiceContainer() melodycontainercontract.Container { return nil }
+func (instance *securityListenerKernel) ServiceContainer() melodycontainercontract.Container {
+    return nil
+}
 
 func (instance *securityListenerKernel) EventDispatcher() melodyeventcontract.EventDispatcher {
     return instance.dispatcher

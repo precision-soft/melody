@@ -874,7 +874,9 @@ type privateMarkTestRule struct {
     applies bool
 }
 
-func (instance *privateMarkTestRule) Applies(request httpcontract.Request) bool { return instance.applies }
+func (instance *privateMarkTestRule) Applies(request httpcontract.Request) bool {
+    return instance.applies
+}
 
 func (instance *privateMarkTestRule) Check(request httpcontract.Request) error {
     return nil

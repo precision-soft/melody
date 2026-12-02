@@ -1244,7 +1244,7 @@ func TestChangeSet_ATaggedColumnIsNotIgnoredByItsGoName(t *testing.T) {
 
 func TestChangeSet_AFieldWithoutAColumnTokenIsIgnoredByTheColumnBunDerives(t *testing.T) {
     type derivedColumns struct {
-        Id          int64  `bun:"id,pk"`
+        Id          int64 `bun:"id,pk"`
         LastLogin   string
         UpdatedAt   string `bun:",nullzero"`
         Document    string `bun:"type:jsonb"`

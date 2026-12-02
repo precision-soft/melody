@@ -1146,7 +1146,7 @@ func TestAccessControlListener_AStaticFileARoleRuleCoversIsAnsweredPrivateAndRev
 
 func TestAccessControlListener_AStaticFileAPublicRuleCoversStaysPublic(t *testing.T) {
     for name, firewalls := range map[string][]*CompiledFirewall{
-        "under a firewall": {newPrivateStaticTestFirewall()},
+        "under a firewall":       {newPrivateStaticTestFirewall()},
         "outside every firewall": nil,
     } {
         globalRules := NewAccessControl(NewAccessControlRuleWithSegmentPrefix("/assets", securitycontract.AttributePublicAccess))
