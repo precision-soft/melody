@@ -875,7 +875,6 @@ func TestValueContainsRedactTag_SharedBackingArraySliceNotFalseDeduped(t *testin
         Full []any
     }
 
-    /* Full shares Head's backing array and holds the redacted element past Head's length */
     backing := []any{"benign", secretHolder{Secret: "leak-me"}}
     value := carrier{Head: backing[:1], Full: backing}
 
@@ -884,7 +883,6 @@ func TestValueContainsRedactTag_SharedBackingArraySliceNotFalseDeduped(t *testin
     }
 }
 
-/* the probes run in a child process, since a stack overflow or a spinning chase takes the whole binary down */
 const changeProbeEnvironmentVariable = "MELODY_AUDIT_CHANGE_PROBE"
 
 func TestMain(mainInstance *testing.M) {
@@ -1162,7 +1160,6 @@ func TestChange_MarshalsAPresentZeroValue(t *testing.T) {
         t.Fatalf("expected the delete's before-image to keep its old side, got %s", deletePayload)
     }
 
-    /* a present nil, not a boxed false, is what separates presence from the nil check */
     type attributeRow struct {
         Id    int64 `bun:"id,pk"`
         Extra any   `bun:"extra"`
@@ -1242,5 +1239,31 @@ func TestChangeSet_ATaggedColumnIsNotIgnoredByItsGoName(t *testing.T) {
     changes := changeSetWithIgnore(taggedColumn{Id: 1, Status: "a"}, taggedColumn{Id: 1, Status: "b"}, map[string]struct{}{"Status": {}})
     if _, found := findChange(changes, "state"); false == found {
         t.Fatalf("expected the column ignored only by its recorded name, got %+v", changes)
+    }
+}
+
+func TestChangeSet_AFieldWithoutAColumnTokenIsIgnoredByTheColumnBunDerives(t *testing.T) {
+    type derivedColumns struct {
+        Id          int64  `bun:"id,pk"`
+        LastLogin   string
+        UpdatedAt   string `bun:",nullzero"`
+        Document    string `bun:"type:jsonb"`
+        PhoneNumber string `bun:",notnull"`
+        Status      string `bun:"state"`
+    }
+
+    before := derivedColumns{Id: 1, LastLogin: "a", UpdatedAt: "a", Document: "a", PhoneNumber: "a", Status: "a"}
+    after := derivedColumns{Id: 1, LastLogin: "b", UpdatedAt: "b", Document: "b", PhoneNumber: "b", Status: "b"}
+
+    for _, ignoreName := range []string{"last_login", "updated_at", "document", "phone_number", "LastLogin", "UpdatedAt"} {
+        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}})
+        if 4 != len(changes) {
+            t.Fatalf("expected one field ignored as %s, got %+v", ignoreName, changes)
+        }
+    }
+
+    changes := changeSetWithIgnore(before, after, map[string]struct{}{"status": {}})
+    if _, found := findChange(changes, "state"); false == found {
+        t.Fatalf("expected a tagged column not ignored by a derived name, got %+v", changes)
     }
 }

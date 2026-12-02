@@ -46,9 +46,9 @@
 # tags after it moved every module's comparison past them. A new row is
 # a change against the latest tag that needs a decision before the next release.
 # ------------------------------------------------------------------------------------------------------
-integrations/opentelemetry/v3 ~ compatible ~ HandlerDecoratorConfig.RawPathRecorded ~ added ~ unclassified ~
-v3 ~ compatible ~ ./http.MarkResponsePrivate ~ added ~ unclassified ~
-v3 ~ compatible ~ ./http.MatchedRouteRecorder ~ added ~ unclassified ~
-v3 ~ compatible ~ ./http.ResponseMarkedPrivate ~ added ~ unclassified ~
-v3 ~ compatible ~ ./http.WithMatchedRouteRecorder ~ added ~ unclassified ~
-v3 ~ compatible ~ ./http/static.(*FileServerConfig).SetPrivateMarkIgnored ~ added ~ unclassified ~
+integrations/opentelemetry/v3 ~ compatible ~ HandlerDecoratorConfig.RawPathRecorded ~ added ~ keep ~ the off-door of the security repair that keeps url.path off the lifecycle span, shipped on a patch
+v3 ~ compatible ~ ./http.MarkResponsePrivate ~ added ~ keep ~ security repair shipped on the patch v3.14.7, a deliberate exception recorded in its changelog
+v3 ~ compatible ~ ./http.MatchedRouteRecorder ~ added ~ keep ~ security repair shipped on the patch v3.14.7, a deliberate exception recorded in its changelog
+v3 ~ compatible ~ ./http.ResponseMarkedPrivate ~ added ~ keep ~ security repair shipped on the patch v3.14.7, a deliberate exception recorded in its changelog
+v3 ~ compatible ~ ./http.WithMatchedRouteRecorder ~ added ~ keep ~ security repair shipped on the patch v3.14.7, a deliberate exception recorded in its changelog
+v3 ~ compatible ~ ./http/static.(*FileServerConfig).SetPrivateMarkIgnored ~ added ~ keep ~ security repair shipped on the patch v3.14.7, a deliberate exception recorded in its changelog

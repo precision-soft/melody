@@ -354,7 +354,10 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         /* published after the route attributes so a route cannot replace what the kernel owns */
         melodyRequest.Attributes().Set(RequestAttributeScheme, scheme)
 
-        recordMatchedRoutePattern(request.Context(), melodyRequest.RoutePattern())
+        /* a refused path is answered 400 even when a route matches its spelling, so it names no route */
+        if false == pathRefused {
+            recordMatchedRoutePattern(request.Context(), melodyRequest.RoutePattern())
+        }
 
         routeName := melodyRequest.RouteName()
 

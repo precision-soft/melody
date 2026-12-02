@@ -16,13 +16,13 @@ An upgrader who needs the old behaviour of any entry below pins the previous pat
 
 ## Unreleased
 
-This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]`, `[v3.14.2]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
+This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.7]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
 
 ### Http: a static file on a protected path is answered private
 
-**What changed.** The [file server](../http/static/file_server.go) writes `Cache-Control: private` with its max age, where it wrote `public`, for a request the security listeners marked through the new [`http.MarkResponsePrivate`](../http/response_private_mark.go): one a rule of the firewall's own rules admitted, one whose path an access rule whose attributes are not `PUBLIC_ACCESS` claims, or one a firewall covers with no access rule claiming it; with `MELODY_STATIC_ENABLE_CACHE=false` such a file carries a bare `private`, where it carried no `Cache-Control`. A shared cache in front of the application kept a file one admitted client fetched and handed it to the next, signed in or not. A `PUBLIC_ACCESS` path no firewall rule gates and a path outside every firewall that no rule claims stay `public`. See [Cache-Control on protected paths](package/HTTP.md#cache-control-on-protected-paths).
+**What changed.** The [file server](../http/static/file_server.go) writes `Cache-Control: private` with its max age, where it wrote `public`, for a request the security listeners marked through the new [`http.MarkResponsePrivate`](../http/response_private_mark.go): one a rule of the firewall's own rules admitted, one whose path an access rule whose attributes are not `PUBLIC_ACCESS` claims, or one a firewall covers with no access rule claiming it; with `MELODY_STATIC_ENABLE_CACHE=false` such a file carries a bare `private`, where it carried no `Cache-Control`. A shared cache in front of the application kept a file one admitted client fetched and handed it to the next, signed in or not. A `PUBLIC_ACCESS` path no firewall rule gates and a path outside every firewall that no rule claims stay `public`. See [Cache-Control on protected paths](package/HTTP.md#cache-control-on-protected-paths). Shipped in `v3.14.7`.
 
 **Symptom.** A CDN or a proxy stops caching static files served under a role rule or under a firewall no rule claims, and the browser keeps its own copy only.
 
@@ -959,13 +959,13 @@ to an hour.
 
 **Remedy.** Configure `WithRevocationEpochRetention` to at least the longest token lifetime you mint — a boundary outliving every token it can refuse changes nothing thereafter. Fix any negative duration the boot now rejects; the sign was never doing what its author meant.
 
-### Bunorm audit: a field with an option-first tag is ignored by its Go name
+### Bunorm audit: a field whose tag names no column is ignored by its Go name and its derived column
 
-**What changed.** An `IgnoredFields` entry, on the registry or on an entity, also matches the Go name of a field whose bun tag starts with an option, `bun:"type:jsonb"`; such a field is still recorded under that token, and a tagged column is still ignored only by its column name.
+**What changed.** An `IgnoredFields` entry, on the registry or on an entity, also matches the Go name of a field whose bun tag names no column (untagged, `bun:",nullzero"`, or starting with an option such as `bun:"type:jsonb"`), and the column bun derives from that Go name (`LastLogin` → `last_login`); such a field is still recorded under its Go name or that leading token, and a tagged column is still ignored only by its column name. Shipped in `integrations/bunorm/v3` `v3.6.9`.
 
-**Symptom.** A field ignored by its Go name was written to the trail in clear, because the trail recorded it under the tag token and the entry matched nothing.
+**Symptom.** A field ignored by its Go name or its column was written to the trail in clear, because the trail recorded it under another name and the entry matched nothing; the readme's own `last_login` and `updated_at` example was one such case.
 
-**Remedy.** None needed; an entry naming the token keeps working. A trail written before the upgrade may hold the values of such fields and is cleaned by the application.
+**Remedy.** None needed; an entry naming the recorded name keeps working. A trail written before the upgrade may hold the values of such fields and is cleaned by the application.
 
 ### Bunorm: the registry refuses new callers while a pool is still closing
 

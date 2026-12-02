@@ -142,9 +142,11 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
         }
 
         _, ignored := ignore[name]
-        /* a field recorded under an option-first tag token is also ignored by its Go name, the name a caller can know it by */
-        if false == ignored && true == strings.Contains(name, ":") {
-            _, ignored = ignore[field.Name]
+        /* a field whose tag names no column is also ignored by its Go name and by the column bun derives from it */
+        if column, derived := derivedColumnName(field); false == ignored && true == derived {
+            _, byGoName := ignore[field.Name]
+            _, byColumn := ignore[column]
+            ignored = byGoName || byColumn
         }
 
         if true == ignored {
@@ -504,6 +506,14 @@ func parseBunTag(tag string) (string, map[string]string) {
     }
 
     return name, options
+}
+
+func derivedColumnName(field reflect.StructField) (string, bool) {
+    if column, _ := parseBunTag(field.Tag.Get("bun")); "" != column {
+        return "", false
+    }
+
+    return bunColumnName(field.Name), true
 }
 
 func parseBunTagOptions(field reflect.StructField) map[string]string {

@@ -105,10 +105,12 @@ func TestMatchedRouteRecorder_AMethodNoRouteAnswersLeavesThePatternEmpty(t *test
 }
 
 func TestMatchedRouteRecorder_ARefusedPathLeavesThePatternEmpty(t *testing.T) {
-    routeRecorder, statusCode := serveWithMatchedRouteRecorder(t, nethttp.MethodGet, "/reset/../reset/SECRET-TOKEN", false)
+    for _, target := range []string{"/reset/../reset/SECRET-TOKEN", "/reset/SECRET%20"} {
+        routeRecorder, statusCode := serveWithMatchedRouteRecorder(t, nethttp.MethodGet, target, false)
 
-    if nethttp.StatusOK == statusCode || "" != routeRecorder.Pattern() {
-        t.Fatalf("expected a refusal with an empty pattern, got %d with %q", statusCode, routeRecorder.Pattern())
+        if nethttp.StatusOK == statusCode || "" != routeRecorder.Pattern() {
+            t.Fatalf("%s: expected a refusal with an empty pattern, got %d with %q", target, statusCode, routeRecorder.Pattern())
+        }
     }
 }
 
