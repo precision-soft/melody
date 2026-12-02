@@ -10,9 +10,9 @@ require (
 	github.com/precision-soft/melody/integrations/bunorm/migrate/v3 v3.2.1
 	github.com/precision-soft/melody/integrations/bunorm/mysql/v3 v3.2.2
 	github.com/precision-soft/melody/integrations/bunorm/pgsql/v3 v3.3.2
-	github.com/precision-soft/melody/integrations/bunorm/v3 v3.6.8
+	github.com/precision-soft/melody/integrations/bunorm/v3 v3.6.9
 	github.com/precision-soft/melody/integrations/cron/v3 v3.8.1
-	github.com/precision-soft/melody/integrations/opentelemetry/v3 v3.2.2
+	github.com/precision-soft/melody/integrations/opentelemetry/v3 v3.2.3
 	github.com/precision-soft/melody/integrations/outbox/v3 v3.2.3
 	github.com/precision-soft/melody/integrations/rueidis/v3 v3.6.2
 	github.com/precision-soft/melody/integrations/websocket/v3 v3.2.0
