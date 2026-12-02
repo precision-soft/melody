@@ -85,13 +85,31 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 accessControlSource = SourceGlobal
             }
 
+            /* a firewall covering the path with no rule claiming it admits whoever it resolved, so the answer stays the admitted client's */
+            firewallCovers := true == exists && nil != securityContext
+
             if nil == accessControl {
+                if true == firewallCovers {
+                    return http.MarkResponsePrivate(requestEvent.Request())
+                }
+
                 return nil
             }
 
             matchedRule, attributes, matched := matchAccessControlRule(accessControl, path, accessControlSource, firewallName)
             if false == matched {
+                if true == firewallCovers {
+                    return http.MarkResponsePrivate(requestEvent.Request())
+                }
+
                 return nil
+            }
+
+            /* marked before the decision, so a granted answer carries it; a mark that cannot be written fails the request closed rather than serving a protected file public */
+            if false == containsPublicAccessAttribute(attributes) {
+                if markErr := http.MarkResponsePrivate(requestEvent.Request()); nil != markErr {
+                    return markErr
+                }
             }
 
             if true == exists && nil != securityContext {

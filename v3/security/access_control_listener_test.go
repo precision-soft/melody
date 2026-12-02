@@ -3,17 +3,32 @@ package security
 import (
     "errors"
     "io"
+    nethttp "net/http"
+    "net/http/httptest"
     "os"
     "strings"
     "testing"
+    "testing/fstest"
+    "time"
 
+    bagcontract "github.com/precision-soft/melody/v3/bag/contract"
+    "github.com/precision-soft/melody/v3/config"
+    configcontract "github.com/precision-soft/melody/v3/config/contract"
+    "github.com/precision-soft/melody/v3/container"
+    containercontract "github.com/precision-soft/melody/v3/container/contract"
+    "github.com/precision-soft/melody/v3/event"
     eventcontract "github.com/precision-soft/melody/v3/event/contract"
     "github.com/precision-soft/melody/v3/exception"
     httpPkg "github.com/precision-soft/melody/v3/http"
     httpcontract "github.com/precision-soft/melody/v3/http/contract"
+    "github.com/precision-soft/melody/v3/http/middleware"
+    "github.com/precision-soft/melody/v3/http/static"
     "github.com/precision-soft/melody/v3/logging"
+    loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
     securitycontract "github.com/precision-soft/melody/v3/security/contract"
+    "github.com/precision-soft/melody/v3/session"
+    sessioncontract "github.com/precision-soft/melody/v3/session/contract"
 )
 
 /* the two decisions answer separately and each records that it was the one asked: a stub that returns one field for both cannot tell the listener's DecideAll apart from a DecideAny, and every rule in this file carrying a single attribute means the two agree on the input as well. The recorded attributes are the other half — the listener has to hand the rule's whole set to the decision, not the first of them. */
@@ -940,5 +955,222 @@ func TestAccessControlListener_AFailedDeniedHandlerKeepsItsErrorBesideTheDecisio
 
     if nil == requestEvent.Response() || 403 != requestEvent.Response().StatusCode() {
         t.Fatalf("expected the denial still answered 403")
+    }
+}
+
+func TestAccessControlListener_MarksTheResponsePrivateWhereAFirewallOrANonPublicRuleCoversThePath(t *testing.T) {
+    newRules := func() *AccessControl {
+        return NewAccessControl(
+            NewAccessControlRuleWithSegmentPrefix("/assets", securitycontract.AttributePublicAccess),
+            NewAccessControlRuleWithSegmentPrefix("/admin", "ROLE_ADMIN"),
+        )
+    }
+
+    newFirewall := func(accessControl *AccessControl) *CompiledFirewall {
+        return NewCompiledFirewall(
+            "main",
+            NewPathPrefixMatcher("/"),
+            "m",
+            nil,
+            nil,
+            accessControl,
+            &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
+            nil,
+            nil,
+            nil,
+            "",
+            "",
+            nil,
+            nil,
+            SourceFirewall,
+            SourceFirewall,
+            SourceFirewall,
+            SourceNone,
+            SourceNone,
+        )
+    }
+
+    for _, testCase := range []struct {
+        name          string
+        firewall      bool
+        firewallRules *AccessControl
+        globalRules   *AccessControl
+        path          string
+        marked        bool
+    }{
+        {name: "firewall and a role rule", firewall: true, firewallRules: newRules(), path: "/admin/a.txt", marked: true},
+        {name: "firewall and a public rule", firewall: true, firewallRules: newRules(), path: "/assets/a.css", marked: false},
+        {name: "firewall and no rule matching", firewall: true, firewallRules: newRules(), path: "/other/a.txt", marked: true},
+        {name: "firewall and no access control at all", firewall: true, path: "/other/a.txt", marked: true},
+        {name: "no firewall and a global role rule", globalRules: newRules(), path: "/admin/a.txt", marked: true},
+        {name: "no firewall and a global public rule", globalRules: newRules(), path: "/assets/a.css", marked: false},
+        {name: "no firewall and no global rule matching", globalRules: newRules(), path: "/other/a.txt", marked: false},
+        {name: "no firewall and no access control", path: "/other/a.txt", marked: false},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            kernel := newTestKernel()
+            runtimeInstance := newTestRuntime()
+
+            firewalls := []*CompiledFirewall{}
+            if true == testCase.firewall {
+                firewall := newFirewall(testCase.firewallRules)
+                firewalls = append(firewalls, firewall)
+                SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"})))
+            }
+
+            RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(firewalls, testCase.globalRules)))
+
+            request := newSecurityTestRequest("GET", testCase.path, nil, runtimeInstance)
+            requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+            if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != err {
+                t.Fatalf("unexpected error: %v", err)
+            }
+
+            if testCase.marked != httpPkg.ResponseMarkedPrivate(request) {
+                t.Fatalf("expected %q marked private: %v", testCase.path, testCase.marked)
+            }
+        })
+    }
+}
+
+type nilAttributesAccessControlRequest struct {
+    httpcontract.Request
+}
+
+func (instance *nilAttributesAccessControlRequest) Attributes() bagcontract.ParameterBag { return nil }
+
+func TestAccessControlListener_AMarkThatCannotBeWrittenFailsTheRequestClosed(t *testing.T) {
+    kernel := newTestKernel()
+    runtimeInstance := newTestRuntime()
+
+    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(nil, NewAccessControl(
+        NewAccessControlRuleWithSegmentPrefix("/", "ROLE_USER"),
+    ))))
+
+    request := &nilAttributesAccessControlRequest{Request: newSecurityTestRequest("GET", "/report.pdf", nil, runtimeInstance)}
+    requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+    if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil == err {
+        t.Fatalf("expected the unwritable mark to fail the request")
+    }
+}
+
+type privateStaticTestEnvironmentSource struct{}
+
+func (instance *privateStaticTestEnvironmentSource) Load() (map[string]string, error) {
+    return map[string]string{config.EnvKey: config.EnvDevelopment}, nil
+}
+
+func servePrivateStaticTestFile(t *testing.T, firewalls []*CompiledFirewall, globalRules *AccessControl, request *nethttp.Request) *httptest.ResponseRecorder {
+    t.Helper()
+
+    kernel := newTestKernel()
+    registry := NewFirewallRegistry(NewCompiledConfiguration(firewalls, globalRules))
+    RegisterKernelSecurityResolutionListener(kernel, registry)
+    RegisterKernelAccessControlListener(kernel, registry)
+
+    serviceContainer := container.NewContainer()
+    serviceContainer.MustRegister(logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logging.NewNopLogger(), nil
+    })
+    serviceContainer.MustRegister(config.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+        environment, environmentErr := config.NewEnvironment(&privateStaticTestEnvironmentSource{})
+        if nil != environmentErr {
+            return nil, environmentErr
+        }
+
+        return config.NewConfiguration(environment, "/tmp/melody")
+    })
+    serviceContainer.MustRegister(session.ServiceSessionManager, func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
+        return session.NewManager(session.NewInMemoryStorage(), 30*time.Minute), nil
+    })
+    serviceContainer.MustRegister(event.ServiceEventDispatcher, func(resolver containercontract.Resolver) (eventcontract.EventDispatcher, error) {
+        return kernel.eventDispatcher, nil
+    })
+
+    fileSystem := fstest.MapFS{
+        "assets/app.css": &fstest.MapFile{Data: []byte("body{}"), ModTime: time.Unix(1700000000, 0)},
+        "report.pdf":     &fstest.MapFile{Data: []byte("report"), ModTime: time.Unix(1700000000, 0)},
+    }
+
+    httpKernel := httpPkg.NewKernel(httpPkg.NewRouter())
+    httpKernel.Use(middleware.StaticMiddleware(static.NewOptions(static.NewFileServerConfig(static.ModeEmbedded, "", "", "", true, 3600, false), "", fileSystem)))
+
+    recorder := httptest.NewRecorder()
+    httpKernel.ServeHttp(serviceContainer).ServeHTTP(recorder, request)
+
+    return recorder
+}
+
+func newPrivateStaticTestFirewall() *CompiledFirewall {
+    return NewCompiledFirewall(
+        "main",
+        NewPathPrefixMatcher("/"),
+        "m",
+        nil,
+        NewResolverTokenSource(func(request httpcontract.Request) securitycontract.Token {
+            return NewAuthenticatedToken("user", []string{"ROLE_USER"})
+        }),
+        NewAccessControl(
+            NewAccessControlRuleWithSegmentPrefix("/assets", securitycontract.AttributePublicAccess),
+            NewAccessControlRuleWithSegmentPrefix("/", "ROLE_USER"),
+        ),
+        &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
+        nil,
+        nil,
+        nil,
+        "",
+        "",
+        nil,
+        nil,
+        SourceFirewall,
+        SourceFirewall,
+        SourceFirewall,
+        SourceNone,
+        SourceNone,
+    )
+}
+
+func TestAccessControlListener_AStaticFileARoleRuleCoversIsAnsweredPrivateAndRevalidatedPrivate(t *testing.T) {
+    firewalls := []*CompiledFirewall{newPrivateStaticTestFirewall()}
+
+    recorder := servePrivateStaticTestFile(t, firewalls, nil, httptest.NewRequest(nethttp.MethodGet, "/report.pdf", nil))
+    if nethttp.StatusOK != recorder.Code || "report" != recorder.Body.String() {
+        t.Fatalf("expected the static file served to the admitted client, got %d %q", recorder.Code, recorder.Body.String())
+    }
+
+    if "private, max-age=3600" != recorder.Result().Header.Get("Cache-Control") {
+        t.Fatalf("expected the covered static file answered private, got %q", recorder.Result().Header.Get("Cache-Control"))
+    }
+
+    conditional := httptest.NewRequest(nethttp.MethodGet, "/report.pdf", nil)
+    conditional.Header.Set("If-None-Match", recorder.Result().Header.Get("ETag"))
+
+    revalidated := servePrivateStaticTestFile(t, firewalls, nil, conditional)
+    if nethttp.StatusNotModified != revalidated.Code {
+        t.Fatalf("expected 304, got %d", revalidated.Code)
+    }
+
+    if "private, max-age=3600" != revalidated.Result().Header.Get("Cache-Control") {
+        t.Fatalf("expected the revalidated covered file answered private, got %q", revalidated.Result().Header.Get("Cache-Control"))
+    }
+}
+
+func TestAccessControlListener_AStaticFileAPublicRuleCoversStaysPublic(t *testing.T) {
+    for name, firewalls := range map[string][]*CompiledFirewall{
+        "under a firewall": {newPrivateStaticTestFirewall()},
+        "outside every firewall": nil,
+    } {
+        globalRules := NewAccessControl(NewAccessControlRuleWithSegmentPrefix("/assets", securitycontract.AttributePublicAccess))
+
+        recorder := servePrivateStaticTestFile(t, firewalls, globalRules, httptest.NewRequest(nethttp.MethodGet, "/assets/app.css", nil))
+        if nethttp.StatusOK != recorder.Code {
+            t.Fatalf("%s: expected the static file served, got %d", name, recorder.Code)
+        }
+
+        if "public, max-age=3600" != recorder.Result().Header.Get("Cache-Control") {
+            t.Fatalf("%s: expected the static file a public rule covers answered public, got %q", name, recorder.Result().Header.Get("Cache-Control"))
+        }
     }
 }

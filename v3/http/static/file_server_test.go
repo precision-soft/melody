@@ -17,6 +17,7 @@ import (
 
     "github.com/precision-soft/melody/v3/exception"
     exceptioncontract "github.com/precision-soft/melody/v3/exception/contract"
+    melodyhttp "github.com/precision-soft/melody/v3/http"
     httpcontract "github.com/precision-soft/melody/v3/http/contract"
     "github.com/precision-soft/melody/v3/internal/testhelper"
     "github.com/precision-soft/melody/v3/logging"
@@ -3711,4 +3712,147 @@ func TestFileServer_ReturnsOnACyclicChainFromTheFileSystem(t *testing.T) {
             logging.NewNopLogger(),
         )
     })
+}
+
+func newPrivateMarkTestFileServer(t *testing.T, enableCache bool, privateMarkIgnored bool) (*FileServer, time.Time) {
+    t.Helper()
+
+    modifiedAt := time.Unix(1700000000, 0)
+    fileSystem := fstest.MapFS{
+        "a.txt": &fstest.MapFile{
+            Data:    []byte("a"),
+            ModTime: modifiedAt,
+        },
+    }
+
+    config := NewFileServerConfig(
+        ModeEmbedded,
+        "",
+        "",
+        "",
+        enableCache,
+        3600,
+        false,
+    )
+    config.SetPrivateMarkIgnored(privateMarkIgnored)
+
+    return NewFileServer(NewOptions(config, "", fileSystem)), modifiedAt
+}
+
+func newMarkedPrivateTestRequest(t *testing.T) httpcontract.Request {
+    t.Helper()
+
+    request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
+    if markErr := melodyhttp.MarkResponsePrivate(request); nil != markErr {
+        t.Fatalf("unexpected mark error: %v", markErr)
+    }
+
+    return request
+}
+
+func TestFileServer_AMarkedRequestIsAnsweredPrivate(t *testing.T) {
+    server, _ := newPrivateMarkTestFileServer(t, true, false)
+
+    _, headers, _, served := server.Serve(newMarkedPrivateTestRequest(t), logging.NewNopLogger())
+    if false == served {
+        t.Fatalf("expected served")
+    }
+
+    if "private, max-age=3600" != headers.Get("Cache-Control") {
+        t.Fatalf("expected the marked request answered private, got %q", headers.Get("Cache-Control"))
+    }
+
+    _, readerHeaders, bodyReader, readerServed := server.ServeReader(newMarkedPrivateTestRequest(t), logging.NewNopLogger())
+    if false == readerServed {
+        t.Fatalf("expected the reader served")
+    }
+    if nil != bodyReader {
+        _ = bodyReader.Close()
+    }
+
+    if "private, max-age=3600" != readerHeaders.Get("Cache-Control") {
+        t.Fatalf("expected the marked streamed request answered private, got %q", readerHeaders.Get("Cache-Control"))
+    }
+}
+
+func TestFileServer_AnUnmarkedRequestStaysPublic(t *testing.T) {
+    server, _ := newPrivateMarkTestFileServer(t, true, false)
+
+    _, headers, _, served := server.Serve(
+        testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
+        logging.NewNopLogger(),
+    )
+    if false == served {
+        t.Fatalf("expected served")
+    }
+
+    if "public, max-age=3600" != headers.Get("Cache-Control") {
+        t.Fatalf("expected the unmarked request answered public, got %q", headers.Get("Cache-Control"))
+    }
+}
+
+func TestFileServer_AMarkedNotModifiedAnswerIsPrivate(t *testing.T) {
+    server, modifiedAt := newPrivateMarkTestFileServer(t, true, false)
+
+    request := newMarkedPrivateTestRequest(t)
+    request.HttpRequest().Header.Set("If-None-Match", GenerateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false))
+
+    for _, serve := range []func() (int, http.Header){
+        func() (int, http.Header) {
+            statusCode, headers, _, _ := server.Serve(request, logging.NewNopLogger())
+
+            return statusCode, headers
+        },
+        func() (int, http.Header) {
+            statusCode, headers, _, _ := server.ServeReader(request, logging.NewNopLogger())
+
+            return statusCode, headers
+        },
+    } {
+        statusCode, headers := serve()
+        if http.StatusNotModified != statusCode {
+            t.Fatalf("expected 304, got %d", statusCode)
+        }
+
+        if "private, max-age=3600" != headers.Get("Cache-Control") {
+            t.Fatalf("expected the marked 304 answered private, got %q", headers.Get("Cache-Control"))
+        }
+    }
+}
+
+func TestFileServer_AMarkedRequestWithTheCacheDisabledIsStillAnsweredPrivate(t *testing.T) {
+    server, _ := newPrivateMarkTestFileServer(t, false, false)
+
+    _, headers, _, served := server.Serve(newMarkedPrivateTestRequest(t), logging.NewNopLogger())
+    if false == served {
+        t.Fatalf("expected served")
+    }
+
+    if "private" != headers.Get("Cache-Control") || "" != headers.Get("ETag") {
+        t.Fatalf("expected a bare private and no validator while the cache is disabled, got %q and %q", headers.Get("Cache-Control"), headers.Get("ETag"))
+    }
+
+    doorServer, _ := newPrivateMarkTestFileServer(t, false, true)
+
+    _, doorHeaders, _, doorServed := doorServer.Serve(newMarkedPrivateTestRequest(t), logging.NewNopLogger())
+    if false == doorServed {
+        t.Fatalf("expected served")
+    }
+
+    if "" != doorHeaders.Get("Cache-Control") {
+        t.Fatalf("expected the door to send no Cache-Control while the cache is disabled, got %q", doorHeaders.Get("Cache-Control"))
+    }
+}
+
+func TestFileServer_PrivateMarkIgnoredAnswersAMarkedRequestPublic(t *testing.T) {
+    server, _ := newPrivateMarkTestFileServer(t, true, true)
+
+    _, headers, _, served := server.Serve(newMarkedPrivateTestRequest(t), logging.NewNopLogger())
+    if false == served {
+        t.Fatalf("expected served")
+    }
+
+    if "public, max-age=3600" != headers.Get("Cache-Control") {
+        t.Fatalf("expected the door to answer the marked request public, got %q", headers.Get("Cache-Control"))
+    }
 }

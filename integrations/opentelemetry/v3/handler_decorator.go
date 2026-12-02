@@ -16,6 +16,7 @@ import (
 
     applicationcontract "github.com/precision-soft/melody/v3/application/contract"
     "github.com/precision-soft/melody/v3/exception"
+    melodyhttp "github.com/precision-soft/melody/v3/http"
 )
 
 type HandlerDecoratorConfig struct {
@@ -25,6 +26,9 @@ type HandlerDecoratorConfig struct {
 
     /* Meter is optional; its lifecycle instruments are distinct from the middleware's, so routed requests do not double-count. */
     Meter metric.Meter
+
+    /* RawPathRecorded puts the request's raw url.path on the lifecycle span next to the route pattern; off by default, because a path segment can be a secret the tracing backend would then store. */
+    RawPathRecorded bool
 }
 
 /* NewHandlerDecorator wraps the full kernel handler, so requests the middlewares never see still produce a span. */
@@ -67,17 +71,21 @@ func NewHandlerDecorator(config HandlerDecoratorConfig) (applicationcontract.Htt
         return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
             parentContext := propagator.Extract(request.Context(), propagation.HeaderCarrier(request.Header))
 
-            /* the route is not resolved at this seam: the span is named by the method alone, to keep cardinality bounded */
+            startAttributes := []attribute.KeyValue{attribute.String("http.request.method", normalizedMethod(request.Method))}
+            if true == config.RawPathRecorded {
+                startAttributes = append(startAttributes, attribute.String("url.path", request.URL.Path))
+            }
+
+            /* the route is not resolved at this seam: the span starts named by the method alone and takes the pattern the kernel records once it matched one */
             spanContext, span := config.Tracer.Start(
                 parentContext,
                 normalizedMethod(request.Method),
                 trace.WithSpanKind(trace.SpanKindServer),
-                trace.WithAttributes(
-                    attribute.String("http.request.method", normalizedMethod(request.Method)),
-                    attribute.String("url.path", request.URL.Path),
-                ),
+                trace.WithAttributes(startAttributes...),
             )
             defer span.End()
+
+            spanContext, routeRecorder := melodyhttp.WithMatchedRouteRecorder(spanContext)
 
             recorder := &statusRecordingResponseWriter{ResponseWriter: writer, statusCode: nethttp.StatusOK}
             startedAt := time.Now()
@@ -86,6 +94,11 @@ func NewHandlerDecorator(config HandlerDecoratorConfig) (applicationcontract.Htt
                 recoveredValue := recover()
 
                 statusCode := recorder.observedStatusCode()
+
+                if routePattern := routeRecorder.Pattern(); "" != routePattern {
+                    span.SetName(normalizedMethod(request.Method) + " " + routePattern)
+                    span.SetAttributes(attribute.String("http.route", routePattern))
+                }
 
                 if nil != recoveredValue {
                     statusCode = nethttp.StatusInternalServerError

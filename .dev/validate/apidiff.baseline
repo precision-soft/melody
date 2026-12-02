@@ -46,3 +46,9 @@
 # tags after it moved every module's comparison past them. A new row is
 # a change against the latest tag that needs a decision before the next release.
 # ------------------------------------------------------------------------------------------------------
+integrations/opentelemetry/v3 ~ compatible ~ HandlerDecoratorConfig.RawPathRecorded ~ added ~ unclassified ~
+v3 ~ compatible ~ ./http.MarkResponsePrivate ~ added ~ unclassified ~
+v3 ~ compatible ~ ./http.MatchedRouteRecorder ~ added ~ unclassified ~
+v3 ~ compatible ~ ./http.ResponseMarkedPrivate ~ added ~ unclassified ~
+v3 ~ compatible ~ ./http.WithMatchedRouteRecorder ~ added ~ unclassified ~
+v3 ~ compatible ~ ./http/static.(*FileServerConfig).SetPrivateMarkIgnored ~ added ~ unclassified ~

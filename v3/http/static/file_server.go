@@ -476,6 +476,13 @@ func (instance *FileServer) resolveAndOpen(
 
     notModified := false
 
+    private := false == instance.config.privateMarkIgnored && true == melodyhttp.ResponseMarkedPrivate(request)
+
+    /* with the cache off a marked file still says private: a shared cache that stores an unlabelled response would hand it on */
+    if false == instance.config.enableCache && true == private {
+        headers.Set("Cache-Control", "private")
+    }
+
     if true == instance.config.enableCache {
         etag := instance.entityTag(relativePath, fileInfo)
         if "" != etag {
@@ -487,7 +494,7 @@ func (instance *FileServer) resolveAndOpen(
             headers.Set("Last-Modified", lastModified)
         }
 
-        cacheControl := buildCacheControlValue(instance.config.cacheMaxAge)
+        cacheControl := buildCacheControlValue(instance.config.cacheMaxAge, private)
         if "" != cacheControl {
             headers.Set("Cache-Control", cacheControl)
         }

@@ -23,6 +23,8 @@ type FileServerConfig struct {
     cacheMaxAge int
     weakEtag    bool
 
+    privateMarkIgnored bool
+
     allowedDotPrefixList []string
     excludedPathList     []string
 }
@@ -67,6 +69,11 @@ func NewOptions(
         root:             root,
         fileSystem:       fileSystem,
     }
+}
+
+/* SetPrivateMarkIgnored answers a request http.MarkResponsePrivate marked as an unmarked one, public while the cache is on, for a server whose files are the same for every client and meant for a shared cache. The security listeners mark a request a firewall rule admitted, an access rule other than PUBLIC_ACCESS claims, or a firewall covers with no access rule claiming it. NewFileServer copies the configuration, so this is set before the server is built. */
+func (instance *FileServerConfig) SetPrivateMarkIgnored(privateMarkIgnored bool) {
+    instance.privateMarkIgnored = privateMarkIgnored
 }
 
 /* SetAllowedDotPrefixList names the dot-prefixed first path elements the file server may retrieve; every other dot-prefixed element is refused, and the allowance never reaches past the first element. An empty list refuses every dot-prefixed path. NewFileServer copies the configuration, so this is set before the server is built. */

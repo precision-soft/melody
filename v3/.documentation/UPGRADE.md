@@ -20,6 +20,22 @@ This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANG
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
 
+### Http: a static file on a protected path is answered private
+
+**What changed.** The [file server](../http/static/file_server.go) writes `Cache-Control: private` with its max age, where it wrote `public`, for a request the security listeners marked through the new [`http.MarkResponsePrivate`](../http/response_private_mark.go): one a rule of the firewall's own rules admitted, one whose path an access rule whose attributes are not `PUBLIC_ACCESS` claims, or one a firewall covers with no access rule claiming it; with `MELODY_STATIC_ENABLE_CACHE=false` such a file carries a bare `private`, where it carried no `Cache-Control`. A shared cache in front of the application kept a file one admitted client fetched and handed it to the next, signed in or not. A `PUBLIC_ACCESS` path no firewall rule gates and a path outside every firewall that no rule claims stay `public`. See [Cache-Control on protected paths](package/HTTP.md#cache-control-on-protected-paths).
+
+**Symptom.** A CDN or a proxy stops caching static files served under a role rule or under a firewall no rule claims, and the browser keeps its own copy only.
+
+**Remedy.** Give the files that are the same for every client a `PUBLIC_ACCESS` rule, as the example does for `/assets` and `/favicon`, or serve them through a file server of your own whose `FileServerConfig` calls `SetPrivateMarkIgnored(true)`.
+
+### Opentelemetry: the lifecycle span carries the route pattern, not the raw path
+
+**What changed.** The span [`NewHandlerDecorator`](../../integrations/opentelemetry/v3/handler_decorator.go) opens carries `http.route`, the pattern of the route the kernel matched, read through the new [`http.WithMatchedRouteRecorder`](../http/matched_route_recorder.go), and is named `{method} {route}`, where it carried `url.path`, the raw path, and was named by the method alone. A path segment can be a secret, a password reset token or a signed link, that the tracing backend stored. A path no route claims, a method its route does not answer (`405`), an automatically answered `OPTIONS` and a refused path keep the method alone as the name and carry no `http.route`: no single route answered them. A request a `kernel.request` listener answers carries the pattern too, since the kernel matches the route before that event. Every decorator of one request reads the same recorder. The integration needs the framework release that carries the recorder.
+
+**Symptom.** A trace query or a dashboard filtering the lifecycle span on `url.path` finds nothing, and one grouping by its name sees `GET /users/:id` where it saw `GET`. A head sampler that chose by `url.path` sees only the method when the span starts, since the route is known only once the kernel matched it.
+
+**Remedy.** Query `http.route`, and sample on it at the tail (in the collector) where a head sampler read the path. To keep the raw path, set `HandlerDecoratorConfig.RawPathRecorded`, knowing that a secret segment reaches the backend with it.
+
 ### Wiring: the generated source is written in gofmt's form
 
 **What changed.** `melody:wiring:generate` and `wiring.Generate` pass the rendered source through `go/format`, so the generated file is indented with tabs and is a fixed point of gofmt; it was indented with four spaces. The file written, the source printed to stdout and the source a staleness check regenerates in memory are the same bytes, and a source that does not format is refused with the rendered text in the error's context and no file written. Shipped in `v3.14.1`.

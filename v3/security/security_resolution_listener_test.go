@@ -872,3 +872,59 @@ func TestSecurityResolutionListener_AnAsteriskFormTargetIsResolvedByTheRootFirew
         }
     }
 }
+
+type privateMarkTestRule struct {
+    applies bool
+}
+
+func (instance *privateMarkTestRule) Applies(request httpcontract.Request) bool { return instance.applies }
+
+func (instance *privateMarkTestRule) Check(request httpcontract.Request) error {
+    return nil
+}
+
+func TestSecurityResolutionListener_AFirewallRuleThatAdmittedTheRequestMarksItsAnswerPrivate(t *testing.T) {
+    for _, applies := range []bool{true, false} {
+        kernel := newTestKernel()
+        runtimeInstance := newTestRuntime()
+
+        firewall := NewCompiledFirewall(
+            "partner",
+            &resolutionListenerTestMatcher{matches: true},
+            "matcher:partner",
+            []securitycontract.Rule{&privateMarkTestRule{applies: applies}},
+            &resolutionListenerTestTokenSource{resolveToken: NewAnonymousToken()},
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            "",
+            "",
+            nil,
+            nil,
+            SourceNone,
+            SourceNone,
+            SourceNone,
+            SourceNone,
+            SourceNone,
+        )
+
+        RegisterKernelSecurityResolutionListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+
+        request := newSecurityTestRequest("GET", "/partner/pricelist.pdf", nil, runtimeInstance)
+        requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+        if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != err {
+            t.Fatalf("unexpected error: %v", err)
+        }
+
+        if nil != requestEvent.Response() {
+            t.Fatalf("expected the request admitted, got a %d answer", requestEvent.Response().StatusCode())
+        }
+
+        if applies != httpPkg.ResponseMarkedPrivate(request) {
+            t.Fatalf("expected the request marked private when a firewall rule applied: %v", applies)
+        }
+    }
+}

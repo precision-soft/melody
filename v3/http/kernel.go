@@ -354,6 +354,8 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         /* published after the route attributes so a route cannot replace what the kernel owns */
         melodyRequest.Attributes().Set(RequestAttributeScheme, scheme)
 
+        recordMatchedRoutePattern(request.Context(), melodyRequest.RoutePattern())
+
         routeName := melodyRequest.RouteName()
 
         if nil != handler {

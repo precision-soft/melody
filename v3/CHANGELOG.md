@@ -8,6 +8,14 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Added
+
+- http: `WithMatchedRouteRecorder`, `MatchedRouteRecorder`, `MarkResponsePrivate`, `ResponseMarkedPrivate` and `static.FileServerConfig.SetPrivateMarkIgnored`: public symbols on a patch release, a deliberate exception to `CONTRIBUTING.md`, each repairing a defect under Security.
+
+### Security
+
+- http: **Behavioural change**: the static file server answers `Cache-Control: private` with its max age, where it answered `public`, for a request the security listeners mark: one a firewall rule admitted, one an access rule other than `PUBLIC_ACCESS` claims, or one a firewall covers with no rule claiming it; a bare `private` with the cache disabled. A shared cache no longer hands one admitted client's file to another. See `UPGRADE.md`.
+
 ## [v3.14.6] - 2026-11-17 - Declared Closer of a Shared Instance
 
 ### Fixed

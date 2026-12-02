@@ -15,10 +15,14 @@ import (
     "github.com/precision-soft/melody/v3/.example/route"
     melodyclock "github.com/precision-soft/melody/v3/clock"
     melodycontainer "github.com/precision-soft/melody/v3/container"
+    melodyclockcontract "github.com/precision-soft/melody/v3/clock/contract"
+    melodyconfigcontract "github.com/precision-soft/melody/v3/config/contract"
     melodycontainercontract "github.com/precision-soft/melody/v3/container/contract"
     melodyevent "github.com/precision-soft/melody/v3/event"
     melodyeventcontract "github.com/precision-soft/melody/v3/event/contract"
     melodyhttp "github.com/precision-soft/melody/v3/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v3/http/contract"
+    melodykernelcontract "github.com/precision-soft/melody/v3/kernel/contract"
     melodylogging "github.com/precision-soft/melody/v3/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     melodyruntime "github.com/precision-soft/melody/v3/runtime"
@@ -317,5 +321,70 @@ func TestRegisterSecurity_TheDeviceFirewallHonoursATokenOnlyWhileItsAccountExist
         if false == authenticated || 1 != len(token.Roles()) || entity.RoleEditor != token.Roles()[0] {
             t.Fatalf("expected the token authenticated with the account's current roles [%s], got %v", entity.RoleEditor, token)
         }
+    }
+}
+
+type securityListenerKernel struct {
+    dispatcher melodyeventcontract.EventDispatcher
+}
+
+func (instance *securityListenerKernel) Environment() string { return "test" }
+
+func (instance *securityListenerKernel) DebugMode() bool { return false }
+
+func (instance *securityListenerKernel) ServiceContainer() melodycontainercontract.Container { return nil }
+
+func (instance *securityListenerKernel) EventDispatcher() melodyeventcontract.EventDispatcher {
+    return instance.dispatcher
+}
+
+func (instance *securityListenerKernel) Config() melodyconfigcontract.Configuration { return nil }
+
+func (instance *securityListenerKernel) HttpRouter() melodyhttpcontract.Router { return nil }
+
+func (instance *securityListenerKernel) HttpKernel() melodyhttpcontract.Kernel { return nil }
+
+func (instance *securityListenerKernel) Clock() melodyclockcontract.Clock { return nil }
+
+var _ melodykernelcontract.Kernel = (*securityListenerKernel)(nil)
+
+func TestRegisterSecurity_TheFrontendAssetsStayPublicAndAProtectedFileIsAnsweredPrivate(t *testing.T) {
+    registry := melodysecurity.NewFirewallRegistry(compiledSecurityModule(t).BuildAndCompile())
+
+    for path, marked := range map[string]bool{
+        "/assets/app.css":    false,
+        "/assets/app.js":     false,
+        "/favicon.ico":       false,
+        "/index.html":        false,
+        "/reports/a.csv":     true,
+        "/unlisted/file.txt": true,
+    } {
+        t.Run(path, func(t *testing.T) {
+            containerInstance := melodycontainer.NewContainer()
+            melodycontainer.MustRegister[melodyloggingcontract.Logger](
+                containerInstance,
+                melodylogging.ServiceLogger,
+                func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+                    return melodylogging.NewNopLogger(), nil
+                },
+            )
+            runtimeInstance := melodyruntime.New(context.Background(), containerInstance.NewScope(), containerInstance)
+
+            dispatcher := melodyevent.NewEventDispatcher(melodyclock.NewSystemClock())
+            kernel := &securityListenerKernel{dispatcher: dispatcher}
+            melodysecurity.RegisterKernelSecurityResolutionListener(kernel, registry)
+            melodysecurity.RegisterKernelAccessControlListener(kernel, registry)
+
+            request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, path, nil), nil, runtimeInstance, melodyhttp.NewRequestContext("static-cache", time.Now()))
+
+            requestEvent := melodyhttp.NewKernelRequestEvent(runtimeInstance, request)
+            if _, dispatchErr := dispatcher.DispatchName(runtimeInstance, melodykernelcontract.EventKernelRequest, requestEvent); nil != dispatchErr {
+                t.Fatalf("dispatch: %v", dispatchErr)
+            }
+
+            if marked != melodyhttp.ResponseMarkedPrivate(request) {
+                t.Fatalf("expected %s marked private: %v", path, marked)
+            }
+        })
     }
 }
