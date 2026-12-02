@@ -46,4 +46,3 @@
 # tags after it moved every module's comparison past them. A new row is
 # a change against the latest tag that needs a decision before the next release.
 # ------------------------------------------------------------------------------------------------------
-integrations/opentelemetry/v3 ~ compatible ~ HandlerDecoratorConfig.RawPathRecorded ~ added ~ keep ~ the off-door of the security repair that keeps url.path off the lifecycle span, shipped on a patch
