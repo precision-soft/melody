@@ -28,7 +28,7 @@ Every entry below is the consequence of fixing a defect, not a preference: each 
 
 **Remedy.** Give the files that are the same for every client a `PUBLIC_ACCESS` rule, as the example does for `/assets` and `/favicon`, or serve them through a file server of your own whose `FileServerConfig` calls `SetPrivateMarkIgnored(true)`.
 
-### Opentelemetry: the lifecycle span carries the route pattern, not the raw path
+### OpenTelemetry: the lifecycle span carries the route pattern, not the raw path
 
 **What changed.** The span [`NewHandlerDecorator`](../../integrations/opentelemetry/v3/handler_decorator.go) opens carries `http.route`, the pattern of the route the kernel matched, read through the new [`http.WithMatchedRouteRecorder`](../http/matched_route_recorder.go), and is named `{method} {route}`, where it carried `url.path`, the raw path, and was named by the method alone. A path segment can be a secret, a password reset token or a signed link, that the tracing backend stored. A path no route claims, a method its route does not answer (`405`), an automatically answered `OPTIONS` and a refused path keep the method alone as the name and carry no `http.route`: no single route answered them. A request a `kernel.request` listener answers carries the pattern too, since the kernel matches the route before that event. Every decorator of one request reads the same recorder. The integration needs the framework release that carries the recorder.
 

@@ -12,7 +12,7 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ### Added
 
-- http: `WithMatchedRouteRecorder`, `MatchedRouteRecorder`, `MarkResponsePrivate`, `ResponseMarkedPrivate` and `static.FileServerConfig.SetPrivateMarkIgnored`: public symbols on a patch release, a deliberate exception to `CONTRIBUTING.md`, each repairing a defect under Security.
+- http: `WithMatchedRouteRecorder`, `MatchedRouteRecorder`, `MarkResponsePrivate`, `ResponseMarkedPrivate` and `static.FileServerConfig.SetPrivateMarkIgnored`: public symbols on a patch release, a deliberate exception to `CONTRIBUTING.md`: the first two let the `opentelemetry` integration stop sending the raw path to the tracing backend, the other three carry the repair under Security.
 
 ### Security
 
