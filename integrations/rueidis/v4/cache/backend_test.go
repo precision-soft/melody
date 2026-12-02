@@ -1947,22 +1947,30 @@ func TestBackend_ClearDeletesEachScannedPageBeforeTheScanEnds(t *testing.T) {
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    calls := 0
-    failingOnTheThirdRoundTrip := func() (context.Context, context.CancelFunc, func(error) error) {
-        calls++
-        if 3 > calls {
+    remaining := func() int {
+        keys, keysErr := client.Do(context.Background(), client.B().Keys().Pattern(escapeRedisGlobMeta(backend.prefix)+"*").Build()).AsStrSlice()
+        if nil != keysErr {
+            t.Fatalf("keys: %v", keysErr)
+        }
+
+        return len(keys)
+    }
+
+    /* a scan page holds as many of the test's keys as the shared keyspace leaves it, so the failure follows the first delete rather than a round trip count */
+    failingAfterTheFirstDelete := func() (context.Context, context.CancelFunc, func(error) error) {
+        if 300 == remaining() {
             return backend.walkRoundTrip(context.Background(), "Clear")()
         }
 
         return backend.walkRoundTrip(cancelledContext, "Clear")()
     }
 
-    clearErr := backend.deleteMatching(failingOnTheThirdRoundTrip, escapeRedisGlobMeta(backend.prefix)+"*")
+    clearErr := backend.deleteMatching(failingAfterTheFirstDelete, escapeRedisGlobMeta(backend.prefix)+"*")
     if nil == clearErr {
-        t.Fatal("expected the clear to fail on its third round trip")
+        t.Fatal("expected the clear to fail on the round trip after its first delete")
     }
 
-    if 5 != exception.LogContext(clearErr, exception.LogContextOptions{})["deletedBeforeFailure"] {
-        t.Fatalf("expected the first page's batch deleted before the failure, the scan holding no more than a batch, got %v", exception.LogContext(clearErr, exception.LogContextOptions{}))
+    if 5 != exception.LogContext(clearErr, exception.LogContextOptions{})["deletedBeforeFailure"] || 295 != remaining() {
+        t.Fatalf("expected one batch deleted before the scan ended, the scan holding no more than a batch, got %v with %d keys left", exception.LogContext(clearErr, exception.LogContextOptions{}), remaining())
     }
 }
