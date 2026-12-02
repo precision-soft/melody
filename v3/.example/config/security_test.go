@@ -14,11 +14,15 @@ import (
     "github.com/precision-soft/melody/v3/.example/repository"
     "github.com/precision-soft/melody/v3/.example/route"
     melodyclock "github.com/precision-soft/melody/v3/clock"
+    melodyclockcontract "github.com/precision-soft/melody/v3/clock/contract"
+    melodyconfigcontract "github.com/precision-soft/melody/v3/config/contract"
     melodycontainer "github.com/precision-soft/melody/v3/container"
     melodycontainercontract "github.com/precision-soft/melody/v3/container/contract"
     melodyevent "github.com/precision-soft/melody/v3/event"
     melodyeventcontract "github.com/precision-soft/melody/v3/event/contract"
     melodyhttp "github.com/precision-soft/melody/v3/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v3/http/contract"
+    melodykernelcontract "github.com/precision-soft/melody/v3/kernel/contract"
     melodylogging "github.com/precision-soft/melody/v3/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     melodyruntime "github.com/precision-soft/melody/v3/runtime"
@@ -27,7 +31,6 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v3/security/contract"
 )
 
-/* compiledSecurityModule builds the module up to what RegisterSecurity reads — the internal-auth secrets, the token validators, and the impersonation resolver — and compiles the configuration it registers, so a test asks the rule table the same question the access-control listener asks. */
 func compiledSecurityModule(t *testing.T) *melodysecurityconfig.Builder {
     t.Helper()
 
@@ -42,7 +45,6 @@ func compiledSecurityModule(t *testing.T) *melodysecurityconfig.Builder {
     return builder
 }
 
-/* The doors that write through the example into a backend it does not own — the object storage, the outbox, the message bus — and the platform check, which spends the distributed lock and three storage operations per call, are not public: each is asserted on its own so a rule moved back to public is named by the path that moved. */
 func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
@@ -64,7 +66,6 @@ func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) 
     }
 }
 
-/* The currency writes are catalogue data and carry the editor's requirement, while the listing keeps the user's; the listing's rule is a prefix of the writes, so each write path is asked on its own. */
 func TestRegisterSecurity_TheCurrencyWritesRequireTheEditor(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
@@ -84,7 +85,6 @@ func TestRegisterSecurity_TheCurrencyWritesRequireTheEditor(t *testing.T) {
     }
 }
 
-/* The public rules are the readiness probe, the login and logout doors, the frontend bundle, the metrics and the openapi document, and the cipher round-trip probe, which reads nothing from the caller; the list is closed, so a rule added as public shows up here as the path that was not expected. */
 func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
@@ -110,7 +110,6 @@ func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testi
     }
 }
 
-/* the greeting is public under the locales its route serves and nowhere else: an unlisted locale and the unprefixed spelling fall to the catch-all's reader requirement */
 func TestRegisterSecurity_TheGreetingIsPublicOnlyUnderItsServedLocales(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
@@ -132,7 +131,6 @@ func TestRegisterSecurity_TheGreetingIsPublicOnlyUnderItsServedLocales(t *testin
     }
 }
 
-/* a door that is one path is opened for that spelling alone: a neighbouring spelling such as /healthz falls to the catch-all's reader requirement, and the trailing slash stays one spelling */
 func TestRegisterSecurity_TheOnePathDoorsArePublicForTheirOwnSpellingOnly(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
@@ -158,7 +156,6 @@ func TestRegisterSecurity_TheOnePathDoorsArePublicForTheirOwnSpellingOnly(t *tes
     }
 }
 
-/* the machine firewall carries its whole policy: under overrideOnly it reads its one rule and nothing of the global list, which claims every path under /internal for the service role, and the global list names nothing under /internal, which it leaves to the catch-all */
 func TestRegisterSecurity_TheInternalFirewallCarriesItsOwnRuleAlone(t *testing.T) {
     compiled := compiledSecurityModule(t).BuildAndCompile()
 
@@ -190,7 +187,6 @@ func TestRegisterSecurity_TheInternalFirewallCarriesItsOwnRuleAlone(t *testing.T
     }
 }
 
-/* with a metrics token the exposition is the scraper's alone: a firewall named metrics, registered ahead of main, authenticates exactly "Bearer <token>" as the scraper role, which is what /metrics requires; a wrong credential authenticates as nobody */
 func TestRegisterSecurity_TheMetricsTokenPutsTheExpositionBehindTheScraperRole(t *testing.T) {
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.metricsToken = "scrape-secret"
@@ -249,7 +245,6 @@ func TestRegisterSecurity_TheMetricsTokenPutsTheExpositionBehindTheScraperRole(t
     }
 }
 
-/* the device firewall is wired over the account enricher: a stored device token resolves through the firewall's own source as authenticated, with the roles its account holds NOW, while the account exists, and as nobody once the account is gone */
 func TestRegisterSecurity_TheDeviceFirewallHonoursATokenOnlyWhileItsAccountExists(t *testing.T) {
     for _, accountExists := range []bool{true, false} {
         moduleInstance := moduleWithEnvironment(t, map[string]string{})
@@ -317,5 +312,72 @@ func TestRegisterSecurity_TheDeviceFirewallHonoursATokenOnlyWhileItsAccountExist
         if false == authenticated || 1 != len(token.Roles()) || entity.RoleEditor != token.Roles()[0] {
             t.Fatalf("expected the token authenticated with the account's current roles [%s], got %v", entity.RoleEditor, token)
         }
+    }
+}
+
+type securityListenerKernel struct {
+    dispatcher melodyeventcontract.EventDispatcher
+}
+
+func (instance *securityListenerKernel) Environment() string { return "test" }
+
+func (instance *securityListenerKernel) DebugMode() bool { return false }
+
+func (instance *securityListenerKernel) ServiceContainer() melodycontainercontract.Container {
+    return nil
+}
+
+func (instance *securityListenerKernel) EventDispatcher() melodyeventcontract.EventDispatcher {
+    return instance.dispatcher
+}
+
+func (instance *securityListenerKernel) Config() melodyconfigcontract.Configuration { return nil }
+
+func (instance *securityListenerKernel) HttpRouter() melodyhttpcontract.Router { return nil }
+
+func (instance *securityListenerKernel) HttpKernel() melodyhttpcontract.Kernel { return nil }
+
+func (instance *securityListenerKernel) Clock() melodyclockcontract.Clock { return nil }
+
+var _ melodykernelcontract.Kernel = (*securityListenerKernel)(nil)
+
+func TestRegisterSecurity_TheFrontendAssetsStayPublicAndAProtectedFileIsAnsweredPrivate(t *testing.T) {
+    registry := melodysecurity.NewFirewallRegistry(compiledSecurityModule(t).BuildAndCompile())
+
+    for path, marked := range map[string]bool{
+        "/assets/app.css":    false,
+        "/assets/app.js":     false,
+        "/favicon.ico":       false,
+        "/index.html":        false,
+        "/reports/a.csv":     true,
+        "/unlisted/file.txt": true,
+    } {
+        t.Run(path, func(t *testing.T) {
+            containerInstance := melodycontainer.NewContainer()
+            melodycontainer.MustRegister[melodyloggingcontract.Logger](
+                containerInstance,
+                melodylogging.ServiceLogger,
+                func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+                    return melodylogging.NewNopLogger(), nil
+                },
+            )
+            runtimeInstance := melodyruntime.New(context.Background(), containerInstance.NewScope(), containerInstance)
+
+            dispatcher := melodyevent.NewEventDispatcher(melodyclock.NewSystemClock())
+            kernel := &securityListenerKernel{dispatcher: dispatcher}
+            melodysecurity.RegisterKernelSecurityResolutionListener(kernel, registry)
+            melodysecurity.RegisterKernelAccessControlListener(kernel, registry)
+
+            request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, path, nil), nil, runtimeInstance, melodyhttp.NewRequestContext("static-cache", time.Now()))
+
+            requestEvent := melodyhttp.NewKernelRequestEvent(runtimeInstance, request)
+            if _, dispatchErr := dispatcher.DispatchName(runtimeInstance, melodykernelcontract.EventKernelRequest, requestEvent); nil != dispatchErr {
+                t.Fatalf("dispatch: %v", dispatchErr)
+            }
+
+            if marked != melodyhttp.ResponseMarkedPrivate(request) {
+                t.Fatalf("expected %s marked private: %v", path, marked)
+            }
+        })
     }
 }

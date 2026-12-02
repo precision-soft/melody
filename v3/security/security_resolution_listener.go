@@ -60,6 +60,13 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
                     requestEvent.SetResponse(exceptionResponseOrFailClosed(exceptionEvent))
                     return nil
                 }
+
+                /* a firewall rule admitted the request, so the answer is the admitted client's even under a PUBLIC_ACCESS access rule */
+                if true == firewall.firewall.appliesTo(requestEvent.Request()) {
+                    if markErr := http.MarkResponsePrivate(requestEvent.Request()); nil != markErr {
+                        return markErr
+                    }
+                }
             }
 
             token, resolveErr := resolveTokenSourceSafely(firewall, runtimeInstance, requestEvent)

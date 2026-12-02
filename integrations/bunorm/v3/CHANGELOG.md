@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.9] - 2026-12-02 - Audit Ignores the Derived Column
+
+### Fixed
+
+- `audit`: **Behavioural change**: a field whose bun tag names no column (untagged, `bun:",nullzero"`, or starting with an option such as `bun:"type:jsonb"`) is ignored by its Go name and by the column bun derives from it (`LastLogin` → `last_login`) as well as by the name the trail records it under, where an `IgnoredFields` entry naming the Go field or the column matched nothing and the value reached the trail in clear, as the readme's own `last_login` and `updated_at` example did; the recorded name is unchanged, and a tagged column is still ignored only by its column name.
+
 ## [v3.6.8] - 2026-11-17 - Encrypt Migrator Judges Its Spec
 
 ### Fixed
@@ -271,7 +277,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Dependencies pinned to `github.com/precision-soft/melody/v3` and other v3 module paths
 - README relative path links updated to reflect v3 directory structure
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.8...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.9...HEAD
+
+[v3.6.9]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.8...integrations/bunorm/v3.6.9
 
 [v3.6.8]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.7...integrations/bunorm/v3.6.8
 
