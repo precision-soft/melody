@@ -5,14 +5,13 @@ import (
     "context"
     "errors"
     "fmt"
+    "io"
     "os"
     "sort"
     "sync"
     "sync/atomic"
     "testing"
     "time"
-
-    "io"
 
     "github.com/precision-soft/melody/v4/bound"
     melodycli "github.com/precision-soft/melody/v4/cli"
@@ -27,6 +26,7 @@ import (
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 type fakePlainCommand struct {
@@ -347,6 +347,10 @@ func (instance *stubKernelConfiguration) Namespace() string {
     }
 
     return instance.namespace
+}
+
+func (instance *stubKernelConfiguration) SupportedFormatVersions() []serializercontract.FormatVersion {
+    return []serializercontract.FormatVersion{serializercontract.FormatVersionCurrent}
 }
 
 type stubConfigurationWithKernel struct {

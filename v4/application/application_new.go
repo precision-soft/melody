@@ -25,6 +25,7 @@ import (
     "github.com/precision-soft/melody/v4/kernel"
     "github.com/precision-soft/melody/v4/logging"
     "github.com/precision-soft/melody/v4/messagebus"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 /* ApplicationConfig is what an application is built from. A field left out takes its default: no embedded env files, no embedded public files, the framework's http server and http kernel, and the framework defaults of the limits, a 10s teardown budget and 1,024 container creation waiters. Each limit is the application's own default for the configuration key of the same name, MELODY_TEARDOWN_TIMEOUT and MELODY_CONTAINER_CREATION_WAITERS: the field is the default of its kernel.* parameter, which reads that key unless ParameterOverrides rewrites the parameter. */
@@ -50,6 +51,9 @@ type ApplicationConfig struct {
 
     /* Namespace is the application namespace, the default of MELODY_NAMESPACE, which wins when a deployment sets it: every store family is handed it and derives its default names from it, melody when left out; 1 to 32 characters of a-z, 0-9, _ and -, beginning and ending with a letter or a digit, refused naming the field otherwise. Kernel().Namespace() answers the resolved value. */
     Namespace string
+
+    /* SupportedFormatVersions is the format versions of the payloads the framework wrote, a session snapshot, a signed internal request or a server-sent event on a backplane, that it reads back. The framework writes serializercontract.FormatVersionCurrent under the _melody key and reads a marked payload by its exact keys; a payload without the marker was written by the third major and is translated when FormatVersion3 is listed, with a warning at most once a minute per payload kind, and refused otherwise. Nil is the current version and FormatVersion3; the current version is always supported, and a version no translator reads or one declared twice refuses NewApplication naming the field. []serializercontract.FormatVersion{serializercontract.FormatVersion4} refuses every payload of the third major. Kernel().SupportedFormatVersions() answers the resolved value. */
+    SupportedFormatVersions []serializercontract.FormatVersion
 
     /* ContainerCreationWaiters bounds the resolutions that may wait on one in-flight creation: 1,024 when left out, at least 1, unlimited admitted. */
     ContainerCreationWaiters bound.Count
@@ -152,7 +156,7 @@ func NewApplication(
         )
     }
 
-    configuration, newConfigurationErr := config.NewConfiguration(environment, projectDirectory, config.ConfigurationConfig{EnvironmentKeys: applicationConfig.EnvironmentKeys, ParameterOverrides: applicationConfig.ParameterOverrides, HttpPublicUrl: applicationConfig.HttpPublicUrl, Namespace: applicationConfig.Namespace})
+    configuration, newConfigurationErr := config.NewConfiguration(environment, projectDirectory, config.ConfigurationConfig{EnvironmentKeys: applicationConfig.EnvironmentKeys, ParameterOverrides: applicationConfig.ParameterOverrides, HttpPublicUrl: applicationConfig.HttpPublicUrl, Namespace: applicationConfig.Namespace, SupportedFormatVersions: applicationConfig.SupportedFormatVersions})
     if nil != newConfigurationErr {
         /* the wrap names construction, not resolution: NewConfiguration also fails on validation and on building its views, and a resolve failure already carries its own message */
         exception.Panic(

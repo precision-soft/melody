@@ -22,6 +22,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/httpkernelseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 func TestFindProjectRootStartingFrom_FindsGoMod(t *testing.T) {
@@ -529,6 +530,17 @@ func TestNewApplication_TheNamespaceFieldReachesTheKernelConfiguration(t *testin
     }
 }
 
+func TestNewApplication_TheSupportedFormatVersionsFieldReachesTheKernelConfiguration(t *testing.T) {
+    applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs(), SupportedFormatVersions: []serializercontract.FormatVersion{serializercontract.FormatVersion4}})
+    defer func() {
+        _ = applicationInstance.kernel.ServiceContainer().CloseWithContext(context.Background())
+    }()
+
+    if supported := applicationInstance.configuration.Kernel().SupportedFormatVersions(); 1 != len(supported) || serializercontract.FormatVersion4 != supported[0] {
+        t.Fatalf("expected the field's versions, got %v", supported)
+    }
+}
+
 /* NewApplication exits the process on a refusal, so each refused field runs in a child that names the case */
 func TestNewApplication_TheContainerWalkStackCliDepthAndAccessLogFieldsAreRefusedNamingTheField(t *testing.T) {
     cases := map[string]struct {
@@ -541,6 +553,7 @@ func TestNewApplication_TheContainerWalkStackCliDepthAndAccessLogFieldsAreRefuse
         "causes":    {ApplicationConfig{CliErrorCauseChainDepth: bound.UnlimitedCount()}, "RootConfig.ErrorCauseChainDepth"},
         "accessLog": {ApplicationConfig{AccessLog: http.AccessLogConfig{Disabled: true, MaxFieldBytes: bound.Of(0)}}, "AccessLogConfig.MaxFieldBytes"},
         "envLine":   {ApplicationConfig{EnvironmentMaxLineBytes: bound.UnlimitedCount()}, "ApplicationConfig.EnvironmentMaxLineBytes"},
+        "formats":   {ApplicationConfig{SupportedFormatVersions: []serializercontract.FormatVersion{2}}, "ApplicationConfig.SupportedFormatVersions"},
     }
 
     if name := os.Getenv(newApplicationRefusalProbeMarker); "" != name {

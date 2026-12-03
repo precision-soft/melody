@@ -5,6 +5,7 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 type KernelConfiguration interface {
@@ -50,6 +51,9 @@ type KernelConfiguration interface {
 
     /* Namespace is the application namespace every store family derives its default names from: MELODY_NAMESPACE as the deployment set it, else the application's own, else melody. */
     Namespace() string
+
+    /* SupportedFormatVersions is the format versions of the payloads the framework wrote that it reads back: ApplicationConfig.SupportedFormatVersions resolved, the current version always among them. */
+    SupportedFormatVersions() []serializercontract.FormatVersion
 }
 
 /* Switch is a boolean key as the deployment set it: IsSet is false when the key says nothing, and Value is then false. */

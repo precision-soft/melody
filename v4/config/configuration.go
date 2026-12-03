@@ -14,8 +14,10 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/configseam"
+    "github.com/precision-soft/melody/v4/internal/legacyv3"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 var (
@@ -36,6 +38,9 @@ type ConfigurationConfig struct {
 
     /* Namespace is the application's namespace, ApplicationConfig.Namespace: KernelConfiguration.Namespace answers it when MELODY_NAMESPACE is unset and DefaultNamespace when both are empty, judged by ValidateNamespace and refused naming the field. */
     Namespace string
+
+    /* SupportedFormatVersions is ApplicationConfig.SupportedFormatVersions: nil is the current version and the third major's, a version no translator reads or one declared twice is refused naming the field. */
+    SupportedFormatVersions []serializercontract.FormatVersion
 }
 
 func NewConfiguration(
@@ -55,6 +60,8 @@ func NewConfiguration(
         logger:        logger,
         httpPublicUrl: configurationConfig.HttpPublicUrl,
         namespace:     configurationConfig.Namespace,
+
+        supportedFormatVersions: configurationConfig.SupportedFormatVersions,
     }
 
     applyDefaultsErr := configuration.applyDefaults(projectDirectory)
@@ -122,6 +129,9 @@ type Configuration struct {
 
     /* the application's namespace, read when the key is unset */
     namespace string
+
+    /* the format versions the application declared, resolved with the kernel section */
+    supportedFormatVersions []serializercontract.FormatVersion
 
     resolved bool
 
@@ -659,6 +669,17 @@ func (instance *Configuration) buildKernelConfiguration() error {
     }
 
     kernelConfigurationInstance.namespace = namespace
+
+    supportedFormatVersions, supportedFormatVersionsErr := legacyv3.ResolveSupportedFormatVersions(instance.supportedFormatVersions)
+    if nil != supportedFormatVersionsErr {
+        return exception.NewError(
+            "the supported format versions are refused",
+            exceptioncontract.Context{"field": "ApplicationConfig.SupportedFormatVersions"},
+            supportedFormatVersionsErr,
+        )
+    }
+
+    kernelConfigurationInstance.supportedFormatVersions = supportedFormatVersions
 
     logFileMode, logFileModeErr := checkedParameterJournalMode(instance.MustGet(KernelLogFileMode), LogFileModeKey, internal.JournalFileModeFloor, internal.JournalFileModeRefusal)
     if nil != logFileModeErr {
