@@ -4,7 +4,6 @@ import (
     "crypto/rand"
     "crypto/sha256"
     "encoding/hex"
-    "encoding/json"
     "errors"
     "io"
     "math"
@@ -18,10 +17,13 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/entitytag"
+    "github.com/precision-soft/melody/v4/internal/exactjson"
+    "github.com/precision-soft/melody/v4/internal/legacyv3"
     "github.com/precision-soft/melody/v4/logging"
-    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
@@ -595,7 +597,7 @@ const storageMetadataMaximumBytes = 4096
 
 /* refuseStorageContentTypeTooLong refuses a content type whose metadata object could pass storageMetadataMaximumBytes, judged on the longest size and modification time an encoding can carry, so a content type admitted is always read back */
 func refuseStorageContentTypeTooLong(key string, contentType string) error {
-    encoded, encodeErr := json.Marshal(storageMetadata{ContentType: contentType, Size: math.MaxInt64, ModifiedAtUnixNano: math.MinInt64})
+    encoded, encodeErr := encodeStorageMetadata(storageMetadata{ContentType: contentType, Size: math.MaxInt64, ModifiedAtUnixNano: math.MinInt64})
     if nil != encodeErr || storageMetadataMaximumBytes < len(encoded) {
         return exception.NewError(
             "the storage content type is too long to be stored",
@@ -618,13 +620,17 @@ type storageMetadata struct {
     ModifiedAtUnixNano int64  `json:"modifiedAtUnixNano"`
 }
 
+func encodeStorageMetadata(metadata storageMetadata) ([]byte, error) {
+    return exactjson.EncodeMarked(metadata, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
+}
+
 func storageMetadataKey(relativeKey string) string {
     return filepath.Join(filepath.Dir(relativeKey), storageTemporaryPrefix(relativeKey)+storageMetadataObjectSuffix)
 }
 
 /* writeStorageMetadata stores the content type bound to the size and the modification time of the object written, through a temporary of its own renamed over the metadata name */
 func writeStorageMetadata(root *os.Root, relativeKey string, temporaryInfo os.FileInfo, contentType string, fileMode os.FileMode) error {
-    encoded, encodeErr := json.Marshal(storageMetadata{ContentType: contentType, Size: temporaryInfo.Size(), ModifiedAtUnixNano: temporaryInfo.ModTime().UnixNano()})
+    encoded, encodeErr := encodeStorageMetadata(storageMetadata{ContentType: contentType, Size: temporaryInfo.Size(), ModifiedAtUnixNano: temporaryInfo.ModTime().UnixNano()})
     if nil != encodeErr {
         return encodeErr
     }
@@ -678,7 +684,8 @@ func readStorageContentType(root *os.Root, relativeKey string, fileInfo os.FileI
     }
 
     var metadata storageMetadata
-    if decodeErr := json.Unmarshal(content, &metadata); nil != decodeErr {
+    /* a metadata object without the format marker, or with a key spelled in another case, describes no write of this storage: no earlier major kept one */
+    if decodeErr := legacyv3.Decode(legacyv3.PayloadKindStorageMetadata, content, &metadata, nil, nil); nil != decodeErr {
         return ""
     }
 

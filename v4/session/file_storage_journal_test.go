@@ -130,7 +130,7 @@ func journalRecordCount(t *testing.T, path string) int {
 func readSnapshot(t *testing.T, path string) map[string]fileSessionEntry {
     t.Helper()
 
-    snapshot, readErr := readSessionFileAtPath(path)
+    snapshot, readErr := readSessionFileAtPath(path, sessionSnapshotFormat{})
     if nil != readErr {
         t.Fatalf("unexpected snapshot read error: %v", readErr)
     }
@@ -240,7 +240,7 @@ func TestFileStorage_Journal_ATornLastRecordIsCutAndReported(t *testing.T) {
         t.Fatalf("unexpected open error: %v", openErr)
     }
 
-    _, _ = journalFile.WriteString("{\"operation\":\"save\",\"id\":\"torn\",\"da")
+    _, _ = journalFile.WriteString("{\"_melody\":4,\"operation\":\"save\",\"id\":\"torn\",\"da")
     _ = journalFile.Close()
 
     reopened := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
@@ -261,8 +261,8 @@ func TestFileStorage_Journal_ATornLastRecordIsCutAndReported(t *testing.T) {
 
 func TestReplaySessionJournal_StopsAtTheFirstRecordThatDoesNotDecodeAndCutsThere(t *testing.T) {
     path := filepath.Join(t.TempDir(), "journal")
-    first := string(encodeSessionJournalHeader("")) + "{\"operation\":\"save\",\"id\":\"first\",\"data\":{\"k\":\"v\"}}\n"
-    content := first + "not a record\n" + "{\"operation\":\"save\",\"id\":\"after\"}\n"
+    first := string(encodeSessionJournalHeader("")) + "{\"_melody\":4,\"operation\":\"save\",\"id\":\"first\",\"data\":{\"k\":\"v\"}}\n"
+    content := first + "not a record\n" + "{\"_melody\":4,\"operation\":\"save\",\"id\":\"after\"}\n"
 
     if writeErr := os.WriteFile(path, []byte(content), 0600); nil != writeErr {
         t.Fatalf("could not seed the journal: %v", writeErr)
@@ -294,10 +294,10 @@ func TestReplaySessionJournal_StopsAtTheFirstRecordThatDoesNotDecodeAndCutsThere
 
 func TestReplaySessionJournal_AppliesDeletesAndIsIdempotent(t *testing.T) {
     path := filepath.Join(t.TempDir(), "journal")
-    content := string(encodeSessionJournalHeader("")) + "{\"operation\":\"save\",\"id\":\"gone\",\"data\":{\"k\":\"v\"}}\n" +
-        "{\"operation\":\"save\",\"id\":\"absent-from-snapshot\",\"data\":{\"k\":\"w\"},\"expiresAt\":42}\n" +
-        "{\"operation\":\"delete\",\"id\":\"gone\"}\n" +
-        "{\"operation\":\"delete\",\"id\":\"snapshot-only\"}\n"
+    content := string(encodeSessionJournalHeader("")) + "{\"_melody\":4,\"operation\":\"save\",\"id\":\"gone\",\"data\":{\"k\":\"v\"}}\n" +
+        "{\"_melody\":4,\"operation\":\"save\",\"id\":\"absent-from-snapshot\",\"data\":{\"k\":\"w\"},\"expiresAt\":42}\n" +
+        "{\"_melody\":4,\"operation\":\"delete\",\"id\":\"gone\"}\n" +
+        "{\"_melody\":4,\"operation\":\"delete\",\"id\":\"snapshot-only\"}\n"
 
     if writeErr := os.WriteFile(path, []byte(content), 0600); nil != writeErr {
         t.Fatalf("could not seed the journal: %v", writeErr)
@@ -722,7 +722,7 @@ func TestFileStorage_Journal_AJournalBehindASnapshotAnotherBuildRewroteIsDiscard
 func TestNewFileStorage_RefusesAJournalOfAFormatItDoesNotRead(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
 
-    if writeErr := os.WriteFile(sessionJournalPath(path), []byte("{\"operation\":\"header\",\"version\":2,\"snapshot\":\"\"}\n"), 0600); nil != writeErr {
+    if writeErr := os.WriteFile(sessionJournalPath(path), []byte("{\"_melody\":4,\"operation\":\"header\",\"version\":2,\"snapshot\":\"\"}\n"), 0600); nil != writeErr {
         t.Fatalf("could not seed the journal: %v", writeErr)
     }
 
@@ -735,7 +735,7 @@ func TestFileStorage_Journal_AJournalWithoutItsHeaderIsCutWhole(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
     logger := &recordingJournalLogger{}
 
-    if writeErr := os.WriteFile(sessionJournalPath(path), []byte("{\"operation\":\"save\",\"id\":\"headless\"}\n"), 0600); nil != writeErr {
+    if writeErr := os.WriteFile(sessionJournalPath(path), []byte("{\"_melody\":4,\"operation\":\"save\",\"id\":\"headless\"}\n"), 0600); nil != writeErr {
         t.Fatalf("could not seed the journal: %v", writeErr)
     }
 
@@ -753,12 +753,12 @@ func TestFileStorage_Journal_AJournalWithoutItsHeaderIsCutWhole(t *testing.T) {
 
 func TestReplaySessionJournal_RefusesARecordThatDecodesButIsNoWrite(t *testing.T) {
     for name, tail := range map[string]string{
-        "without its newline": "{\"operation\":\"save\",\"id\":\"last\"}",
-        "an empty id":         "{\"operation\":\"save\",\"id\":\"\"}\n",
-        "an unknown operation": "{\"operation\":\"rename\",\"id\":\"x\"}\n",
+        "without its newline": "{\"_melody\":4,\"operation\":\"save\",\"id\":\"last\"}",
+        "an empty id":         "{\"_melody\":4,\"operation\":\"save\",\"id\":\"\"}\n",
+        "an unknown operation": "{\"_melody\":4,\"operation\":\"rename\",\"id\":\"x\"}\n",
     } {
         path := filepath.Join(t.TempDir(), "journal")
-        whole := string(encodeSessionJournalHeader("")) + "{\"operation\":\"save\",\"id\":\"first\"}\n"
+        whole := string(encodeSessionJournalHeader("")) + "{\"_melody\":4,\"operation\":\"save\",\"id\":\"first\"}\n"
 
         if writeErr := os.WriteFile(path, []byte(whole+tail), 0600); nil != writeErr {
             t.Fatalf("could not seed the journal: %v", writeErr)

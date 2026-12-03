@@ -185,7 +185,7 @@ func (instance *Module) registerSessionStorage(registrar melodyapplicationcontra
                 return nil, loggerErr
             }
 
-            return melodysession.NewFileStorage(sessionFilePath, melodysession.FileStorageConfig{Logger: logger})
+            return melodysession.NewFileStorage(sessionFilePath, melodysession.FileStorageConfig{Logger: logger, SupportedFormatVersions: instance.configuration.Kernel().SupportedFormatVersions()})
         },
         melodycontainer.RegisterOptions{},
     )

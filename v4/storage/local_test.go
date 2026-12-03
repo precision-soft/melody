@@ -1533,10 +1533,13 @@ func TestLocalStorage_UnreadableMetadataIsNoContentType(t *testing.T) {
     }
 
     info, _ := os.Stat(filepath.Join(base, "report.pdf"))
-    boundMetadata := fmt.Sprintf(`{"contentType":"application/pdf","size":%d,"modifiedAtUnixNano":%d}`, info.Size(), info.ModTime().UnixNano())
+    boundMetadata := fmt.Sprintf(`{"_melody":4,"contentType":"application/pdf","size":%d,"modifiedAtUnixNano":%d}`, info.Size(), info.ModTime().UnixNano())
 
     for name, content := range map[string]string{
         "not json":              "{not json",
+        "without the marker":    fmt.Sprintf(`{"contentType":"application/pdf","size":%d,"modifiedAtUnixNano":%d}`, info.Size(), info.ModTime().UnixNano()),
+        "another version":       fmt.Sprintf(`{"_melody":3,"contentType":"application/pdf","size":%d,"modifiedAtUnixNano":%d}`, info.Size(), info.ModTime().UnixNano()),
+        "a key in another case": fmt.Sprintf(`{"_melody":4,"ContentType":"application/pdf","size":%d,"modifiedAtUnixNano":%d}`, info.Size(), info.ModTime().UnixNano()),
         "a mebibyte":            boundMetadata + strings.Repeat(" ", 1<<20),
         "past the bound by one": boundMetadata + strings.Repeat(" ", 4096-len(boundMetadata)+1),
     } {
@@ -1606,13 +1609,13 @@ func TestLocalStorage_GetRefusesANegativeRangeBeforeLookingForTheObject(t *testi
     }
 }
 
-/* the longest size and modification time spend 87 metadata bytes, leaving 4009 for the content type */
+/* the format marker and the longest size and modification time spend 99 metadata bytes, leaving 3997 for the content type */
 func TestLocalStorage_PutRefusesAContentTypeTooLongToBeReadBack(t *testing.T) {
     base := t.TempDir()
     local := NewLocalStorage(base, LocalStorageConfig{})
     runtimeInstance := testRuntime()
 
-    longest := "text/plain; name=" + strings.Repeat("a", 4009-len("text/plain; name="))
+    longest := "text/plain; name=" + strings.Repeat("a", 3997-len("text/plain; name="))
 
     putErr := local.Put(runtimeInstance, "labels/too-long.txt", strings.NewReader("x"), 1, storagecontract.PutOptions{ContentType: longest + "a"})
     if nil == putErr || "PutOptions.ContentType" != exception.FromError(putErr).Context()["field"] {

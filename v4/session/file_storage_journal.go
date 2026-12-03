@@ -4,7 +4,6 @@ import (
     "bytes"
     "crypto/sha256"
     "encoding/hex"
-    "encoding/json"
     "io"
     "os"
     "path/filepath"
@@ -12,7 +11,10 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal/exactjson"
+    "github.com/precision-soft/melody/v4/internal/legacyv3"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 /* DefaultJournalMaxBytes is the journal size past which a Save or a Delete compacts it into the snapshot. */
@@ -134,7 +136,8 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
     headerEnd := bytes.IndexByte(content, '\n')
     header := sessionJournalHeader{}
 
-    if -1 == headerEnd || nil != json.Unmarshal(content[:headerEnd], &header) || sessionJournalOperationHeader != header.Operation {
+    /* a header or a record without the format marker, or spelled in another case, reads as the torn tail: no earlier major kept a journal */
+    if -1 == headerEnd || nil != legacyv3.Decode(legacyv3.PayloadKindSessionJournalHeader, content[:headerEnd], &header, nil, nil) || sessionJournalOperationHeader != header.Operation {
         return sessionJournalReplay{tailCut: 0 < len(content), reset: true}, nil
     }
 
@@ -165,7 +168,7 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
         line := content[validLength : validLength+newlineIndex]
 
         record := sessionJournalRecord{}
-        if decodeErr := json.Unmarshal(line, &record); nil != decodeErr || false == applySessionJournalRecord(record, sessionById) {
+        if decodeErr := legacyv3.Decode(legacyv3.PayloadKindSessionJournalRecord, line, &record, nil, nil); nil != decodeErr || false == applySessionJournalRecord(record, sessionById) {
             break
         }
 
@@ -191,11 +194,11 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
 }
 
 func encodeSessionJournalHeader(snapshotDigest string) []byte {
-    encoded, _ := json.Marshal(sessionJournalHeader{
+    encoded, _ := exactjson.EncodeMarked(sessionJournalHeader{
         Operation: sessionJournalOperationHeader,
         Version:   sessionJournalVersion,
         Snapshot:  snapshotDigest,
-    })
+    }, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
 
     return append(encoded, '\n')
 }
@@ -250,7 +253,7 @@ func applySessionJournalRecord(record sessionJournalRecord, sessionById map[stri
 
 /* a failed append is cut back to the previous length; when that cut fails too, the next write compacts first */
 func (instance *FileStorage) appendJournalRecordLocked(record sessionJournalRecord) error {
-    encoded, encodeErr := json.Marshal(record)
+    encoded, encodeErr := exactjson.EncodeMarked(record, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
     if nil != encodeErr {
         return exception.NewError("failed to encode session storage journal record", nil, encodeErr)
     }

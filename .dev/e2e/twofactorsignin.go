@@ -321,8 +321,20 @@ func readSupervisedSessions(target supervisedExample) map[string]supervisedStore
     }
 
     sessions := map[string]supervisedStoredSession{}
-    if decodeErr := json.Unmarshal(content, &sessions); nil != decodeErr {
-        fail("%s: decode the example's session file: %v", twoFactorLabel, decodeErr)
+    if 0 == target.formatVersion {
+        if decodeErr := json.Unmarshal(content, &sessions); nil != decodeErr {
+            fail("%s: decode the example's session file: %v", twoFactorLabel, decodeErr)
+        }
+    } else {
+        /* a marked snapshot keeps the sessions by id under one key, beside the format marker */
+        snapshot := struct {
+            FormatVersion int                                `json:"_melody"`
+            Sessions      map[string]supervisedStoredSession `json:"sessions"`
+        }{}
+        if decodeErr := json.Unmarshal(content, &snapshot); nil != decodeErr || target.formatVersion != snapshot.FormatVersion || nil == snapshot.Sessions {
+            fail("%s: decode the example's marked session file (format %d, wanted %d): %v", twoFactorLabel, snapshot.FormatVersion, target.formatVersion, decodeErr)
+        }
+        sessions = snapshot.Sessions
     }
 
     if false == target.sessionJournal {

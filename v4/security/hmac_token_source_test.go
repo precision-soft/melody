@@ -24,6 +24,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/legacyv3"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
@@ -1392,7 +1393,7 @@ func TestHmacTokenSource_TranslatesTheActorOfAThirdMajorEnvelope(t *testing.T) {
     headerValue := signHmacTestEnvelope(t, `{"alg":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload("", hmacTestThirdMajorActor))
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{})
-    token, resolveErr := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, headerValue))
+    token, resolveErr := source.Resolve(hmacFormatVersionRuntime(legacyv3.DefaultSupportedFormatVersions()), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, headerValue))
     if nil != resolveErr || false == token.IsAuthenticated() {
         t.Fatalf("expected the third major's envelope to authenticate, got %v", resolveErr)
     }

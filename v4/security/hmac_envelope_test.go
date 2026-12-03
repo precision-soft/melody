@@ -7,6 +7,8 @@ import (
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal/exactjson"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 func hmacEnvelopeProbeSecrets() *StaticHmacSecretProvider {
@@ -110,8 +112,8 @@ func TestDecodeHmacHeaderValue_RefusesAnyOtherAlgorithmOrType(t *testing.T) {
         {header: hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: "", KeyId: "key-current"}, expected: "internal-auth type is not accepted"},
         {header: hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: hmacEnvelopeType, KeyId: "key-absent"}, expected: "internal-auth key id is not known"},
     } {
-        headerBytes, _ := json.Marshal(probe.header)
-        payloadBytes, _ := json.Marshal(hmacEnvelopeProbe())
+        headerBytes, _ := markedHmacTestJson(probe.header)
+        payloadBytes, _ := markedHmacTestJson(hmacEnvelopeProbe())
 
         part0 := base64.RawURLEncoding.EncodeToString(headerBytes)
         part1 := base64.RawURLEncoding.EncodeToString(payloadBytes)
@@ -135,8 +137,8 @@ func TestDecodeHmacHeaderValue_RefusalsBoundTheCallerChosenHeaderFields(t *testi
         {header: hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: long, KeyId: "key-current"}, field: "type"},
         {header: hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: hmacEnvelopeType, KeyId: long}, field: "keyId"},
     } {
-        headerBytes, _ := json.Marshal(probe.header)
-        payloadBytes, _ := json.Marshal(hmacEnvelopeProbe())
+        headerBytes, _ := markedHmacTestJson(probe.header)
+        payloadBytes, _ := markedHmacTestJson(hmacEnvelopeProbe())
 
         part0 := base64.RawURLEncoding.EncodeToString(headerBytes)
         part1 := base64.RawURLEncoding.EncodeToString(payloadBytes)
@@ -157,8 +159,8 @@ func TestDecodeHmacHeaderValue_RefusesAnAbsentTypeAndAWrongOne(t *testing.T) {
     secret, _, _ := hmacEnvelopeProbeSecrets().Secret(hmacTestRuntime(), "key-current")
 
     encode := func(headerType string) string {
-        headerBytes, _ := json.Marshal(hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: headerType, KeyId: "key-current"})
-        payloadBytes, _ := json.Marshal(hmacEnvelopeProbe())
+        headerBytes, _ := markedHmacTestJson(hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: headerType, KeyId: "key-current"})
+        payloadBytes, _ := markedHmacTestJson(hmacEnvelopeProbe())
 
         part0 := base64.RawURLEncoding.EncodeToString(headerBytes)
         part1 := base64.RawURLEncoding.EncodeToString(payloadBytes)
@@ -181,7 +183,7 @@ func TestDecodeHmacHeaderValue_RefusesASignatureOverOtherContent(t *testing.T) {
 
     tampered := hmacEnvelopeProbe()
     tampered.Path = "/admin"
-    tamperedBytes, _ := json.Marshal(tampered)
+    tamperedBytes, _ := markedHmacTestJson(tampered)
 
     _, _, decodeErr := decodeHmacHeaderValue(newTestRuntime(), parts[0]+"."+base64.RawURLEncoding.EncodeToString(tamperedBytes)+"."+parts[2], hmacEnvelopeProbeSecrets(), minimumHmacSha256SecretLength)
     if nil == decodeErr || false == strings.Contains(decodeErr.Error(), "internal-auth signature mismatch") {
@@ -226,4 +228,9 @@ func TestHmacEnvelope_TheWireFieldOfTheApplicationIsApp(t *testing.T) {
     if "wms-service" != payload["app"] {
         t.Fatalf("expected the application on the wire under app, so a third-major peer reads it, got %v", payload)
     }
+}
+
+/* every part a sender of this major writes carries the format marker */
+func markedHmacTestJson(value any) ([]byte, error) {
+    return exactjson.EncodeMarked(value, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
 }

@@ -23,8 +23,11 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/exactjson"
+    "github.com/precision-soft/melody/v4/internal/legacyv3"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
@@ -47,6 +50,9 @@ type FileStorageConfig struct {
 
     /* FileMode is the permission of the session file over a path, set exactly on every snapshot it writes, and the creation mode of the journal, which the process umask narrows: DefaultFileStorageFileMode when left out; permission bits only, the owner's read and write required, any bit of others refused; unused over an open handle. */
     FileMode os.FileMode
+
+    /* SupportedFormatVersions is the application's ApplicationConfig.SupportedFormatVersions, Kernel().SupportedFormatVersions(), the versions of the snapshot read at construction: a snapshot marked with the current version is read by its exact keys, and one without the marker, which the third major wrote, is read when FormatVersion3 is listed, with the legacy read warning on Logger, and refused otherwise; the next write stores it marked. Nil is the current version and FormatVersion3; a version without a translator or listed twice is refused naming the field. */
+    SupportedFormatVersions []serializercontract.FormatVersion
 
     /* DirectoryMode is the creation mode of every missing directory of the path, which the process umask narrows: DefaultFileStorageDirectoryMode when left out; permission bits only, the owner's read, write and search required, any bit of others refused; an existing directory keeps its own, and it is unused over an open handle. */
     DirectoryMode os.FileMode
@@ -154,13 +160,20 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
         return nil, modesErr
     }
 
+    supportedFormatVersions, supportedFormatVersionsErr := legacyv3.ResolveSupportedFormatVersions(config.SupportedFormatVersions)
+    if nil != supportedFormatVersionsErr {
+        return nil, exception.NewError("the supported format versions are refused", exceptioncontract.Context{"field": "FileStorageConfig.SupportedFormatVersions"}, supportedFormatVersionsErr)
+    }
+
+    format := sessionSnapshotFormat{supported: supportedFormatVersions, logger: logger}
+
     var storage *FileStorage
     var storageErr error
 
     if nil != file {
-        storage, storageErr = newFileStorageFromFile(file, clockInstance)
+        storage, storageErr = newFileStorageFromFile(file, clockInstance, format)
     } else {
-        storage, storageErr = newFileStorageFromPath(path, clockInstance, false == config.JournalDisabled, journalMaxBytes, logger, modes)
+        storage, storageErr = newFileStorageFromPath(path, clockInstance, false == config.JournalDisabled, journalMaxBytes, logger, modes, format)
     }
 
     if nil != storageErr {
@@ -174,7 +187,7 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
     return storage, nil
 }
 
-func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, journalEnabled bool, journalMaxBytes bound.Resolved[int], logger loggingcontract.Logger, modes sessionFileModes) (*FileStorage, error) {
+func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, journalEnabled bool, journalMaxBytes bound.Resolved[int], logger loggingcontract.Logger, modes sessionFileModes, format sessionSnapshotFormat) (*FileStorage, error) {
     trimmedPath := filepath.Clean(path)
     if "." == trimmedPath {
         return nil, exception.NewError(
@@ -200,7 +213,7 @@ func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, jour
 
     removeOrphanSessionTemporaryFiles(trimmedPath)
 
-    decoded, err := readSessionFileAtPath(trimmedPath)
+    decoded, err := readSessionFileAtPath(trimmedPath, format)
     if nil != err {
         return nil, err
     }
@@ -276,12 +289,12 @@ func (instance *FileStorage) openJournal(journalEnabled bool, logger loggingcont
     return nil
 }
 
-func newFileStorageFromFile(fileInstance *os.File, clockInstance clockcontract.Clock) (*FileStorage, error) {
+func newFileStorageFromFile(fileInstance *os.File, clockInstance clockcontract.Clock, format sessionSnapshotFormat) (*FileStorage, error) {
     if handleErr := refuseUnwritableHandle(fileInstance); nil != handleErr {
         return nil, handleErr
     }
 
-    decoded, err := readSessionFileFromHandle(fileInstance)
+    decoded, err := readSessionFileFromHandle(fileInstance, format)
     if nil != err {
         return nil, err
     }
@@ -654,7 +667,18 @@ func (instance *FileStorage) flushLocked() error {
     return writeSessionFileInPlace(instance.file, snapshot)
 }
 
-func readSessionFileAtPath(path string) (map[string]fileSessionEntry, error) {
+/* sessionSnapshotFormat is what a snapshot read at construction is judged by: the supported format versions and the logger the legacy read warning goes to */
+type sessionSnapshotFormat struct {
+    supported []serializercontract.FormatVersion
+    logger    loggingcontract.Logger
+}
+
+/* fileSessionSnapshot is the snapshot's document beside the format marker: the sessions by id under one key, so no session id can meet the marker */
+type fileSessionSnapshot struct {
+    Sessions map[string]fileSessionEntry `json:"sessions"`
+}
+
+func readSessionFileAtPath(path string, format sessionSnapshotFormat) (map[string]fileSessionEntry, error) {
     fileInstance, err := os.Open(path)
     if nil != err {
         if true == os.IsNotExist(err) {
@@ -672,10 +696,10 @@ func readSessionFileAtPath(path string) (map[string]fileSessionEntry, error) {
 
     defer fileInstance.Close()
 
-    return readSessionFileFromHandle(fileInstance)
+    return readSessionFileFromHandle(fileInstance, format)
 }
 
-func readSessionFileFromHandle(fileInstance *os.File) (map[string]fileSessionEntry, error) {
+func readSessionFileFromHandle(fileInstance *os.File, format sessionSnapshotFormat) (map[string]fileSessionEntry, error) {
     _, err := fileInstance.Seek(0, io.SeekStart)
     if nil != err {
         return nil, exception.NewError("failed to seek session storage file", nil, err)
@@ -692,27 +716,39 @@ func readSessionFileFromHandle(fileInstance *os.File) (map[string]fileSessionEnt
         return decoded, nil
     }
 
-    decoder := json.NewDecoder(fileInstance)
-
-    err = decoder.Decode(&decoded)
+    /* the first document alone: an in-place rewrite leaves no stale tail, but a single document is what was ever read */
+    var document json.RawMessage
+    err = json.NewDecoder(fileInstance).Decode(&document)
     if nil != err {
         return nil, exception.NewError("failed to decode session storage file", nil, err)
     }
 
-    /* a JSON null decodes without an error into a nil map */
-    if nil == decoded {
-        return nil, exception.NewError("session storage snapshot must be a JSON object", nil, nil)
+    if _, objectErr := exactjson.TopLevelKeys(document); nil != objectErr {
+        return nil, exception.NewError("session storage snapshot must be a JSON object", nil, objectErr)
     }
 
-    return decoded, nil
+    snapshot := fileSessionSnapshot{}
+    if decodeErr := legacyv3.Decode(legacyv3.PayloadKindSessionSnapshot, document, &snapshot, format.supported, format.logger); nil != decodeErr {
+        return nil, exception.NewError("failed to decode session storage file", nil, decodeErr)
+    }
+
+    if nil == snapshot.Sessions {
+        return nil, exception.NewError("session storage snapshot must hold its sessions as a JSON object", nil, nil)
+    }
+
+    return snapshot.Sessions, nil
 }
 
 func encodeSessionSnapshot(snapshot map[string]fileSessionEntry) ([]byte, error) {
     var buffer bytes.Buffer
 
-    if encodeErr := json.NewEncoder(&buffer).Encode(snapshot); nil != encodeErr {
+    encoded, encodeErr := exactjson.EncodeMarked(fileSessionSnapshot{Sessions: snapshot}, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
+    if nil != encodeErr {
         return nil, exception.NewError("failed to encode session storage file", nil, encodeErr)
     }
+
+    buffer.Write(encoded)
+    buffer.WriteByte('\n')
 
     return buffer.Bytes(), nil
 }
@@ -921,14 +957,11 @@ func refuseUnwritableHandle(fileInstance *os.File) error {
 
 func writeSessionFileInPlace(fileInstance *os.File, snapshot map[string]fileSessionEntry) error {
     /* encoded first, so a failed encode never touches the live file */
-    var buffer bytes.Buffer
-
-    encoder := json.NewEncoder(&buffer)
-
-    err := encoder.Encode(snapshot)
+    encoded, err := encodeSessionSnapshot(snapshot)
     if nil != err {
-        return exception.NewError("failed to encode session storage file", nil, err)
+        return err
     }
+    buffer := bytes.NewBuffer(encoded)
 
     /* write first, then truncate to its length, so the file is never empty on disk; WriteAt, since write(2) on an appending descriptor ignores a seek */
     writtenCount, err := fileInstance.WriteAt(buffer.Bytes(), 0)

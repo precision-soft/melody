@@ -2,6 +2,7 @@ package legacyv3
 
 import (
     "encoding/json"
+    "errors"
     "slices"
     "sync"
     "time"
@@ -28,10 +29,7 @@ const (
     PayloadKindServerSentEvent      PayloadKind = "http.serverSentEvent"
 )
 
-/* LegacyReadWarningMessage is the warning a read of a payload in the third major's shape writes, at most once per LegacyReadWarningInterval per kind */
-const LegacyReadWarningMessage = "a payload in an earlier major's format was read and translated; the next write stores it in the current format"
-
-/* LegacyReadWarningInterval is how long the legacy read warning of one kind stays quiet after it was written */
+/* LegacyReadWarningInterval is how long the legacy read warning of one kind stays quiet after it was written; the warning is a signal to the operator, not a record of each read, and its state is the process's, shared by every application in it */
 const LegacyReadWarningInterval = time.Minute
 
 /* translator turns the top-level keys of a payload the third major wrote into the keys this major reads */
@@ -92,7 +90,7 @@ func ResolveSupportedFormatVersions(declared []serializercontract.FormatVersion)
     return resolved, nil
 }
 
-/* Decode decodes a payload of kind into target. A payload marked with the current version is decoded by its exact keys. A payload without the marker was written by the third major: when supported admits FormatVersion3 and the kind has a third-major shape it is translated, the warning is written to logger at most once per LegacyReadWarningInterval per kind, and the translation is decoded by its exact keys; otherwise, and for a marker naming any other version, the payload is refused with serializercontract.ErrFormatVersionRefused. A nil supported is DefaultSupportedFormatVersions; a nil logger writes no warning. */
+/* Decode decodes a payload of kind into target, a struct. A payload marked with the current version is decoded by its exact keys. A payload without the marker was written by the third major: when supported lists FormatVersion3 and the kind has a third-major shape it is translated and decoded by its exact keys, and once that succeeded serializercontract.LegacyFormatReadWarningMessage is written to logger at most once per LegacyReadWarningInterval per kind; otherwise, for a marker naming another version, a marker that is not an integer and a marker written twice, the payload is refused with serializercontract.ErrFormatVersionRefused. A nil supported is the current version alone, so a reader that could not learn the application's versions admits no earlier one; a nil logger writes no warning. */
 func Decode(
     kind PayloadKind,
     payload []byte,
@@ -100,25 +98,13 @@ func Decode(
     supported []serializercontract.FormatVersion,
     logger loggingcontract.Logger,
 ) error {
-    object, splitErr := exactjson.SplitObject(payload)
-    if nil != splitErr {
-        return splitErr
-    }
-
-    return DecodeObject(kind, object, target, supported, logger)
-}
-
-/* DecodeObject is Decode over a payload already split into its top-level keys */
-func DecodeObject(
-    kind PayloadKind,
-    object map[string]json.RawMessage,
-    target any,
-    supported []serializercontract.FormatVersion,
-    logger loggingcontract.Logger,
-) error {
-    version, marked, markerErr := exactjson.ReadMarker(object, serializercontract.FormatMarkerKey)
+    version, marked, markerErr := exactjson.ReadMarker(payload, serializercontract.FormatMarkerKey)
     if nil != markerErr {
-        return exception.NewError("the payload's format marker is unreadable", exceptioncontract.Context{"kind": string(kind)}, markerErr)
+        if true == marked {
+            return exception.NewError("the payload's format marker is unreadable", exceptioncontract.Context{"kind": string(kind)}, errors.Join(serializercontract.ErrFormatVersionRefused, markerErr))
+        }
+
+        return markerErr
     }
 
     if true == marked {
@@ -126,13 +112,7 @@ func DecodeObject(
             return refused(kind, version)
         }
 
-        delete(object, serializercontract.FormatMarkerKey)
-
-        return exactjson.DecodeObject(object, target)
-    }
-
-    if nil == supported {
-        supported = DefaultSupportedFormatVersions()
+        return exactjson.Decode(payload, target)
     }
 
     translate, translated := translators[kind]
@@ -140,14 +120,28 @@ func DecodeObject(
         return refused(kind, int(serializercontract.FormatVersion3))
     }
 
+    object := map[string]json.RawMessage{}
+    if unmarshalErr := json.Unmarshal(payload, &object); nil != unmarshalErr {
+        return unmarshalErr
+    }
+
     translatedObject, translateErr := translate(object)
     if nil != translateErr {
         return exception.NewError("the payload in the third major's format is unreadable", exceptioncontract.Context{"kind": string(kind)}, translateErr)
     }
 
+    translatedPayload, marshalErr := json.Marshal(translatedObject)
+    if nil != marshalErr {
+        return marshalErr
+    }
+
+    if decodeErr := exactjson.Decode(translatedPayload, target); nil != decodeErr {
+        return decodeErr
+    }
+
     warnLegacyRead(kind, logger)
 
-    return exactjson.DecodeObject(translatedObject, target)
+    return nil
 }
 
 func refused(kind PayloadKind, version int) error {
@@ -164,7 +158,7 @@ func warnLegacyRead(kind PayloadKind, logger loggingcontract.Logger) {
     }
 
     logger.Warning(
-        LegacyReadWarningMessage,
+        serializercontract.LegacyFormatReadWarningMessage,
         loggingcontract.Context{"kind": string(kind), "version": int(serializercontract.FormatVersion3)},
     )
 }
@@ -182,4 +176,12 @@ func claimLegacyReadWarning(kind PayloadKind) bool {
     warnedAt[kind] = current
 
     return true
+}
+
+/* ForgetLegacyReadWarnings lets the next read of every kind write its warning again; the warning's state is the process's, so a test of a reader resets it first */
+func ForgetLegacyReadWarnings() {
+    warnedAtMutex.Lock()
+    defer warnedAtMutex.Unlock()
+
+    clear(warnedAt)
 }

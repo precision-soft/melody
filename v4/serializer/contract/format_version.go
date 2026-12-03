@@ -19,5 +19,8 @@ const (
 /* FormatMarkerKey is the top-level key the format version is written under. */
 const FormatMarkerKey = "_melody"
 
-/* ErrFormatVersionRefused answers a payload whose format version the application does not support: a marker naming a version other than the current one, or a payload without the marker when its kind has no earlier shape or FormatVersion3 is not among the supported versions. */
+/* ErrFormatVersionRefused answers a payload whose format version the application does not support: a marker naming a version other than the current one, a marker that is not an integer or is written twice, or a payload without the marker when its kind has no earlier shape or FormatVersion3 is not among the supported versions. */
 var ErrFormatVersionRefused = errors.New("the payload's format version is refused")
+
+/* LegacyFormatReadWarningMessage is the warning a read of a payload in the third major's format writes once it was translated, at most once a minute per payload kind, its context naming the kind and the version read. */
+const LegacyFormatReadWarningMessage = "a payload in the third major's format was read and translated"

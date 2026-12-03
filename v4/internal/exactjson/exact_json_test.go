@@ -35,7 +35,7 @@ type exactClaims struct {
 }
 
 func TestDecode_AKeySpelledWithAnotherCaseIsIgnoredWhereJsonUnmarshalWouldMatchIt(t *testing.T) {
-    payload := []byte(`{"UserIdentifier":"intruder","userIdentifier":"user-1"}`)
+    payload := []byte(`{"userIdentifier":"user-1","UserIdentifier":"intruder"}`)
     var claims exactClaims
     if decodeErr := Decode(payload, &claims); nil != decodeErr {
         t.Fatalf("unexpected decode error: %v", decodeErr)
@@ -61,7 +61,7 @@ func TestDecode_AKeySpelledWithAnotherCaseIsIgnoredWhereJsonUnmarshalWouldMatchI
 func TestDecode_NestedStructsSlicesAndMapValuesAreJudgedByTheirOwnFieldNames(t *testing.T) {
     payload := []byte(`{
         "actors":[{"identifier":"a","Identifier":"x"},{"IDENTIFIER":"y"}],
-        "byName":{"Mixed Key":{"identifier":"b","Roles":["ROLE_X"],"roles":["ROLE_USER"]}},
+        "byName":{"Mixed Key":{"identifier":"b","roles":["ROLE_USER"],"Roles":["ROLE_X"]}},
         "free":{"Anything":"kept"},
         "raw":{"Kept":true}
     }`)
@@ -85,7 +85,7 @@ func TestDecode_NestedStructsSlicesAndMapValuesAreJudgedByTheirOwnFieldNames(t *
         t.Fatalf("expected an interface value untouched, got %#v", claims.Free)
     }
 
-    if `{"Kept":true}` != strings.Join(strings.Fields(string(claims.Raw)), "") {
+    if `{"Kept":true}` != string(claims.Raw) {
         t.Fatalf("expected a raw message untouched, got %s", claims.Raw)
     }
 }
@@ -230,52 +230,6 @@ func TestDecode_AMismatchedOrMalformedPayloadFailsAsJsonUnmarshalDoes(t *testing
     }
 }
 
-func TestDecode_APayloadNestedPastTheMaximumIsRefused(t *testing.T) {
-    var nested []any
-    within := strings.Repeat("[", MaximumDepth-1) + strings.Repeat("]", MaximumDepth-1)
-    if decodeErr := Decode([]byte(within), &nested); nil != decodeErr {
-        t.Fatalf("expected an interface element left to encoding/json at any depth, got %v", decodeErr)
-    }
-
-    type node struct {
-        Next *node `json:"next"`
-    }
-    deep := strings.Repeat(`{"next":`, MaximumDepth+1) + `null` + strings.Repeat(`}`, MaximumDepth+1)
-    var root node
-    if decodeErr := Decode([]byte(deep), &root); nil == decodeErr || false == strings.Contains(decodeErr.Error(), "nests deeper") {
-        t.Fatalf("expected a struct chain nested past the maximum refused, got %v", decodeErr)
-    }
-
-    shallow := strings.Repeat(`{"next":`, MaximumDepth-1) + `null` + strings.Repeat(`}`, MaximumDepth-1)
-    if decodeErr := Decode([]byte(shallow), &root); nil != decodeErr {
-        t.Fatalf("expected a chain within the maximum decoded, got %v", decodeErr)
-    }
-}
-
-func TestEncodeMarked_TheMarkerComesFirstAndTheValueKeepsItsKeys(t *testing.T) {
-    encoded, encodeErr := EncodeMarked(exactActor{Identifier: "a"}, "_melody", 4)
-    if nil != encodeErr {
-        t.Fatalf("unexpected encode error: %v", encodeErr)
-    }
-    if `{"_melody":4,"identifier":"a"}` != string(encoded) {
-        t.Fatalf("unexpected encoding %s", encoded)
-    }
-
-    empty, emptyErr := EncodeMarked(struct{}{}, "_melody", 4)
-    if nil != emptyErr || `{"_melody":4}` != string(empty) {
-        t.Fatalf("expected an empty object to carry the marker alone, got %s %v", empty, emptyErr)
-    }
-
-    object, splitErr := SplitObject(encoded)
-    if nil != splitErr {
-        t.Fatalf("unexpected split error: %v", splitErr)
-    }
-    version, marked, markerErr := ReadMarker(object, "_melody")
-    if nil != markerErr || false == marked || 4 != version {
-        t.Fatalf("expected the marker read back, got %d %t %v", version, marked, markerErr)
-    }
-}
-
 func TestEncodeMarked_AValueThatIsNotAnObjectOrCarriesTheKeyIsRefused(t *testing.T) {
     for _, value := range []any{"text", 4, []string{"a"}, nil} {
         if _, encodeErr := EncodeMarked(value, "_melody", 4); nil == encodeErr {
@@ -292,12 +246,203 @@ func TestEncodeMarked_AValueThatIsNotAnObjectOrCarriesTheKeyIsRefused(t *testing
     }
 }
 
-func TestReadMarker_AnAbsentMarkerIsUnmarkedAndANonIntegerIsRefused(t *testing.T) {
+func TestDecode_ADeepImpersonationChainCostsTheLengthOfThePayload(t *testing.T) {
+    depth := 9000
+    payload := []byte(strings.Repeat(`{"identifier":"x","impersonator":`, depth) + `null` + strings.Repeat(`}`, depth))
+
+    started := time.Now()
+    var actor exactActor
+    if decodeErr := Decode(payload, &actor); nil != decodeErr {
+        t.Fatalf("unexpected decode error: %v", decodeErr)
+    }
+    elapsed := time.Since(started)
+
+    reference := time.Now()
+    var plain exactActor
+    _ = json.Unmarshal(payload, &plain)
+    plainElapsed := time.Since(reference)
+
+    /* a walk that reparsed each level would cost thousands of json.Unmarshal calls here */
+    if elapsed > 50*plainElapsed+50*time.Millisecond {
+        t.Fatalf("expected the exact decoding within a small multiple of json.Unmarshal, got %v against %v", elapsed, plainElapsed)
+    }
+
+    if "x" != actor.Identifier || nil == actor.Impersonator {
+        t.Fatalf("expected the chain decoded, got %+v", actor)
+    }
+}
+
+func TestDecode_APayloadNestedPastEncodingJsonsLimitAnswersItsError(t *testing.T) {
+    payload := []byte(strings.Repeat(`{"impersonator":`, 10001) + `null` + strings.Repeat(`}`, 10001))
+
+    var actor exactActor
+    decodeErr := Decode(payload, &actor)
+    plainErr := json.Unmarshal(payload, &exactActor{})
+    if nil == decodeErr || nil == plainErr || plainErr.Error() != decodeErr.Error() {
+        t.Fatalf("expected json.Unmarshal's own error, got %v against %v", decodeErr, plainErr)
+    }
+}
+
+type exactInner struct {
+    Name string `json:"name"`
+}
+
+func TestDecode_AnInterfaceHoldingAPointerIsFollowedAsJsonUnmarshalFollowsIt(t *testing.T) {
+    held := &exactInner{}
+    var target any = held
+    if decodeErr := Decode([]byte(`{"NAME":"smuggled","name":"kept"}`), &target); nil != decodeErr {
+        t.Fatalf("unexpected decode error: %v", decodeErr)
+    }
+    if "kept" != held.Name {
+        t.Fatalf("expected the held pointer decoded by its exact key, got %q", held.Name)
+    }
+
+    otherCase := &exactInner{}
+    var otherCaseTarget any = otherCase
+    _ = Decode([]byte(`{"NAME":"smuggled"}`), &otherCaseTarget)
+    if "" != otherCase.Name {
+        t.Fatalf("expected a key in another case left out under a held pointer, got %q", otherCase.Name)
+    }
+
+    type holder struct {
+        Free any `json:"free"`
+    }
+    fieldHeld := &exactInner{}
+    value := holder{Free: fieldHeld}
+    _ = Decode([]byte(`{"free":{"NAME":"smuggled"}}`), &value)
+    if "" != fieldHeld.Name {
+        t.Fatalf("expected a key in another case left out under a field holding a pointer, got %q", fieldHeld.Name)
+    }
+
+    slice := []any{&exactInner{}}
+    _ = Decode([]byte(`[{"NAME":"smuggled"}]`), &slice)
+    if pointer, isPointer := slice[0].(*exactInner); false == isPointer || "" != pointer.Name {
+        t.Fatalf("expected a key in another case left out under a slice element holding a pointer, got %#v", slice[0])
+    }
+}
+
+func TestDecode_ARawValueReceivesItsOriginalBytes(t *testing.T) {
+    type holder struct {
+        Raw  json.RawMessage `json:"raw"`
+        Self selfDecoding    `json:"self"`
+    }
+
+    payload := []byte(`{"raw": {"k" : "<a> & b", "n": 1.0}, "self": {"k" : "<a>"}}`)
+
+    var exact holder
+    if decodeErr := Decode(payload, &exact); nil != decodeErr {
+        t.Fatalf("unexpected decode error: %v", decodeErr)
+    }
+
+    var plain holder
+    _ = json.Unmarshal(payload, &plain)
+
+    if string(plain.Raw) != string(exact.Raw) || plain.Self.received != exact.Self.received || `{"k" : "<a> & b", "n": 1.0}` != string(exact.Raw) {
+        t.Fatalf("expected the original bytes, got %s / %s against %s / %s", exact.Raw, exact.Self.received, plain.Raw, plain.Self.received)
+    }
+}
+
+func TestDecode_ARepeatedKeyIsReadAsJsonUnmarshalReadsIt(t *testing.T) {
+    type nested struct {
+        X int `json:"x"`
+        Y int `json:"y"`
+    }
+    type holder struct {
+        A nested         `json:"a"`
+        M map[string]int `json:"m"`
+        N int            `json:"n"`
+    }
+
+    for _, payload := range []string{
+        `{"a":{"x":1},"a":{"y":2},"m":{"p":1},"m":{"q":2}}`,
+        `{"n":"bad","n":2}`,
+    } {
+        var exact holder
+        exactErr := Decode([]byte(payload), &exact)
+
+        var plain holder
+        plainErr := json.Unmarshal([]byte(payload), &plain)
+
+        if (nil == exactErr) != (nil == plainErr) || exact.A != plain.A || exact.N != plain.N || len(exact.M) != len(plain.M) {
+            t.Fatalf("%s: expected %+v %v, got %+v %v", payload, plain, plainErr, exact, exactErr)
+        }
+    }
+}
+
+func TestDecode_AnEscapedKeyIsComparedResolved(t *testing.T) {
+    var inner exactInner
+    if decodeErr := Decode([]byte(`{"n\u0061me":"escaped"}`), &inner); nil != decodeErr || "escaped" != inner.Name {
+        t.Fatalf("expected the escaped key resolved to its exact name, got %+v %v", inner, decodeErr)
+    }
+
+    var otherCase exactInner
+    _ = Decode([]byte(`{"N\u0061ME":"smuggled"}`), &otherCase)
+    if "" != otherCase.Name {
+        t.Fatalf("expected an escaped key in another case left out, got %q", otherCase.Name)
+    }
+}
+
+func TestDecode_AnInvalidTagNameAndATaggedUnexportedEmbeddedStructFollowEncodingJson(t *testing.T) {
+    type invalidTag struct {
+        Field string `json:"na\"me"`
+    }
+
+    var exactInvalid, plainInvalid invalidTag
+    _ = Decode([]byte(`{"Field":"v"}`), &exactInvalid)
+    _ = json.Unmarshal([]byte(`{"Field":"v"}`), &plainInvalid)
+    if plainInvalid != exactInvalid || "v" != exactInvalid.Field {
+        t.Fatalf("expected an invalid tag name to leave the Go name, got %+v against %+v", exactInvalid, plainInvalid)
+    }
+
+    type hidden struct {
+        X int `json:"x"`
+    }
+    type taggedEmbedded struct {
+        hidden `json:"inner"`
+    }
+
+    var exactEmbedded, plainEmbedded taggedEmbedded
+    exactErr := Decode([]byte(`{"inner":{"x":7}}`), &exactEmbedded)
+    plainErr := json.Unmarshal([]byte(`{"inner":{"x":7}}`), &plainEmbedded)
+    if plainEmbedded != exactEmbedded || (nil == exactErr) != (nil == plainErr) {
+        t.Fatalf("expected a tagged unexported embedded struct read as encoding/json reads it, got %+v %v against %+v %v", exactEmbedded, exactErr, plainEmbedded, plainErr)
+    }
+}
+
+func TestDecode_AMalformedPayloadAnswersJsonUnmarshalsError(t *testing.T) {
+    for _, payload := range []string{`{"name":`, ``, `{"name":"a"} trailing`, `[1,]`} {
+        var exact, plain exactInner
+        exactErr := Decode([]byte(payload), &exact)
+        plainErr := json.Unmarshal([]byte(payload), &plain)
+        if nil == exactErr || plainErr.Error() != exactErr.Error() {
+            t.Fatalf("%q: expected %v, got %v", payload, plainErr, exactErr)
+        }
+    }
+}
+
+func TestEncodeMarked_TheMarkerComesFirstAndTheValueKeepsItsKeys(t *testing.T) {
+    encoded, encodeErr := EncodeMarked(exactActor{Identifier: "a"}, "_melody", 4)
+    if nil != encodeErr || `{"_melody":4,"identifier":"a"}` != string(encoded) {
+        t.Fatalf("unexpected encoding %s %v", encoded, encodeErr)
+    }
+
+    empty, emptyErr := EncodeMarked(struct{}{}, "_melody", 4)
+    if nil != emptyErr || `{"_melody":4}` != string(empty) {
+        t.Fatalf("expected an empty object to carry the marker alone, got %s %v", empty, emptyErr)
+    }
+
+    version, marked, markerErr := ReadMarker(encoded, "_melody")
+    if nil != markerErr || false == marked || 4 != version {
+        t.Fatalf("expected the marker read back, got %d %t %v", version, marked, markerErr)
+    }
+}
+
+func TestReadMarker_AnAbsentMarkerIsUnmarkedAndAnUnreadableOneIsRefused(t *testing.T) {
     for _, testCase := range []struct {
-        payload  string
-        version  int
-        marked   bool
-        refused  bool
+        payload string
+        version int
+        marked  bool
+        refused bool
     }{
         {payload: `{"a":1}`, marked: false},
         {payload: `{"_MELODY":4}`, marked: false},
@@ -305,36 +450,19 @@ func TestReadMarker_AnAbsentMarkerIsUnmarkedAndANonIntegerIsRefused(t *testing.T
         {payload: `{"_melody":"4"}`, marked: true, refused: true},
         {payload: `{"_melody":4.0}`, marked: true, refused: true},
         {payload: `{"_melody":null}`, marked: true, refused: true},
+        {payload: `{"_melody":4,"_melody":4}`, marked: true, refused: true},
+        {payload: `{"_melody":3,"_melody":4}`, marked: true, refused: true},
+        {payload: `{"a":{"_melody":4}}`, marked: false},
     } {
-        object, splitErr := SplitObject([]byte(testCase.payload))
-        if nil != splitErr {
-            t.Fatalf("unexpected split error: %v", splitErr)
-        }
-
-        version, marked, markerErr := ReadMarker(object, "_melody")
-        if testCase.marked != marked || testCase.refused != (nil != markerErr) || testCase.version != version {
+        version, marked, markerErr := ReadMarker([]byte(testCase.payload), "_melody")
+        if testCase.marked != marked || testCase.refused != (nil != markerErr) || (false == testCase.refused && testCase.version != version) {
             t.Fatalf("%s: expected %d %t refused=%t, got %d %t %v", testCase.payload, testCase.version, testCase.marked, testCase.refused, version, marked, markerErr)
         }
     }
-}
 
-func TestSplitObject_APayloadThatIsNotAnObjectIsRefused(t *testing.T) {
     for _, payload := range []string{`[]`, `"x"`, `null`, ``, `{`} {
-        if _, splitErr := SplitObject([]byte(payload)); nil == splitErr {
-            t.Fatalf("expected %q refused", payload)
+        if _, _, markerErr := ReadMarker([]byte(payload), "_melody"); nil == markerErr {
+            t.Fatalf("%q: expected a payload that is not an object refused", payload)
         }
-    }
-}
-
-func TestDecodeObject_DecodesTheSplitKeysUnderTheExactRule(t *testing.T) {
-    object, _ := SplitObject([]byte(`{"identifier":"a","Identifier":"b"}`))
-
-    var actor exactActor
-    if decodeErr := DecodeObject(object, &actor); nil != decodeErr || "a" != actor.Identifier {
-        t.Fatalf("expected the exact key decoded, got %+v %v", actor, decodeErr)
-    }
-
-    if decodeErr := DecodeObject(object, actor); nil == decodeErr {
-        t.Fatalf("expected a non-pointer target refused")
     }
 }

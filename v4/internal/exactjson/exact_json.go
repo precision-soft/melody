@@ -9,13 +9,11 @@ import (
     "strconv"
     "strings"
     "sync"
+    "unicode"
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
-
-/* MaximumDepth bounds the objects and arrays nested in one payload the exact decoding walks, so a hostile payload cannot make the walk reparse it once per level */
-const MaximumDepth = 512
 
 var (
     jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
@@ -24,48 +22,21 @@ var (
     structFieldsCache sync.Map
 )
 
-/* Decode decodes payload into target the way json.Unmarshal does, except that an object key decoded into a struct must equal the field's json name exactly: a key spelled with another case, which json.Unmarshal would match, is ignored like an unknown key. A map keeps every key, and a type that decodes itself (json.Unmarshaler, encoding.TextUnmarshaler) receives its value untouched. */
+/* Decode decodes payload into target the way json.Unmarshal does, except that an object key decoded into a struct field must equal the field's json name exactly: a key spelled with another case, which json.Unmarshal would match, is left out like an unknown key. The payload is walked once beside the target's types and the values it already holds, an interface holding a pointer followed as json.Unmarshal follows it, and json.Unmarshal reads the kept members as they were written: a map keeps every key, a repeated key keeps every occurrence in its order, and a value a type decodes itself (json.Unmarshaler, encoding.TextUnmarshaler, json.RawMessage) receives its original bytes. A malformed payload answers json.Unmarshal's own error. */
 func Decode(payload []byte, target any) error {
     targetValue := reflect.ValueOf(target)
     if nil == target || reflect.Pointer != targetValue.Kind() || true == targetValue.IsNil() {
         return exception.NewError("the exact json target must be a non-nil pointer", nil, nil)
     }
 
-    cleaned, cleanErr := clean(payload, targetValue.Type().Elem(), 0)
-    if nil != cleanErr {
-        return cleanErr
+    if false == json.Valid(payload) {
+        return json.Unmarshal(payload, target)
     }
 
-    return json.Unmarshal(cleaned, target)
-}
+    walker := &exactWalker{input: payload, output: make([]byte, 0, len(payload))}
+    walker.value(targetValue.Type().Elem(), targetValue.Elem())
 
-/* DecodeObject decodes an object already split into its top-level keys into target, under the rule of Decode; the caller that read a key of its own, a marker say, does not split the payload twice */
-func DecodeObject(object map[string]json.RawMessage, target any) error {
-    targetValue := reflect.ValueOf(target)
-    if nil == target || reflect.Pointer != targetValue.Kind() || true == targetValue.IsNil() {
-        return exception.NewError("the exact json target must be a non-nil pointer", nil, nil)
-    }
-
-    cleaned, cleanErr := cleanObject(object, targetValue.Type().Elem(), 0)
-    if nil != cleanErr {
-        return cleanErr
-    }
-
-    return json.Unmarshal(cleaned, target)
-}
-
-/* SplitObject answers the top-level keys of a json object; a payload that is not one is refused */
-func SplitObject(payload []byte) (map[string]json.RawMessage, error) {
-    if '{' != firstByte(payload) {
-        return nil, exception.NewError("the payload is not a json object", nil, nil)
-    }
-
-    object := map[string]json.RawMessage{}
-    if unmarshalErr := json.Unmarshal(payload, &object); nil != unmarshalErr {
-        return nil, unmarshalErr
-    }
-
-    return object, nil
+    return json.Unmarshal(walker.output, target)
 }
 
 /* EncodeMarked encodes value, which must encode as a json object, with markerKey set to version before its own keys; a value that already carries markerKey is refused, so the marker is never written twice */
@@ -75,21 +46,23 @@ func EncodeMarked(value any, markerKey string, version int) ([]byte, error) {
         return nil, marshalErr
     }
 
-    object, splitErr := SplitObject(encoded)
-    if nil != splitErr {
+    keys, keysErr := TopLevelKeys(encoded)
+    if nil != keysErr {
         return nil, exception.NewError(
             "a marked payload must encode as a json object",
             exceptioncontract.Context{"type": fmt.Sprintf("%T", value)},
-            splitErr,
+            keysErr,
         )
     }
 
-    if _, carried := object[markerKey]; true == carried {
-        return nil, exception.NewError(
-            "a marked payload must not carry the marker key itself",
-            exceptioncontract.Context{"type": fmt.Sprintf("%T", value), "key": markerKey},
-            nil,
-        )
+    for _, key := range keys {
+        if markerKey == key {
+            return nil, exception.NewError(
+                "a marked payload must not carry the marker key itself",
+                exceptioncontract.Context{"type": fmt.Sprintf("%T", value), "key": markerKey},
+                nil,
+            )
+        }
     }
 
     marker, _ := json.Marshal(markerKey)
@@ -100,139 +73,386 @@ func EncodeMarked(value any, markerKey string, version int) ([]byte, error) {
     buffer.Write(marker)
     buffer.WriteByte(':')
     buffer.WriteString(strconv.Itoa(version))
-    if 0 < len(object) {
+    if 0 < len(keys) {
         buffer.WriteByte(',')
-        buffer.Write(bytes.TrimSpace(encoded)[1:])
-    } else {
-        buffer.WriteByte('}')
     }
+    buffer.Write(bytes.TrimSpace(encoded)[1:])
 
     return buffer.Bytes(), nil
 }
 
-/* ReadMarker answers the version markerKey carries in an object, false when the key is absent; a marker that is not a json integer is refused */
-func ReadMarker(object map[string]json.RawMessage, markerKey string) (int, bool, error) {
-    raw, carried := object[markerKey]
-    if false == carried {
-        return 0, false, nil
+/* ReadMarker answers the version markerKey carries at the top level of a json object, false when the key is absent; a payload that is not an object, a marker that is not a json integer and a marker written twice are refused */
+func ReadMarker(payload []byte, markerKey string) (int, bool, error) {
+    members, membersErr := topLevelMembers(payload)
+    if nil != membersErr {
+        return 0, false, membersErr
     }
 
-    version, parseErr := strconv.Atoi(string(bytes.TrimSpace(raw)))
-    if nil != parseErr {
-        return 0, true, exception.NewError(
-            "the format marker is not an integer",
-            exceptioncontract.Context{"key": markerKey},
-            parseErr,
-        )
+    version := 0
+    marked := false
+    for _, member := range members {
+        if markerKey != member.key {
+            continue
+        }
+
+        if true == marked {
+            return 0, true, exception.NewError("the format marker is written twice", exceptioncontract.Context{"key": markerKey}, nil)
+        }
+        marked = true
+
+        parsed, parseErr := strconv.Atoi(string(member.value))
+        if nil != parseErr {
+            return 0, true, exception.NewError("the format marker is not an integer", exceptioncontract.Context{"key": markerKey}, parseErr)
+        }
+        version = parsed
     }
 
-    return version, true, nil
+    return version, marked, nil
 }
 
-func clean(raw []byte, targetType reflect.Type, depth int) ([]byte, error) {
-    for reflect.Pointer == targetType.Kind() {
-        if true == decodesItself(targetType) {
-            return raw, nil
-        }
-        targetType = targetType.Elem()
+/* TopLevelKeys answers the keys of a json object in their order, a repeated key as often as it is written; a payload that is not an object is refused */
+func TopLevelKeys(payload []byte) ([]string, error) {
+    members, membersErr := topLevelMembers(payload)
+    if nil != membersErr {
+        return nil, membersErr
     }
 
-    if true == decodesItself(targetType) {
-        return raw, nil
+    keys := make([]string, 0, len(members))
+    for _, member := range members {
+        keys = append(keys, member.key)
+    }
+
+    return keys, nil
+}
+
+type objectMember struct {
+    key   string
+    value []byte
+}
+
+func topLevelMembers(payload []byte) ([]objectMember, error) {
+    if false == json.Valid(payload) {
+        var discarded any
+
+        return nil, exception.NewError("the payload is not valid json", nil, json.Unmarshal(payload, &discarded))
+    }
+
+    walker := &exactWalker{input: payload}
+    walker.skipSpace()
+    if '{' != walker.input[walker.position] {
+        return nil, exception.NewError("the payload is not a json object", nil, nil)
+    }
+
+    members := []objectMember{}
+    walker.position++
+    for {
+        walker.skipSpace()
+        if '}' == walker.input[walker.position] {
+            return members, nil
+        }
+
+        keyStart := walker.position
+        walker.skipString()
+        key := unquoteKey(walker.input[keyStart:walker.position])
+        walker.skipSpace()
+        walker.position++
+        walker.skipSpace()
+
+        valueStart := walker.position
+        walker.skipValue()
+        members = append(members, objectMember{key: key, value: walker.input[valueStart:walker.position]})
+
+        walker.skipSpace()
+        if ',' == walker.input[walker.position] {
+            walker.position++
+        }
+    }
+}
+
+/* exactWalker copies a valid json document member by member, leaving out the struct members whose key is no field's exact name; it never reparses what it copied, so its cost is the document's length */
+type exactWalker struct {
+    input    []byte
+    position int
+    output   []byte
+}
+
+func (instance *exactWalker) value(targetType reflect.Type, targetValue reflect.Value) {
+    instance.skipSpace()
+
+    if 'n' == instance.input[instance.position] {
+        instance.copyValue()
+
+        return
+    }
+
+    for {
+        if true == decodesItself(targetType) {
+            instance.copyValue()
+
+            return
+        }
+
+        if reflect.Pointer == targetType.Kind() {
+            if true == targetValue.IsValid() && false == targetValue.IsNil() {
+                targetValue = targetValue.Elem()
+            } else {
+                targetValue = reflect.Value{}
+            }
+            targetType = targetType.Elem()
+
+            continue
+        }
+
+        /* json.Unmarshal decodes into the pointer a non-nil interface already holds */
+        if reflect.Interface == targetType.Kind() {
+            if true == targetValue.IsValid() && false == targetValue.IsNil() {
+                held := targetValue.Elem()
+                if reflect.Pointer == held.Kind() && false == held.IsNil() {
+                    targetType = held.Type()
+                    targetValue = held
+
+                    continue
+                }
+            }
+
+            instance.copyValue()
+
+            return
+        }
+
+        break
     }
 
     switch targetType.Kind() {
     case reflect.Struct:
-        if '{' != firstByte(raw) {
-            return raw, nil
+        if '{' != instance.input[instance.position] {
+            instance.copyValue()
+
+            return
         }
 
-        object := map[string]json.RawMessage{}
-        if unmarshalErr := json.Unmarshal(raw, &object); nil != unmarshalErr {
-            return nil, unmarshalErr
-        }
-
-        return cleanObject(object, targetType, depth)
+        instance.structObject(targetType, targetValue)
     case reflect.Map:
-        if '{' != firstByte(raw) {
-            return raw, nil
+        if '{' != instance.input[instance.position] {
+            instance.copyValue()
+
+            return
         }
 
-        if MaximumDepth <= depth {
-            return nil, tooDeep()
-        }
-
-        object := map[string]json.RawMessage{}
-        if unmarshalErr := json.Unmarshal(raw, &object); nil != unmarshalErr {
-            return nil, unmarshalErr
-        }
-
-        for key, value := range object {
-            cleanedValue, cleanErr := clean(value, targetType.Elem(), depth+1)
-            if nil != cleanErr {
-                return nil, cleanErr
-            }
-            object[key] = cleanedValue
-        }
-
-        return json.Marshal(object)
+        instance.mapObject(targetType)
     case reflect.Slice, reflect.Array:
-        if '[' != firstByte(raw) {
-            return raw, nil
+        if '[' != instance.input[instance.position] {
+            instance.copyValue()
+
+            return
         }
 
-        if MaximumDepth <= depth {
-            return nil, tooDeep()
-        }
-
-        var elements []json.RawMessage
-        if unmarshalErr := json.Unmarshal(raw, &elements); nil != unmarshalErr {
-            return nil, unmarshalErr
-        }
-
-        for index, element := range elements {
-            cleanedElement, cleanErr := clean(element, targetType.Elem(), depth+1)
-            if nil != cleanErr {
-                return nil, cleanErr
-            }
-            elements[index] = cleanedElement
-        }
-
-        return json.Marshal(elements)
+        instance.array(targetType, targetValue)
     default:
-        return raw, nil
+        instance.copyValue()
     }
 }
 
-func cleanObject(object map[string]json.RawMessage, structType reflect.Type, depth int) ([]byte, error) {
-    for reflect.Pointer == structType.Kind() {
-        structType = structType.Elem()
-    }
-
-    if reflect.Struct != structType.Kind() || true == decodesItself(structType) {
-        return json.Marshal(object)
-    }
-
-    if MaximumDepth <= depth {
-        return nil, tooDeep()
-    }
-
+func (instance *exactWalker) structObject(structType reflect.Type, structValue reflect.Value) {
     fields := structFields(structType)
-    kept := make(map[string]json.RawMessage, len(object))
-    for key, value := range object {
-        fieldType, known := fields[key]
-        if false == known {
-            continue
+
+    instance.output = append(instance.output, '{')
+    instance.position++
+    first := true
+
+    for {
+        instance.skipSpace()
+        if '}' == instance.input[instance.position] {
+            instance.position++
+            instance.output = append(instance.output, '}')
+
+            return
         }
 
-        cleanedValue, cleanErr := clean(value, fieldType, depth+1)
-        if nil != cleanErr {
-            return nil, cleanErr
+        keyStart := instance.position
+        instance.skipString()
+        keyEnd := instance.position
+        instance.skipSpace()
+        instance.position++
+
+        field, known := fields[unquoteKey(instance.input[keyStart:keyEnd])]
+        if true == known {
+            if false == first {
+                instance.output = append(instance.output, ',')
+            }
+            first = false
+
+            instance.output = append(instance.output, instance.input[keyStart:keyEnd]...)
+            instance.output = append(instance.output, ':')
+
+            fieldValue := reflect.Value{}
+            if true == structValue.IsValid() {
+                if reached, reachErr := structValue.FieldByIndexErr(field.index); nil == reachErr {
+                    fieldValue = reached
+                }
+            }
+
+            instance.value(field.fieldType, fieldValue)
+        } else {
+            instance.skipSpace()
+            instance.skipValue()
         }
-        kept[key] = cleanedValue
+
+        instance.skipSpace()
+        if ',' == instance.input[instance.position] {
+            instance.position++
+        }
+    }
+}
+
+/* json.Unmarshal decodes every map element into a fresh value, so no held value guides the walk below a map */
+func (instance *exactWalker) mapObject(mapType reflect.Type) {
+    instance.output = append(instance.output, '{')
+    instance.position++
+    first := true
+
+    for {
+        instance.skipSpace()
+        if '}' == instance.input[instance.position] {
+            instance.position++
+            instance.output = append(instance.output, '}')
+
+            return
+        }
+
+        if false == first {
+            instance.output = append(instance.output, ',')
+        }
+        first = false
+
+        keyStart := instance.position
+        instance.skipString()
+        instance.output = append(instance.output, instance.input[keyStart:instance.position]...)
+        instance.output = append(instance.output, ':')
+        instance.skipSpace()
+        instance.position++
+
+        instance.value(mapType.Elem(), reflect.Value{})
+
+        instance.skipSpace()
+        if ',' == instance.input[instance.position] {
+            instance.position++
+        }
+    }
+}
+
+/* json.Unmarshal decodes an element of a slice or an array into the element already there */
+func (instance *exactWalker) array(arrayType reflect.Type, arrayValue reflect.Value) {
+    instance.output = append(instance.output, '[')
+    instance.position++
+    index := 0
+
+    for {
+        instance.skipSpace()
+        if ']' == instance.input[instance.position] {
+            instance.position++
+            instance.output = append(instance.output, ']')
+
+            return
+        }
+
+        if 0 < index {
+            instance.output = append(instance.output, ',')
+        }
+
+        elementValue := reflect.Value{}
+        if true == arrayValue.IsValid() && index < arrayValue.Len() {
+            elementValue = arrayValue.Index(index)
+        }
+
+        instance.value(arrayType.Elem(), elementValue)
+        index++
+
+        instance.skipSpace()
+        if ',' == instance.input[instance.position] {
+            instance.position++
+        }
+    }
+}
+
+func (instance *exactWalker) copyValue() {
+    start := instance.position
+    instance.skipValue()
+    instance.output = append(instance.output, instance.input[start:instance.position]...)
+}
+
+func (instance *exactWalker) skipSpace() {
+    for instance.position < len(instance.input) {
+        switch instance.input[instance.position] {
+        case ' ', '\t', '\r', '\n':
+            instance.position++
+        default:
+            return
+        }
+    }
+}
+
+/* the document is valid json, checked before any walk, so a value ends where its brackets balance */
+func (instance *exactWalker) skipValue() {
+    switch instance.input[instance.position] {
+    case '"':
+        instance.skipString()
+    case '{', '[':
+        depth := 0
+        for {
+            switch instance.input[instance.position] {
+            case '"':
+                instance.skipString()
+
+                continue
+            case '{', '[':
+                depth++
+            case '}', ']':
+                depth--
+            }
+            instance.position++
+
+            if 0 == depth {
+                return
+            }
+        }
+    default:
+        for instance.position < len(instance.input) {
+            switch instance.input[instance.position] {
+            case ',', '}', ']', ' ', '\t', '\r', '\n':
+                return
+            }
+            instance.position++
+        }
+    }
+}
+
+func (instance *exactWalker) skipString() {
+    instance.position++
+    for {
+        switch instance.input[instance.position] {
+        case '\\':
+            instance.position += 2
+        case '"':
+            instance.position++
+
+            return
+        default:
+            instance.position++
+        }
+    }
+}
+
+/* the key as json.Unmarshal compares it, its escapes resolved */
+func unquoteKey(quoted []byte) string {
+    if -1 == bytes.IndexByte(quoted, '\\') {
+        return string(quoted[1 : len(quoted)-1])
     }
 
-    return json.Marshal(kept)
+    var key string
+    _ = json.Unmarshal(quoted, &key)
+
+    return key
 }
 
 func decodesItself(targetType reflect.Type) bool {
@@ -240,7 +460,7 @@ func decodesItself(targetType reflect.Type) bool {
         return true
     }
 
-    if reflect.Pointer != targetType.Kind() {
+    if reflect.Pointer != targetType.Kind() && reflect.Interface != targetType.Kind() {
         pointerType := reflect.PointerTo(targetType)
 
         return true == pointerType.Implements(jsonUnmarshalerType) || true == pointerType.Implements(textUnmarshalerType)
@@ -252,24 +472,23 @@ func decodesItself(targetType reflect.Type) bool {
 type structField struct {
     name      string
     fieldType reflect.Type
-    depth     int
+    index     []int
     tagged    bool
 }
 
-/* structFields answers the json names encoding/json decodes into a struct, with the type each decodes as: the exported fields under their tag name or their Go name, the fields of an embedded struct promoted unless a shallower field or a tagged one at the same depth takes the name, and a name two untagged fields share at the same depth dropped, as encoding/json drops it */
-func structFields(structType reflect.Type) map[string]reflect.Type {
+/* structFields answers the json names encoding/json decodes into a struct, by encoding/json's own rules: an exported field, or an unexported embedded struct, under its valid tag name or its Go name; the fields of an untagged embedded struct promoted; the shallowest field taking a name, a tagged one winning at the same depth, and a name two fields share otherwise dropped */
+func structFields(structType reflect.Type) map[string]structField {
     if cached, found := structFieldsCache.Load(structType); true == found {
-        return cached.(map[string]reflect.Type)
+        return cached.(map[string]structField)
     }
 
     collected := map[string][]structField{}
-    collectStructFields(structType, 0, map[reflect.Type]bool{}, collected)
+    collectStructFields(structType, nil, map[reflect.Type]bool{}, collected)
 
-    fields := make(map[string]reflect.Type, len(collected))
+    fields := make(map[string]structField, len(collected))
     for name, candidates := range collected {
-        dominant, found := dominantField(candidates)
-        if true == found {
-            fields[name] = dominant.fieldType
+        if dominant, found := dominantField(candidates); true == found {
+            fields[name] = dominant
         }
     }
 
@@ -278,41 +497,50 @@ func structFields(structType reflect.Type) map[string]reflect.Type {
     return fields
 }
 
-func collectStructFields(structType reflect.Type, depth int, visiting map[reflect.Type]bool, collected map[string][]structField) {
+func collectStructFields(structType reflect.Type, parentIndex []int, visiting map[reflect.Type]bool, collected map[string][]structField) {
     if true == visiting[structType] {
         return
     }
     visiting[structType] = true
     defer delete(visiting, structType)
 
-    for index := 0; index < structType.NumField(); index++ {
-        field := structType.Field(index)
-        tag := field.Tag.Get("json")
-        if "-" == tag {
-            continue
+    for position := 0; position < structType.NumField(); position++ {
+        field := structType.Field(position)
+
+        fieldType := field.Type
+        if true == field.Anonymous && reflect.Pointer == fieldType.Kind() {
+            fieldType = fieldType.Elem()
         }
 
-        name, _, _ := strings.Cut(tag, ",")
-        tagged := "" != name
-
         if true == field.Anonymous {
-            embeddedType := field.Type
-            if reflect.Pointer == embeddedType.Kind() {
-                embeddedType = embeddedType.Elem()
-            }
-
-            if false == tagged && reflect.Struct == embeddedType.Kind() {
-                collectStructFields(embeddedType, depth+1, visiting, collected)
-                continue
-            }
-
-            if false == field.IsExported() {
+            if false == field.IsExported() && reflect.Struct != fieldType.Kind() {
                 continue
             }
         } else if false == field.IsExported() {
             continue
         }
 
+        tag := field.Tag.Get("json")
+        if "-" == tag {
+            continue
+        }
+
+        name, _, _ := strings.Cut(tag, ",")
+        if false == isValidTagName(name) {
+            name = ""
+        }
+
+        index := make([]int, len(parentIndex)+1)
+        copy(index, parentIndex)
+        index[len(parentIndex)] = position
+
+        if "" == name && true == field.Anonymous && reflect.Struct == fieldType.Kind() {
+            collectStructFields(fieldType, index, visiting, collected)
+
+            continue
+        }
+
+        tagged := "" != name
         if false == tagged {
             name = field.Name
         }
@@ -320,23 +548,23 @@ func collectStructFields(structType reflect.Type, depth int, visiting map[reflec
         collected[name] = append(collected[name], structField{
             name:      name,
             fieldType: field.Type,
-            depth:     depth,
+            index:     index,
             tagged:    tagged,
         })
     }
 }
 
 func dominantField(candidates []structField) (structField, bool) {
-    shallowest := candidates[0].depth
+    shallowest := len(candidates[0].index)
     for _, candidate := range candidates[1:] {
-        if candidate.depth < shallowest {
-            shallowest = candidate.depth
+        if len(candidate.index) < shallowest {
+            shallowest = len(candidate.index)
         }
     }
 
     var atDepth []structField
     for _, candidate := range candidates {
-        if shallowest == candidate.depth {
+        if shallowest == len(candidate.index) {
             atDepth = append(atDepth, candidate)
         }
     }
@@ -359,19 +587,19 @@ func dominantField(candidates []structField) (structField, bool) {
     return structField{}, false
 }
 
-func firstByte(raw []byte) byte {
-    trimmed := bytes.TrimLeft(raw, " \t\r\n")
-    if 0 == len(trimmed) {
-        return 0
+/* isValidTagName is encoding/json's rule for a tag name; a name it refuses leaves the field under its Go name */
+func isValidTagName(name string) bool {
+    if "" == name {
+        return false
     }
 
-    return trimmed[0]
-}
+    for _, character := range name {
+        switch {
+        case true == strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", character):
+        case false == unicode.IsLetter(character) && false == unicode.IsDigit(character):
+            return false
+        }
+    }
 
-func tooDeep() error {
-    return exception.NewError(
-        "the payload nests deeper than the exact json decoding admits",
-        exceptioncontract.Context{"maximumDepth": MaximumDepth},
-        nil,
-    )
+    return true
 }

@@ -539,7 +539,7 @@ func TestReadSessionFileAtPath_ReportsAnOpenFailureThatIsNotAMissingFile(t *test
         t.Fatalf("unexpected error seeding the blocking file: %s", writeErr.Error())
     }
 
-    decoded, readErr := readSessionFileAtPath(filepath.Join(blockingFilePath, "session.json"))
+    decoded, readErr := readSessionFileAtPath(filepath.Join(blockingFilePath, "session.json"), sessionSnapshotFormat{})
     if nil == readErr {
         t.Fatalf("expected a path under a regular file to be reported")
     }
@@ -552,7 +552,7 @@ func TestReadSessionFileAtPath_ReportsAnOpenFailureThatIsNotAMissingFile(t *test
         t.Fatalf("expected the open refusal, got %q", readErr.Error())
     }
 
-    empty, missingErr := readSessionFileAtPath(filepath.Join(directory, "never-written.json"))
+    empty, missingErr := readSessionFileAtPath(filepath.Join(directory, "never-written.json"), sessionSnapshotFormat{})
     if nil != missingErr {
         t.Fatalf("expected a missing file to answer an empty store, got %s", missingErr.Error())
     }

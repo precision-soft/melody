@@ -101,6 +101,10 @@ A value deeper than `MaxDepth` maps, structs and lists is written as `...`, whil
 ### Contracts (`serializer/contract`)
 
 - [`type Serializer`](../../serializer/contract/serializer.go)
+- [`type FormatVersion`](../../serializer/contract/format_version.go), [`FormatVersion3`, `FormatVersion4`, `FormatVersionCurrent`](../../serializer/contract/format_version.go) — the format versions of the payloads the framework writes and reads back, a session snapshot, a token store entry, a signed internal request or a backplane event; [`ApplicationConfig.SupportedFormatVersions`](../../application/application_new.go) lists those read back
+- [`FormatMarkerKey`](../../serializer/contract/format_version.go) — `_melody`, the top-level key a marked payload carries its version under
+- [`ErrFormatVersionRefused`](../../serializer/contract/format_version.go) — a payload whose version is not supported, a marker that is not an integer or is written twice, or an unmarked payload of a kind with no third-major form or with `FormatVersion3` not listed
+- [`LegacyFormatReadWarningMessage`](../../serializer/contract/format_version.go) — the warning written once a third-major payload was read and translated, at most once a minute per payload kind for the whole process
 
 ### Serializers (`serializer`)
 
@@ -108,6 +112,11 @@ A value deeper than `MaxDepth` maps, structs and lists is written as `...`, whil
 - [`NewPrettyJsonSerializer`](../../serializer/serializer.go)
 - [`NewPlainTextSerializer(config PlainTextSerializerConfig)`](../../serializer/plain_text_serializer.go)
 - [`type PlainTextSerializerConfig`](../../serializer/plain_text_serializer.go) — the four bounds of the lines a structured value is written as
+
+### Exact json (`serializer`)
+
+- [`DecodeExactJson(payload []byte, target any) error`](../../serializer/json_exact.go) — decodes as `json.Unmarshal` does, except that a key decoded into a struct field must equal its json name exactly, a key in another case left out like an unknown one; one pass over the payload, an interface holding a pointer followed as `json.Unmarshal` follows it, and a value that decodes itself handed its original bytes
+- [`EncodeMarkedJson(value any) ([]byte, error)`](../../serializer/json_exact.go) — encodes a value that encodes as an object with `"_melody": 4` before its own keys, refusing one that is not an object or already carries the key
 
 ### Manager (`serializer`)
 

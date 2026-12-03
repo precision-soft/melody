@@ -68,14 +68,14 @@ func (instance *formatVersionAnsweringKernel) SupportedFormatVersions() []serial
     return instance.supported
 }
 
-func TestSupportedFormatVersionsFromRuntime_AnswersTheConfigurationsVersionsElseTheDefault(t *testing.T) {
+func TestSupportedFormatVersionsFromRuntime_AnswersTheConfigurationsVersionsElseTheCurrentOneAlone(t *testing.T) {
     declared, declaredErr := newFormatVersionedConfiguration(t, []serializercontract.FormatVersion{serializercontract.FormatVersion4})
     if nil != declaredErr {
         t.Fatalf("unexpected configuration error: %v", declaredErr)
     }
 
     var typedNilKernel *formatVersionAnsweringKernel
-    defaults := []serializercontract.FormatVersion{serializercontract.FormatVersion4, serializercontract.FormatVersion3}
+    defaults := []serializercontract.FormatVersion{serializercontract.FormatVersion4}
 
     for _, testCase := range []struct {
         name          string
@@ -97,6 +97,6 @@ func TestSupportedFormatVersionsFromRuntime_AnswersTheConfigurationsVersionsElse
     realRuntime := runtimeOverConfiguration(t, nil)
     foreignRuntime := foreignScopeRuntime{Runtime: realRuntime, scope: typedNilConfigurationScope{Scope: realRuntime.Scope()}}
     if supported := SupportedFormatVersionsFromRuntime(foreignRuntime); false == slices.Equal(defaults, supported) {
-        t.Fatalf("expected the default for a typed-nil configuration, got %v", supported)
+        t.Fatalf("expected the current version alone for a typed-nil configuration, got %v", supported)
     }
 }

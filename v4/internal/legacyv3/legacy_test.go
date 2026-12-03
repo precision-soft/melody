@@ -144,9 +144,11 @@ func TestDecode_AMarkerNamingAnotherVersionIsRefusedWhateverIsSupported(t *testi
         }
     }
 
-    var envelope legacyEnvelope
-    if decodeErr := Decode(PayloadKindHmacEnvelope, []byte(`{"_melody":"4"}`), &envelope, nil, nil); nil == decodeErr || true == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) {
-        t.Fatalf("expected an unreadable marker refused as unreadable, got %v", decodeErr)
+    for _, payload := range []string{`{"_melody":"4"}`, `{"_melody":4.0}`, `{"_melody":null}`, `{"_melody":3,"_melody":4}`, `{"_melody":4,"_melody":4}`} {
+        var envelope legacyEnvelope
+        if decodeErr := Decode(PayloadKindHmacEnvelope, []byte(payload), &envelope, DefaultSupportedFormatVersions(), nil); false == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) {
+            t.Fatalf("%s: expected an unreadable marker refused as a refused version, got %v", payload, decodeErr)
+        }
     }
 }
 
@@ -158,7 +160,7 @@ func TestDecode_AnUnmarkedHmacEnvelopeTranslatesTheActorChainAndWarnsOncePerInte
     payload := []byte(`{"app":"billing","nonce":"n","actor":{"Identifier":"user-1","Type":"user","Roles":["ROLE_USER"],"Attributes":{"Tenant":"t1"},"Impersonator":{"Identifier":"admin","Type":"user","Impersonator":{"Identifier":"root","Type":"system"}}}}`)
 
     var envelope legacyEnvelope
-    if decodeErr := Decode(PayloadKindHmacEnvelope, payload, &envelope, nil, logger); nil != decodeErr {
+    if decodeErr := Decode(PayloadKindHmacEnvelope, payload, &envelope, DefaultSupportedFormatVersions(), logger); nil != decodeErr {
         t.Fatalf("unexpected decode error: %v", decodeErr)
     }
 
@@ -171,20 +173,20 @@ func TestDecode_AnUnmarkedHmacEnvelopeTranslatesTheActorChainAndWarnsOncePerInte
     }
 
     warnings := logger.warnings()
-    if 1 != len(warnings) || LegacyReadWarningMessage != warnings[0].message || string(PayloadKindHmacEnvelope) != warnings[0].context["kind"] || 3 != warnings[0].context["version"] {
+    if 1 != len(warnings) || serializercontract.LegacyFormatReadWarningMessage != warnings[0].message || string(PayloadKindHmacEnvelope) != warnings[0].context["kind"] || 3 != warnings[0].context["version"] {
         t.Fatalf("expected one warning naming the kind and the version, got %+v", warnings)
     }
 
     current = current.Add(LegacyReadWarningInterval - time.Nanosecond)
-    _ = Decode(PayloadKindHmacEnvelope, payload, &envelope, nil, logger)
+    _ = Decode(PayloadKindHmacEnvelope, payload, &envelope, DefaultSupportedFormatVersions(), logger)
     var snapshot legacySnapshot
-    _ = Decode(PayloadKindSessionSnapshot, []byte(`{}`), &snapshot, nil, logger)
+    _ = Decode(PayloadKindSessionSnapshot, []byte(`{}`), &snapshot, DefaultSupportedFormatVersions(), logger)
     if 2 != len(logger.warnings()) || string(PayloadKindSessionSnapshot) != logger.warnings()[1].context["kind"] {
         t.Fatalf("expected the second read of the kind quiet inside the interval and another kind warned, got %+v", logger.warnings())
     }
 
     current = current.Add(time.Nanosecond)
-    _ = Decode(PayloadKindHmacEnvelope, payload, &envelope, nil, logger)
+    _ = Decode(PayloadKindHmacEnvelope, payload, &envelope, DefaultSupportedFormatVersions(), logger)
     if 3 != len(logger.warnings()) {
         t.Fatalf("expected the kind warned again once the interval passed, got %+v", logger.warnings())
     }
@@ -220,7 +222,7 @@ func TestDecode_AThirdMajorSessionSnapshotMovesUnderTheSessionsKey(t *testing.T)
         PayloadKindSessionSnapshot,
         []byte(`{"session-a":{"data":{"Cart":[1]},"expiresAt":1764763200000000000},"session-b":{"data":{},"expiresAt":0}}`),
         &snapshot,
-        nil,
+        DefaultSupportedFormatVersions(),
         nil,
     )
     if nil != decodeErr {
@@ -239,7 +241,7 @@ func TestDecode_AThirdMajorServerSentEventTranslatesTheEventKeys(t *testing.T) {
         PayloadKindServerSentEvent,
         []byte(`{"origin":"o","topic":"t","event":{"Id":"1","Event":"tick","Data":"payload","Retry":1500}}`),
         &wire,
-        nil,
+        DefaultSupportedFormatVersions(),
         nil,
     )
     if nil != decodeErr {
@@ -295,3 +297,38 @@ func TestResolveSupportedFormatVersions_DefaultCurrentAlwaysAndRefusals(t *testi
     }
 }
 
+func TestDecode_ANilSupportedListAdmitsTheCurrentVersionAlone(t *testing.T) {
+    var envelope legacyEnvelope
+    decodeErr := Decode(PayloadKindHmacEnvelope, []byte(`{"app":"billing","nonce":"n"}`), &envelope, nil, nil)
+    if false == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) || "" != envelope.Application {
+        t.Fatalf("expected an unmarked payload refused under a nil list, got %v %+v", decodeErr, envelope)
+    }
+}
+
+func TestDecode_ATranslatedPayloadThatFailsToDecodeWritesNoWarning(t *testing.T) {
+    current := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+    withClock(t, &current)
+    logger := &legacyLogger{}
+
+    var envelope legacyEnvelope
+    if decodeErr := Decode(PayloadKindHmacEnvelope, []byte(`{"app":123}`), &envelope, DefaultSupportedFormatVersions(), logger); nil == decodeErr {
+        t.Fatalf("expected a payload of the wrong shape refused")
+    }
+
+    if 0 != len(logger.warnings()) {
+        t.Fatalf("expected no warning for a payload that was not read, got %+v", logger.warnings())
+    }
+}
+
+func TestDecode_AnUnmarkedSnapshotWhoseEntriesAreNotThirdMajorSessionsIsRefused(t *testing.T) {
+    for _, payload := range []string{
+        `{"sessions":{"abc":{"data":{},"expiresAt":5}}}`,
+        `{"abc":"text"}`,
+        `{"abc":{"data":{},"Data":{}}}`,
+    } {
+        var snapshot legacySnapshot
+        if decodeErr := Decode(PayloadKindSessionSnapshot, []byte(payload), &snapshot, DefaultSupportedFormatVersions(), nil); nil == decodeErr {
+            t.Fatalf("%s: expected the snapshot refused, got %+v", payload, snapshot)
+        }
+    }
+}
