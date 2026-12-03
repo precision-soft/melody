@@ -50,6 +50,7 @@ E2E_MYSQL_PROVISION_ATTEMPT_LIMIT_INTEGER=15
 
 # paths as seen from inside the dev container
 E2E_HARNESS_DIRECTORY_STRING="/app/.dev/e2e"
+E2E_V4_LIBRARY_DIRECTORY_STRING="/app/.dev/e2e/v4lib"
 
 # the .example application of every major, addressed by tree position rather than by one hardcoded directory:
 # e2e_example_directory <major> resolves it, so a check states which major it drives instead of inheriting one.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
-# Runs the live e2e harness (.dev/e2e) inside the dev container against the compose stack.
+# Runs the live e2e harness (.dev/e2e) inside the dev container against the compose stack, then the fourth
+# major's library sections (.dev/e2e/v4lib), a module of their own over the same backends and the same opt-outs.
 #
 #   ./dc up:all          # bring the backends up first
 #   .dev/e2e/run.sh      # every section
@@ -97,10 +98,18 @@ e2e_require_dev_service
 
 section_start "MELODY LIVE E2E HARNESS" "${TAG_VALIDATE}" "e2e"
 
-if run_in_dev "${E2E_HARNESS_DIRECTORY_STRING}" "go run ."; then
-    section_end "MELODY LIVE E2E HARNESS" "success" "${TAG_VALIDATE}" "e2e"
-    exit 0
+if ! run_in_dev "${E2E_HARNESS_DIRECTORY_STRING}" "go run ."; then
+    section_end "MELODY LIVE E2E HARNESS" "failure" "${TAG_VALIDATE}" "e2e"
+    exit 1
 fi
 
-section_end "MELODY LIVE E2E HARNESS" "failure" "${TAG_VALIDATE}" "e2e"
-exit 1
+section_end "MELODY LIVE E2E HARNESS" "success" "${TAG_VALIDATE}" "e2e"
+
+section_start "MELODY V4 LIBRARY E2E" "${TAG_VALIDATE}" "e2e"
+
+if ! run_in_dev "${E2E_V4_LIBRARY_DIRECTORY_STRING}" "go run ."; then
+    section_end "MELODY V4 LIBRARY E2E" "failure" "${TAG_VALIDATE}" "e2e"
+    exit 1
+fi
+
+section_end "MELODY V4 LIBRARY E2E" "success" "${TAG_VALIDATE}" "e2e"

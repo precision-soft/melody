@@ -333,11 +333,19 @@ func TestInMemoryTransport_ADelayedNackOnARuntimeWithoutALoggerWritesNoEmergency
         t.Fatalf("unexpected nack error: %v", nackErr)
     }
 
+    /* the close drops the delayed requeue, and its goroutine journals the drop on the captured logger; the capture is restored only once that line is in, so the goroutine reads no global the next test swaps */
+    _ = transport.CloseWithContext(t.Context())
+
+    for deadline := time.Now().Add(2 * time.Second); false == strings.Contains(capture.text(), "the transport was closed before its delay ran out"); time.Sleep(5 * time.Millisecond) {
+        if time.Now().After(deadline) {
+            capture.restore()
+            t.Fatalf("expected the closed transport to journal the dropped requeue, got %q", capture.text())
+        }
+    }
+
     /* closed before it is read: closing waits for its reader to drain the pipe */
     capture.restore()
     written := capture.text()
-
-    _ = transport.CloseWithContext(t.Context())
 
     if true == strings.Contains(written, "could not get the logger from runtime") {
         t.Fatalf("expected no emergency line for a Nack that lost nothing, got %q", written)

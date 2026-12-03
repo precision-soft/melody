@@ -266,24 +266,29 @@ run_race_go_suites() {
     section_end "melody race detector on the concurrency-carrying core packages (mirrors the ci race job)" "success" "${TAG_VALIDATE}" "go"
 }
 
-# the e2e harness module is deliberately outside go.work (it builds GOWORK=off against the local replaces),
-# so no other lane compiles it: a break in the harness — or a stale framework pin in its go.mod — would
-# otherwise surface only when someone runs run.sh or a stack script by hand. Its own unit tests run here too:
+# the e2e harness modules, .dev/e2e and the fourth major's .dev/e2e/v4lib, are deliberately outside go.work
+# (they build GOWORK=off against the local replaces), so no other lane compiles them: a break in a harness —
+# or a stale framework pin in its go.mod — would otherwise surface only when someone runs run.sh or a stack
+# script by hand. Its own unit tests run here too:
 # they cover the parsing the harness does before it ever reaches a backend — the section catalogue, the
 # server-sent-event frame reader, the prometheus exposition reader, the token minters — and nothing else
 # executes them, so without this lane a harness assertion could stop working and every live run would
 # still report a pass. The type checker's module rides along for the same reason: nothing else vets it or
 # runs the tests of the interface lister the api surface band reads the v4-line modules through.
 run_e2e_harness_checks() {
-    if [[ ! -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/go.mod" ]]; then
-        fail "the e2e harness module is missing: .dev/e2e/go.mod does not exist, so the harness lane cannot run. It is not optional — reporting success here would mean the whole lane silently contributed nothing"
-    fi
+    local HARNESS_MODULE_STRING
+    for HARNESS_MODULE_STRING in .dev/e2e .dev/e2e/v4lib; do
+        if [[ ! -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/${HARNESS_MODULE_STRING}/go.mod" ]]; then
+            fail "the e2e harness module is missing: ${HARNESS_MODULE_STRING}/go.mod does not exist, so the harness lane cannot run. It is not optional — reporting success here would mean the whole lane silently contributed nothing"
+        fi
+    done
 
-    run_cached_unit "e2e-harness" ".dev/e2e" "$(validation_cache_module_key "e2e-harness" ".dev/e2e" ".dev/e2e" ".dev/validate/typecheck")" \
-        "melody e2e harness module (.dev/e2e, GOWORK=off)" "${TAG_VALIDATE}" "go" -- \
+    run_cached_unit "e2e-harness" ".dev/e2e" "$(validation_cache_module_key "e2e-harness" ".dev/e2e" ".dev/e2e" ".dev/e2e/v4lib" ".dev/validate/typecheck")" \
+        "melody e2e harness modules (.dev/e2e and .dev/e2e/v4lib, GOWORK=off)" "${TAG_VALIDATE}" "go" -- \
         run_batch_in_service_shell "${SERVICE_NAME_STRING}" \
         "cd ${CONTAINER_ROOT_PATH}/.dev/e2e && GOWORK=off go vet ./..." \
         "cd ${CONTAINER_ROOT_PATH}/.dev/e2e && GOWORK=off go test -count=1 ./..." \
+        "cd ${CONTAINER_ROOT_PATH}/.dev/e2e/v4lib && GOWORK=off go vet ./..." \
         "cd ${CONTAINER_ROOT_PATH}/.dev/validate/typecheck && GOWORK=off go vet ./..." \
         "cd ${CONTAINER_ROOT_PATH}/.dev/validate/typecheck && GOWORK=off go test -count=1 ./..."
 }
@@ -667,7 +672,7 @@ validation_cache_e2e_input_list() {
         fail "the live e2e reads no example directory from the compose file or the harness defaults, so its unit key would name none of the applications it drives"
     fi
 
-    validation_cache_closure_digest_list ".dev/e2e" "${EXAMPLE_DIRECTORY_LIST[@]}"
+    validation_cache_closure_digest_list ".dev/e2e" ".dev/e2e/v4lib" "${EXAMPLE_DIRECTORY_LIST[@]}"
     validation_cache_object_list ".assets"
     printf 'backend %s\n' "${VALIDATION_CACHE_BACKEND_IMAGE_DIGEST_STRING}"
 

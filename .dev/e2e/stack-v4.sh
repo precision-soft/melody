@@ -1475,9 +1475,9 @@ else
 fi
 
 # the entry count in the envelope is deterministic whatever the wall minute: configured counts entries, not
-# dispatches. v3 schedules FOUR commands where v1 and v2 schedule three — the fourth is the exchange-rate
-# refresh, which exists only on this major because only this example calls an outbound provider — so the
-# number is asserted per major rather than shared, and it moves in the same edit that adds or removes an
+# dispatches. v3 and v4 schedule FOUR commands where v1 and v2 schedule three — the fourth is the exchange-rate
+# refresh, which only the examples that call an outbound provider carry — so the number is asserted per major
+# rather than shared, and it moves in the same edit that adds or removes an
 # entry from the Configuration.
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . melody:cron:run --once --format=json 2>/dev/null"
 RUNNER_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
@@ -2741,8 +2741,8 @@ check_section_end "V4 MAILER SEND" "${TAG_VALIDATE}" "e2e"
 
 check_section_start "V4 EXCHANGE RATES" "${TAG_VALIDATE}" "e2e"
 
-# This section is the only thing in the repository that calls melody/v3/httpclient at all: nothing else
-# imports it, on any major, so compilation is all the package had before this. It runs after the reset, which
+# This section is the only live drive of melody/v4/httpclient: outside its own package only the v4 example
+# imports it, so before this the package had compilation and its unit tests. It runs after the reset, which
 # is what makes the opening quotes a known value rather than whatever a previous run left behind.
 #
 # The provider is a vhost of the development load balancer answering under its own name. It is not on the
@@ -2922,10 +2922,10 @@ check_section_end "V4 EXCHANGE RATES" "${TAG_VALIDATE}" "e2e"
 
 check_section_start "V4 READING ARCHIVE" "${TAG_VALIDATE}" "e2e"
 
-# The v3 example holds two databases: the catalogue on mysql and the archive of catalogue readings on
-# postgres. This section is the only thing that drives the pgsql PROVIDER anywhere in the repository —
-# the harness's own postgres connection is a bare pgdriver connector, and the advisory-lock check beside
-# it builds its locker over that, so before this the provider had compilation and its package tests.
+# The v4 example holds two databases: the catalogue on mysql and the archive of catalogue readings on
+# postgres. This section is the only thing that drives the v4 pgsql PROVIDER anywhere in the repository —
+# the v4 library harness opens a bare pgdriver connector, and its advisory-lock section builds its locker
+# over that, so before this the provider had compilation and its package tests.
 #
 # The out-of-band reads go through e2e_pgsql_scalar, which did not exist until this section needed it:
 # until now a postgres set could only be asserted through the application's own db:<context>:status,

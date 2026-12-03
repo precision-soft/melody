@@ -123,9 +123,12 @@ get_scanned_module_relative_path_list() {
             fi
         done
 
-        if [[ -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/go.mod" ]]; then
-            printf '.dev/e2e\n'
-        fi
+        local HARNESS_MODULE_STRING
+        for HARNESS_MODULE_STRING in .dev/e2e .dev/e2e/v4lib; do
+            if [[ -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/${HARNESS_MODULE_STRING}/go.mod" ]]; then
+                printf '%s\n' "${HARNESS_MODULE_STRING}"
+            fi
+        done
     } | sort -u
 }
 
