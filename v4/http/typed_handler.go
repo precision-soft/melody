@@ -59,16 +59,6 @@ func JsonHandler[RequestBody any](
             return jsonHandlerError(config, runtimeInstance, request, bindErr)
         }
 
-        /* a literal null leaves the bound value nil and passes validation, so every nilable kind is refused here, not the pointer alone */
-        if true == boundBodyIsNil(body) {
-            return jsonHandlerError(
-                config,
-                runtimeInstance,
-                request,
-                exception.NewHttpException(nethttp.StatusBadRequest, "empty request body"),
-            )
-        }
-
         if validationErr := validateBoundBody(runtimeInstance, &body); nil != validationErr {
             return jsonHandlerError(config, runtimeInstance, request, validationErr)
         }
@@ -106,20 +96,6 @@ func HandleJson[RequestBody any](
     options.RequestType = boundType
 
     routeHandler.Handle(pattern, handler, options)
-}
-
-/* boundBodyIsNil reads every kind a json null can leave nil, reflecting over the typed value; an invalid Value, RequestBody as an unset `any`, reads as nil. */
-func boundBodyIsNil(body any) bool {
-    bodyValue := reflect.ValueOf(body)
-
-    switch bodyValue.Kind() {
-    case reflect.Invalid:
-        return true
-    case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
-        return bodyValue.IsNil()
-    }
-
-    return false
 }
 
 /* jsonHandlerError renders a pre-handler refusal through the application's responder, under a guard. A responder that answers no response, or panics, leaves the original refusal standing. */

@@ -1731,3 +1731,58 @@ func TestApplicationRegisterCache_ABackendOrASerializerThatRefusesIsTheCachesErr
         }
     }
 }
+
+func TestApplicationFrameworkProviders_AClockThatRefusesIsTheirErrorNotAPanic(t *testing.T) {
+    resolutions := map[string]func(applicationInstance *Application) error{
+        session.ServiceSessionStorage: func(applicationInstance *Application) error {
+            applicationInstance.registerHttpSession()
+            _, resolveErr := container.FromResolver[sessioncontract.Storage](t.Context(), applicationInstance.kernel.ServiceContainer(), session.ServiceSessionStorage)
+
+            return resolveErr
+        },
+        session.ServiceSessionManager: func(applicationInstance *Application) error {
+            applicationInstance.RegisterService(
+                session.ServiceSessionStorage,
+                func(resolver containercontract.Resolver) (sessioncontract.Storage, error) {
+                    return session.NewInMemoryStorage(session.InMemoryStorageConfig{MaxSessions: bound.Of(8), Clock: clock.NewSystemClock()}), nil
+                },
+                container.RegisterOptions{},
+            )
+            applicationInstance.registerHttpSession()
+            _, resolveErr := container.FromResolver[sessioncontract.Manager](t.Context(), applicationInstance.kernel.ServiceContainer(), session.ServiceSessionManager)
+
+            return resolveErr
+        },
+        cache.ServiceCacheBackend: func(applicationInstance *Application) error {
+            applicationInstance.registerCache()
+            _, resolveErr := container.FromResolver[cachecontract.Backend](t.Context(), applicationInstance.kernel.ServiceContainer(), cache.ServiceCacheBackend)
+
+            return resolveErr
+        },
+    }
+
+    for serviceName, resolve := range resolutions {
+        applicationInstance := newSessionTtlTestApplication(t, "30m")
+        refusal := errors.New("the clock is refused")
+
+        applicationInstance.RegisterService(
+            config.ServiceConfig,
+            func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+                return applicationInstance.configuration, nil
+            },
+            container.RegisterOptions{},
+        )
+        applicationInstance.RegisterService(
+            clock.ServiceClock,
+            func(resolver containercontract.Resolver) (clockcontract.Clock, error) {
+                return nil, refusal
+            },
+            container.RegisterOptions{},
+        )
+
+        resolveErr := resolve(applicationInstance)
+        if false == errors.Is(resolveErr, refusal) || true == strings.Contains(resolveErr.Error(), "panicked") {
+            t.Fatalf("%s: expected the clock's refusal answered as the provider's error, without a panic, got %v", serviceName, resolveErr)
+        }
+    }
+}

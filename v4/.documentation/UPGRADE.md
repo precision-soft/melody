@@ -34,6 +34,22 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Config: `Parameter.String()` is removed, `Parameter.Text()` answers an error
+
+**What changed.** [`configcontract.Parameter`](../config/contract/parameter.go) loses `String()`, which answered `""` for a value of another type, and gains `Text() (string, error)`, which answers the string or an error naming the parameter and the type it found, as `Bool`, `Int`, `Float` and `Duration` do; `MustString` panics with that error. The generated wiring reads a string argument through `Text`.
+
+**Symptom.** A call to `parameter.String()` does not compile.
+
+**Remedy.** Read the value through `Text()` where the caller answers an error, through `MustString()` where a value of another type is a programming error, and regenerate the wiring.
+
+### Http: a json `null` body is refused on every target
+
+**What changed.** [`Request.BindJson`](../http/request_body.go), `BindJsonAndValidate` and [`JsonHandler`](../http/typed_handler.go) refuse `400 empty request body` a body that is only a json `null`, whatever the target, where a struct target kept its zero value and reached the handler and `BindJson` left any target untouched.
+
+**Symptom.** A client that posts `null` is answered `400 empty request body`.
+
+**Remedy.** Send the object the route reads; a route that accepts an absent body reads it without a json binding.
+
 ### Http: a server-sent event encodes its json names, and a backplane carries one marked message
 
 **What changed.** [`http.ServerSentEvent`](../http/server_sent_event.go) carries the json names `id`, `event`, `data` and `retry`, where `encoding/json` wrote its Go field names. The rueidis and amqp backplanes publish [`http.ServerSentEventBackplaneMessage`](../http/server_sent_event_backplane_message.go), marked with the format version, through `http.EncodeServerSentEventBackplaneMessage`, and read it through `http.DecodeServerSentEventBackplaneMessage` by its exact keys. A message without the marker, published by an instance of the third major during a rolling deploy, is translated when the backplane's `ServerSentEventBackplaneConfig.SupportedFormatVersions` lists `FormatVersion3`, nil being the current version and `FormatVersion3`, and dropped as undecodable otherwise; a message of this major still reaches a replica of the third major, whose `encoding/json` matches the camelCase names to its untagged fields and ignores the marker.
@@ -65,6 +81,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 **Symptom.** The registry's construction fails naming the definition's position and the field, where the first open failed.
 
 **Remedy.** Correct the port or the user in the configuration the parameters are read from.
+
+### Bunorm audit: a quoted column name is recorded without its quotes
+
+**What changed.** The [change set](../../integrations/bunorm/v4/audit/change.go) reads a field's `bun` tag as bun's own tag parser does, so a quoted column name, `bun:"\"title\",notnull"`, is recorded and ignored as `title`, where it was recorded as `"title"`, quotes included; an escaped quote inside a quoted name is undone and a backslash in an unquoted one kept, as bun reads them.
+
+**Symptom.** A trail consumer reading `"field":"\"title\""` finds `title`, and an `IgnoredFields` entry spelled with the quotes no longer matches, so that value is recorded.
+
+**Remedy.** Spell the `IgnoredFields` entry as the column bun reads, `title`, and read the trail under that name.
 
 ### Bunorm audit: a tag that starts with an option records the Go field name
 
@@ -2527,7 +2551,7 @@ A waiter is released by what it waits in. The container's `Close` releases every
 
 **What changed.** [`Resolver`](../container/contract/resolver.go)'s `Get`, `MustGet`, `GetByType` and `MustGetByType` take a `context.Context` first, on the container, a scope and the resolver a provider receives; `Has` and `HasType` do not change. So do [`FromResolver`, `MustFromResolver`, `FromResolverByType`, `MustFromResolverByType`](../container/resolver.go), [`AllImplementing` and `MustAllImplementing`](../container/resolver_implementing.go), a [`LazyService`](../container/lazy.go)'s `Resolve` and `Get` (the `Lazy` and `LazyByType` builders do not), and every framework `*FromResolver` helper, the integrations' included. A resolution parked on a creation another goroutine runs leaves the moment its context ends, answering an error whose cause is `context.Cause(ctx)`; a creation that finished in the same instant is answered as its value, and the provider is never interrupted; a provider's own resolutions wait under its first caller's context, so a provider that waits on a nested
 creation fails with that caller, and the resolutions coalesced behind it answer the failure. A nil context, a typed nil included, is refused at every one of these doors with `context is required in …` naming the door. `Provider[T]` keeps its signature: the resolver a provider receives carries, while the provider runs, the context of the call whose resolution started the creation, read through [`resolver.Runtime().Context()`](../container/contract/resolver.go); the container, a scope and a resolver retained after its provider returned answer a detached runtime over `context.Background()`. `runtime.FromRuntime`, `runtime.MustFromRuntime` and the `*FromRuntime` helpers keep their shape and resolve under `runtimeInstance.Context()`. [`kernelcontract.Kernel`](../kernel/contract/kernel.go) declares `BootRuntime()`, the runtime a boot hook resolves under. The encrypt module's `DatabaseFactory` and `EncryptDatabaseCommandConfig.DatabaseResolver` take the command run's runtime,
-`func(runtimeInstance containercontract.Runtime) (*bun.DB, error)`, and resolve through `runtime.FromRuntime[*bun.DB](runtimeInstance, name)`; the encrypt `Migrator` doors take the runtime first. The audit recorder, tracker, storages and `BeginTransaction` and `migrate.Up`, `Down` and `RunQueries` stay on a context: they run inside a bun transaction or a bun migration function, whose handle is the context. The wiring generator writes `FromResolverByType[T](resolver.Runtime().Context(), resolver)` and `ConfigMustFromResolver(resolver.Runtime().Context(), resolver)`. In the third major no resolution took a context, and a waiter parked until the provider returned whatever its caller had given up on.
+`func(runtimeInstance containercontract.Runtime) (*bun.DB, error)`, and resolve through `runtime.FromRuntime[*bun.DB](runtimeInstance, name)`; the encrypt `Migrator` doors take the runtime first. The audit recorder, tracker, storages and `BeginTransaction` and `migrate.Up`, `Down` and `RunQueries` stay on a context: they run inside a bun transaction or a bun migration function, whose handle is the context. The wiring generator writes `FromResolverByType[T](resolver.Runtime().Context(), resolver)` and `ConfigFromResolver(resolver.Runtime().Context(), resolver)`, each refusal returned as the provider's error. In the third major no resolution took a context, and a waiter parked until the provider returned whatever its caller had given up on.
 
 **Symptom.** `serviceContainer.Get("app.service")`, `container.MustFromResolver[T](resolver, name)`, `container.FromResolverByType[T](resolver)`, `container.AllImplementing[T](resolver)`, `handle.Resolve()`, `logging.LoggerMustFromResolver(serviceContainer)`, `config.ConfigMustFromResolver(resolver)` and `kernel.NewKernel(configuration, ...)` no longer compile, nor does a resolver or a kernel of your own that does not declare the new forms. A previously generated `wiring_gen.go` no longer compiles until it is regenerated.
 
@@ -4920,7 +4944,7 @@ A policy that asks for `SameSite=None` gets a `Secure` session cookie under `Ses
 
 **Symptom.** That request is now a client error instead of a `500`.
 
-**Remedy.** None. A struct value instantiation and a `{}` body were never affected, and a caller-supplied `JsonHandlerConfig.ErrorResponder` still shapes the response.
+**Remedy.** None. A caller-supplied `JsonHandlerConfig.ErrorResponder` still shapes the response. The fourth major refuses a `null` body on every target, a struct included, through every json binding; see "Http: a json `null` body is refused on every target".
 
 ### HTTP client: `TransportConfig` fields are `bound` limits, and the two idle pools are decided each on its own
 

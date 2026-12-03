@@ -7,6 +7,7 @@ import (
     "os"
     "os/exec"
     "reflect"
+    "strconv"
     "strings"
     "testing"
     "time"
@@ -1197,5 +1198,57 @@ func TestChangeSet_AColumnOptionIsIgnoredByThatColumnAloneAndAnEmbedByNoDerivedN
         if 3 != len(changes) {
             t.Fatalf("expected only %s ignored as %s, got %+v", recordedName, ignoreName, changes)
         }
+    }
+}
+
+func TestBunColumnOf_ReadsTheTagAsBunDoes(t *testing.T) {
+    tags := []string{
+        `id,pk`,
+        `"quoted_name"`,
+        `"quoted_name_beside",notnull`,
+        `column:"comma,inside"`,
+        `named,column:renamed`,
+        `,nullzero`,
+        `type:"varchar(10)",notnull`,
+        `default:coalesce(a,b)`,
+        `"escaped\"quote"`,
+        `back\slash`,
+        `column:first,column:second`,
+    }
+
+    fields := make([]reflect.StructField, 0, len(tags))
+    for index, tag := range tags {
+        fields = append(fields, reflect.StructField{
+            Name: "Field" + strconv.Itoa(index),
+            Type: reflect.TypeFor[string](),
+            Tag:  reflect.StructTag(`bun:"` + strings.ReplaceAll(strings.ReplaceAll(tag, `\`, `\\`), `"`, `\"`) + `"`),
+        })
+    }
+
+    structType := reflect.StructOf(fields)
+    table := mysqldialect.New().Tables().Get(structType)
+
+    if len(tags) != len(table.Fields) {
+        t.Fatalf("expected %d fields read from bun, got %d", len(tags), len(table.Fields))
+    }
+
+    for _, bunField := range table.Fields {
+        structField, _ := structType.FieldByName(bunField.GoName)
+
+        column, named := bunColumnOf(structField)
+        if false == named || bunField.Name != column {
+            t.Fatalf("tag %q: expected the column %q bun reads, got %q", structField.Tag.Get("bun"), bunField.Name, column)
+        }
+    }
+}
+
+func TestChangeSet_RecordsAQuotedColumnNameWithoutItsQuotes(t *testing.T) {
+    type quotedColumn struct {
+        Id    int64  `bun:"id,pk"`
+        Title string `bun:"\"title\",notnull"`
+    }
+
+    if _, found := findChange(ChangeSet(quotedColumn{Id: 1, Title: "a"}, quotedColumn{Id: 1, Title: "b"}), "title"); false == found {
+        t.Fatalf("expected the change recorded under the column title, got %#v", ChangeSet(quotedColumn{Id: 1, Title: "a"}, quotedColumn{Id: 1, Title: "b"}))
     }
 }

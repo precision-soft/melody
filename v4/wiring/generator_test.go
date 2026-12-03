@@ -136,7 +136,7 @@ func TestGenerate_HonoursDirectives(t *testing.T) {
         }
     }
 
-    if false == strings.Contains(source, `MustGet("fixture.reporting_url")`) {
+    if false == strings.Contains(source, `configuration.Get("fixture.reporting_url")`) {
         t.Fatalf("expected the bind directive to supply the reporting url parameter")
     }
 }

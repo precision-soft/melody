@@ -61,8 +61,8 @@ func TestRegisterDefaultParameters_TheDirectoryDefaultsHangUnderTheProjectDirect
         t.Fatalf("expected the logs directory to be declared")
     }
 
-    if filepath.Join("/srv/app", "var", "log") != logsDirectory.String() {
-        t.Fatalf("expected the logs directory to hang under the project directory, got %q", logsDirectory.String())
+    if filepath.Join("/srv/app", "var", "log") != logsDirectory.MustString() {
+        t.Fatalf("expected the logs directory to hang under the project directory, got %q", logsDirectory.MustString())
     }
 
     cacheDirectory := configuration.Get(KernelCacheDirectory)
@@ -70,8 +70,8 @@ func TestRegisterDefaultParameters_TheDirectoryDefaultsHangUnderTheProjectDirect
         t.Fatalf("expected the cache directory to be declared")
     }
 
-    if filepath.Join("/srv/app", "var", "cache") != cacheDirectory.String() {
-        t.Fatalf("expected the cache directory to hang under the project directory, got %q", cacheDirectory.String())
+    if filepath.Join("/srv/app", "var", "cache") != cacheDirectory.MustString() {
+        t.Fatalf("expected the cache directory to hang under the project directory, got %q", cacheDirectory.MustString())
     }
 }
 
@@ -86,8 +86,8 @@ func TestRegisterDefaultParameters_AnEnvironmentValueWinsOverTheDefault(t *testi
     )
 
     logLevel := configuration.Get(frameworkParameter(LogLevelKey))
-    if string(loggingcontract.LevelError) != logLevel.String() {
-        t.Fatalf("expected the declared log level to win, got %q", logLevel.String())
+    if string(loggingcontract.LevelError) != logLevel.MustString() {
+        t.Fatalf("expected the declared log level to win, got %q", logLevel.MustString())
     }
 
     if true == logLevel.IsDefault() {
@@ -95,12 +95,12 @@ func TestRegisterDefaultParameters_AnEnvironmentValueWinsOverTheDefault(t *testi
     }
 
     httpAddress := configuration.Get(frameworkParameter(HttpAddressKey))
-    if ":9090" != httpAddress.String() {
-        t.Fatalf("expected the declared address to win, got %q", httpAddress.String())
+    if ":9090" != httpAddress.MustString() {
+        t.Fatalf("expected the declared address to win, got %q", httpAddress.MustString())
     }
 
-    if "melody" != configuration.Get(frameworkParameter(CliNameKey)).String() {
-        t.Fatalf("expected the untouched default to survive, got %q", configuration.Get(frameworkParameter(CliNameKey)).String())
+    if "melody" != configuration.Get(frameworkParameter(CliNameKey)).MustString() {
+        t.Fatalf("expected the untouched default to survive, got %q", configuration.Get(frameworkParameter(CliNameKey)).MustString())
     }
 }
 

@@ -309,7 +309,11 @@ func (instance *GenerateCommand) resolveRunOptions(
 ) (*runOptions, error) {
     options := &runOptions{directoryMode: instance.generator.directoryMode, logsDirectoryCheckOff: instance.generator.logsDirectoryCheckDisabled}
 
-    templateName := resolveDefault(commandContext, configuration, TemplateFlagName, ParameterTemplate)
+    templateName, templateNameErr := resolveDefault(commandContext, configuration, TemplateFlagName, ParameterTemplate)
+    if nil != templateNameErr {
+        return nil, templateNameErr
+    }
+
     if "" == templateName {
         templateName = TemplateNameCrontab
     }
@@ -333,7 +337,11 @@ func (instance *GenerateCommand) resolveRunOptions(
     /* a dialect that renders no user column never needs a user to place the heartbeat line */
     rendersUserColumn := template.RendersUserColumn()
 
-    outputPath := resolveDefaultPath(commandContext, configuration, OutputFlagName, ParameterDestinationFile)
+    outputPath, outputPathErr := resolveDefaultPath(commandContext, configuration, OutputFlagName, ParameterDestinationFile)
+    if nil != outputPathErr {
+        return nil, outputPathErr
+    }
+
     if "" == outputPath {
         return nil, exception.NewError(
             "cron: no output path configured; set the cli flag or the MELODY_CRON_DESTINATION_FILE key",
@@ -355,7 +363,11 @@ func (instance *GenerateCommand) resolveRunOptions(
     }
     options.outputPath = absoluteOutputPath
 
-    logsDirectory := resolveDefaultPath(commandContext, configuration, LogsDirectoryFlagName, ParameterLogsDirectory)
+    logsDirectory, logsDirectoryErr := resolveDefaultPath(commandContext, configuration, LogsDirectoryFlagName, ParameterLogsDirectory)
+    if nil != logsDirectoryErr {
+        return nil, logsDirectoryErr
+    }
+
     if "" != logsDirectory {
         absoluteLogsDirectory, logsDirectoryAbsErr := filepath.Abs(logsDirectory)
         if nil != logsDirectoryAbsErr {
@@ -370,10 +382,24 @@ func (instance *GenerateCommand) resolveRunOptions(
     options.logsDirectory = logsDirectory
 
     /* a relative melody.cron.binary is anchored under the project like its three sibling paths, while a relative --binary keeps the shell's convention */
-    options.binary = resolveDefaultPath(commandContext, configuration, BinaryFlagName, ParameterBinary)
-    options.defaultUserName = resolveDefault(commandContext, configuration, DefaultUserFlagName, ParameterUser)
+    binary, binaryErr := resolveDefaultPath(commandContext, configuration, BinaryFlagName, ParameterBinary)
+    if nil != binaryErr {
+        return nil, binaryErr
+    }
 
-    heartbeatPath := resolveDefaultPath(commandContext, configuration, HeartbeatPathFlagName, ParameterHeartbeatPath)
+    options.binary = binary
+    defaultUserName, defaultUserNameErr := resolveDefault(commandContext, configuration, DefaultUserFlagName, ParameterUser)
+    if nil != defaultUserNameErr {
+        return nil, defaultUserNameErr
+    }
+
+    options.defaultUserName = defaultUserName
+
+    heartbeatPath, heartbeatPathErr := resolveDefaultPath(commandContext, configuration, HeartbeatPathFlagName, ParameterHeartbeatPath)
+    if nil != heartbeatPathErr {
+        return nil, heartbeatPathErr
+    }
+
     if "" == heartbeatPath && "" != logsDirectory {
         autoEnabled, autoEnabledErr := isHeartbeatAutoEnabled(configuration)
         if nil != autoEnabledErr {
@@ -403,9 +429,24 @@ func (instance *GenerateCommand) resolveRunOptions(
     options.heartbeatEnabled = 0 < len(options.heartbeatCommand) || "" != options.heartbeatPath
     options.prune = commandContext.Bool(PruneFlagName)
 
-    options.image = resolveDefault(commandContext, configuration, ImageFlagName, ParameterImage)
-    options.namespace = resolveDefault(commandContext, configuration, NamespaceFlagName, ParameterNamespace)
-    options.restartPolicy = resolveDefault(commandContext, configuration, RestartPolicyFlagName, ParameterRestartPolicy)
+    image, imageErr := resolveDefault(commandContext, configuration, ImageFlagName, ParameterImage)
+    if nil != imageErr {
+        return nil, imageErr
+    }
+
+    options.image = image
+    namespace, namespaceErr := resolveDefault(commandContext, configuration, NamespaceFlagName, ParameterNamespace)
+    if nil != namespaceErr {
+        return nil, namespaceErr
+    }
+
+    options.namespace = namespace
+    restartPolicy, restartPolicyErr := resolveDefault(commandContext, configuration, RestartPolicyFlagName, ParameterRestartPolicy)
+    if nil != restartPolicyErr {
+        return nil, restartPolicyErr
+    }
+
+    options.restartPolicy = restartPolicy
 
     if true == options.heartbeatEnabled && true == rendersUserColumn && "" == options.defaultUserName {
         return nil, exception.NewError(
@@ -452,6 +493,7 @@ func (instance *GenerateCommand) collectScheduledEntries(options *runOptions) ([
         if nil != binaryErr {
             return nil, binaryErr
         }
+
         binary = resolvedBinary
     }
     options.binary = binary
@@ -1393,9 +1435,9 @@ func resolveDefault(
     configuration configcontract.Configuration,
     flagName string,
     parameterName string,
-) string {
+) (string, error) {
     if value, typed := typedFlagValue(commandContext, flagName); true == typed {
-        return value
+        return value, nil
     }
 
     return parameterValue(configuration, parameterName)
@@ -1407,12 +1449,17 @@ func resolveDefaultPath(
     configuration configcontract.Configuration,
     flagName string,
     parameterName string,
-) string {
+) (string, error) {
     if value, typed := typedFlagValue(commandContext, flagName); true == typed {
-        return value
+        return value, nil
     }
 
-    return anchorConfiguredPath(parameterValue(configuration, parameterName), configuration)
+    value, valueErr := parameterValue(configuration, parameterName)
+    if nil != valueErr {
+        return "", valueErr
+    }
+
+    return anchorConfiguredPath(value, configuration), nil
 }
 
 /* typedFlagValue answers the value of a flag the operator typed; a flag typed empty is not an answer, so the parameter behind it still is */
@@ -1426,17 +1473,17 @@ func typedFlagValue(commandContext *clicontract.CommandContext, flagName string)
     return value, "" != value
 }
 
-func parameterValue(configuration configcontract.Configuration, parameterName string) string {
+func parameterValue(configuration configcontract.Configuration, parameterName string) (string, error) {
     if nil == configuration {
-        return ""
+        return "", nil
     }
 
     parameter := configuration.Get(parameterName)
     if nil == parameter {
-        return ""
+        return "", nil
     }
 
-    return parameter.String()
+    return parameter.Text()
 }
 
 /* anchorConfiguredPath carries locally the rule application/bootstrap.go applies to every other runtime path, which is unexported and in another module. A configuration that names no project directory keeps the working-directory anchoring rather than failing boot. */

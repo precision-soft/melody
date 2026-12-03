@@ -3,7 +3,6 @@ package audit
 import (
     "encoding/json"
     "reflect"
-    "strings"
     "time"
 
     "github.com/uptrace/bun"
@@ -472,101 +471,43 @@ func auditFieldName(field reflect.StructField) (string, bool) {
         return "", true
     }
 
-    tag := field.Tag.Get("bun")
-    if "-" == tag {
+    text := field.Tag.Get("bun")
+    if "-" == text {
         return "", true
     }
 
-    if "" == tag {
-        return field.Name, false
-    }
+    tag := parseBunTag(text)
 
     /* a scan-only field is not in bun's Fields, so the before image never loads it and an update never writes it, and a relation is not a column: neither is part of the row's change set, wherever the option stands */
-    options := parseBunTagOptions(tag)
     for _, option := range []string{"scanonly", "rel", "m2m"} {
-        if _, has := options[option]; true == has {
+        if true == tag.hasOption(option) {
             return "", true
         }
     }
 
-    if true == bunTagNamesNoColumn(tag) {
+    if "" == tag.name {
         return field.Name, false
     }
 
-    return splitBunTag(tag)[0], false
+    return tag.name, false
 }
 
-/* bunColumnOf answers the column bun reads a field into, as bun's newField decides it: a column: option, else a leading token naming one, else the name derived from the Go name; an embed has none of its own */
+/* bunColumnOf answers the column bun reads a field into, as bun's newField decides it: a column: option, else the tag's name, else the name derived from the Go name; an embed has none of its own */
 func bunColumnOf(field reflect.StructField) (string, bool) {
-    tag := field.Tag.Get("bun")
-    options := parseBunTagOptions(tag)
-    if _, embedded := options["embed"]; true == embedded {
+    tag := parseBunTag(field.Tag.Get("bun"))
+    if true == tag.hasOption("embed") {
         return "", false
     }
 
-    if column := options["column"]; "" != column {
+    if column, has := tag.option("column"); true == has && "" != column {
         return column, true
     }
 
-    if false == bunTagNamesNoColumn(tag) {
-        return splitBunTag(tag)[0], true
+    if "" != tag.name {
+        return tag.name, true
     }
 
     return bunColumnName(field.Name), true
-}
-
-/* bun reads a leading key:value token as an option, never a column name, so such a field keeps its Go-derived name as an untagged one does */
-func bunTagNamesNoColumn(tag string) bool {
-    first := splitBunTag(tag)[0]
-
-    return "" == first || true == strings.Contains(first, ":")
-}
-
-/* parseBunTagOptions answers the options of a bun tag, every token after the column name, keyed by the part before a colon; a comma inside parentheses or a quoted value does not split, as bun's own tag parser reads it */
-func parseBunTagOptions(tag string) map[string]string {
-    options := map[string]string{}
-
-    for position, token := range splitBunTag(tag) {
-        key, value, hasValue := strings.Cut(token, ":")
-        if 0 == position && false == hasValue {
-            continue
-        }
-
-        options[key] = value
-    }
-
-    return options
-}
-
-func splitBunTag(tag string) []string {
-    tokens := []string{}
-    depth := 0
-    quoted := false
-    start := 0
-
-    for index := 0; index < len(tag); index++ {
-        switch tag[index] {
-        case '\\':
-            index++
-        case '"':
-            quoted = false == quoted
-        case '(':
-            if false == quoted {
-                depth++
-            }
-        case ')':
-            if false == quoted && 0 < depth {
-                depth--
-            }
-        case ',':
-            if false == quoted && 0 == depth {
-                tokens = append(tokens, tag[start:index])
-                start = index + 1
-            }
-        }
-    }
-
-    return append(tokens, tag[start:])
 }
 
 /* bunColumnName answers the column bun derives from a Go field name, an upper-case letter starting a word after a lower-case one or before one */

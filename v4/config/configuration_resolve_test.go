@@ -234,8 +234,8 @@ func TestConfiguration_EnvironmentValueWithLiteralPercentIsWrittenDoubled(t *tes
         t.Fatalf("expected the escaped value to resolve, got %v", newConfigurationErr)
     }
 
-    if "pa%ss%word" != configuration.Get("app.database_password").String() {
-        t.Fatalf("unexpected resolved value %q", configuration.Get("app.database_password").String())
+    if "pa%ss%word" != configuration.Get("app.database_password").MustString() {
+        t.Fatalf("unexpected resolved value %q", configuration.Get("app.database_password").MustString())
     }
 }
 
@@ -289,8 +289,8 @@ func TestConfiguration_AForwardReferenceDefersAndTheBootResolveSettlesIt(t *test
         t.Fatalf("expected the boot resolve to settle the deferred reference, got %v", resolveErr)
     }
 
-    if "hello operator" != configuration.Get("app.greeting").String() {
-        t.Fatalf("unexpected resolved value %q", configuration.Get("app.greeting").String())
+    if "hello operator" != configuration.Get("app.greeting").MustString() {
+        t.Fatalf("unexpected resolved value %q", configuration.Get("app.greeting").MustString())
     }
 }
 
@@ -324,7 +324,7 @@ func TestConfiguration_ADeferredParameterIsUnreadableUntilTheBootResolveSettlesI
         }
     }()
 
-    _ = configuration.Get("app.greeting").String()
+    _ = configuration.Get("app.greeting").MustString()
 }
 
 func TestResolveAll_TheTolerantPassDoesNotDeferAReservedParameter(t *testing.T) {
@@ -497,12 +497,12 @@ func TestResolveTemplate_SplicedLiteralsAndAdjacentReferencesResolve(t *testing.
         t.Fatalf("expected the resolution to succeed, got %v", resolveErr)
     }
 
-    if "x_pa%ss%word" != configuration.getInternalParameter("app.a").String() {
-        t.Fatalf("unexpected resolved value %q", configuration.getInternalParameter("app.a").String())
+    if "x_pa%ss%word" != configuration.getInternalParameter("app.a").MustString() {
+        t.Fatalf("unexpected resolved value %q", configuration.getInternalParameter("app.a").MustString())
     }
 
-    if "x_pa%ss%wordpa%ss%word" != configuration.getInternalParameter("app.c").String() {
-        t.Fatalf("unexpected adjacent resolution %q", configuration.getInternalParameter("app.c").String())
+    if "x_pa%ss%wordpa%ss%word" != configuration.getInternalParameter("app.c").MustString() {
+        t.Fatalf("unexpected adjacent resolution %q", configuration.getInternalParameter("app.c").MustString())
     }
 }
 
@@ -570,12 +570,12 @@ func TestResolveTemplate_ProjectDirectoryReferenceIsData(t *testing.T) {
         t.Fatalf("expected the reference to resolve, got %v", resolveErr)
     }
 
-    if "/srv/app%1/var/log" != configuration.getInternalParameter("kernel.logs_directory").String() {
-        t.Fatalf("unexpected logs dir %q", configuration.getInternalParameter("kernel.logs_directory").String())
+    if "/srv/app%1/var/log" != configuration.getInternalParameter("kernel.logs_directory").MustString() {
+        t.Fatalf("unexpected logs dir %q", configuration.getInternalParameter("kernel.logs_directory").MustString())
     }
 
-    if "/srv/app%1" != projectDirectoryParameter.String() {
-        t.Fatalf("expected the project directory to stay untouched, got %q", projectDirectoryParameter.String())
+    if "/srv/app%1" != projectDirectoryParameter.MustString() {
+        t.Fatalf("expected the project directory to stay untouched, got %q", projectDirectoryParameter.MustString())
     }
 }
 
@@ -624,7 +624,7 @@ func TestRegisterRuntime_ConcurrentWithReadsOfAReferencedParameter(t *testing.T)
         defer waitGroup.Done()
 
         for iteration := 0; iteration < 1000; iteration++ {
-            if "acme.example" != configuration.Get("app.host").String() {
+            if "acme.example" != configuration.Get("app.host").MustString() {
                 t.Errorf("expected the referenced parameter to keep its resolved value")
 
                 return
@@ -1096,7 +1096,7 @@ func resolvedReaderOfEnvironmentKey(t *testing.T, values map[string]string, key 
 
     mustResolve(t, configuration)
 
-    return configuration.Get("app.reader").String()
+    return configuration.Get("app.reader").MustString()
 }
 
 func TestEnvPlaceholder_ReadsTheDeclaredDefault_WhenNoArtifactSetsTheKey(t *testing.T) {
@@ -1160,9 +1160,9 @@ func TestTemplatedDefault_IsScanned(t *testing.T) {
     configuration.RegisterRuntime("app.reader", "%env("+LogPathKey+")%")
     mustResolve(t, configuration)
 
-    expected := configuration.Get(KernelLogsDirectory).String() + "/" + configuration.Get(KernelEnvironment).String() + ".log"
-    if expected != configuration.Get("app.reader").String() {
-        t.Fatalf("expected %q, got %q", expected, configuration.Get("app.reader").String())
+    expected := configuration.Get(KernelLogsDirectory).MustString() + "/" + configuration.Get(KernelEnvironment).MustString() + ".log"
+    if expected != configuration.Get("app.reader").MustString() {
+        t.Fatalf("expected %q, got %q", expected, configuration.Get("app.reader").MustString())
     }
 }
 
@@ -1170,8 +1170,8 @@ func TestKernelParameter_TheBootResolveAgreesWithTheView(t *testing.T) {
     configuration := mustConfigurationFromValues(t, map[string]string{CliNameKey: "n-%env(APP_X)%", "APP_X": "x"})
     mustResolve(t, configuration)
 
-    if configuration.Cli().Name() != configuration.Get(KernelCliName).String() {
-        t.Fatalf("expected the view and the parameter to agree, got %q and %q", configuration.Cli().Name(), configuration.Get(KernelCliName).String())
+    if configuration.Cli().Name() != configuration.Get(KernelCliName).MustString() {
+        t.Fatalf("expected the view and the parameter to agree, got %q and %q", configuration.Cli().Name(), configuration.Get(KernelCliName).MustString())
     }
 }
 
@@ -1222,8 +1222,8 @@ func TestTemplate_AParameterRegisteredLaterStillDefers(t *testing.T) {
     configuration.RegisterRuntime("app.later", "late")
     mustResolve(t, configuration)
 
-    if "late" != configuration.Get("melody.x.text").String() {
-        t.Fatalf("expected the forward reference settled, got %q", configuration.Get("melody.x.text").String())
+    if "late" != configuration.Get("melody.x.text").MustString() {
+        t.Fatalf("expected the forward reference settled, got %q", configuration.Get("melody.x.text").MustString())
     }
 }
 
@@ -1253,8 +1253,8 @@ func TestEnvPlaceholder_ADottedLineIsReadable_AndItsParameterSpellingIsRefused(t
     configuration.RegisterRuntime("app.reader", "x-%env(db.host)%")
     mustResolve(t, configuration)
 
-    if "x-h" != configuration.Get("app.reader").String() {
-        t.Fatalf("expected the dotted line read, got %q", configuration.Get("app.reader").String())
+    if "x-h" != configuration.Get("app.reader").MustString() {
+        t.Fatalf("expected the dotted line read, got %q", configuration.Get("app.reader").MustString())
     }
 
     spelled := mustConfigurationFromValues(t, map[string]string{"db.host": "h"})

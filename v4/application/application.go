@@ -174,7 +174,9 @@ func (instance *Application) Boot() kernelcontract.Kernel {
         /* the project directory is named in the failure: melody derives it from the executable location, the working directory under go run, so a binary run from elsewhere fails here with an otherwise unsuggestive "undefined environment key" */
         projectDirectory := ""
         if projectDirectoryParameter := configuration.Get(config.KernelProjectDirectory); nil != projectDirectoryParameter {
-            projectDirectory = projectDirectoryParameter.String()
+            if projectDirectoryText, textErr := projectDirectoryParameter.Text(); nil == textErr {
+                projectDirectory = projectDirectoryText
+            }
         }
 
         exception.Panic(

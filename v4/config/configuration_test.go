@@ -41,12 +41,12 @@ func TestConfigurationDefaultsAndTemplateResolution(t *testing.T) {
     }
 
     expectedLogsDirectory := filepath.Join(projectDirectory, "var", "log")
-    if expectedLogsDirectory != configuration.MustGet(KernelLogsDirectory).String() {
+    if expectedLogsDirectory != configuration.MustGet(KernelLogsDirectory).MustString() {
         t.Fatalf("expected logs dir template to be resolved")
     }
 
     expectedLogPath := filepath.Join(expectedLogsDirectory, EnvironmentDevelopment+".log")
-    if expectedLogPath != configuration.MustGet(KernelLogPath).String() {
+    if expectedLogPath != configuration.MustGet(KernelLogPath).MustString() {
         t.Fatalf("expected log path template to be resolved")
     }
 
@@ -77,7 +77,7 @@ func TestConfigurationEnvironmentOverridesDefaultsWhenNonEmpty(t *testing.T) {
         t.Fatalf("expected environment to be overridden")
     }
 
-    if ":9090" != configuration.MustGet(KernelHttpAddress).String() {
+    if ":9090" != configuration.MustGet(KernelHttpAddress).MustString() {
         t.Fatalf("expected http address to be overridden")
     }
 }
@@ -169,8 +169,8 @@ func TestConfigurationRegisterRuntime_SuccessfullyRegisters(t *testing.T) {
         t.Fatalf("expected parameter to exist after RegisterRuntime")
     }
 
-    if "hello" != parameter.String() {
-        t.Fatalf("expected parameter value 'hello', got: %s", parameter.String())
+    if "hello" != parameter.MustString() {
+        t.Fatalf("expected parameter value 'hello', got: %s", parameter.MustString())
     }
 }
 
@@ -201,15 +201,15 @@ func TestConfigurationRegisterRuntime_PreBootTemplateIsDeferredThenResolves(t *t
             }
         }()
 
-        _ = parameter.String()
+        _ = parameter.MustString()
     }()
 
     if resolveErr := configuration.Resolve(); nil != resolveErr {
         t.Fatalf("unexpected resolve error: %v", resolveErr)
     }
 
-    if "https://example.test/callback" != parameter.String() {
-        t.Fatalf("expected the resolved value after boot, got: %s", parameter.String())
+    if "https://example.test/callback" != parameter.MustString() {
+        t.Fatalf("expected the resolved value after boot, got: %s", parameter.MustString())
     }
 }
 
@@ -227,16 +227,16 @@ func TestConfigurationRegisterRuntime_PreBootLiteralPercentIsReadable(t *testing
 
         configuration.RegisterRuntime("app.literal", literal)
 
-        if literal != configuration.MustGet("app.literal").String() {
-            t.Fatalf("%q: expected the literal readable before boot, got %q", literal, configuration.MustGet("app.literal").String())
+        if literal != configuration.MustGet("app.literal").MustString() {
+            t.Fatalf("%q: expected the literal readable before boot, got %q", literal, configuration.MustGet("app.literal").MustString())
         }
 
         if resolveErr := configuration.Resolve(); nil != resolveErr {
             t.Fatalf("%q: unexpected resolve error: %v", literal, resolveErr)
         }
 
-        if literal != configuration.MustGet("app.literal").String() {
-            t.Fatalf("%q: expected the literal unchanged after boot, got %q", literal, configuration.MustGet("app.literal").String())
+        if literal != configuration.MustGet("app.literal").MustString() {
+            t.Fatalf("%q: expected the literal unchanged after boot, got %q", literal, configuration.MustGet("app.literal").MustString())
         }
     }
 }
@@ -261,15 +261,15 @@ func TestConfigurationRegisterRuntime_PreBootDoubledPercentIsDeferredThenResolve
             }
         }()
 
-        _ = configuration.MustGet("app.password").String()
+        _ = configuration.MustGet("app.password").MustString()
     }()
 
     if resolveErr := configuration.Resolve(); nil != resolveErr {
         t.Fatalf("unexpected resolve error: %v", resolveErr)
     }
 
-    if "pa%ss" != configuration.MustGet("app.password").String() {
-        t.Fatalf("expected the folded percent after boot, got %q", configuration.MustGet("app.password").String())
+    if "pa%ss" != configuration.MustGet("app.password").MustString() {
+        t.Fatalf("expected the folded percent after boot, got %q", configuration.MustGet("app.password").MustString())
     }
 }
 
@@ -293,7 +293,7 @@ func TestConfigurationRegisterRuntime_PreBootParameterReferenceIsDeferredThenRes
             }
         }()
 
-        _ = configuration.MustGet("app.banner").String()
+        _ = configuration.MustGet("app.banner").MustString()
     }()
 
     configuration.RegisterRuntime("app.name", "melody")
@@ -302,8 +302,8 @@ func TestConfigurationRegisterRuntime_PreBootParameterReferenceIsDeferredThenRes
         t.Fatalf("unexpected resolve error: %v", resolveErr)
     }
 
-    if "service-melody" != configuration.MustGet("app.banner").String() {
-        t.Fatalf("expected the reference settled after boot, got %q", configuration.MustGet("app.banner").String())
+    if "service-melody" != configuration.MustGet("app.banner").MustString() {
+        t.Fatalf("expected the reference settled after boot, got %q", configuration.MustGet("app.banner").MustString())
     }
 }
 
@@ -397,7 +397,7 @@ func TestRegisterRuntimeAddsValue(t *testing.T) {
 
     configuration.RegisterRuntime("runtime.test", "x")
 
-    if "x" != configuration.MustGet("runtime.test").String() {
+    if "x" != configuration.MustGet("runtime.test").MustString() {
         t.Fatalf("expected runtime value to be visible")
     }
 }
@@ -452,7 +452,7 @@ func TestConfiguration_EscapedPercentLiteralDoesNotFailValidation(t *testing.T) 
         t.Fatalf("a correctly escaped percent literal must not fail configuration validation: %v", configurationErr)
     }
 
-    resolved := configuration.MustGet(KernelCliDescription).String()
+    resolved := configuration.MustGet(KernelCliDescription).MustString()
     if "%APP_NAME% stays literal" != resolved {
         t.Fatalf("expected the escaped percents to unescape, got %q", resolved)
     }
@@ -546,7 +546,7 @@ func TestRegisterRuntimeSecret_LeavesTheValueIntact(t *testing.T) {
         },
     )
 
-    if "P4ssPhrase" != configuration.Get("app.client_secret").String() {
+    if "P4ssPhrase" != configuration.Get("app.client_secret").MustString() {
         t.Fatalf("expected the secret value to resolve in full for its consumers")
     }
 }
@@ -566,8 +566,8 @@ func TestRegisterRuntimeSecret_PropagatesToParametersThatReadIt(t *testing.T) {
         t.Fatalf("expected the dsn parameter to exist")
     }
 
-    if "postgres://app:P4ssPhrase@db:5432/app" != dsnParameter.String() {
-        t.Fatalf("expected the dsn to resolve in full, got %q", dsnParameter.String())
+    if "postgres://app:P4ssPhrase@db:5432/app" != dsnParameter.MustString() {
+        t.Fatalf("expected the dsn to resolve in full, got %q", dsnParameter.MustString())
     }
 
     if false == dsnParameter.IsSecret() {
@@ -734,7 +734,7 @@ func TestRegisterRuntime_FailedResolutionLeavesNoHalfMadeParameter(t *testing.T)
     }
 
     configuration.RegisterRuntime("mail.dsn", "smtp://mail.internal")
-    if "smtp://mail.internal" != configuration.MustGet("mail.dsn").String() {
+    if "smtp://mail.internal" != configuration.MustGet("mail.dsn").MustString() {
         t.Fatalf("expected the corrected retry to register cleanly")
     }
 }
@@ -1224,7 +1224,7 @@ func TestConfiguration_GetByKeyNameAnswersNil(t *testing.T) {
         }
     }
 
-    if ":9090" != configuration.Get(KernelHttpAddress).String() || "m" != configuration.Get("melody.x.text").String() || "a" != configuration.Get("app.x").String() {
+    if ":9090" != configuration.Get(KernelHttpAddress).MustString() || "m" != configuration.Get("melody.x.text").MustString() || "a" != configuration.Get("app.x").MustString() {
         t.Fatalf("expected each key read through its parameter")
     }
 }

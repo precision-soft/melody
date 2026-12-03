@@ -248,7 +248,7 @@ func TestBootCollision_DuplicateParameterIsRecorded(t *testing.T) {
         t.Fatalf("unexpected collision kind: %s", application.bootCollisions[0].kind)
     }
 
-    if "first" != application.configuration.Get("app.test.parameter").String() {
+    if "first" != application.configuration.Get("app.test.parameter").MustString() {
         t.Fatalf("expected the first parameter registration to win")
     }
 }

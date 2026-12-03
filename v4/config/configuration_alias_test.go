@@ -35,7 +35,7 @@ func frameworkParameter(key string) string {
 func TestFrameworkEnvironmentKeys_AKeyFeedsItsKernelParameter_AnUndeclaredLineIsNoParameter(t *testing.T) {
     configuration := mustConfigurationFromValues(t, map[string]string{EnvironmentNameKey: EnvironmentProduction, "APP_UNKNOWN_KEY": "x"})
 
-    if nil != configuration.Get(EnvironmentNameKey) || EnvironmentProduction != configuration.Get(KernelEnvironment).String() {
+    if nil != configuration.Get(EnvironmentNameKey) || EnvironmentProduction != configuration.Get(KernelEnvironment).MustString() {
         t.Fatalf("expected the key read through its kernel parameter only")
     }
 

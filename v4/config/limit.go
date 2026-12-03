@@ -220,12 +220,17 @@ func (instance *Configuration) secretRefusal(refusal error, parameterNames ...st
     secretValues := make([]string, 0, len(parameterNames))
     for _, parameterName := range parameterNames {
         parameter := instance.MustGet(parameterName)
-        if false == parameter.IsSecret() || "" == parameter.String() {
+        if false == parameter.IsSecret() {
             continue
         }
 
-        secretValues = append(secretValues, parameter.String())
-        secretValues = append(secretValues, splitConfigurationList(parameter.String())...)
+        secretValue, textErr := parameter.Text()
+        if nil != textErr || "" == secretValue {
+            continue
+        }
+
+        secretValues = append(secretValues, secretValue)
+        secretValues = append(secretValues, splitConfigurationList(secretValue)...)
     }
 
     if 0 == len(secretValues) {

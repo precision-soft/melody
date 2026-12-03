@@ -30,7 +30,7 @@ The module registers no parameter and declares no key: the application declares 
 provider := amqp.NewProvider(configuration.Kernel().Namespace(), amqp.ProviderConfig{})
 
 /* AMQP_DSN is declared in ApplicationConfig.EnvironmentKeys, feeding app.amqp.dsn, Secret */
-connection, openErr := provider.Open(runtimeInstance, configuration.MustGet("app.amqp.dsn").String())
+connection, openErr := provider.Open(runtimeInstance, configuration.MustGet("app.amqp.dsn").MustString())
 if nil != openErr {
     return openErr
 }

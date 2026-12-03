@@ -1,6 +1,7 @@
 package http
 
 import (
+    "bytes"
     "encoding/json"
     "errors"
     "fmt"
@@ -8,7 +9,6 @@ import (
     "math"
     "mime"
     nethttp "net/http"
-    "reflect"
     "strings"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -17,6 +17,9 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/validation"
 )
+
+/* jsonWhitespace is the insignificant whitespace RFC 8259 allows around a value */
+const jsonWhitespace = " \t\r\n"
 
 /* ErrRequestBodyTooLarge heads the cause chain of every 413 the framework answers for a body past its cap, the net/http MaxBytesError behind it when one was raised, so a listener matches one error whatever read raised it. */
 var ErrRequestBodyTooLarge = errors.New("request body too large")
@@ -98,7 +101,8 @@ func bindJsonBody(instance httpcontract.Request, target any, mediaTypeUnchecked 
         return exception.NewHttpError(nethttp.StatusBadRequest, exception.HttpErrorConfig{Message: "bad request", Cause: err})
     }
 
-    if 0 == len(bodyBytes) {
+    /* a literal null decodes into no value: a struct target keeps its zero value and a nilable one stays nil, so it is refused as the empty body is */
+    if 0 == len(bodyBytes) || "null" == string(bytes.Trim(bodyBytes, jsonWhitespace)) {
         return exception.NewHttpException(400, "empty request body")
     }
 
@@ -119,11 +123,6 @@ func (instance *Request) BindJsonAndValidate(target any) error {
     bindJsonErr := instance.BindJson(target)
     if nil != bindJsonErr {
         return bindJsonErr
-    }
-
-    /* a literal null leaves a nilable target's value nil, which the validator passes, so it is refused here as the typed json handler refuses it */
-    if true == boundTargetIsNil(target) {
-        return exception.NewHttpException(nethttp.StatusBadRequest, "empty request body")
     }
 
     return validateBoundBody(instance.runtimeInstance, target)
@@ -157,16 +156,6 @@ func boundBodyValidationAnswer(validationError error) error {
     )
 
     return httpException
-}
-
-/* boundTargetIsNil reports whether the value a json binding wrote through the target pointer is nil, every kind a json null can leave nil */
-func boundTargetIsNil(target any) bool {
-    targetValue := reflect.ValueOf(target)
-    if reflect.Ptr != targetValue.Kind() || true == targetValue.IsNil() {
-        return false
-    }
-
-    return boundBodyIsNil(targetValue.Elem().Interface())
 }
 
 /* overCapAllowance answers the bytes a body read under the cap is allowed: one byte past the cap tells an at-cap body from an oversized one, saturating at the top of the int64 range */

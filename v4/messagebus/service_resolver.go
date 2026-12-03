@@ -66,7 +66,9 @@ func RegisterTransports(registrar ServiceRegistrar, transports map[string]messag
         ServiceTransports,
         func(resolver containercontract.Resolver) (map[string]messagebuscontract.Transport, error) {
             /* resolving the closer through this provider records the dependency edge the teardown orders by: the map's consumers close first, the transports after them */
-            container.MustFromResolver[*TransportsCloser](resolver.Runtime().Context(), resolver, ServiceTransportsCloser)
+            if _, closerErr := container.FromResolver[*TransportsCloser](resolver.Runtime().Context(), resolver, ServiceTransportsCloser); nil != closerErr {
+                return nil, closerErr
+            }
 
             return transports, nil
         },

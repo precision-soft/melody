@@ -79,7 +79,9 @@ func processVariableCounterpart(
             return "", false
         }
 
-        return parameter.String(), true
+        value, textErr := parameter.Text()
+
+        return value, nil == textErr
     }
 
     if parameterName, isDeclared := declarer.EnvironmentKeyParameter(name); true == isDeclared {
@@ -88,7 +90,9 @@ func processVariableCounterpart(
             return "", false
         }
 
-        return parameter.String(), true
+        value, textErr := parameter.Text()
+
+        return value, nil == textErr
     }
 
     return declarer.EnvironmentValue(name)

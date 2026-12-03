@@ -125,32 +125,37 @@ func (instance *Parameter) IsSecret() bool {
     return instance.isSecret.Load()
 }
 
-func (instance *Parameter) String() string {
-    stringValue, ok := instance.loadValue().(string)
-    if true == ok {
-        return stringValue
+func (instance *Parameter) Text() (string, error) {
+    stringValue, textErr := instance.text()
+    if nil != textErr {
+        return "", textErr
     }
 
-    return ""
+    return stringValue, nil
 }
 
 func (instance *Parameter) MustString() string {
+    stringValue, textErr := instance.text()
+    if nil != textErr {
+        exception.Panic(textErr)
+    }
+
+    return stringValue
+}
+
+func (instance *Parameter) text() (string, *exception.Error) {
     value := instance.loadValue()
 
     stringValue, ok := value.(string)
-    if true == ok {
-        return stringValue
+    if false == ok {
+        return "", exception.NewError(
+            "cannot convert parameter value to string",
+            textContext(instance, value),
+            nil,
+        )
     }
 
-    exception.Panic(
-        exception.NewError(
-            "cannot convert parameter value to string",
-            mustStringContext(instance, value),
-            nil,
-        ),
-    )
-
-    return ""
+    return stringValue, nil
 }
 
 /* Bool reads the value through internal.Bool, the parser its sibling accessors use, so a refusal is a ParseError naming the parameter, the target type and the value. */
@@ -215,7 +220,7 @@ func (instance *Parameter) Duration() (time.Duration, error) {
     return durationValue, nil
 }
 
-func mustStringContext(instance *Parameter, value any) map[string]any {
+func textContext(instance *Parameter, value any) map[string]any {
     context := instance.diagnosticContext()
     context["valueType"] = fmt.Sprintf("%T", value)
 

@@ -17,7 +17,8 @@ type Parameter interface {
 
     IsSecret() bool
 
-    String() string
+    /* Text answers the value as a string, refused when it holds another type. */
+    Text() (string, error)
 
     MustString() string
 

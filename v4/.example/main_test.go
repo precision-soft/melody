@@ -253,7 +253,7 @@ func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testin
 
     requireEveryDoorExcludedFromStaticFiles(t, applicationInstance.Boot().HttpRouter().RouteDefinitions(), applicationInstance.Configuration().Http().StaticExcludedPaths())
 
-    amqpDsn := applicationInstance.Configuration().MustGet("app.amqp.dsn").String()
+    amqpDsn := applicationInstance.Configuration().MustGet("app.amqp.dsn").MustString()
     if ("" != amqpDsn) != applicationInstance.Boot().ServiceContainer().Has(melodyamqp.ServiceConnection) {
         t.Fatalf("expected the amqp module registered exactly beside AMQP_DSN, the dsn %q", amqpDsn)
     }

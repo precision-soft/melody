@@ -347,18 +347,19 @@ func jsonHandlerOutcome[T any](t *testing.T, body string) (bool, error) {
     return handled, handleErr
 }
 
-func TestJsonHandler_RefusesANullBodyForEveryNilableKind(t *testing.T) {
+func TestJsonHandler_RefusesANullBodyForEveryKind(t *testing.T) {
     outcomes := map[string]func(body string) (bool, error){
         "pointer": func(body string) (bool, error) { return jsonHandlerOutcome[*nullBodyProbe](t, body) },
         "slice":   func(body string) (bool, error) { return jsonHandlerOutcome[[]nullBodyProbe](t, body) },
         "map":     func(body string) (bool, error) { return jsonHandlerOutcome[map[string]any](t, body) },
         "any":     func(body string) (bool, error) { return jsonHandlerOutcome[any](t, body) },
+        "struct":  func(body string) (bool, error) { return jsonHandlerOutcome[nullBodyProbe](t, body) },
     }
 
-    controls := map[string]string{"pointer": `{}`, "slice": `[]`, "map": `{}`, "any": `{}`}
+    controls := map[string]string{"pointer": `{}`, "slice": `[]`, "map": `{}`, "any": `{}`, "struct": `{}`}
 
     for kind, outcome := range outcomes {
-        handled, handleErr := outcome(`null`)
+        handled, handleErr := outcome(" \r\n\tnull \n")
         if nil == handleErr || true == handled {
             t.Fatalf("%s: expected a null body refused before the handler, handled %v error %v", kind, handled, handleErr)
         }

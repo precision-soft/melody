@@ -35,7 +35,7 @@ func TestEmptyStringIsPresentValue(t *testing.T) {
         t.Fatalf("new configuration error: %v", err)
     }
 
-    if "" != configuration.MustGet(KernelLogPath).String() {
+    if "" != configuration.MustGet(KernelLogPath).MustString() {
         t.Fatalf("expected empty string to be present value")
     }
 }

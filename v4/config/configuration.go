@@ -192,7 +192,12 @@ func (instance *Configuration) projectDirectoryParameterValue() string {
         return ""
     }
 
-    return parameter.String()
+    projectDirectory, textErr := parameter.Text()
+    if nil != textErr {
+        return ""
+    }
+
+    return projectDirectory
 }
 
 func (instance *Configuration) Get(name string) configcontract.Parameter {

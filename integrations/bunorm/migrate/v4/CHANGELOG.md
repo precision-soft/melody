@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `parameter.go`: a parameter is read through `Parameter.Text`, the framework's `Parameter.String` being removed.
 - **Behavioural change** — `command_rollback.go`, `command_status.go`, `command_migrate.go`, `option.go`: `db:rollback` is refused while a migration of an earlier run stands as ran but not recorded, naming it and the remedy, until run with `--force`, which clears the marker; a rollback whose Down ran and whose un-mark failed writes a `rolledBackStillRecorded:<migrations table>:<name>` marker with a warning, which `db:migrate` refuses on too; `db:status` lists the standing markers. See `UPGRADE.md`.
 - **Behavioural change** — `migrate.go`: a failed query prints its name and its error, never the statement, which may carry a secret into a deploy log; `RunQueries` answers an `exception.Error` naming the migration, the direction, the step and the query, the driver failure its cause. See `UPGRADE.md`.
 - **Behavioural change** — `command_init.go`, `command_migrate.go`, `command_rollback.go`, `command_unlock.go`, `output.go`: a report the writer lost after the change landed is journaled and the run exits 0, as `db:create` does, where the run failed and invited a repeat; `db:status` keeps the refusal. See `UPGRADE.md`.

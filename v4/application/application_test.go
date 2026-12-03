@@ -406,8 +406,8 @@ func TestRegisterSecretParameter_MarksTheRegistrationAsHoldingACredential(t *tes
     if false == secretParameter.IsSecret() {
         t.Fatalf("expected the parameter registered through the secret door to be marked secret")
     }
-    if "sk_live_51H" != secretParameter.String() {
-        t.Fatalf("expected the value to be registered like any other, got %q", secretParameter.String())
+    if "sk_live_51H" != secretParameter.MustString() {
+        t.Fatalf("expected the value to be registered like any other, got %q", secretParameter.MustString())
     }
 
     ordinaryParameter := applicationInstance.configuration.Get("app.pool")

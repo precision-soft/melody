@@ -80,8 +80,8 @@ func TestDeclareEnvironmentKey_AnAbsentKeyTakesTheDefault(t *testing.T) {
     }
 
     byParameter := configuration.Get("melody.x.text")
-    if "fallback" != byParameter.String() || false == byParameter.IsDefault() || "MELODY_X_TEXT" != byParameter.EnvironmentKey() {
-        t.Fatalf("expected the default, got %q default=%v key=%q", byParameter.String(), byParameter.IsDefault(), byParameter.EnvironmentKey())
+    if "fallback" != byParameter.MustString() || false == byParameter.IsDefault() || "MELODY_X_TEXT" != byParameter.EnvironmentKey() {
+        t.Fatalf("expected the default, got %q default=%v key=%q", byParameter.MustString(), byParameter.IsDefault(), byParameter.EnvironmentKey())
     }
 }
 
@@ -93,8 +93,8 @@ func TestDeclareEnvironmentKey_APresentKeyWinsOverTheDefault(t *testing.T) {
 
     byParameter := configuration.Get("melody.x.text")
 
-    if "from env" != byParameter.String() || true == byParameter.IsDefault() {
-        t.Fatalf("expected the .env value, got %q default=%v", byParameter.String(), byParameter.IsDefault())
+    if "from env" != byParameter.MustString() || true == byParameter.IsDefault() {
+        t.Fatalf("expected the .env value, got %q default=%v", byParameter.MustString(), byParameter.IsDefault())
     }
 }
 
@@ -102,23 +102,23 @@ func TestDeclareEnvironmentKey_ATemplatedDefaultResolvesAtTheDeclaration_AForwar
     configuration := mustConfigurationFromValues(t, map[string]string{})
     mustDeclare(t, configuration, "x", textKey("%kernel.logs_directory%/x"))
 
-    expected := configuration.Get(KernelLogsDirectory).String() + "/x"
-    if expected != configuration.Get("melody.x.text").String() {
-        t.Fatalf("expected %q right after the declaration, got %q", expected, configuration.Get("melody.x.text").String())
+    expected := configuration.Get(KernelLogsDirectory).MustString() + "/x"
+    if expected != configuration.Get("melody.x.text").MustString() {
+        t.Fatalf("expected %q right after the declaration, got %q", expected, configuration.Get("melody.x.text").MustString())
     }
 
     forward := mustConfigurationFromValues(t, map[string]string{})
     mustDeclare(t, forward, "x", textKey("%app.later%/x"))
 
-    if refusal := refusalOfRead(func() { _ = forward.Get("melody.x.text").String() }); nil == refusal || false == strings.Contains(refusal.Message(), "deferred to boot") {
+    if refusal := refusalOfRead(func() { _ = forward.Get("melody.x.text").MustString() }); nil == refusal || false == strings.Contains(refusal.Message(), "deferred to boot") {
         t.Fatalf("expected the read of a forward reference refused before the boot resolve, got %v", refusal)
     }
 
     forward.RegisterRuntime("app.later", "later")
     mustResolve(t, forward)
 
-    if "later/x" != forward.Get("melody.x.text").String() {
-        t.Fatalf("expected the boot pass to settle the forward reference, got %q", forward.Get("melody.x.text").String())
+    if "later/x" != forward.Get("melody.x.text").MustString() {
+        t.Fatalf("expected the boot pass to settle the forward reference, got %q", forward.Get("melody.x.text").MustString())
     }
 }
 
@@ -140,8 +140,8 @@ func TestDeclareEnvironmentKey_AReferenceByKeyOrByParameterResolvesWithoutTheLin
     mustResolve(t, configuration)
 
     for _, name := range []string{"app.by_key", "app.by_parameter"} {
-        if "[fallback]" != configuration.Get(name).String() {
-            t.Fatalf("%s: expected the default, got %q", name, configuration.Get(name).String())
+        if "[fallback]" != configuration.Get(name).MustString() {
+            t.Fatalf("%s: expected the default, got %q", name, configuration.Get(name).MustString())
         }
     }
 
@@ -150,8 +150,8 @@ func TestDeclareEnvironmentKey_AReferenceByKeyOrByParameterResolvesWithoutTheLin
     mustDeclare(t, environmentReader, "x", textKey("fallback"))
     mustResolve(t, environmentReader)
 
-    if "fallback" != environmentReader.Get("app.by_environment").String() {
-        t.Fatalf("expected %%env(MELODY_X_TEXT)%% to read the declared default, where no file set the key, got %q", environmentReader.Get("app.by_environment").String())
+    if "fallback" != environmentReader.Get("app.by_environment").MustString() {
+        t.Fatalf("expected %%env(MELODY_X_TEXT)%% to read the declared default, where no file set the key, got %q", environmentReader.Get("app.by_environment").MustString())
     }
 }
 
@@ -257,8 +257,8 @@ func TestDeclareEnvironmentKey_AdmitsAnApplicationNamespace(t *testing.T) {
 
         mustDeclare(t, configuration, applicationEnvironmentKeyOwner, key)
 
-        if "v" != configuration.MustGet("melody.x.text").String() {
-            t.Fatalf("%s: expected the line read through the parameter, got %q", admittedKey, configuration.MustGet("melody.x.text").String())
+        if "v" != configuration.MustGet("melody.x.text").MustString() {
+            t.Fatalf("%s: expected the line read through the parameter, got %q", admittedKey, configuration.MustGet("melody.x.text").MustString())
         }
     }
 }
@@ -469,8 +469,8 @@ func TestDeclareEnvironmentKey_AnEmptyLineUnderARuleTakesTheDeclaredDefault(t *t
         t.Fatalf("expected a mark the empty line carried kept by the default")
     }
 
-    if "Never" != configuration.Get("melody.x.policy").String() {
-        t.Fatalf("expected the declared choice, got %q", configuration.Get("melody.x.policy").String())
+    if "Never" != configuration.Get("melody.x.policy").MustString() {
+        t.Fatalf("expected the declared choice, got %q", configuration.Get("melody.x.policy").MustString())
     }
 
     switchValue, switchErr := ParameterSwitch(configuration.MustGet("melody.x.switch"), "MELODY_X_SWITCH")
@@ -478,8 +478,8 @@ func TestDeclareEnvironmentKey_AnEmptyLineUnderARuleTakesTheDeclaredDefault(t *t
         t.Fatalf("expected the declared switch, got %+v %v", switchValue, switchErr)
     }
 
-    if "" != configuration.Get("melody.x.text").String() {
-        t.Fatalf("expected a free-text key to keep the empty value, got %q", configuration.Get("melody.x.text").String())
+    if "" != configuration.Get("melody.x.text").MustString() {
+        t.Fatalf("expected a free-text key to keep the empty value, got %q", configuration.Get("melody.x.text").MustString())
     }
 }
 
@@ -613,8 +613,8 @@ func TestDeclareEnvironmentKey_ValueIsReadableBeforeTheBootResolve(t *testing.T)
         configuration := mustConfigurationFromValues(t, environmentValues)
         mustDeclare(t, configuration, "x", textKey("fallback"))
 
-        if expected != configuration.Get("melody.x.text").String() {
-            t.Fatalf("expected %q right after the declaration, got %q", expected, configuration.Get("melody.x.text").String())
+        if expected != configuration.Get("melody.x.text").MustString() {
+            t.Fatalf("expected %q right after the declaration, got %q", expected, configuration.Get("melody.x.text").MustString())
         }
     }
 }
@@ -626,8 +626,8 @@ func TestDeclareEnvironmentKey_ADefaultReadingAKeyDeclaredLaterSettlesAtBoot(t *
     mustDeclare(t, configuration, "y", configcontract.EnvironmentKey{Key: "MELODY_Y_TEXT", Parameter: "melody.y.text", Field: "y.ModuleConfig.Text", Default: "y"})
     mustResolve(t, configuration)
 
-    if "y" != configuration.Get("melody.x.text").String() {
-        t.Fatalf("expected the key declared later read at boot, got %q", configuration.Get("melody.x.text").String())
+    if "y" != configuration.Get("melody.x.text").MustString() {
+        t.Fatalf("expected the key declared later read at boot, got %q", configuration.Get("melody.x.text").MustString())
     }
 }
 
@@ -683,12 +683,12 @@ func TestNewConfiguration_ApplicationKey_DefaultRuleAndSecretAsAModule(t *testin
         t.Fatalf("unexpected configuration error: %v", configurationErr)
     }
 
-    if "first-default" != configuration.MustGet("app.first").String() {
-        t.Fatalf("expected the default through the parameter, got %q", configuration.MustGet("app.first").String())
+    if "first-default" != configuration.MustGet("app.first").MustString() {
+        t.Fatalf("expected the default through the parameter, got %q", configuration.MustGet("app.first").MustString())
     }
 
-    if "first-default" != configuration.MustGet("app.second").String() {
-        t.Fatalf("expected a default reading an earlier application key answered out of the constructor, got %q", configuration.MustGet("app.second").String())
+    if "first-default" != configuration.MustGet("app.second").MustString() {
+        t.Fatalf("expected a default reading an earlier application key answered out of the constructor, got %q", configuration.MustGet("app.second").MustString())
     }
 
     if false == configuration.MustGet("app.password").IsSecret() {
@@ -750,8 +750,8 @@ func TestNewConfiguration_ALineReadsAnApplicationKeysDefaultAtConstruction(t *te
         t.Fatalf("unexpected configuration error: %v", configurationErr)
     }
 
-    if "https://example.org/path" != configuration.MustGet("app.link").String() {
-        t.Fatalf("expected the line to read the declared default, got %q", configuration.MustGet("app.link").String())
+    if "https://example.org/path" != configuration.MustGet("app.link").MustString() {
+        t.Fatalf("expected the line to read the declared default, got %q", configuration.MustGet("app.link").MustString())
     }
 }
 
@@ -805,7 +805,7 @@ func TestEnvironmentKey_ALowerCaseLineLoadsAndReadsButIsNotDeclarable(t *testing
     configuration.RegisterRuntime("app.database_url", "%env(database_url)%")
     mustResolve(t, configuration)
 
-    if "dsn" != configuration.Get("app.database_url").String() {
+    if "dsn" != configuration.Get("app.database_url").MustString() {
         t.Fatalf("expected the lower-case line read through %%env()%%")
     }
 

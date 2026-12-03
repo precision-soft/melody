@@ -14,6 +14,7 @@ var emittedBodyIdentifiers = []string{
     "resolver",
     "registrar",
     "configuration",
+    "configurationErr",
     "zeroValue",
     "bool",
     "int",
@@ -190,7 +191,7 @@ func assignVariableNames(
     for _, resolved := range resolvedArguments {
         candidate := resolved.argument.Name
 
-        for suffix := 2; true == forbidden[candidate] || true == forbidden[candidate+"Err"] || true == forbidden[candidate+"Value"]; suffix = suffix + 1 {
+        for suffix := 2; true == forbidden[candidate] || true == forbidden[candidate+"Err"] || true == forbidden[candidate+"Value"] || true == forbidden[candidate+"Parameter"]; suffix = suffix + 1 {
             candidate = resolved.argument.Name + strconv.Itoa(suffix)
         }
 
@@ -199,6 +200,7 @@ func assignVariableNames(
         forbidden[candidate] = true
         forbidden[candidate+"Err"] = true
         forbidden[candidate+"Value"] = true
+        forbidden[candidate+"Parameter"] = true
     }
 }
 
@@ -247,14 +249,10 @@ func renderProvider(
     for _, resolved := range resolvedArguments {
         if true == resolved.argument.IsScalar {
             requiresConfiguration = true
-        } else {
-            hasFallibleArgument = true
         }
 
-        if true == resolved.argument.IsScalar {
-            if _, isFallible := scalarAccessor(resolved.argument.Type); true == isFallible {
-                hasFallibleArgument = true
-            }
+        if false == resolved.argument.IsContext && false == resolved.argument.IsRuntime {
+            hasFallibleArgument = true
         }
     }
 
@@ -267,7 +265,10 @@ func renderProvider(
     }
 
     if true == requiresConfiguration {
-        builder.WriteString(body + "configuration := " + importAliases.alias(configImportPath) + ".ConfigMustFromResolver(resolver.Runtime().Context(), resolver)\n\n")
+        builder.WriteString(body + "configuration, configurationErr := " + importAliases.alias(configImportPath) + ".ConfigFromResolver(resolver.Runtime().Context(), resolver)\n")
+        builder.WriteString(body + "if nil != configurationErr {\n")
+        builder.WriteString(body + indent + "return " + errorReturnExpression + ", configurationErr\n")
+        builder.WriteString(body + "}\n\n")
     }
 
     for _, resolved := range resolvedArguments {
@@ -347,15 +348,21 @@ func renderArgument(
         return builder.String()
     }
 
-    accessor, isFallible := scalarAccessor(resolved.argument.Type)
+    accessor := scalarAccessor(resolved.argument.Type)
 
-    parameterExpression := "configuration.MustGet(" + strconv.Quote(resolved.parameterName) + ")"
+    parameterExpression := resolved.variableName + "Parameter"
 
-    if false == isFallible {
-        builder.WriteString(body + resolved.variableName + " := " + parameterExpression + "." + accessor + "\n\n")
-
-        return builder.String()
-    }
+    builder.WriteString(body + parameterExpression + " := configuration.Get(" + strconv.Quote(resolved.parameterName) + ")\n")
+    builder.WriteString(body + "if nil == " + parameterExpression + " {\n")
+    builder.WriteString(body + indent + "return " + errorReturnExpression + ", " + importAliases.alias(exceptionImportPath) + ".NewError(\n")
+    builder.WriteString(body + indent + indent + strconv.Quote("the configuration parameter of a constructor argument does not exist") + ",\n")
+    builder.WriteString(body + indent + indent + "map[string]any{\n")
+    builder.WriteString(body + indent + indent + indent + strconv.Quote("parameter") + ": " + strconv.Quote(resolved.parameterName) + ",\n")
+    builder.WriteString(body + indent + indent + indent + strconv.Quote("argument") + ": " + strconv.Quote(resolved.argument.Name) + ",\n")
+    builder.WriteString(body + indent + indent + "},\n")
+    builder.WriteString(body + indent + indent + "nil,\n")
+    builder.WriteString(body + indent + ")\n")
+    builder.WriteString(body + "}\n\n")
 
     /* the accessor returns the widest type of its family, so only a narrower argument needs a conversion */
     if false == scalarNeedsConversion(resolved.argument.Type) {
@@ -457,21 +464,21 @@ func scalarNarrowingRange(typeExpression string) (*scalarNarrowingBounds, bool) 
     }
 }
 
-/* scalarAccessor maps a scalar argument onto the parameter accessor that reads it, and reports whether that accessor returns an error. time.Duration is recognized by the resolved import path, so an aliased import keeps its accessor. A string is read through MustString, since the generator has verified the parameter is declared and a non-string there is a wiring mistake. */
-func scalarAccessor(typeReference *TypeReference) (string, bool) {
+/* scalarAccessor maps a scalar argument onto the parameter accessor that reads it, each answering an error. time.Duration is recognized by the resolved import path, so an aliased import keeps its accessor. */
+func scalarAccessor(typeReference *TypeReference) string {
     if true == isStandardDuration(typeReference) {
-        return "Duration()", true
+        return "Duration()"
     }
 
     switch typeReference.Expression {
     case "string":
-        return "MustString()", false
+        return "Text()"
     case "bool":
-        return "Bool()", true
+        return "Bool()"
     case "float32", "float64":
-        return "Float()", true
+        return "Float()"
     default:
-        return "Int()", true
+        return "Int()"
     }
 }
 

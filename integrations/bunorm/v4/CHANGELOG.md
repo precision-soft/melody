@@ -85,6 +85,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `audit/change.go`: **Behavioural change**: the change set reads a field's `bun` tag as bun's own tag parser reads it, so a quoted column name, `bun:"\"title\",notnull"`, is recorded and ignored as `title`, where it was recorded with its quotes, and an escaped quote inside a quoted name or a backslash in an unquoted one names the column bun reads; an `IgnoredFields` entry spelled with the quotes no longer matches. See the framework's `UPGRADE.md`.
 - **Behavioural change** — `audit/change.go`: a field whose `bun` tag starts with an option, `bun:"type:jsonb"` or `bun:"default:0"`, is recorded under its Go field name, as an untagged field is, where it was recorded under the option text: two such fields collided, and an `IgnoredFields` entry by the Go name did not match, so the value was written in clear. See `UPGRADE.md`.
 - `audit/recorder.go`, `audit/async_storage.go`, `audit/entry.go`: the dead-letter journal record masks every encrypted column whatever `RegistryConfig.EncryptedColumnsUnmasked` says, where a failed save of an unmasked registry wrote their plaintext to the journal.
 - `split.go`: the probe of a lapsed replica holds the replica until its dial ends and dates its failure then, where a dial outlasting `ReplicaRetryInterval` was joined by another reader every interval; the readme states that a replica opened once and down afterwards is not detected.

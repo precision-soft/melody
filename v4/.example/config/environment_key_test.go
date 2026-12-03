@@ -145,11 +145,11 @@ func TestExampleKeys_HttpAddressDefault(t *testing.T) {
 }
 
 func TestExampleKeys_EmptyBaseCurrencyStaysEmpty(t *testing.T) {
-    if value := exampleConfiguration(t, map[string]string{environmentKeyRatesBaseCurrency: ""}).MustGet(parameterRatesBaseCurrency).String(); "" != value {
+    if value := exampleConfiguration(t, map[string]string{environmentKeyRatesBaseCurrency: ""}).MustGet(parameterRatesBaseCurrency).MustString(); "" != value {
         t.Fatalf("expected a present empty base to stay empty, got %q", value)
     }
 
-    if value := exampleConfiguration(t, map[string]string{}).MustGet(parameterRatesBaseCurrency).String(); defaultRatesBaseCurrency != value {
+    if value := exampleConfiguration(t, map[string]string{}).MustGet(parameterRatesBaseCurrency).MustString(); defaultRatesBaseCurrency != value {
         t.Fatalf("expected an absent base to take the seed's %q, got %q", defaultRatesBaseCurrency, value)
     }
 }
@@ -190,11 +190,11 @@ func TestExampleKeys_CredentialsAndOutboundUrlsAreSecret(t *testing.T) {
 func TestExampleKeys_ANameKeyTakesItsDefaultOnABlankLine(t *testing.T) {
     configuration := exampleConfiguration(t, map[string]string{environmentKeyInternalAuthKeyId: "  ", environmentKeyInternalAuthApplication: ""})
 
-    if value := configuration.MustGet(parameterInternalAuthKeyId).String(); internalCallerKeyId != value {
+    if value := configuration.MustGet(parameterInternalAuthKeyId).MustString(); internalCallerKeyId != value {
         t.Fatalf("expected the key id default %q, got %q", internalCallerKeyId, value)
     }
 
-    if value := configuration.MustGet(parameterInternalAuthApplication).String(); internalCallerApplication != value {
+    if value := configuration.MustGet(parameterInternalAuthApplication).MustString(); internalCallerApplication != value {
         t.Fatalf("expected the application default %q, got %q", internalCallerApplication, value)
     }
 }
@@ -203,7 +203,7 @@ func TestExampleKeys_ABoundParameterAnswersWithoutItsLine(t *testing.T) {
     configuration := exampleConfiguration(t, map[string]string{})
 
     for _, parameter := range []string{parameterRatesBaseUrl, parameterReportExportEndpoint, parameterMysqlHost, parameterPgsqlHost} {
-        if value := configuration.MustGet(parameter).String(); "" != value {
+        if value := configuration.MustGet(parameter).MustString(); "" != value {
             t.Errorf("expected %s empty without its line, got %q", parameter, value)
         }
     }
@@ -296,7 +296,7 @@ func TestExampleKeys_AnAbsentOrBlankLineTakesTheDeclaredDefault(t *testing.T) {
         {environmentKeyDeviceIdentifierMaxBytes, parameterDeviceIdentifierMaxBytes, "64"},
     } {
         for _, values := range []map[string]string{{}, {testCase.environmentKey: ""}} {
-            if value := exampleConfiguration(t, values).MustGet(testCase.parameter).String(); testCase.expected != value {
+            if value := exampleConfiguration(t, values).MustGet(testCase.parameter).MustString(); testCase.expected != value {
                 t.Errorf("expected %s to answer %q for %v, got %q", testCase.parameter, testCase.expected, values, value)
             }
         }
@@ -304,7 +304,7 @@ func TestExampleKeys_AnAbsentOrBlankLineTakesTheDeclaredDefault(t *testing.T) {
 
     absent := exampleConfiguration(t, map[string]string{})
     for parameter, expected := range map[string]string{parameterCatalogTitle: defaultCatalogTitle, parameterCronProductUser: defaultCronProductUser} {
-        if value := absent.MustGet(parameter).String(); expected != value {
+        if value := absent.MustGet(parameter).MustString(); expected != value {
             t.Errorf("expected %s to answer %q when absent, got %q", parameter, expected, value)
         }
     }

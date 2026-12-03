@@ -187,7 +187,7 @@ func TestParameter_ValueDoesNotRaceResolve(t *testing.T) {
 
         for iteration := 0; iteration < 200; iteration = iteration + 1 {
             _ = parameter.Value()
-            _ = parameter.String()
+            _ = parameter.MustString()
         }
     }()
 
@@ -249,7 +249,7 @@ func TestParameter_ReadingADeferredParameterRefusesLoudly(t *testing.T) {
         }
     }()
 
-    _ = parameter.String()
+    _ = parameter.MustString()
 }
 
 func TestParameter_ASettledDeferredParameterReadsNormally(t *testing.T) {
@@ -259,8 +259,8 @@ func TestParameter_ASettledDeferredParameterReadsNormally(t *testing.T) {
     parameter.storeValue("hello operator")
     parameter.deferred.Store(false)
 
-    if "hello operator" != parameter.String() {
-        t.Fatalf("unexpected value %q", parameter.String())
+    if "hello operator" != parameter.MustString() {
+        t.Fatalf("unexpected value %q", parameter.MustString())
     }
 }
 
@@ -310,6 +310,31 @@ func TestParameter_MustString_ReturnsTheStoredString(t *testing.T) {
 
     if "melody" != parameter.MustString() {
         t.Fatalf("expected the stored string, got %q", parameter.MustString())
+    }
+}
+
+func TestParameter_Text_AnswersTheStoredString(t *testing.T) {
+    parameter := newParameter("APP_NAME", "melody", "melody", false)
+
+    value, textErr := parameter.Text()
+    if nil != textErr || "melody" != value {
+        t.Fatalf("expected the stored string, got %q and %v", value, textErr)
+    }
+}
+
+func TestParameter_Text_RefusesANonStringNamingTheParameterAndTheTypeItFound(t *testing.T) {
+    parameter := newParameter("APP_POOL_SIZE", 12, 12, false)
+    parameter.name = "app.pool.size"
+
+    value, textErr := parameter.Text()
+
+    refusal, isException := textErr.(*exception.Error)
+    if "" != value || false == isException || "cannot convert parameter value to string" != refusal.Error() {
+        t.Fatalf("expected the non-string refused, got %q and %v", value, textErr)
+    }
+
+    if "APP_POOL_SIZE" != refusal.Context()["environmentKey"] || "app.pool.size" != refusal.Context()["parameterName"] || "int" != refusal.Context()["valueType"] {
+        t.Fatalf("expected the refusal to name the key, the parameter and the type, got %#v", refusal.Context())
     }
 }
 

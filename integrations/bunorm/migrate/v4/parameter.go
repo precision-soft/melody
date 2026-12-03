@@ -132,8 +132,18 @@ func resolveTables(runtimeInstance containercontract.Runtime) (migrationTables, 
         )
     }
 
-    tables.migrations = textOrDefault(parameterText(configuration, ParameterMigrationsTable), DefaultMigrationsTable)
-    tables.locks = textOrDefault(parameterText(configuration, ParameterLocksTable), DefaultLocksTable)
+    migrationsTable, migrationsTableErr := parameterText(configuration, ParameterMigrationsTable)
+    if nil != migrationsTableErr {
+        return migrationTables{}, migrationsTableErr
+    }
+
+    locksTable, locksTableErr := parameterText(configuration, ParameterLocksTable)
+    if nil != locksTableErr {
+        return migrationTables{}, locksTableErr
+    }
+
+    tables.migrations = textOrDefault(migrationsTable, DefaultMigrationsTable)
+    tables.locks = textOrDefault(locksTable, DefaultLocksTable)
 
     for _, checkErr := range []error{
         checkTableName(tables.migrations, KeyMigrationsTable),
@@ -148,11 +158,11 @@ func resolveTables(runtimeInstance containercontract.Runtime) (migrationTables, 
     return tables, nil
 }
 
-func parameterText(configuration configcontract.Configuration, parameterName string) string {
+func parameterText(configuration configcontract.Configuration, parameterName string) (string, error) {
     parameter := configuration.Get(parameterName)
     if nil == parameter {
-        return ""
+        return "", nil
     }
 
-    return parameter.String()
+    return parameter.Text()
 }

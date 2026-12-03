@@ -16,7 +16,7 @@ const (
 )
 
 func newCronConfiguration(kernelInstance melodykernelcontract.Kernel) *melodycron.Configuration {
-    return cronConfiguration(kernelInstance.Config().Get("app.cron.product_user").String())
+    return cronConfiguration(kernelInstance.Config().MustGet("app.cron.product_user").MustString())
 }
 
 /* cronConfiguration is the schedule itself, under the account the catalogue commands run as, evaluated on the catalogue's business day in Bucharest: the hourly reading fires on the Bucharest hour whatever zone the process runs in. */

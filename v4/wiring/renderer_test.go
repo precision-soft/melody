@@ -130,25 +130,24 @@ func TestScalarAccessorAndConversion_PairUpPerType(t *testing.T) {
     cases := []struct {
         typeReference   *TypeReference
         accessor        string
-        isFallible      bool
         needsConversion bool
     }{
-        {&TypeReference{Expression: "string"}, "MustString()", false, false},
-        {&TypeReference{Expression: "bool"}, "Bool()", true, false},
-        {&TypeReference{Expression: "int"}, "Int()", true, false},
-        {&TypeReference{Expression: "int64"}, "Int()", true, true},
-        {&TypeReference{Expression: "float64"}, "Float()", true, false},
-        {&TypeReference{Expression: "float32"}, "Float()", true, true},
-        {&TypeReference{Expression: "time.Duration", Qualifier: "time", ImportPath: "time"}, "Duration()", true, false},
-        {&TypeReference{Expression: "stdtime.Duration", Qualifier: "stdtime", ImportPath: "time"}, "Duration()", true, false},
-        {&TypeReference{Expression: "time.Duration", Qualifier: "time", ImportPath: "example.com/faketime"}, "Int()", true, true},
+        {&TypeReference{Expression: "string"}, "Text()", false},
+        {&TypeReference{Expression: "bool"}, "Bool()", false},
+        {&TypeReference{Expression: "int"}, "Int()", false},
+        {&TypeReference{Expression: "int64"}, "Int()", true},
+        {&TypeReference{Expression: "float64"}, "Float()", false},
+        {&TypeReference{Expression: "float32"}, "Float()", true},
+        {&TypeReference{Expression: "time.Duration", Qualifier: "time", ImportPath: "time"}, "Duration()", false},
+        {&TypeReference{Expression: "stdtime.Duration", Qualifier: "stdtime", ImportPath: "time"}, "Duration()", false},
+        {&TypeReference{Expression: "time.Duration", Qualifier: "time", ImportPath: "example.com/faketime"}, "Int()", true},
     }
 
     for _, testCase := range cases {
-        accessor, isFallible := scalarAccessor(testCase.typeReference)
+        accessor := scalarAccessor(testCase.typeReference)
 
-        if testCase.accessor != accessor || testCase.isFallible != isFallible {
-            t.Fatalf("unexpected accessor for %s: %q fallible=%t", testCase.typeReference.Expression, accessor, isFallible)
+        if testCase.accessor != accessor {
+            t.Fatalf("unexpected accessor for %s: %q", testCase.typeReference.Expression, accessor)
         }
 
         if testCase.needsConversion != scalarNeedsConversion(testCase.typeReference) {
@@ -214,6 +213,27 @@ func TestAssignVariableNames_StepsOverTheEmittedIdentifiers(t *testing.T) {
 
     if "port" != resolvedArguments[1].variableName {
         t.Fatalf("expected an ordinary parameter name to stay put, got %q", resolvedArguments[1].variableName)
+    }
+}
+
+func TestAssignVariableNames_KeepsTheParameterLocalOfAScalarFreeOfAnotherArgument(t *testing.T) {
+    importAliases := newImportAliasTable()
+
+    constructor := &Constructor{
+        ImportPath: "github.com/acme/app/service",
+        ReturnType: &TypeReference{Expression: "service.Pool", Qualifier: "service", ImportPath: "github.com/acme/app/service"},
+    }
+
+    resolvedArguments := []*resolvedArgument{
+        {argument: &Argument{Name: "host", Type: &TypeReference{Expression: "string"}, IsScalar: true}},
+        {argument: &Argument{Name: "hostParameter", Type: &TypeReference{Expression: "string"}, IsScalar: true}},
+        {argument: &Argument{Name: "configurationErr", Type: &TypeReference{Expression: "string"}, IsScalar: true}},
+    }
+
+    assignVariableNames(constructor, resolvedArguments, importAliases)
+
+    if "host" != resolvedArguments[0].variableName || "hostParameter2" != resolvedArguments[1].variableName || "configurationErr2" != resolvedArguments[2].variableName {
+        t.Fatalf("expected hostParameter and configurationErr stepped over, got %q %q %q", resolvedArguments[0].variableName, resolvedArguments[1].variableName, resolvedArguments[2].variableName)
     }
 }
 

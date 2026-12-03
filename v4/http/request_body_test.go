@@ -385,6 +385,34 @@ func TestRequest_BindJsonAndValidateRefusesANullBodyAsTheTypedHandlerDoes(t *tes
     }
 }
 
+func TestRequest_BindJsonRefusesANullBodyOnEveryTargetKind(t *testing.T) {
+    targets := map[string]func() any{
+        "struct":  func() any { return &nullBodyProbe{} },
+        "pointer": func() any { var target *nullBodyProbe; return &target },
+        "slice":   func() any { var target []nullBodyProbe; return &target },
+        "map":     func() any { var target map[string]any; return &target },
+        "any":     func() any { var target any; return &target },
+    }
+
+    for kind, target := range targets {
+        for _, body := range []string{`null`, " \r\n\tnull \n"} {
+            request := NewRequest(newJsonPostRequest("/x", strings.NewReader(body)), newJsonHandlerRuntime(), RequestConfig{})
+
+            httpException := exception.AsHttpException(request.BindJson(target()))
+            if nil == httpException || nethttp.StatusBadRequest != httpException.StatusCode() || "empty request body" != httpException.Message() {
+                t.Fatalf("%s %q: expected the null body refused with 400 empty request body, got %v", kind, body, httpException)
+            }
+        }
+
+        request := NewRequest(newJsonPostRequest("/x", strings.NewReader(`{"name":"null"}`)), newJsonHandlerRuntime(), RequestConfig{})
+        if "slice" != kind {
+            if bindErr := request.BindJson(target()); nil != bindErr {
+                t.Fatalf("%s: expected an object naming null bound, got %v", kind, bindErr)
+            }
+        }
+    }
+}
+
 func TestRequest_BindJsonAndValidateValidatesAnEmptyObjectBoundThroughAPointer(t *testing.T) {
     bindErr, statusCode := serveBindJsonAndValidateIntoAPointer(t, `{}`)
 

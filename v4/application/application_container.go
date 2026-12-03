@@ -245,14 +245,22 @@ func (instance *Application) bootContainer() {
             logging.ServiceLogger,
             func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
                 resolutionContext := resolver.Runtime().Context()
-                resolvedConfiguration := config.ConfigMustFromResolver(resolutionContext, resolver)
+                resolvedConfiguration, configurationErr := config.ConfigFromResolver(resolutionContext, resolver)
+                if nil != configurationErr {
+                    return nil, configurationErr
+                }
+
+                clockInstance, clockErr := clock.ClockFromResolver(resolutionContext, resolver)
+                if nil != clockErr {
+                    return nil, clockErr
+                }
 
                 return newContainerLogger(
                     resolveRuntimePath(resolvedConfiguration.Kernel().ProjectDirectory(), resolvedConfiguration.Kernel().LogPath()),
                     kernelLogFileConfig(resolvedConfiguration.Kernel()),
                     resolvedConfiguration.Kernel().LogLevel(),
                     instance.moduleConfigurations,
-                    clock.ClockMustFromResolver(resolutionContext, resolver),
+                    clockInstance,
                     true,
                     consoleLogWriter(instance.runtimeFlags.Mode()),
                 ), nil
@@ -289,8 +297,13 @@ func (instance *Application) bootContainer() {
         instance.RegisterService(
             http.ServiceUrlGenerator,
             func(resolver containercontract.Resolver) (httpcontract.UrlGenerator, error) {
+                routeRegistry, routeRegistryErr := container.FromResolver[httpcontract.RouteRegistry](resolver.Runtime().Context(), resolver, http.ServiceRouteRegistry)
+                if nil != routeRegistryErr {
+                    return nil, routeRegistryErr
+                }
+
                 return http.NewUrlGenerator(
-                    container.MustFromResolver[httpcontract.RouteRegistry](resolver.Runtime().Context(), resolver, http.ServiceRouteRegistry),
+                    routeRegistry,
                     http.UrlGeneratorConfig{PublicUrl: instance.configuration.Http().PublicUrl()},
                 ), nil
             },
@@ -474,7 +487,10 @@ func (instance *Application) registerCache() {
         instance.RegisterService(
             cache.ServiceCacheBackend,
             func(resolver containercontract.Resolver) (cachecontract.Backend, error) {
-                clockInstance := clock.ClockMustFromResolver(resolver.Runtime().Context(), resolver)
+                clockInstance, clockErr := clock.ClockFromResolver(resolver.Runtime().Context(), resolver)
+                if nil != clockErr {
+                    return nil, clockErr
+                }
 
                 return cache.NewInMemoryBackend(
                     cache.InMemoryBackendConfig{
@@ -521,10 +537,15 @@ func (instance *Application) registerHttpSession() {
         instance.RegisterService(
             session.ServiceSessionStorage,
             func(resolver containercontract.Resolver) (sessioncontract.Storage, error) {
+                clockInstance, clockErr := clock.ClockFromResolver(resolver.Runtime().Context(), resolver)
+                if nil != clockErr {
+                    return nil, clockErr
+                }
+
                 return session.NewInMemoryStorage(
                     session.InMemoryStorageConfig{
                         MaxSessions: instance.configuration.Http().SessionMaxSessions().Limit(),
-                        Clock:       clock.ClockMustFromResolver(resolver.Runtime().Context(), resolver),
+                        Clock:       clockInstance,
                     },
                 ), nil
             },
@@ -543,16 +564,24 @@ func (instance *Application) registerHttpSession() {
                     return nil, storageErr
                 }
 
-                resolvedConfiguration := config.ConfigMustFromResolver(resolutionContext, resolver)
+                resolvedConfiguration, configurationErr := config.ConfigFromResolver(resolutionContext, resolver)
+                if nil != configurationErr {
+                    return nil, configurationErr
+                }
 
                 /* the clock the storage resolves: the tombstone record and the entry expiry are two halves of one lifetime */
+                clockInstance, clockErr := clock.ClockFromResolver(resolutionContext, resolver)
+                if nil != clockErr {
+                    return nil, clockErr
+                }
+
                 return session.NewManager(
                     storage,
                     session.ManagerConfig{
                         Ttl:                resolvedConfiguration.Http().SessionTtl().Limit(),
                         TombstoneRetention: resolvedConfiguration.Http().SessionTombstoneRetention().Limit(),
                         StorageTimeout:     resolvedConfiguration.Http().SessionStorageTimeout().Limit(),
-                        Clock:              clock.ClockMustFromResolver(resolutionContext, resolver),
+                        Clock:              clockInstance,
                     },
                 ), nil
             },

@@ -220,5 +220,5 @@ func (instance *Module) namespace() string {
 }
 
 func (instance *Module) parameterValue(name string) string {
-    return instance.configuration.MustGet(name).String()
+    return instance.configuration.MustGet(name).MustString()
 }

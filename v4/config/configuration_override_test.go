@@ -191,12 +191,12 @@ func TestParameterOverride_ModuleParameterIsOverriddenWhenItsKeyIsDeclared(t *te
     mustResolve(t, configuration)
 
     parameter := configuration.MustGet("melody.x.text")
-    if "cron-x" != parameter.String() || false == parameter.IsOverridden() {
-        t.Fatalf("expected the override applied, got %q (overridden %t)", parameter.String(), parameter.IsOverridden())
+    if "cron-x" != parameter.MustString() || false == parameter.IsOverridden() {
+        t.Fatalf("expected the override applied, got %q (overridden %t)", parameter.MustString(), parameter.IsOverridden())
     }
 
-    if "from-key" != configuration.MustGet("app.reader").String() {
-        t.Fatalf("expected the key to keep its declared default, got %q", configuration.MustGet("app.reader").String())
+    if "from-key" != configuration.MustGet("app.reader").MustString() {
+        t.Fatalf("expected the key to keep its declared default, got %q", configuration.MustGet("app.reader").MustString())
     }
 }
 

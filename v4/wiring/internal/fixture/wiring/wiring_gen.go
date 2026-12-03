@@ -47,7 +47,10 @@ func RegisterFixtureServices(registrar containercontract.Registrar) {
 		registrar,
 		domain.ServiceCollisionProbe,
 		func(resolver containercontract.Resolver) (*domain.CollisionProbe, error) {
-			configuration := melodyconfig.ConfigMustFromResolver(resolver.Runtime().Context(), resolver)
+			configuration, configurationErr := melodyconfig.ConfigFromResolver(resolver.Runtime().Context(), resolver)
+			if nil != configurationErr {
+				return nil, configurationErr
+			}
 
 			domain2, domain2Err := melodycontainer.FromResolverByType[*domain.UserRepository](resolver.Runtime().Context(), resolver)
 			if nil != domain2Err {
@@ -69,12 +72,36 @@ func RegisterFixtureServices(registrar containercontract.Registrar) {
 				return nil, resolver2Err
 			}
 
-			retryCount, retryCountErr := configuration.MustGet("fixture.retry_count").Int()
+			retryCountParameter := configuration.Get("fixture.retry_count")
+			if nil == retryCountParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.retry_count",
+						"argument":  "retryCount",
+					},
+					nil,
+				)
+			}
+
+			retryCount, retryCountErr := retryCountParameter.Int()
 			if nil != retryCountErr {
 				return nil, retryCountErr
 			}
 
-			refreshBudgetValue, refreshBudgetErr := configuration.MustGet("fixture.refresh_budget").Int()
+			refreshBudgetParameter := configuration.Get("fixture.refresh_budget")
+			if nil == refreshBudgetParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.refresh_budget",
+						"argument":  "refreshBudget",
+					},
+					nil,
+				)
+			}
+
+			refreshBudgetValue, refreshBudgetErr := refreshBudgetParameter.Int()
 			if nil != refreshBudgetErr {
 				return nil, refreshBudgetErr
 			}
@@ -108,16 +135,46 @@ func RegisterFixtureServices(registrar containercontract.Registrar) {
 	melodycontainer.MustRegisterType(
 		registrar,
 		func(resolver containercontract.Resolver) (*domain.InvoiceService, error) {
-			configuration := melodyconfig.ConfigMustFromResolver(resolver.Runtime().Context(), resolver)
+			configuration, configurationErr := melodyconfig.ConfigFromResolver(resolver.Runtime().Context(), resolver)
+			if nil != configurationErr {
+				return nil, configurationErr
+			}
 
 			repository, repositoryErr := melodycontainer.FromResolverByType[*domain.UserRepository](resolver.Runtime().Context(), resolver)
 			if nil != repositoryErr {
 				return nil, repositoryErr
 			}
 
-			apiUrl := configuration.MustGet("fixture.api_url").MustString()
+			apiUrlParameter := configuration.Get("fixture.api_url")
+			if nil == apiUrlParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.api_url",
+						"argument":  "apiUrl",
+					},
+					nil,
+				)
+			}
 
-			retryCount, retryCountErr := configuration.MustGet("fixture.retry_count").Int()
+			apiUrl, apiUrlErr := apiUrlParameter.Text()
+			if nil != apiUrlErr {
+				return nil, apiUrlErr
+			}
+
+			retryCountParameter := configuration.Get("fixture.retry_count")
+			if nil == retryCountParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.retry_count",
+						"argument":  "retryCount",
+					},
+					nil,
+				)
+			}
+
+			retryCount, retryCountErr := retryCountParameter.Int()
 			if nil != retryCountErr {
 				return nil, retryCountErr
 			}
@@ -149,9 +206,27 @@ func RegisterFixtureServices(registrar containercontract.Registrar) {
 	melodycontainer.MustRegisterType(
 		registrar,
 		func(resolver containercontract.Resolver) (*domain.ReportingService, error) {
-			configuration := melodyconfig.ConfigMustFromResolver(resolver.Runtime().Context(), resolver)
+			configuration, configurationErr := melodyconfig.ConfigFromResolver(resolver.Runtime().Context(), resolver)
+			if nil != configurationErr {
+				return nil, configurationErr
+			}
 
-			reportingUrl := configuration.MustGet("fixture.reporting_url").MustString()
+			reportingUrlParameter := configuration.Get("fixture.reporting_url")
+			if nil == reportingUrlParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.reporting_url",
+						"argument":  "reportingUrl",
+					},
+					nil,
+				)
+			}
+
+			reportingUrl, reportingUrlErr := reportingUrlParameter.Text()
+			if nil != reportingUrlErr {
+				return nil, reportingUrlErr
+			}
 
 			return domain.NewReportingService(
 				reportingUrl,
@@ -163,9 +238,24 @@ func RegisterFixtureServices(registrar containercontract.Registrar) {
 	melodycontainer.MustRegisterType(
 		registrar,
 		func(resolver containercontract.Resolver) (*domain.RetryPolicy, error) {
-			configuration := melodyconfig.ConfigMustFromResolver(resolver.Runtime().Context(), resolver)
+			configuration, configurationErr := melodyconfig.ConfigFromResolver(resolver.Runtime().Context(), resolver)
+			if nil != configurationErr {
+				return nil, configurationErr
+			}
 
-			maxAttemptsValue, maxAttemptsErr := configuration.MustGet("fixture.max_attempts").Int()
+			maxAttemptsParameter := configuration.Get("fixture.max_attempts")
+			if nil == maxAttemptsParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.max_attempts",
+						"argument":  "maxAttempts",
+					},
+					nil,
+				)
+			}
+
+			maxAttemptsValue, maxAttemptsErr := maxAttemptsParameter.Int()
 			if nil != maxAttemptsErr {
 				return nil, maxAttemptsErr
 			}
@@ -202,7 +292,10 @@ func RegisterFixtureServices(registrar containercontract.Registrar) {
 	melodycontainer.MustRegisterType(
 		registrar,
 		func(resolver containercontract.Resolver) (*domain.UserService, error) {
-			configuration := melodyconfig.ConfigMustFromResolver(resolver.Runtime().Context(), resolver)
+			configuration, configurationErr := melodyconfig.ConfigFromResolver(resolver.Runtime().Context(), resolver)
+			if nil != configurationErr {
+				return nil, configurationErr
+			}
 
 			repository, repositoryErr := melodycontainer.FromResolverByType[*domain.UserRepository](resolver.Runtime().Context(), resolver)
 			if nil != repositoryErr {
@@ -214,12 +307,36 @@ func RegisterFixtureServices(registrar containercontract.Registrar) {
 				return nil, loggerErr
 			}
 
-			sessionTtl, sessionTtlErr := configuration.MustGet("fixture.session_ttl").Duration()
+			sessionTtlParameter := configuration.Get("fixture.session_ttl")
+			if nil == sessionTtlParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.session_ttl",
+						"argument":  "sessionTtl",
+					},
+					nil,
+				)
+			}
+
+			sessionTtl, sessionTtlErr := sessionTtlParameter.Duration()
 			if nil != sessionTtlErr {
 				return nil, sessionTtlErr
 			}
 
-			stageEnv, stageEnvErr := configuration.MustGet("fixture.stage_env").Bool()
+			stageEnvParameter := configuration.Get("fixture.stage_env")
+			if nil == stageEnvParameter {
+				return nil, melodyexception.NewError(
+					"the configuration parameter of a constructor argument does not exist",
+					map[string]any{
+						"parameter": "fixture.stage_env",
+						"argument":  "stageEnv",
+					},
+					nil,
+				)
+			}
+
+			stageEnv, stageEnvErr := stageEnvParameter.Bool()
 			if nil != stageEnvErr {
 				return nil, stageEnvErr
 			}

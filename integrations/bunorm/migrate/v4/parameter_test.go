@@ -226,6 +226,25 @@ func TestResolveTables_RefusesTwoEqualNamesAndAnUndeclaredBadName(t *testing.T) 
     }
 }
 
+func TestParameterText_RefusesATableParameterOfAnotherType(t *testing.T) {
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), emptyEnvironmentSource{})
+    if nil != environmentErr {
+        t.Fatalf("unexpected environment error: %v", environmentErr)
+    }
+
+    configuration, configurationErr := melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
+    if nil != configurationErr {
+        t.Fatalf("unexpected configuration error: %v", configurationErr)
+    }
+
+    configuration.RegisterRuntime(ParameterLocksTable, 12)
+
+    value, textErr := parameterText(configuration, ParameterLocksTable)
+    if "" != value || nil == textErr || "cannot convert parameter value to string" != textErr.Error() {
+        t.Fatalf("expected the non-string table parameter refused, got %q and %v", value, textErr)
+    }
+}
+
 func TestMigrateCommand_ActsOnTheConfiguredTables(t *testing.T) {
     database, recorder := newFakeBunDatabase()
     runtimeInstance := newRuntimeWithDatabaseAndParameters(t, database, map[string]string{

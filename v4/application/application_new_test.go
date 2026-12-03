@@ -285,7 +285,7 @@ func TestNewApplication_EnvironmentKeysReachTheConfiguration(t *testing.T) {
     }()
 
     parameter := applicationInstance.Configuration().Get("app.greeting")
-    if nil == parameter || "hello" != parameter.String() {
+    if nil == parameter || "hello" != parameter.MustString() {
         t.Fatalf("expected the application key's default through its parameter, got %v", parameter)
     }
 }

@@ -179,13 +179,25 @@ func TestEnvironmentKeys_TheBootCheckRefusesARestartPolicyNamingTheField(t *test
 func TestEnvironmentKeys_TheGeneratorReadsTheDeclaredDefaults(t *testing.T) {
     configuration := newDeclaringConfiguration(t, map[string]string{KeyUser: "apache"}, KeyDefaults{})
 
-    if "apache" != parameterValue(configuration, ParameterUser) || TemplateNameCrontab != parameterValue(configuration, ParameterTemplate) {
-        t.Fatalf("expected the .env user and the declared template, got %q %q", parameterValue(configuration, ParameterUser), parameterValue(configuration, ParameterTemplate))
+    user, userErr := parameterValue(configuration, ParameterUser)
+    templateName, templateNameErr := parameterValue(configuration, ParameterTemplate)
+    if nil != userErr || nil != templateNameErr || "apache" != user || TemplateNameCrontab != templateName {
+        t.Fatalf("expected the .env user and the declared template, got %q %q (%v %v)", user, templateName, userErr, templateNameErr)
     }
 
     enabled, enabledErr := isHeartbeatAutoEnabled(configuration)
     if nil != enabledErr || true == enabled {
         t.Fatalf("expected the empty declared heartbeat switch read as off, got %v %v", enabled, enabledErr)
+    }
+}
+
+func TestParameterValue_RefusesAParameterOfAnotherTypeNamingIt(t *testing.T) {
+    configuration := newDeclaringConfiguration(t, map[string]string{}, KeyDefaults{})
+    configuration.RegisterRuntime("melody.cron.probe", 12)
+
+    value, valueErr := parameterValue(configuration, "melody.cron.probe")
+    if "" != value || nil == valueErr || "cannot convert parameter value to string" != valueErr.Error() {
+        t.Fatalf("expected the non-string parameter refused, got %q and %v", value, valueErr)
     }
 }
 

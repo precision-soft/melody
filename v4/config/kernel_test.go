@@ -26,11 +26,11 @@ func TestKernelGettersMatchParameterValues(t *testing.T) {
         t.Fatalf("new configuration error: %v", err)
     }
 
-    if configuration.Kernel().LogsDirectory() != configuration.MustGet(KernelLogsDirectory).String() {
+    if configuration.Kernel().LogsDirectory() != configuration.MustGet(KernelLogsDirectory).MustString() {
         t.Fatalf("expected LogsDirectory getter to match parameter value")
     }
 
-    if configuration.Kernel().CacheDirectory() != configuration.MustGet(KernelCacheDirectory).String() {
+    if configuration.Kernel().CacheDirectory() != configuration.MustGet(KernelCacheDirectory).MustString() {
         t.Fatalf("expected CacheDirectory getter to match parameter value")
     }
 }
