@@ -177,7 +177,7 @@ func exampleMintEnvironment() []string {
     return exampleRunEnvironment()
 }
 
-/* exampleMintDelayDiagnostic returns the sentence a caller appends to a 401 diagnostic when the mint itself took long enough to explain the refusal. Empty when it did not, so a genuine refusal is never softened by a caveat that does not apply. This is the same class of diagnostic as stack.sh's holder-marker timeout: say the check could not be exercised rather than blame the property under test. */
+/* exampleMintDelayDiagnostic returns the sentence a caller appends to a 401 diagnostic when the mint itself took long enough to explain the refusal. Empty when it did not, so a genuine refusal is never softened by a caveat that does not apply. This is the same class of diagnostic as stack-v3.sh's holder-marker timeout: say the check could not be exercised rather than blame the property under test. */
 func exampleMintDelayDiagnostic(elapsed time.Duration) string {
     if elapsed < exampleHmacEnvelopeLifetime {
         return ""

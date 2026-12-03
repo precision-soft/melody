@@ -7,7 +7,6 @@ import (
     "fmt"
     "io"
     "net/http"
-    "os"
     "strings"
 
     "github.com/uptrace/bun"
@@ -46,7 +45,7 @@ type mysqlAuditChange struct {
 
    The REDACTION half is the other thing a trail must get right: a password change has to be recorded as a change and must never carry the value. A trail that kept credentials is worse than no trail at all. */
 func runMysqlCheck(target supervisedExample, redisAddress string) {
-    dsn := mysqlDsnOrSkip()
+    dsn := mysqlDsnOrSkip(target)
     if "" == dsn {
         return
     }
@@ -80,8 +79,8 @@ func runMysqlCheck(target supervisedExample, redisAddress string) {
     assertMysqlDeletedAccountReleasesItsEnrollment(client, target, database)
 }
 
-func mysqlDsnOrSkip() string {
-    dsn := os.Getenv("MYSQL_DSN")
+func mysqlDsnOrSkip(target supervisedExample) string {
+    dsn := target.mysqlDsn()
     if "" == dsn {
         skip(
             "%s: MYSQL_DSN is not set — neither the ciphertext nor the audit trail was read out of band, so nothing here was checked against the database",
@@ -96,11 +95,7 @@ func mysqlDsnOrSkip() string {
 func assertMysqlEncryptedAtRest(target supervisedExample, database *bun.DB) {
     client := newSignedInLiveExampleClient(target, exampleHttpAdminUsername, exampleHttpAdminPassword)
 
-    response := client.call(mysqlLabel, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
-    requireLiveExampleStatus(mysqlLabel, twoFactorEnrollRoute, response, http.StatusOK)
-
-    enrollment := twoFactorEnrollPayload{}
-    decodeLiveExamplePayload(mysqlLabel, response, &enrollment)
+    enrollment := enrollSupervisedTwoFactor(target, mysqlLabel, client)
 
     if "" == enrollment.Secret {
         fail("%s: the enrollment returned an empty secret, so there is nothing to look for in the column", mysqlLabel)
@@ -381,8 +376,7 @@ func assertMysqlDeletedAccountReleasesItsEnrollment(client *http.Client, target 
     userId := createMysqlUserProbe(client, baseUrl, username)
 
     enrolled := newSignedInLiveExampleClient(target, username, "first-password")
-    response := enrolled.call(mysqlLabel, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
-    requireLiveExampleStatus(mysqlLabel, twoFactorEnrollRoute, response, http.StatusOK)
+    enrollSupervisedTwoFactor(target, mysqlLabel, enrolled)
 
     if before := countMysqlEnrollments(target, database, userId); 1 != before {
         fail("%s: the enrollment of %q is held in %d rows before the deletion, wanted the one row the enrollment wrote", mysqlLabel, userId, before)

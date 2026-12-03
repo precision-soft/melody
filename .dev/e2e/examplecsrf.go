@@ -6,6 +6,7 @@ import (
     "net/http/cookiejar"
     "net/url"
     "regexp"
+    "strings"
     "time"
 )
 
@@ -49,6 +50,32 @@ func exampleCsrfTokenFromRoute(major exampleMajor, client *exampleClient) string
     }{}
     if decodeErr := json.Unmarshal([]byte(answer.body), &payload); nil != decodeErr || "" == payload.Token {
         fail("[%s] GET %s answered no token: %s", major.label, exampleCsrfTokenRoute, exampleTruncate(answer.body))
+    }
+
+    return payload.Token
+}
+
+/* supervisedCsrfToken reads the token of the session a signed-in client carries, for a write that rides the session to a supervised example */
+func supervisedCsrfToken(label string, client *http.Client, baseUrl string) string {
+    request, requestErr := http.NewRequest(http.MethodGet, strings.TrimRight(baseUrl, "/")+exampleCsrfTokenRoute, nil)
+    if nil != requestErr {
+        fail("%s: build the GET %s request: %v", label, exampleCsrfTokenRoute, requestErr)
+    }
+    request.Header.Set("Accept", "application/json")
+
+    response, responseErr := client.Do(request)
+    if nil != responseErr {
+        fail("%s: GET %s: %v", label, exampleCsrfTokenRoute, responseErr)
+    }
+    defer func() {
+        _ = response.Body.Close()
+    }()
+
+    payload := struct {
+        Token string `json:"token"`
+    }{}
+    if decodeErr := json.NewDecoder(response.Body).Decode(&payload); nil != decodeErr || http.StatusOK != response.StatusCode || "" == payload.Token {
+        fail("%s: GET %s answered %d and no token (%v)", label, exampleCsrfTokenRoute, response.StatusCode, decodeErr)
     }
 
     return payload.Token

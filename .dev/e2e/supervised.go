@@ -3,6 +3,7 @@ package main
 import (
     "crypto/sha256"
     "encoding/hex"
+    "os"
     "time"
 )
 
@@ -23,6 +24,34 @@ type supervisedExample struct {
 
     /* nonceLeeway is how long past an envelope's expiry its nonce is still remembered: the clock skew an envelope is still honoured within */
     nonceLeeway time.Duration
+
+    /* twoFactorConfirm: an enrollment stays pending until a code computed from its secret confirms it */
+    twoFactorConfirm bool
+
+    /* totpSecretOnStdin: totp:code reads the secret from standard input, never from an argument */
+    totpSecretOnStdin bool
+
+    /* trimsPathIdentifier: every door trims the path identifier, so a padded one names the same entity */
+    trimsPathIdentifier bool
+
+    /* budgetUnderRateLimitPrefix: the second-factor budget is keyed under the rate-limit prefix, by its limiter's name */
+    budgetUnderRateLimitPrefix bool
+
+    /* sessionJournal: the file storage appends saves and deletes to a journal beside its snapshot */
+    sessionJournal bool
+
+    /* loadBalancerHost is the virtual host the load balancer serves the target under */
+    loadBalancerHost string
+    /* writesNeedCsrf: the fourth major's main firewall refuses a session write without the session's csrf token */
+    writesNeedCsrf bool
+    /* errorBodyCarriesObject: the fourth major's json error body nests the message ({"error":{"message":…}}), the third's carries a string */
+    errorBodyCarriesObject bool
+    /* plainTextStructured: the fourth major's text/plain serializer renders the envelope field by field, the third's prints it with %v */
+    plainTextStructured bool
+    /* encryptRoundTripBehindRole: the fourth major puts the cipher probe behind the reader role, the third serves it to anyone */
+    encryptRoundTripBehindRole bool
+    /* prometheusJob is the scrape job the development prometheus reads the target's /metrics under (.dev/docker/prometheus/prometheus.yml) */
+    prometheusJob string
 
     /* deviceIdentifierMaxBytes is the bound the target's issue door holds a device identifier to, 0 for none */
     deviceIdentifierMaxBytes int
@@ -46,6 +75,8 @@ func newSupervisedExampleV3(baseUrl string) supervisedExample {
         exampleDirectory: "../../v3/.example",
         firewallDoors:    false,
         switchTarget:     "bob",
+        loadBalancerHost: "example.melody.localhost.precision-soft.com",
+        prometheusJob:    "melody-example",
     }
 }
 
@@ -60,10 +91,31 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         firewallDoors:    true,
         tokenKeyDigested: true,
         switchTarget:     "user-2",
+        loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",
+        prometheusJob:    "melody-example-v4",
+        encryptRoundTripBehindRole: true,
+        plainTextStructured:        true,
+        errorBodyCarriesObject:     true,
+        writesNeedCsrf:             true,
         nonceLeeway:      5 * time.Second,
 
         deviceIdentifierMaxBytes: 64,
+        twoFactorConfirm:         true,
+        totpSecretOnStdin:        true,
+        trimsPathIdentifier:      true,
+        sessionJournal:           true,
+
+        budgetUnderRateLimitPrefix: true,
     }
+}
+
+/* serverSentEventChannel is the redis channel the target's event backplane publishes and listens on: the third major's is the library's fixed one, the fourth's opens with the application namespace */
+func (instance supervisedExample) serverSentEventChannel() string {
+    if 3 == instance.major {
+        return serverSentEventBackplaneChannel
+    }
+
+    return instance.redisNamespace + ":sse"
 }
 
 /* rateLimitPrefix is the key prefix the application gives its redis rate limiter, carrying the major because the applications share one redis */
@@ -88,6 +140,11 @@ func (instance supervisedExample) twoFactorReplayKeyPrefix() string {
 }
 
 func (instance supervisedExample) twoFactorBudgetKeyPrefix() string {
+    /* the fourth major's limiters share the rate-limit prefix and are told apart by their name after it */
+    if true == instance.budgetUnderRateLimitPrefix {
+        return instance.rateLimitPrefix() + "second_factor_budget:"
+    }
+
     return instance.redisNamespace + ":second_factor_budget:"
 }
 
@@ -127,4 +184,16 @@ func (instance supervisedExample) tokenKey(tokenString string) string {
     }
 
     return instance.tokenStoreKeyPrefix() + tokenString
+}
+
+/* mysqlDsn is the harness's own connection to the database the target writes through: the MYSQL_DSN the run carries, pointed at the target's database, empty when the run cleared it */
+func (instance supervisedExample) mysqlDsn() string {
+    mysqlDsn := os.Getenv("MYSQL_DSN")
+
+    major, exists := exampleMajorByNumber(instance.major)
+    if false == exists || 3 == instance.major {
+        return mysqlDsn
+    }
+
+    return exampleMysqlDsn(major, mysqlDsn)
 }

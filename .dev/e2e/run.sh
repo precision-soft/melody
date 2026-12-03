@@ -48,7 +48,7 @@
 # SCOPED SERVICE, CATALOG NOTIFICATION and MYSQL AND AUDIT all do, because what they assert is what a write
 # leaves behind — must reset the budget first.
 # Sections built on the shared liveExampleClient may not log in or carry a cookie jar; one that must
-# authenticate opens its own jarred client. None may touch /outbox/* (a stack.sh check asserts its sent-count
+# authenticate opens its own jarred client. None may touch /outbox/* (a stack-v3.sh check asserts its sent-count
 # delta). The rule is repeated in .dev/e2e/examplehttp.go, beside the calls it governs.
 #
 # The per-major EXAMPLE APPLICATION sections drive a DIFFERENT application: for each major listed in

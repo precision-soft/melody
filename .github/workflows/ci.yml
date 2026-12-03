@@ -39,7 +39,7 @@ jobs:
             # GOWORK=off against the local replaces), so the workspace loop above
             # never compiles it; without this a break in the harness — or a stale
             # framework pin in its go.mod — surfaces only when someone runs
-            # run.sh/stack.sh by hand. Mirrors run_e2e_harness_checks in
+            # run.sh/stack-v*.sh by hand. Mirrors run_e2e_harness_checks in
             # `.dev/validate/all.sh`.
             -   name: vet and test the e2e harness module (outside the workspace)
                 if: matrix.tags == ''

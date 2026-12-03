@@ -112,7 +112,7 @@ func runExampleLoadBalancerCheck(client *http.Client, target supervisedExample, 
     resetExampleRateLimitCounters("example http", redisAddress, target.rateLimitPrefix())
 
     /* the cookie jar keys sessions by the host of the url, so the session established against the direct address is not sent to the load balancer: this half signs in through the load balancer itself */
-    signInExampleHttpEditor(client, target.at(loadBalancerUrl), exampleHostHeader)
+    signInExampleHttpEditor(client, target.at(loadBalancerUrl), target.loadBalancerHost)
 
     /* the key the budget charges through the balancer must NOT be the balancer's own address, and that is what separates the chain being honoured from its FALLBACK: with the balancer's name unresolved or stale the list is empty, no header is believed, and every client behind the balancer is charged to the balancer's own address — the peer the example sees. The counts alone (budget+1 in both arms below) read the same in both states, so a fallback would have been green. The balancer's addresses are read off the url's host, the way the example resolves the name it trusts. */
     balancerAddressList := balancerAddressesOf(loadBalancerUrl)
@@ -121,7 +121,7 @@ func runExampleLoadBalancerCheck(client *http.Client, target supervisedExample, 
 
     balancerSpentAt := 0
     for attempt := 1; attempt <= exampleRateLimitBudget+1; attempt++ {
-        status := requestThrottledWrite(client, loadBalancerUrl, exampleHostHeader, "")
+        status := requestThrottledWrite(client, loadBalancerUrl, target.loadBalancerHost, "")
         if http.StatusTooManyRequests == status {
             balancerSpentAt = attempt
             break
@@ -160,7 +160,7 @@ func runExampleLoadBalancerCheck(client *http.Client, target supervisedExample, 
 
     balancerSpoofSpentAt := 0
     for attempt := 1; attempt <= exampleRateLimitBudget+1; attempt++ {
-        status := requestThrottledWrite(client, loadBalancerUrl, exampleHostHeader, fmt.Sprintf("203.0.113.%d", attempt))
+        status := requestThrottledWrite(client, loadBalancerUrl, target.loadBalancerHost, fmt.Sprintf("203.0.113.%d", attempt))
         if http.StatusTooManyRequests == status {
             balancerSpoofSpentAt = attempt
             break
@@ -180,8 +180,6 @@ func runExampleLoadBalancerCheck(client *http.Client, target supervisedExample, 
     pass("example rate limit ignored a spoofed X-Forwarded-For sent through the load balancer (budget spent once)")
 }
 
-/* exampleHostHeader is the virtual host the load balancer serves the example under. */
-const exampleHostHeader = "example.melody.localhost.precision-soft.com"
 
 /* originStatingTransport states the request's own origin on an unsafe request, as a browser does, so a firewall's forgery check reads a same-origin write */
 type originStatingTransport struct {

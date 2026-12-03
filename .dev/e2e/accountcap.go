@@ -3,7 +3,6 @@ package main
 import (
     "io"
     "net/http"
-    "os"
     "strings"
     "time"
 )
@@ -20,7 +19,7 @@ const (
 func assertAccountCapsHold(administrator *http.Client, target supervisedExample) {
     baseUrl := target.baseUrl
 
-    mysqlDsn := os.Getenv("MYSQL_DSN")
+    mysqlDsn := target.mysqlDsn()
     if "" == mysqlDsn {
         skip("%s: MYSQL_DSN is cleared, so the probe account's audit trail could not be removed with it — the caps were NOT checked", accountCapLabel)
 

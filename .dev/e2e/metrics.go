@@ -3,6 +3,7 @@ package main
 import (
     "fmt"
     "net/http"
+    "net/url"
     "os"
     "regexp"
     "strconv"
@@ -14,7 +15,7 @@ const metricsLabel = "metrics"
 
 const metricsRoute = "/metrics"
 
-/* metricsScrapeToken is the example's APP_METRICS_TOKEN (v3/.example/.env), the credential its development prometheus presents too: /metrics answers no caller without it */
+/* metricsScrapeToken is the APP_METRICS_TOKEN the v3 and v4 examples commit (their .env), the credential its development prometheus presents too: /metrics answers no caller without it */
 const metricsScrapeToken = "melody-example-metrics-scrape-token-0001"
 
 /* metricsSeriesSet names the exact exposition series the deltas are read from: handledCountName counts the requests the metrics middleware saw, lifecycleCountName the requests the handler decorator saw, short-circuited ones included, and durationCountName is the count series of the handled-request duration histogram. The names are matched whole, so one family never folds another's samples into a delta. */
@@ -224,7 +225,7 @@ func runMetricsCheck(target supervisedExample) {
     }
     pass("%d anonymous refusals of %s grew the lifecycle count's 401 series by exactly %d and left the middleware's 401 series at %g: only the decorator sees a security short-circuit", metricsRefusedRequestCount, metricsRefusedRoute, metricsRefusedRequestCount, handledRefusedAfter)
 
-    assertPrometheusScrapesTheExample()
+    assertPrometheusScrapesTheExample(target)
 }
 
 /* selectMetricsSeriesSet reads which form the exposition carries from its # TYPE line: the histogram form when the handled-request histogram is in seconds, the counter form when the handled-request counter is present, and nothing found when neither is. */
@@ -365,7 +366,7 @@ func prometheusLabelsMatch(labelBlock string, labelList map[string]string) bool 
 }
 
 /* assertPrometheusScrapesTheExample closes the last link of the pipeline: the integration records, /metrics exposes, and a real prometheus SCRAPES it. Without this half the section proves the endpoint answers and says nothing about whether anything can collect from it — a body that is valid exposition but served with the wrong content type, or an endpoint the scrape config points somewhere else, both go unnoticed. */
-func assertPrometheusScrapesTheExample() {
+func assertPrometheusScrapesTheExample(target supervisedExample) {
     prometheusUrl := os.Getenv("PROMETHEUS_URL")
     if "" == prometheusUrl {
         skip("%s: PROMETHEUS_URL is not set — the scrape half did NOT run, so nothing here proves a collector can read the endpoint", metricsLabel)
@@ -374,7 +375,7 @@ func assertPrometheusScrapesTheExample() {
     }
 
     client := &http.Client{Timeout: 5 * time.Second}
-    query := strings.TrimRight(prometheusUrl, "/") + `/api/v1/query?query=up%7Bjob%3D%22melody-example%22%7D`
+    query := strings.TrimRight(prometheusUrl, "/") + "/api/v1/query?query=" + url.QueryEscape(`up{job="`+target.prometheusJob+`"}`)
 
     deadline := time.Now().Add(metricsScrapeBudget)
     lastSeen := "no answer at all"
@@ -397,8 +398,8 @@ func assertPrometheusScrapesTheExample() {
         lastSeen = exampleTruncate(answer)
 
         /* the value the query returns is the target's up state; "1" is the only value that means the scrape succeeded, and an empty result set means prometheus does not know the target at all */
-        if true == strings.Contains(answer, `"job":"melody-example"`) && true == strings.Contains(answer, `"1"`) {
-            pass("prometheus reports the example target up (a real collector is scraping %s)", metricsRoute)
+        if true == strings.Contains(answer, `"job":"`+target.prometheusJob+`"`) && true == strings.Contains(answer, `"1"`) {
+            pass("prometheus reports the %s target up under job %s (a real collector is scraping %s)", target.label, target.prometheusJob, metricsRoute)
 
             return
         }
@@ -407,8 +408,9 @@ func assertPrometheusScrapesTheExample() {
     }
 
     fail(
-        "%s: prometheus did not report up{job=\"melody-example\"} = 1 within %s — the last answer was: %s",
+        "%s: prometheus did not report up{job=\"%s\"} = 1 within %s — the last answer was: %s",
         metricsLabel,
+        target.prometheusJob,
         metricsScrapeBudget,
         lastSeen,
     )

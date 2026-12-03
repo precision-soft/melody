@@ -268,7 +268,7 @@ run_race_go_suites() {
 
 # the e2e harness module is deliberately outside go.work (it builds GOWORK=off against the local replaces),
 # so no other lane compiles it: a break in the harness — or a stale framework pin in its go.mod — would
-# otherwise surface only when someone runs run.sh or stack.sh by hand. Its own unit tests run here too:
+# otherwise surface only when someone runs run.sh or a stack script by hand. Its own unit tests run here too:
 # they cover the parsing the harness does before it ever reaches a backend — the section catalogue, the
 # server-sent-event frame reader, the prometheus exposition reader, the token minters — and nothing else
 # executes them, so without this lane a harness assertion could stop working and every live run would
@@ -593,25 +593,44 @@ E2E_SERVICE_NAME_STRING_LIST=(
 )
 
 run_e2e_live_checks() {
+    # one stack script per major, each its own cached unit with its own declared check count, so the majors cache
+    # and fail apart
+    local STACK_MAJOR_STRING_LIST=("1" "2" "3" "4")
+
     local E2E_SCRIPT_PATH_STRING
+    local STACK_MAJOR_STRING
     for E2E_SCRIPT_PATH_STRING in \
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/run.sh" \
-        "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/stack.sh"; do
+        $(for STACK_MAJOR_STRING in "${STACK_MAJOR_STRING_LIST[@]}"; do printf '%s\n' "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/stack-v${STACK_MAJOR_STRING}.sh"; done); do
         if [[ ! -x "${E2E_SCRIPT_PATH_STRING}" ]]; then
             fail "the live e2e script is missing or not executable: ${E2E_SCRIPT_PATH_STRING#${REPOSITORY_ROOT_DIRECTORY_STRING}/}. It is not optional — this is the only lane that drives a booted application over the wire, so a skip here reports a pass for the class of defect nothing else can see; restore it or chmod +x it"
         fi
     done
 
     local RUN_KEY_STRING=""
-    local STACK_KEY_STRING=""
+    local -A STACK_KEY_STRING_MAP=()
+    for STACK_MAJOR_STRING in "${STACK_MAJOR_STRING_LIST[@]}"; do
+        STACK_KEY_STRING_MAP["${STACK_MAJOR_STRING}"]=""
+    done
     if [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
         local E2E_INPUT_STRING
         E2E_INPUT_STRING="$(validation_cache_e2e_input_list)"
         RUN_KEY_STRING="$(validation_cache_key "lane e2e" "unit run.sh" "${E2E_INPUT_STRING}")"
-        STACK_KEY_STRING="$(validation_cache_key "lane e2e" "unit stack.sh" "${E2E_INPUT_STRING}")"
+        for STACK_MAJOR_STRING in "${STACK_MAJOR_STRING_LIST[@]}"; do
+            STACK_KEY_STRING_MAP["${STACK_MAJOR_STRING}"]="$(validation_cache_key "lane e2e" "unit stack-v${STACK_MAJOR_STRING}.sh" "${E2E_INPUT_STRING}")"
+        done
     fi
 
-    if ! validation_cache_has "${RUN_KEY_STRING}" || ! validation_cache_has "${STACK_KEY_STRING}"; then
+    local ALL_CACHED_BOOLEAN="true"
+    if ! validation_cache_has "${RUN_KEY_STRING}"; then
+        ALL_CACHED_BOOLEAN="false"
+    fi
+    for STACK_MAJOR_STRING in "${STACK_MAJOR_STRING_LIST[@]}"; do
+        if ! validation_cache_has "${STACK_KEY_STRING_MAP[${STACK_MAJOR_STRING}]}"; then
+            ALL_CACHED_BOOLEAN="false"
+        fi
+    done
+    if [[ "false" = "${ALL_CACHED_BOOLEAN}" ]]; then
         docker_compose up -d --wait "${E2E_SERVICE_NAME_STRING_LIST[@]}"
     fi
 
@@ -619,9 +638,11 @@ run_e2e_live_checks() {
         "melody e2e harness live run (.dev/e2e/run.sh)" "${TAG_VALIDATE}" "e2e" -- \
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/run.sh"
 
-    run_cached_unit "e2e" "stack.sh" "${STACK_KEY_STRING}" \
-        "melody e2e stack checks (.dev/e2e/stack.sh)" "${TAG_VALIDATE}" "e2e" -- \
-        "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/stack.sh"
+    for STACK_MAJOR_STRING in "${STACK_MAJOR_STRING_LIST[@]}"; do
+        run_cached_unit "e2e" "stack-v${STACK_MAJOR_STRING}.sh" "${STACK_KEY_STRING_MAP[${STACK_MAJOR_STRING}]}" \
+            "melody e2e stack checks of v${STACK_MAJOR_STRING} (.dev/e2e/stack-v${STACK_MAJOR_STRING}.sh)" "${TAG_VALIDATE}" "e2e" -- \
+            "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/e2e/stack-v${STACK_MAJOR_STRING}.sh"
+    done
 }
 
 validation_cache_e2e_input_list() {

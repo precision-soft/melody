@@ -290,17 +290,7 @@ func assertTwoFactorSessionNames(target supervisedExample, client *liveExampleCl
     deadline := time.Now().Add(5 * time.Second)
 
     for {
-        content, readErr := os.ReadFile(target.sessionPath())
-        if nil != readErr {
-            fail("%s: read the example's session file: %v", twoFactorLabel, readErr)
-        }
-
-        sessions := map[string]struct {
-            Data map[string]any `json:"data"`
-        }{}
-        if decodeErr := json.Unmarshal(content, &sessions); nil != decodeErr {
-            fail("%s: decode the example's session file: %v", twoFactorLabel, decodeErr)
-        }
+        sessions := readSupervisedSessions(target)
 
         if stored, exists := sessions[sessionId]; true == exists {
             if userIdentifier != stored.Data["security.userId"] {
@@ -316,4 +306,60 @@ func assertTwoFactorSessionNames(target supervisedExample, client *liveExampleCl
 
         time.Sleep(250 * time.Millisecond)
     }
+}
+
+/* supervisedStoredSession is one session's entry in the example's file storage */
+type supervisedStoredSession struct {
+    Data map[string]any `json:"data"`
+}
+
+/* readSupervisedSessions answers the sessions the example's file storage holds: the snapshot, then, where the target keeps one beside it, the journal's saves and deletes replayed over it in order */
+func readSupervisedSessions(target supervisedExample) map[string]supervisedStoredSession {
+    content, readErr := os.ReadFile(target.sessionPath())
+    if nil != readErr {
+        fail("%s: read the example's session file: %v", twoFactorLabel, readErr)
+    }
+
+    sessions := map[string]supervisedStoredSession{}
+    if decodeErr := json.Unmarshal(content, &sessions); nil != decodeErr {
+        fail("%s: decode the example's session file: %v", twoFactorLabel, decodeErr)
+    }
+
+    if false == target.sessionJournal {
+        return sessions
+    }
+
+    journal, journalErr := os.ReadFile(target.sessionPath() + ".journal")
+    if nil != journalErr {
+        if true == os.IsNotExist(journalErr) {
+            return sessions
+        }
+
+        fail("%s: read the example's session journal: %v", twoFactorLabel, journalErr)
+    }
+
+    for _, line := range strings.Split(string(journal), "\n") {
+        if "" == strings.TrimSpace(line) {
+            continue
+        }
+
+        entry := struct {
+            Operation string         `json:"operation"`
+            Id        string         `json:"id"`
+            Data      map[string]any `json:"data"`
+        }{}
+        /* the last line may be mid-write; what it would add is read on the next poll */
+        if decodeErr := json.Unmarshal([]byte(line), &entry); nil != decodeErr {
+            continue
+        }
+
+        switch entry.Operation {
+        case "save":
+            sessions[entry.Id] = supervisedStoredSession{Data: entry.Data}
+        case "delete":
+            delete(sessions, entry.Id)
+        }
+    }
+
+    return sessions
 }

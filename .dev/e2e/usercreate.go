@@ -2,7 +2,6 @@ package main
 
 import (
     "net/http"
-    "os"
     "regexp"
     "strings"
 )
@@ -14,7 +13,7 @@ var exampleCreatedUserPattern = regexp.MustCompile(`created user "[^"]+" \(([^)]
 
 /* assertConsoleCreatedAccountSignsIn drives the door the first administrator of a deployment comes through, since outside development the directory starts empty: example:user:create writes an account whose password it read from standard input, and that account signs in over http with it. A password passed as an argument is refused before anything is written. The account leaves through the admin door with its audit trail, on a failure too. */
 func assertConsoleCreatedAccountSignsIn(administrator *http.Client, target supervisedExample) {
-    mysqlDsn := os.Getenv("MYSQL_DSN")
+    mysqlDsn := target.mysqlDsn()
     if "" == mysqlDsn {
         skip("%s: MYSQL_DSN is cleared, so the created account's audit trail could not be removed with it — the console creation was NOT checked", userCreateLabel)
 

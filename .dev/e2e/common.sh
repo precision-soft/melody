@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-# Shared plumbing for the e2e scripts (.dev/e2e/run.sh and .dev/e2e/stack.sh): the backend env defaults,
+# Shared plumbing for the e2e scripts (.dev/e2e/run.sh and the per-major .dev/e2e/stack-v*.sh): the backend env defaults,
 # the dev-container exec wrappers and the check pass/fail accounting. Source it; never execute it.
 #
-# How to add a new check (stack.sh style):
+# How to add a new check (stack-v*.sh style):
 #   1. check_section_start "MY CHECK" "${TAG_VALIDATE}" "e2e"
 #   2. run_in_dev_capture "$(e2e_example_directory 3)" "go run . my:command"   # name the major the check drives
 #      then read RUN_IN_DEV_OUTPUT_STRING / RUN_IN_DEV_STATUS_INTEGER (never call it inside "$(...)")
@@ -75,20 +75,19 @@ e2e_example_directory() {
     esac
 }
 
-# stack.sh drives the v3 example through this default: those checks either exercise a module that exists only in
+# stack-v3.sh drives the v3 example through this default: those checks either exercise a module that exists only in
 # v3 (wiring, openapi, outbox, encrypt) or reach their property through a command, a parameter or an app:info line
-# that only the v3 example application declares. It names v3 explicitly here so the choice is visible. The
-# sections whose banner begins with V1 address the v1 example through e2e_example_directory 1 instead of this
-# variable, for wiring only the v1 example carries; the coverage that DOES generalize across the majors lives in
-# the run.sh harness, one section per major.
+# that only the v3 example application declares. It names v3 explicitly here so the choice is visible. The other
+# majors' stack scripts address their example through e2e_example_directory instead of this variable; the
+# coverage that DOES generalize across the majors lives in the run.sh harness, one section per major.
 EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 3)"
 EXAMPLE_ENV_LOCAL_PATH_STRING="${EXAMPLE_DIRECTORY_STRING}/.env.local"
 
 # backend env defaults — the single source of truth for every e2e script. Each value is overridable from
 # the environment, and the defaults address the compose services by their service name on the compose
 # network, as seen from inside the dev container. The clear-to-skip contract (clear one to skip the
-# sections it gates) applies to run.sh's in-process harness; stack.sh exercises the full compose stack
-# and requires every backend up, so clearing a variable there does not skip its sections.
+# sections it gates) applies to run.sh's in-process harness; the stack scripts exercise the full compose stack
+# and require every backend up, so clearing a variable there does not skip their sections.
 REDIS_ADDRESS="${REDIS_ADDRESS-redis:6379}"
 POSTGRES_DSN="${POSTGRES_DSN-postgres://melody:melody@postgres:5432/melody_test?sslmode=disable}"
 AMQP_DSN="${AMQP_DSN-amqp://guest:guest@rabbitmq:5672/}"

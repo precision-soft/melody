@@ -117,7 +117,8 @@ services:
             MELODY_TEST_MEMORY_LIMIT: ${MELODY_TEST_MEMORY_LIMIT:-6G}
             MELODY_DEV_REFLEX_ENABLED: ${MELODY_DEV_V4_REFLEX_ENABLED:-1}
             MELODY_DEV_EXAMPLE_DIR: /app/v4/.example
-            MELODY_DEV_RUN_COMMAND: ${MELODY_DEV_RUN_COMMAND:-go run .}
+            # stamped as the third major's serving build is, so /health reports the version the build carries
+            MELODY_DEV_RUN_COMMAND: ${MELODY_DEV_RUN_COMMAND:-go run -ldflags=-X=main.applicationVersion=dev-stack .}
             MELODY_DEV_LOG_ROTATE_BYTES: ${MELODY_DEV_LOG_ROTATE_BYTES:-67108864}
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}:${CONTAINER_ROOT_PATH}

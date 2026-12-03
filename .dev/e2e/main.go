@@ -45,6 +45,7 @@ Sections:
   - MULTIPART              (example)  — a multipart body reaches the handler unread and byte-identical; the urlencoded twin is drained and restored
   - SERVER-SENT EVENTS     (example + redis) — preamble and headers, in-process and cross-replica delivery, id/retry framing, id sanitisation, origin suppression, topic isolation, malformed payloads
   - METRICS                (example + prometheus) — the counter and the histogram grow by EXACTLY the requests issued, a control route stays put, and a real prometheus scrapes the endpoint
+  - V4 GROUP               (dev-v4)   — the supervised v4 example at EXAMPLE_V4_BASE_URL, after its seed and rate-limit counters are reset: reachable, EXAMPLE OVER HTTP, OPENAPI SERVED, ENCRYPT ROUND TRIP, SCOPED SERVICE, CATALOG NOTIFICATION, TRANSLATION, TOKEN AUTHENTICATION, OPAQUE TOKEN REVOCATION, SWITCH-USER IMPERSONATION, HMAC OVER HTTP, TWO-FACTOR, MYSQL AND AUDIT, MULTIPART, SERVER-SENT EVENTS and METRICS (last, as in the third major's group), each with the fourth major's doors and keys
   - EXAMPLE APPLICATION v1 (example)  — the .example application of major 1, built and booted by the harness
   - EXAMPLE APPLICATION v2 (example)  — the same, for major 2
   - EXAMPLE APPLICATION v3 (example)  — the same, for major 3
@@ -54,7 +55,7 @@ The thirteen example-over-http sections all drive the ONE application the dev co
 EXAMPLE_BASE_URL, so they share a fixture and observe two rules stated in examplehttp.go beside the calls:
 nothing may write to the nomenclature BEFORE EXAMPLE OVER HTTP (it asserts an exact exhaustion point of the
 write budget, and one extra request from anywhere else moves that point), and a section that runs after it and
-does write must reset the budget first; and nothing may touch /outbox/* (a stack.sh check asserts its
+does write must reset the budget first; and nothing may touch /outbox/* (a stack-v3.sh check asserts its
 sent-count delta). METRICS runs last of the group because its assertions are exact request-count deltas.
 
 The per-major EXAMPLE APPLICATION sections build each major's .example into its own workspace, boot it on its own
@@ -216,7 +217,7 @@ func main() {
         sections++
 
         section("ENCRYPT ROUND TRIP (live example application)")
-        runEncryptRoundTripOverHttp(target)
+        runEncryptRoundTripOverHttp(target, redisAddress)
         sections++
 
         section("SCOPED SERVICE (live example application)")
@@ -288,10 +289,40 @@ func main() {
         target := newSupervisedExampleV4(baseUrl)
 
         /* the group heals the seed itself, under the gate and a hand-run alike: a browser round or an earlier run that changed the seeded accounts would otherwise fail the sign-ins below */
-        resetSupervisedExampleDatabase(target)
+        resetSupervisedExample(target, redisAddress)
 
         section("SUPERVISED V4 (reachable)")
         runSupervisedReachableCheck(target)
+        sections++
+
+        /* the exact exhaustion point it asserts holds only before any later section spends the write budget */
+        if "" != redisAddress {
+            section("V4 EXAMPLE OVER HTTP (live example application)")
+            runExampleHttpCheck(target, os.Getenv("EXAMPLE_LOAD_BALANCER_URL"), redisAddress)
+            sections++
+
+            /* the section ends with the write budget spent, and v4's sign-in draws on the same per-address count */
+            resetExampleRateLimitCounters("v4 example http", redisAddress, target.rateLimitPrefix())
+        }
+
+        section("V4 OPENAPI SERVED (live example application)")
+        runOpenApiCheck(target)
+        sections++
+
+        section("V4 ENCRYPT ROUND TRIP (live example application)")
+        runEncryptRoundTripOverHttp(target, redisAddress)
+        sections++
+
+        section("V4 SCOPED SERVICE (live example application)")
+        runScopedServiceCheck(target, target.mysqlDsn(), redisAddress)
+        sections++
+
+        section("V4 CATALOG NOTIFICATION (live example application)")
+        runCatalogNotificationCheck(target, target.mysqlDsn(), redisAddress)
+        sections++
+
+        section("V4 TRANSLATION (live example application)")
+        runTranslationCheck(target)
         sections++
 
         section("V4 TOKEN AUTHENTICATION (live example application)")
@@ -314,6 +345,32 @@ func main() {
         runInternalAuthCheck(target, redisAddress)
         sections++
 
+        section("V4 TWO-FACTOR (live example application)")
+        runTwoFactorCheck(target, redisAddress)
+        sections++
+
+        section("V4 MYSQL AND AUDIT (live example application)")
+        runMysqlCheck(target, redisAddress)
+        sections++
+
+        section("V4 MULTIPART (live example application)")
+        runMultipartCheck(target)
+        sections++
+
+        if "" == redisAddress {
+            fmt.Println("\nSKIPPED: V4 SERVER-SENT EVENTS needs REDIS_ADDRESS")
+        } else {
+            section("V4 SERVER-SENT EVENTS (live example application + redis backplane)")
+            runServerSentEventCheck(target, redisAddress)
+            sections++
+        }
+
+        /* last of the group, as in the third major's: its assertions are exact request-count deltas */
+        section("V4 METRICS (live example application)")
+        runMetricsCheck(target)
+        sections++
+
+        /* the mint workspace serves every section above that runs a console command, and its release asks nothing of the application */
         releaseExampleMintWorkspace(target)
     }
 

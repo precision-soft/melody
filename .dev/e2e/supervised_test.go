@@ -24,6 +24,9 @@ func TestSupervisedExampleV3_AnswersTheNamesTheV3ExampleKeeps(t *testing.T) {
         "journal file":     {target.journalPath(), "../../v3/.example/var/log/dev.log"},
         "session file":     {target.sessionPath(), "../../v3/.example/var/session/session.json"},
         "sign-in":          {target.signInRoute(), "/login/"},
+        "load balancer":    {target.loadBalancerHost, "example.melody.localhost.precision-soft.com"},
+        "prometheus job":   {target.prometheusJob, "melody-example"},
+        "sse channel":      {target.serverSentEventChannel(), "melody:sse"},
     } {
         if pair[1] != pair[0] {
             t.Fatalf("%s: got %q, want %q", name, pair[0], pair[1])
@@ -36,10 +39,14 @@ func TestSupervisedExampleV4_AnswersItsOwnNamesAndTheFirewallDoor(t *testing.T) 
 
     for name, pair := range map[string][2]string{
         "rate limit":   {target.rateLimitPrefix(), "melody-example-v4:rate_limit:"},
+        "two-factor budget": {target.twoFactorBudgetKeyPrefix(), "melody-example-v4:rate_limit:second_factor_budget:"},
         "token":        {target.tokenStoreKeyPrefix(), "{melody-example-v4:token}:token:"},
         "product":      {target.table(exampleProductTableName), "melody_example_v4_product"},
         "journal file": {target.journalPath(), "../../v4/.example/var/log/dev.log"},
         "sign-in":      {target.signInRoute(), "/login/check/"},
+        "load balancer": {target.loadBalancerHost, "v4-example.melody.localhost.precision-soft.com"},
+        "prometheus job": {target.prometheusJob, "melody-example-v4"},
+        "sse channel":    {target.serverSentEventChannel(), "melody-example-v4:sse"},
     } {
         if pair[1] != pair[0] {
             t.Fatalf("%s: got %q, want %q", name, pair[0], pair[1])

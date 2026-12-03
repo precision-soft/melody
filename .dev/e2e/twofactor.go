@@ -5,7 +5,6 @@ import (
     "context"
     "fmt"
     "net/http"
-    "os"
     "strings"
     "time"
 
@@ -17,6 +16,9 @@ const twoFactorLabel = "two-factor over http"
 const (
     twoFactorEnrollRoute = "/twofactor/enroll"
     twoFactorVerifyRoute = "/twofactor/verify"
+
+    /* twoFactorConfirmRoute turns a pending enrollment into the factor, on a target whose enrollment waits for a code */
+    twoFactorConfirmRoute = "/twofactor/enroll/confirm"
 )
 
 /* target.table(exampleTwoFactorTableName) and twoFactorPrimaryKeyColumn name the demo enrollment table (.example/twofactor/store.go). The primary key is the USER IDENTIFIER, and the identifier is no longer the section's to choose: both routes take it from the authenticated token, so the row this section writes is the seeded editor's own and the same one on every run. That is only re-runnable because enrolling replaces an enrollment that is already there — until it did, this section had to mint a throwaway identifier per run, and the workaround was the shape of the defect. */
@@ -51,7 +53,7 @@ func runTwoFactorCheck(target supervisedExample, redisAddress string) {
 
     client := newSignedInLiveExampleClient(target, exampleHttpEditorUsername, exampleHttpEditorPassword)
 
-    first := assertTwoFactorEnrollment(client)
+    first := assertTwoFactorEnrollment(target, client)
 
     /* os.Exit runs no deferred function, and an editor left enrolled answers every later sign-in of this run and of the next one with the second-factor challenge */
     removeEnrollmentOnFailure := pushFailureCleanup(func() {
@@ -131,7 +133,7 @@ func twoFactorRecover(client *liveExampleClient, recoveryCode string) liveExampl
 
 /* readTwoFactorRecoveryColumn reads the stored, encrypted recovery codes of one enrollment through the harness's own connection; nil when MYSQL_DSN is not set. */
 func readTwoFactorRecoveryColumn(target supervisedExample, user string) []byte {
-    dsn := os.Getenv("MYSQL_DSN")
+    dsn := target.mysqlDsn()
     if "" == dsn {
         return nil
     }
@@ -185,7 +187,7 @@ func assertTwoFactorReEnrollmentReplacesTheSecret(target supervisedExample, clie
 
     pass("enrolling again without a current factor was refused with the challenge (401)")
 
-    output, elapsed := runExampleMintCommand(target, twoFactorLabel, "totp:code", "--secret", previous.Secret)
+    output, elapsed := mintSupervisedTotpCode(target, twoFactorLabel, previous.Secret)
     code := exampleMintedTotpCode(twoFactorLabel, output)
 
     response := client.call(twoFactorLabel, liveExampleRequest{
@@ -219,17 +221,15 @@ func assertTwoFactorReEnrollmentReplacesTheSecret(target supervisedExample, clie
         fail("%s: enrolling again answered the SAME or an empty secret, so a lost authenticator still satisfies the factor", twoFactorLabel)
     }
 
+    confirmSupervisedTwoFactor(target, twoFactorLabel, client, enrollment.Secret)
+
     pass("enrolling again with a current code replaced the secret for %q", enrollment.UserIdentifier)
 
     return enrollment
 }
 
-func assertTwoFactorEnrollment(client *liveExampleClient) twoFactorEnrollPayload {
-    response := client.call(twoFactorLabel, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
-    requireLiveExampleStatus(twoFactorLabel, twoFactorEnrollRoute, response, http.StatusOK)
-
-    payload := twoFactorEnrollPayload{}
-    decodeLiveExamplePayload(twoFactorLabel, response, &payload)
+func assertTwoFactorEnrollment(target supervisedExample, client *liveExampleClient) twoFactorEnrollPayload {
+    payload := enrollSupervisedTwoFactor(target, twoFactorLabel, client)
 
     if "" == payload.UserIdentifier {
         fail("%s: the enrollment echoed no identifier, so it did not read one from the token", twoFactorLabel)
@@ -247,7 +247,7 @@ func assertTwoFactorEnrollment(client *liveExampleClient) twoFactorEnrollPayload
 }
 
 func assertTwoFactorCodeAccepted(target supervisedExample, client *liveExampleClient, secret string) string {
-    output, elapsed := runExampleMintCommand(target, twoFactorLabel, "totp:code", "--secret", secret)
+    output, elapsed := mintSupervisedTotpCode(target, twoFactorLabel, secret)
     code := exampleMintedTotpCode(twoFactorLabel, output)
 
     response := twoFactorVerify(client, code)
@@ -383,7 +383,7 @@ func twoFactorSpacedCode(code string) string {
 
 /* cleanUpTwoFactorEnrollment deletes the row the section created. The identifier is the seeded editor's own, so the row is one and the same on every run and a leftover would not accumulate — but it would leave a seeded account carrying a second factor nobody asked for, which is state this section owes back (the enrollment is what the section wrote, and giving shared state back is the rule). When MYSQL_DSN is cleared the row is announced rather than left silent: a reader who later finds unexplained rows in the demo table must be able to trace them to this section. */
 func cleanUpTwoFactorEnrollment(target supervisedExample, user string) {
-    dsn := os.Getenv("MYSQL_DSN")
+    dsn := target.mysqlDsn()
     if "" == dsn {
         fmt.Printf(
             "NOTE  %s: MYSQL_DSN is not set, so the enrollment row %s=%q was LEFT BEHIND in %s\n",
@@ -408,4 +408,45 @@ func cleanUpTwoFactorEnrollment(target supervisedExample, user string) {
     }
 
     pass("removed the enrollment row for %q from %s", user, target.table(exampleTwoFactorTableName))
+}
+
+/* enrollSupervisedTwoFactor enrolls the signed-in account and, on a target whose enrollment stays pending until a code computed from its secret confirms it, confirms it, so the enrollment answered is the account's factor either way */
+func enrollSupervisedTwoFactor(target supervisedExample, label string, client *liveExampleClient) twoFactorEnrollPayload {
+    response := client.call(label, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
+    requireLiveExampleStatus(label, twoFactorEnrollRoute, response, http.StatusOK)
+
+    enrollment := twoFactorEnrollPayload{}
+    decodeLiveExamplePayload(label, response, &enrollment)
+
+    confirmSupervisedTwoFactor(target, label, client, enrollment.Secret)
+
+    return enrollment
+}
+
+/* confirmSupervisedTwoFactor turns the pending set-up of the secret into the account's factor, on a target whose enrollment waits for a code; elsewhere the enrollment is the factor already */
+func confirmSupervisedTwoFactor(target supervisedExample, label string, client *liveExampleClient, secret string) {
+    if false == target.twoFactorConfirm || "" == secret {
+        return
+    }
+
+    /* the confirmation spends the previous period's code, inside the skew the verification admits, so the current one stays unspent for a section that verifies right after */
+    code, codeErr := totp.GenerateCodeAt(secret, time.Now().Add(-time.Duration(totp.Config{}.Resolve().Period)*time.Second), totp.Config{})
+    if nil != codeErr {
+        fail("%s: compute the confirmation code: %v", label, codeErr)
+    }
+
+    confirmed := client.call(label, liveExampleRequest{method: "POST", path: twoFactorConfirmRoute, headerList: map[string]string{twoFactorCodeHeader: code}})
+    requireLiveExampleStatus(label, twoFactorConfirmRoute, confirmed, http.StatusOK)
+}
+
+/* mintSupervisedTotpCode runs the target's totp:code over the secret, on standard input where the target reads it there and never from an argument */
+func mintSupervisedTotpCode(target supervisedExample, label string, secret string) (string, time.Duration) {
+    if false == target.totpSecretOnStdin {
+        return runExampleMintCommand(target, label, "totp:code", "--secret", secret)
+    }
+
+    startedAt := time.Now()
+    output := runExampleMintCommandWithInput(target, label, secret, "totp:code")
+
+    return output, time.Since(startedAt)
 }

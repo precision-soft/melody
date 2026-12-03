@@ -29,6 +29,12 @@ const (
 /* serverSentEventBackplaneChannel is defaultServerSentEventBackplaneChannel in the rueidis integration. It is unexported there, so it is mirrored here — and the wire event below is a mirror of that package's own serverSentEventWireEvent for the same reason. A rename on either side surfaces as a failed delivery in the very first wire assertion rather than as silence. */
 const serverSentEventBackplaneChannel = "melody:sse"
 
+/* serverSentEventBackplaneClient publishes as a replica of one application: the channel is the target's, since the fourth major's backplane opens its channel with the application namespace */
+type serverSentEventBackplaneClient struct {
+    client  rueidis.Client
+    channel string
+}
+
 /* serverSentEventWirePayload is the json the backplane publishes: the ORIGIN of the replica that produced the event (which is how a replica recognises and drops its own), the topic, and the event itself. ServerSentEvent carries no json tags, so its fields travel under their Go names. */
 type serverSentEventWirePayload struct {
     Origin string                     `json:"origin"`
@@ -74,6 +80,8 @@ func runServerSentEventCheck(target supervisedExample, redisAddress string) {
     redisClient := openRedis(redisAddress)
     defer redisClient.Close()
 
+    backplane := serverSentEventBackplaneClient{client: redisClient, channel: target.serverSentEventChannel()}
+
     topic := liveExampleUnique("e2e-sse")
 
     /* the event routes are behind the firewall now — publishing injects a frame into every stream open across the cluster, so it carries the write role, and the stream carries the catalog writes made behind it. /events sits under the MAIN firewall, whose token source resolves a SESSION, so the identity travels as a cookie: this section opens its own jar and signs in, which is what a section that authenticates does here. The shared jar-less client above still drives the transport, with the cookie passed explicitly, so no session leaks onto any later section. */
@@ -85,6 +93,11 @@ func runServerSentEventCheck(target supervisedExample, redisAddress string) {
     signInExampleHttpEditor(editorClient, target, "")
 
     sessionCookieHeader := exampleSessionCookieHeader(editorClient, baseUrl)
+
+    writeHeaderList := map[string]string{"Cookie": sessionCookieHeader}
+    if true == target.writesNeedCsrf {
+        writeHeaderList[exampleCsrfHeaderName] = supervisedCsrfToken(serverSentEventLabel, editorClient, baseUrl)
+    }
 
     response := client.openStream(serverSentEventLabel, serverSentEventStreamRoute+"?topic="+topic, map[string]string{
         "Accept": "text/event-stream",
@@ -106,13 +119,18 @@ func runServerSentEventCheck(target supervisedExample, redisAddress string) {
     reader := newServerSentEventStreamReader(response.Body)
 
     assertServerSentEventPreamble(reader)
-    assertServerSentEventInProcessPublish(client, reader, topic, sessionCookieHeader)
-    assertServerSentEventWireDelivery(redisClient, reader, topic)
-    assertServerSentEventIdSanitisation(redisClient, reader, topic)
-    assertServerSentEventTopicIsolation(redisClient, reader, topic)
-    assertServerSentEventMalformedPayloadSurvives(redisClient, reader, topic)
-    assertServerSentEventOriginSuppression(redisAddress, redisClient)
-    assertServerSentEventOutlivesTheWriteTimeout(redisClient, reader, topic, streamOpenedAt)
+    assertServerSentEventInProcessPublish(client, reader, topic, writeHeaderList)
+    assertServerSentEventWireDelivery(backplane, reader, topic)
+    assertServerSentEventIdSanitisation(backplane, reader, topic)
+    assertServerSentEventTopicIsolation(backplane, reader, topic)
+    assertServerSentEventMalformedPayloadSurvives(backplane, reader, topic)
+    /* the harness's own replica runs the third major's backplane on its channel, so the property is the library's, not the application's: the fourth major's library sections (L9-01h) carry it for v4 */
+    if 3 == target.major {
+        assertServerSentEventOriginSuppression(redisAddress, serverSentEventBackplaneClient{client: redisClient, channel: serverSentEventBackplaneChannel})
+    } else {
+        skip("%s: the origin suppression is a property of the harness's own third-major replica and was not run against %s", serverSentEventLabel, target.label)
+    }
+    assertServerSentEventOutlivesTheWriteTimeout(backplane, reader, topic, streamOpenedAt)
 }
 
 /* serverSentEventServerWriteTimeout is the v3 application's http server write timeout (defaultHttpWriteTimeout), which net/http arms once, from the request line, for the whole response. */
@@ -122,7 +140,7 @@ const serverSentEventServerWriteTimeout = 30 * time.Second
 const serverSentEventSlowProbeVariable = "E2E_SLOW"
 
 /* assertServerSentEventOutlivesTheWriteTimeout holds the stream past the server's write timeout and then requires one more event to arrive. net/http arms that deadline once for the whole response, so without the writer re-arming it per frame (WithWriteBudget) the connection is cut at the timeout and the event never arrives; the keepalive comments the handler writes in between are what re-arm it while the stream is idle, and they are stepped over. */
-func assertServerSentEventOutlivesTheWriteTimeout(redisClient rueidis.Client, reader *serverSentEventStreamReader, topic string, streamOpenedAt time.Time) {
+func assertServerSentEventOutlivesTheWriteTimeout(backplane serverSentEventBackplaneClient, reader *serverSentEventStreamReader, topic string, streamOpenedAt time.Time) {
     if "1" != os.Getenv(serverSentEventSlowProbeVariable) {
         skip("%s: the stream held past the %s write timeout is skipped (%s unset)", serverSentEventLabel, serverSentEventServerWriteTimeout, serverSentEventSlowProbeVariable)
 
@@ -142,7 +160,7 @@ func assertServerSentEventOutlivesTheWriteTimeout(redisClient rueidis.Client, re
     }
 
     data := liveExampleUnique("past-the-write-timeout")
-    publishServerSentEventWirePayload(redisClient, serverSentEventWirePayload{
+    publishServerSentEventWirePayload(backplane, serverSentEventWirePayload{
         Origin: newServerSentEventForeignOrigin(),
         Topic:  topic,
         Event:  melodyhttp.ServerSentEvent{Event: "wire", Data: data},
@@ -201,7 +219,7 @@ func assertServerSentEventPreamble(reader *serverSentEventStreamReader) {
     pass("the preamble comment was flushed before any event was published")
 }
 
-func assertServerSentEventInProcessPublish(client *liveExampleClient, reader *serverSentEventStreamReader, topic string, sessionCookieHeader string) {
+func assertServerSentEventInProcessPublish(client *liveExampleClient, reader *serverSentEventStreamReader, topic string, writeHeaderList map[string]string) {
     text := liveExampleUnique("in-process")
 
     path := fmt.Sprintf("%s?topic=%s&text=%s", serverSentEventPublishRoute, topic, text)
@@ -210,7 +228,7 @@ func assertServerSentEventInProcessPublish(client *liveExampleClient, reader *se
     response := client.call(serverSentEventLabel, liveExampleRequest{
         method:     "POST",
         path:       path,
-        headerList: map[string]string{"Cookie": sessionCookieHeader},
+        headerList: writeHeaderList,
     })
     requireLiveExampleStatus(serverSentEventLabel, path, response, http.StatusAccepted)
 
@@ -233,11 +251,11 @@ func assertServerSentEventInProcessPublish(client *liveExampleClient, reader *se
 }
 
 /* assertServerSentEventWireDelivery publishes straight onto the shared channel under a FOREIGN origin, which is what a second replica's broadcast looks like from this application's side. It is also the only place the id: and retry: fields are exercised, since nothing in the example ever sets them. */
-func assertServerSentEventWireDelivery(redisClient rueidis.Client, reader *serverSentEventStreamReader, topic string) {
+func assertServerSentEventWireDelivery(backplane serverSentEventBackplaneClient, reader *serverSentEventStreamReader, topic string) {
     data := liveExampleUnique("off-the-wire")
     eventId := liveExampleUnique("event-id")
 
-    publishServerSentEventWirePayload(redisClient, serverSentEventWirePayload{
+    publishServerSentEventWirePayload(backplane, serverSentEventWirePayload{
         Origin: newServerSentEventForeignOrigin(),
         Topic:  topic,
         Event: melodyhttp.ServerSentEvent{
@@ -267,11 +285,11 @@ func assertServerSentEventWireDelivery(redisClient rueidis.Client, reader *serve
 }
 
 /* assertServerSentEventIdSanitisation is the response-splitting probe. The id carries a BLANK LINE, which in the event-stream grammar terminates a frame: unsanitised, the writer emits the id, then the blank line ends the frame early, and the rest of the id is read as the beginning of a NEW frame whose fields the publisher chose. The assertions are therefore that exactly one frame arrives, that it carries the real data, and that nothing carrying the injected content follows it. */
-func assertServerSentEventIdSanitisation(redisClient rueidis.Client, reader *serverSentEventStreamReader, topic string) {
+func assertServerSentEventIdSanitisation(backplane serverSentEventBackplaneClient, reader *serverSentEventStreamReader, topic string) {
     data := liveExampleUnique("un-split")
     injected := liveExampleUnique("injected-frame")
 
-    publishServerSentEventWirePayload(redisClient, serverSentEventWirePayload{
+    publishServerSentEventWirePayload(backplane, serverSentEventWirePayload{
         Origin: newServerSentEventForeignOrigin(),
         Topic:  topic,
         Event: melodyhttp.ServerSentEvent{
@@ -317,10 +335,10 @@ func assertServerSentEventIdSanitisation(redisClient rueidis.Client, reader *ser
     pass("an id carrying a blank line was sanitised into one frame instead of splitting the stream")
 }
 
-func assertServerSentEventTopicIsolation(redisClient rueidis.Client, reader *serverSentEventStreamReader, topic string) {
+func assertServerSentEventTopicIsolation(backplane serverSentEventBackplaneClient, reader *serverSentEventStreamReader, topic string) {
     otherTopic := topic + "-elsewhere"
 
-    publishServerSentEventWirePayload(redisClient, serverSentEventWirePayload{
+    publishServerSentEventWirePayload(backplane, serverSentEventWirePayload{
         Origin: newServerSentEventForeignOrigin(),
         Topic:  otherTopic,
         Event:  melodyhttp.ServerSentEvent{Data: liveExampleUnique("wrong-topic")},
@@ -340,13 +358,13 @@ func assertServerSentEventTopicIsolation(redisClient rueidis.Client, reader *ser
 }
 
 /* assertServerSentEventMalformedPayloadSurvives publishes a payload the backplane cannot decode and then a valid one. The valid event arriving is the assertion: a decoder that returned from its subscription callback in a way that tore down the subscription would leave the replica permanently deaf to the channel, and nothing on the http surface would reveal it — the stream stays open, the headers stay correct, and events simply stop. */
-func assertServerSentEventMalformedPayloadSurvives(redisClient rueidis.Client, reader *serverSentEventStreamReader, topic string) {
-    publishServerSentEventRaw(redisClient, "this is not a json wire event at all")
-    publishServerSentEventRaw(redisClient, `{"origin":"x","topic":`)
+func assertServerSentEventMalformedPayloadSurvives(backplane serverSentEventBackplaneClient, reader *serverSentEventStreamReader, topic string) {
+    publishServerSentEventRaw(backplane, "this is not a json wire event at all")
+    publishServerSentEventRaw(backplane, `{"origin":"x","topic":`)
 
     data := liveExampleUnique("after-the-garbage")
 
-    publishServerSentEventWirePayload(redisClient, serverSentEventWirePayload{
+    publishServerSentEventWirePayload(backplane, serverSentEventWirePayload{
         Origin: newServerSentEventForeignOrigin(),
         Topic:  topic,
         Event:  melodyhttp.ServerSentEvent{Data: data},
@@ -370,7 +388,7 @@ func assertServerSentEventMalformedPayloadSurvives(redisClient rueidis.Client, r
 /* assertServerSentEventOriginSuppression stands the harness up as a full replica — its own hub, its own backplane on the same channel — and broadcasts through it. The event must reach the harness's own subscriber exactly once: locally, and NOT a second time off the channel it just published to.
 
    The check begins by proving the harness's own subscription is live, with a foreign-origin publish. Without that guard a backplane that had not finished subscribing would deliver the broadcast once for the trivial reason that it never heard its own message back — the assertion would be green and would have tested nothing. */
-func assertServerSentEventOriginSuppression(redisAddress string, publishClient rueidis.Client) {
+func assertServerSentEventOriginSuppression(redisAddress string, publishClient serverSentEventBackplaneClient) {
     hub := melodyhttp.NewServerSentEventHub()
 
     replicaClient := openRedis(redisAddress)
@@ -459,22 +477,22 @@ func assertServerSentEventOriginSuppression(redisAddress string, publishClient r
     pass("a replica's own broadcast reached its own subscriber exactly once (its echo off the channel was suppressed by origin)")
 }
 
-func publishServerSentEventWirePayload(client rueidis.Client, payload serverSentEventWirePayload) {
+func publishServerSentEventWirePayload(backplane serverSentEventBackplaneClient, payload serverSentEventWirePayload) {
     encoded, marshalErr := json.Marshal(payload)
     if nil != marshalErr {
         fail("%s: encode the wire event: %v", serverSentEventLabel, marshalErr)
     }
 
-    publishServerSentEventRaw(client, string(encoded))
+    publishServerSentEventRaw(backplane, string(encoded))
 }
 
-func publishServerSentEventRaw(client rueidis.Client, message string) {
+func publishServerSentEventRaw(backplane serverSentEventBackplaneClient, message string) {
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
 
-    result := client.Do(ctx, client.B().Publish().Channel(serverSentEventBackplaneChannel).Message(message).Build())
+    result := backplane.client.Do(ctx, backplane.client.B().Publish().Channel(backplane.channel).Message(message).Build())
     if resultErr := result.Error(); nil != resultErr {
-        fail("%s: publish on %q: %v", serverSentEventLabel, serverSentEventBackplaneChannel, resultErr)
+        fail("%s: publish on %q: %v", serverSentEventLabel, backplane.channel, resultErr)
     }
 }
 

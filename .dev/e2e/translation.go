@@ -53,10 +53,10 @@ func runTranslationCheck(target supervisedExample) {
 
     pass("both catalogues answered their ICU plural branches, the exact-zero one included, and Romanian's few apart from its other")
 
-    assertTranslationSuccessNegotiation(client)
+    assertTranslationSuccessNegotiation(target, client)
     assertTranslationUnservedLocale(client)
     assertTranslationRegionFallback(client)
-    assertTokenFirewallJsonEntryPoint(client)
+    assertTokenFirewallJsonEntryPoint(target, client)
 }
 
 func assertTranslationCatalogue(client *liveExampleClient, locale string, name string, expected string) {
@@ -142,7 +142,7 @@ func assertTranslationRegionFallback(client *liveExampleClient) {
 /* assertTokenFirewallJsonEntryPoint proves the PER-FIREWALL entry point overrides the global one. The example gives the token firewall on /secure a JsonEntryPoint (config/security.go) while the global entry point redirects to the login page, so a browser-shaped request — Accept: text/html, no credential — must be answered with a 401 json envelope and NOT with a 302 to /login/.
 
    The regression this catches is a real one and it is silent from the browser's side: an api firewall that inherited the global redirect answers 302 to every unauthenticated api call, so a fetch() follows it and receives the login PAGE with a 200, and the client parses html as its payload instead of seeing the 401 it must handle. */
-func assertTokenFirewallJsonEntryPoint(client *liveExampleClient) {
+func assertTokenFirewallJsonEntryPoint(target supervisedExample, client *liveExampleClient) {
     path := "/secure/me/"
 
     response := client.call(translationLabel, liveExampleRequest{
@@ -187,7 +187,19 @@ func assertTokenFirewallJsonEntryPoint(client *liveExampleClient) {
         Error string `json:"error"`
         Time  string `json:"time"`
     }{}
-    if decodeErr := json.Unmarshal(response.body, &errorPayload); nil != decodeErr {
+    decodeErr := json.Unmarshal(response.body, &errorPayload)
+    if true == target.errorBodyCarriesObject {
+        objectPayload := struct {
+            Error struct {
+                Message string `json:"message"`
+            } `json:"error"`
+            Time string `json:"time"`
+        }{}
+        decodeErr = json.Unmarshal(response.body, &objectPayload)
+        errorPayload.Error = objectPayload.Error.Message
+        errorPayload.Time = objectPayload.Time
+    }
+    if nil != decodeErr {
         fail(
             "%s: the 401 from %s is not the framework's json error body (%v): %s",
             translationLabel,
@@ -217,7 +229,7 @@ func assertTokenFirewallJsonEntryPoint(client *liveExampleClient) {
 }
 
 /* the success path negotiates as the error path does, through the example's presenter, which already answers a door's result the way the framework's WrapResultHandler would: an Accept refusing every type the manager produces is answered 406 with no body, where an error keeps its own status, and a text/plain client reads the success envelope as the plain-text serializer renders a struct, the %v form, pinned here as it IS: a readable success body is the plain-text serializer rendering structured values, which is the next major's to make, not this one's */
-func assertTranslationSuccessNegotiation(client *liveExampleClient) {
+func assertTranslationSuccessNegotiation(target supervisedExample, client *liveExampleClient) {
     path := translationRoute("ro") + "?name=Ada&count=2"
 
     refused := client.call(translationLabel, liveExampleRequest{method: "GET", path: path, headerList: map[string]string{"Accept": "application/json;q=0, text/plain;q=0"}})
@@ -225,10 +237,15 @@ func assertTranslationSuccessNegotiation(client *liveExampleClient) {
         fail("%s: a greeting asked for with every type refused answered %d %q, wanted 406 with no body", translationLabel, refused.statusCode, refused.body)
     }
 
+    expectedText := "{true {ro Salut, Ada! 2 produse în coș} [] map[] []}"
+    if true == target.plainTextStructured {
+        expectedText = "success: true\npayload:\n  locale: ro\n  greeting: Salut, Ada!\n  cart: 2 produse în coș\nerrors:\n"
+    }
+
     text := client.call(translationLabel, liveExampleRequest{method: "GET", path: path, headerList: map[string]string{"Accept": "text/plain"}})
-    if http.StatusOK != text.statusCode || false == strings.HasPrefix(text.contentType, "text/plain") || "{true {ro Salut, Ada! 2 produse în coș} [] map[] []}" != string(text.body) {
+    if http.StatusOK != text.statusCode || false == strings.HasPrefix(text.contentType, "text/plain") || expectedText != string(text.body) {
         fail("%s: a greeting asked for as text/plain answered %d %q %q, wanted 200 and the serializer's rendering of the envelope", translationLabel, text.statusCode, text.contentType, text.body)
     }
 
-    pass("%s: the greeting answers 406 with no body when every type is refused, and a text/plain client the serializer's %%v rendering of the envelope", translationLabel)
+    pass("%s: the greeting answers 406 with no body when every type is refused, and a text/plain client the serializer's rendering of the envelope", translationLabel)
 }

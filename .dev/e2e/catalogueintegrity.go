@@ -3,6 +3,7 @@ package main
 import (
     "context"
     "net/http"
+    "strings"
 
     "github.com/uptrace/bun"
 )
@@ -47,6 +48,15 @@ func assertMysqlCatalogueIntegrity(target supervisedExample, client *http.Client
     }
 
     status, body = mysqlWriteStatus(client, "GET", baseUrl, "/products/api/read/prod-1%20/", "", "read a product under a padded identifier")
+    if true == target.trimsPathIdentifier {
+        /* every door trims the path identifier alike, so the padded spelling names prod-1 at read as it does at update and delete */
+        if http.StatusOK != status || false == strings.Contains(body, `"id":"prod-1"`) {
+            fail("%s: the padded identifier answered %d: %s, wanted 200 naming prod-1", mysqlLabel, status, exampleTruncate(body))
+        }
+
+        return
+    }
+
     if http.StatusNotFound != status {
         fail("%s: the padded identifier answered %d: %s, wanted 404", mysqlLabel, status, exampleTruncate(body))
     }

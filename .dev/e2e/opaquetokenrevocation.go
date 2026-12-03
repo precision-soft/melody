@@ -6,7 +6,6 @@ import (
     "encoding/json"
     "io"
     "net/http"
-    "os"
     "strconv"
     "strings"
     "time"
@@ -184,7 +183,7 @@ func runOpaqueTokenRevocationCheck(target supervisedExample, redisAddress string
 
     pass("a user-wide revocation refuses every device's token while every entry is still in redis — nothing enumerated or deleted anything")
 
-    assertDeletedAccountReleasesItsTokens(administrator, bearer, redisClient, target, os.Getenv("MYSQL_DSN"), tokenAfterUserRevocation.Token)
+    assertDeletedAccountReleasesItsTokens(administrator, bearer, redisClient, target, target.mysqlDsn(), tokenAfterUserRevocation.Token)
     assertConsoleCreatedAccountSignsIn(administrator, target)
     assertAccountCapsHold(administrator, target)
 }

@@ -70,9 +70,13 @@ func runSupervisedReachableCheck(target supervisedExample) {
     pass("%s: %s %s ended the session the client still names", label, signOutMethod, exampleLogoutRoute)
 }
 
-/* resetSupervisedExampleDatabase restores the target's seed through its own example:db:reset, run by the target's command binary against the configuration the serving application reads */
-func resetSupervisedExampleDatabase(target supervisedExample) {
+/* resetSupervisedExample restores the target's seed through its own example:db:reset, run by the target's command binary against the configuration the serving application reads, and empties its rate-limit counters, which an earlier run's sign-ins spent */
+func resetSupervisedExample(target supervisedExample, redisAddress string) {
     _, elapsed := runExampleMintCommand(target, "supervised "+target.label+" reset", "example:db:reset", "--force")
 
     pass("supervised %s: example:db:reset --force restored the seed (%s)", target.label, elapsed.Round(time.Millisecond))
+
+    if "" != redisAddress {
+        resetExampleRateLimitCounters("supervised "+target.label+" reset", redisAddress, target.rateLimitPrefix())
+    }
 }
