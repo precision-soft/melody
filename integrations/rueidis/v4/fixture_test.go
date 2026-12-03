@@ -86,7 +86,7 @@ func newTokenStoreClient(t *testing.T) redisclient.Client {
         connection.CloseWithContext(context.Background())
     })
 
-    return connection.Client()
+    return connection.client
 }
 
 func openRuntime(t *testing.T) containercontract.Runtime {

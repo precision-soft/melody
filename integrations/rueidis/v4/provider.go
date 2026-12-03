@@ -49,17 +49,54 @@ type Provider struct {
     plaintext *plaintextAddressJudge
 }
 
-/* Open opens the client under the caller's runtime and answers its owner: the runtime's context ends the retry wait and bounds the boot ping, and the owner's CloseWithContext is the one close; connection.Client() reaches the raw client for commands. An address off this machine dialled without ClientConfig.TlsConfig is named once per address of the provider in the runtime's journal, under PlaintextAddressBootWarningName. */
+/* Open opens the client under the caller's runtime and answers its owner: the runtime's context ends the retry wait and bounds the boot ping, and the owner's CloseWithContext is the one close; connection.ClientWithRuntime reaches the raw client for commands. Under ClientConfig.LazyDial the address is still refused here when it is empty and nothing is dialled: the first ClientWithRuntime dials, under the same retry schedule. An address off this machine dialled without ClientConfig.TlsConfig is named once per address of the provider in the runtime's journal, under PlaintextAddressBootWarningName. */
 func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters) (*Connection, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.Provider.Open"); nil != nilErr {
         return nil, nilErr
     }
 
+    addresses := parseAddressList(parameters.Address)
+    if 0 == len(addresses) {
+        return nil, exception.NewError(
+            "redis address is empty",
+            instance.connectionContext(parameters),
+            nil,
+        )
+    }
+
     if nil == instance.client.tlsConfig {
-        instance.plaintext.judge(runtimeInstance, parseAddressList(parameters.Address))
+        instance.plaintext.judge(runtimeInstance, addresses)
     }
 
     openContext := runtimeInstance.Context()
+
+    if true == instance.client.lazyDial {
+        if nil != openContext.Err() {
+            return nil, exception.NewError(
+                "redis connection refused: the caller's context is done",
+                instance.connectionContext(parameters),
+                context.Cause(openContext),
+            )
+        }
+
+        return newLazyConnection(
+            func(dialContext context.Context) (rueidis.Client, error) {
+                return instance.dialWithRetry(dialContext, parameters)
+            },
+            instance.namespace,
+        ), nil
+    }
+
+    client, dialErr := instance.dialWithRetry(openContext, parameters)
+    if nil != dialErr {
+        return nil, dialErr
+    }
+
+    return NewConnection(client, instance.namespace), nil
+}
+
+/* dialWithRetry is the one dial of an eager Open and of a lazy connection's first command: each attempt is journaled, a transient failure retried on the backoff schedule, and the wait between attempts ends with openContext */
+func (instance *Provider) dialWithRetry(openContext context.Context, parameters ConnectionParameters) (rueidis.Client, error) {
     logger := instance.logger
 
     attempt := 0
@@ -87,7 +124,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
                 )
             }
 
-            return NewConnection(client, instance.namespace), nil
+            return client, nil
         }
 
         if false == instance.isTransientError(openErr) {
@@ -236,16 +273,8 @@ func (instance *Provider) computeBackoffDelay(attempt int) time.Duration {
 }
 
 func (instance *Provider) open(openContext context.Context, parameters ConnectionParameters) (rueidis.Client, error) {
-    addresses := parseAddressList(parameters.Address)
-    if 0 == len(addresses) {
-        return nil, exception.NewError(
-            "redis address is empty",
-            instance.connectionContext(parameters),
-            nil,
-        )
-    }
-
-    client, createErr := rueidis.NewClient(instance.clientOption(addresses, parameters))
+    /* Open refused an empty address list before any dial */
+    client, createErr := rueidis.NewClient(instance.clientOption(parseAddressList(parameters.Address), parameters))
     if nil != createErr {
         return nil, exception.NewError(
             "redis client creation failed",
@@ -307,13 +336,13 @@ func (instance *Provider) connectionContext(parameters ConnectionParameters) exc
     return connectionContext
 }
 
-/* Ping runs one round trip under the caller's runtime alone: its context is the only deadline. */
+/* Ping runs one round trip under the caller's runtime alone: its context is the only deadline; a lazy connection not yet dialled dials first. */
 func (instance *Provider) Ping(runtimeInstance containercontract.Runtime, connection *Connection) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.Provider.Ping"); nil != nilErr {
         return nilErr
     }
 
-    if nil == connection || true == clientIsNil(connection.Client()) {
+    if nil == connection {
         return exception.NewError(
             "redis connection is nil",
             nil,
@@ -321,7 +350,10 @@ func (instance *Provider) Ping(runtimeInstance containercontract.Runtime, connec
         )
     }
 
-    client := connection.Client()
+    client, clientErr := connection.ClientWithRuntime(runtimeInstance)
+    if nil != clientErr {
+        return clientErr
+    }
 
     return client.Do(runtimeInstance.Context(), client.B().Ping().Build()).Error()
 }

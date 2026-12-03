@@ -8,6 +8,7 @@ import (
     "github.com/redis/rueidis"
 
     melodyconfig "github.com/precision-soft/melody/v4/config"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
@@ -21,6 +22,15 @@ func NewConnection(client rueidis.Client, namespace string) *Connection {
     refuseMalformedNamespace(namespace)
 
     return &Connection{client: client, namespace: namespace}
+}
+
+/* newLazyConnection answers a connection that dials at its first ClientWithRuntime, through dial, one attempt at a time; a failed attempt is answered to the commands that waited for it and the next command dials again. */
+func newLazyConnection(dial func(dialContext context.Context) (rueidis.Client, error), namespace string) *Connection {
+    refuseMalformedNamespace(namespace)
+
+    lifetime, cancelLifetime := context.WithCancel(context.Background())
+
+    return &Connection{namespace: namespace, dial: dial, lifetime: lifetime, cancelLifetime: cancelLifetime}
 }
 
 /* refuseMalformedNamespace panics with config.ValidateNamespace's refusal, naming the argument */
@@ -46,17 +56,138 @@ func (instance *Connection) namespacedName(suffix string) string {
 }
 
 type Connection struct {
-    client    rueidis.Client
     namespace string
+    /* mutex guards client, attempt and closed */
+    mutex   sync.Mutex
+    client  rueidis.Client
+    attempt *dialAttempt
+    closed  bool
+    /* dial is nil on a connection handed its client; lifetime ends the dial in flight when the connection closes */
+    dial           func(dialContext context.Context) (rueidis.Client, error)
+    lifetime       context.Context
+    cancelLifetime context.CancelFunc
     closeOnce sync.Once
     closeDone chan struct{}
     /* closeErr is written before closeDone is closed, so a reader past closeDone reads it */
     closeErr error
 }
 
-/* Client answers the owned client for commands, safe while the owner keeps the lifecycle; closing it oneself loses the ordered teardown, the idempotent close and the deadline answer. */
-func (instance *Connection) Client() rueidis.Client {
-    return instance.client
+/* dialAttempt is one dial shared by the commands that arrived while it ran; client and err are written before done is closed */
+type dialAttempt struct {
+    done   chan struct{}
+    client rueidis.Client
+    err    error
+}
+
+/* ClientWithRuntime answers the owned client for commands, safe while the owner keeps the lifecycle; closing it oneself loses the ordered teardown, the idempotent close and the deadline answer. A connection opened under ClientConfig.LazyDial dials here, at the first call: one dial runs at a time under the connection's own lifetime, each caller waits for it under its own context, and a failed dial is answered to its waiters while the next call dials again. A closed connection is refused. */
+func (instance *Connection) ClientWithRuntime(runtimeInstance containercontract.Runtime) (rueidis.Client, error) {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.Connection.ClientWithRuntime"); nil != refusal {
+        return nil, refusal
+    }
+
+    return instance.clientWithContext(runtimeInstance.Context())
+}
+
+/* clientWithContext is ClientWithRuntime's body, shared with the backplane's listener, which runs under no runtime */
+func (instance *Connection) clientWithContext(callerContext context.Context) (rueidis.Client, error) {
+    instance.mutex.Lock()
+
+    if true == instance.closed {
+        instance.mutex.Unlock()
+
+        return nil, exception.NewError("redis connection is closed", nil, nil)
+    }
+
+    if nil != instance.client {
+        client := instance.client
+        instance.mutex.Unlock()
+
+        return client, nil
+    }
+
+    if nil == instance.dial {
+        instance.mutex.Unlock()
+
+        return nil, exception.NewError("redis connection holds no client", nil, nil)
+    }
+
+    if nil != callerContext.Err() {
+        instance.mutex.Unlock()
+
+        return nil, exception.NewError("redis connection dial refused: the caller's context is done", nil, context.Cause(callerContext))
+    }
+
+    attempt := instance.attempt
+    if nil == attempt {
+        attempt = &dialAttempt{done: make(chan struct{})}
+        instance.attempt = attempt
+
+        /* the first caller's values reach the dial, its cancellation does not: a caller that stops waiting leaves the dial to the others and to the next command */
+        dialContext, cancelDial := context.WithCancel(context.WithoutCancel(callerContext))
+        stopCancelOnClose := context.AfterFunc(instance.lifetime, cancelDial)
+
+        go instance.runDial(attempt, dialContext, cancelDial, stopCancelOnClose)
+    }
+
+    instance.mutex.Unlock()
+
+    select {
+    case <-attempt.done:
+        return attempt.client, attempt.err
+    case <-callerContext.Done():
+    }
+
+    /* a dial that ended in the same instant as the caller's context is answered as itself, since a select between two ready channels picks at random */
+    select {
+    case <-attempt.done:
+        return attempt.client, attempt.err
+    default:
+    }
+
+    return nil, exception.NewError("redis connection dial not waited for: the caller's context is done", nil, context.Cause(callerContext))
+}
+
+/* runDial runs one attempt and publishes its outcome. A dial the close overtook is answered as the close, whatever it answered, and a client it dialled is left to the close, which waits for this attempt and closes what it finds. */
+func (instance *Connection) runDial(attempt *dialAttempt, dialContext context.Context, cancelDial context.CancelFunc, stopCancelOnClose func() bool) {
+    defer cancelDial()
+    defer stopCancelOnClose()
+
+    client, dialErr := instance.dialRecovered(dialContext)
+
+    instance.mutex.Lock()
+
+    if nil == dialErr {
+        instance.client = client
+    }
+
+    if true == instance.closed {
+        client = nil
+        dialErr = exception.NewError("redis connection closed while it dialled", nil, nil)
+    }
+
+    instance.attempt = nil
+    attempt.client = client
+    attempt.err = dialErr
+
+    instance.mutex.Unlock()
+
+    close(attempt.done)
+}
+
+/* dialRecovered runs the dial on the attempt's own goroutine, past any caller's containment, so a panicking dial is answered as the attempt's error */
+func (instance *Connection) dialRecovered(dialContext context.Context) (client rueidis.Client, dialErr error) {
+    defer func() {
+        if recoveredValue := recover(); nil != recoveredValue {
+            client = nil
+            dialErr = exception.NewError(
+                "redis connection dial panicked",
+                map[string]any{"panicValue": fmt.Sprintf("%v", recoveredValue)},
+                exception.PanicCause(recoveredValue),
+            )
+        }
+    }()
+
+    return instance.dial(dialContext)
 }
 
 /* Namespace answers the application namespace handed to NewConnection, the stem of every default name of a component built over it. */
@@ -64,9 +195,18 @@ func (instance *Connection) Namespace() string {
     return instance.namespace
 }
 
-/* CloseWithContext closes the wrapped client exactly once. The client's close takes no context, so it runs on a goroutine of its own and the wait for it ends at the deadline, answering the deadline's error while the close finishes on its own; every later call waits on that same close, the idempotency the container's teardown and a defer-happy caller both lean on. */
+/* CloseWithContext closes the wrapped client exactly once. The client's close takes no context, so it runs on a goroutine of its own and the wait for it ends at the deadline, answering the deadline's error while the close finishes on its own; every later call waits on that same close, the idempotency the container's teardown and a defer-happy caller both lean on. A lazy connection never dialled dials nothing here; a dial in flight is ended, its retry wait included, and waited for under the same deadline. */
 func (instance *Connection) CloseWithContext(closeContext context.Context) error {
     instance.closeOnce.Do(func() {
+        instance.mutex.Lock()
+        instance.closed = true
+        attempt := instance.attempt
+        instance.mutex.Unlock()
+
+        if nil != instance.cancelLifetime {
+            instance.cancelLifetime()
+        }
+
         instance.closeDone = make(chan struct{})
 
         go func() {
@@ -83,8 +223,16 @@ func (instance *Connection) CloseWithContext(closeContext context.Context) error
                 }
             }()
 
-            if nil != instance.client {
-                instance.client.Close()
+            if nil != attempt {
+                <-attempt.done
+            }
+
+            instance.mutex.Lock()
+            client := instance.client
+            instance.mutex.Unlock()
+
+            if nil != client {
+                client.Close()
             }
         }()
     })

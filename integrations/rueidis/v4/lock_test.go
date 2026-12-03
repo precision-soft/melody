@@ -68,7 +68,7 @@ func TestRedisLock_MutualExclusionReleaseAndRefresh(t *testing.T) {
     }
     defer connection.CloseWithContext(context.Background())
 
-    client := connection.Client()
+    client := connection.client
 
     locker := NewLocker(newTestConnection(client), LockerConfig{})
     runtimeInstance := newLockRuntime()
@@ -117,7 +117,7 @@ func TestRedisLock_RefreshFailsWhenLostToAnotherClient(t *testing.T) {
     }
     defer connection.CloseWithContext(context.Background())
 
-    client := connection.Client()
+    client := connection.client
 
     locker := NewLocker(newTestConnection(client), LockerConfig{})
     runtimeInstance := newLockRuntime()
@@ -152,7 +152,7 @@ func TestRedisLock_ReacquireIsReentrantForSameLock(t *testing.T) {
     }
     defer connection.CloseWithContext(context.Background())
 
-    client := connection.Client()
+    client := connection.client
 
     locker := NewLocker(newTestConnection(client), LockerConfig{})
     runtimeInstance := newLockRuntime()

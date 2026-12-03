@@ -236,3 +236,15 @@ func awaitOutcome(t *testing.T, budget time.Duration, call func() error) error {
 func newTestConnection(client rueidis.Client) *melodyrueidis.Connection {
     return melodyrueidis.NewConnection(client, "melody")
 }
+
+/* backendClient answers the client the backend's connection holds, dialling a lazy one under a test runtime */
+func backendClient(t *testing.T, backend *Backend) rueidis.Client {
+    t.Helper()
+
+    client, clientErr := backend.connection.ClientWithRuntime(testRuntime())
+    if nil != clientErr {
+        t.Fatalf("backend client: %v", clientErr)
+    }
+
+    return client
+}

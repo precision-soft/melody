@@ -128,7 +128,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
         /* the accounts went with the schema through no door that publishes their deletion, and the reseed hands their identifiers out again, so the tokens that name them go now, before anything can fail between the drop and the reseed */
         if nil != tokenNamespace {
-            released, releaseErr := tokenNamespace.Clear(ctx)
+            released, releaseErr := tokenNamespace.Clear(runtimeInstance)
             if nil != releaseErr {
                 return databaseResetStepFailure("releasing the device tokens of the removed accounts", "catalogue", databaseLocationLabel(storage.Location()), releaseErr)
             }

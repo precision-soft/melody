@@ -548,7 +548,7 @@ func TestDeleteKeysInBatches_DeletesEveryBatchIncludingThePartialLast(t *testing
 
     backend.deleteBatch = 3
 
-    if deleteErr := backend.deleteKeysInBatches(backend.walkRoundTrip(context.Background(), "Clear"), keys); nil != deleteErr {
+    if deleteErr := backend.deleteKeysInBatches(backendClient(t, backend), backend.walkRoundTrip(context.Background(), "Clear"), keys); nil != deleteErr {
         t.Fatalf("deleteKeysInBatches: %v", deleteErr)
     }
 
@@ -564,7 +564,7 @@ func TestDeleteKeysInBatches_DeletesEveryBatchIncludingThePartialLast(t *testing
 func TestDeleteKeysInBatches_AnEmptyKeyListIsNotAFailure(t *testing.T) {
     backend, _ := liveBackend(t)
 
-    if deleteErr := backend.deleteKeysInBatches(backend.walkRoundTrip(context.Background(), "Clear"), nil); nil != deleteErr {
+    if deleteErr := backend.deleteKeysInBatches(backendClient(t, backend), backend.walkRoundTrip(context.Background(), "Clear"), nil); nil != deleteErr {
         t.Fatalf("an empty batch must not be a failure: %v", deleteErr)
     }
 }
@@ -954,7 +954,7 @@ func TestDeleteKeysInBatches_AMultiBatchFailureReportsTheOperationsExtent(t *tes
         return backend.walkRoundTrip(cancelledContext, "Clear")()
     }
 
-    deleteErr := backend.deleteKeysInBatches(failingAfterTheFirstBatch, keys)
+    deleteErr := backend.deleteKeysInBatches(backendClient(t, backend), failingAfterTheFirstBatch, keys)
     if nil == deleteErr {
         t.Fatal("expected the cancelled batch walk to fail")
     }
@@ -963,7 +963,7 @@ func TestDeleteKeysInBatches_AMultiBatchFailureReportsTheOperationsExtent(t *tes
         t.Fatalf("expected the operation-level extent on the error, got %v", exception.LogContext(deleteErr, exception.LogContextOptions{}))
     }
 
-    singleBatchErr := backend.deleteKeysInBatches(backend.walkRoundTrip(cancelledContext, "Clear"), keys[:1])
+    singleBatchErr := backend.deleteKeysInBatches(backendClient(t, backend), backend.walkRoundTrip(cancelledContext, "Clear"), keys[:1])
     if nil == singleBatchErr {
         t.Fatal("expected the cancelled single batch to fail")
     }
@@ -1913,7 +1913,7 @@ func TestBackend_ClearFailingOnALaterBatchWrapsThePartWayFailureOnce(t *testing.
         return backend.walkRoundTrip(cancelledContext, "Clear")()
     }
 
-    clearErr := backend.deleteMatching(failingOnTheSecondBatch, escapeRedisGlobMeta(backend.prefix)+"*")
+    clearErr := backend.deleteMatching(backendClient(t, backend), failingOnTheSecondBatch, escapeRedisGlobMeta(backend.prefix)+"*")
     if nil == clearErr {
         t.Fatal("expected the clear to fail on its second batch")
     }
@@ -1965,7 +1965,7 @@ func TestBackend_ClearDeletesEachScannedPageBeforeTheScanEnds(t *testing.T) {
         return backend.walkRoundTrip(cancelledContext, "Clear")()
     }
 
-    clearErr := backend.deleteMatching(failingAfterTheFirstDelete, escapeRedisGlobMeta(backend.prefix)+"*")
+    clearErr := backend.deleteMatching(backendClient(t, backend), failingAfterTheFirstDelete, escapeRedisGlobMeta(backend.prefix)+"*")
     if nil == clearErr {
         t.Fatal("expected the clear to fail on the round trip after its first delete")
     }

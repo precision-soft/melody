@@ -59,7 +59,7 @@ func TestConnection_ClosesTheClientOnceAndStaysIdempotent(t *testing.T) {
 
     connection := NewConnection(client, "melody")
 
-    if client != connection.Client() {
+    if client != connection.client {
         t.Fatal("expected the wrapped client to be served")
     }
 

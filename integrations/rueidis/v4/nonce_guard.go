@@ -45,14 +45,14 @@ func NewNonceGuard(connection *Connection, config NonceGuardConfig) *NonceGuard 
     }
 
     return &NonceGuard{
-        client:      connection.Client(),
+        connection:  connection,
         keyPrefix:   keyPrefix,
         callTimeout: callTimeout.Value,
     }
 }
 
 type NonceGuard struct {
-    client      rueidis.Client
+    connection  *Connection
     keyPrefix   string
     callTimeout time.Duration
 }
@@ -79,11 +79,16 @@ func (instance *NonceGuard) Remember(
     callContext, cancel := instance.callContext(runtimeInstance)
     defer cancel()
 
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return false, exception.NewError("redis nonce guard failed", map[string]any{"nonceLength": len(nonce), "keyPrefix": instance.keyPrefix}, clientErr)
+    }
+
     milliseconds := strconv.FormatInt(floorPositiveMilliseconds(resolvedTtl), 10)
 
     result := nonceRememberScript.Exec(
         callContext,
-        instance.client,
+        client,
         []string{instance.key(nonce)},
         []string{milliseconds},
     )

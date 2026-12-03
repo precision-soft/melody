@@ -47,13 +47,23 @@ func ConnectionMustFromResolver(ctx context.Context, resolver containercontract.
     return container.MustFromResolver[*Connection](ctx, resolver, ServiceConnection)
 }
 
-/* ClientMustFromRuntime answers the client of the connection service resolved through the runtime's scope; the connection keeps its lifecycle. */
+/* ClientMustFromRuntime answers the client of the connection service resolved through the runtime's scope, dialling a lazy connection under the runtime's context; the connection keeps its lifecycle, and a failed dial panics with its error. */
 func ClientMustFromRuntime(runtimeInstance containercontract.Runtime) rueidis.Client {
-    return runtime.MustFromRuntime[*Connection](runtimeInstance, ServiceConnection).Client()
+    return mustClient(runtime.MustFromRuntime[*Connection](runtimeInstance, ServiceConnection), runtimeInstance)
 }
 
+/* ClientMustFromResolver answers the client as ClientMustFromRuntime does, a lazy connection dialled under ctx over the resolver's runtime. */
 func ClientMustFromResolver(ctx context.Context, resolver containercontract.Resolver) rueidis.Client {
-    return container.MustFromResolver[*Connection](ctx, resolver, ServiceConnection).Client()
+    return mustClient(container.MustFromResolver[*Connection](ctx, resolver, ServiceConnection), runtime.WithContext(resolver.Runtime(), ctx))
+}
+
+func mustClient(connection *Connection, runtimeInstance containercontract.Runtime) rueidis.Client {
+    client, clientErr := connection.ClientWithRuntime(runtimeInstance)
+    if nil != clientErr {
+        exception.Panic(exception.FromError(clientErr))
+    }
+
+    return client
 }
 
 /* registerLockerService resolves the configuration at the call, so a configuration outside its rule fails the boot rather than the first resolve; the locker is built over the resolved connection. */

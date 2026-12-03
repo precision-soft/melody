@@ -144,7 +144,7 @@ func TestModule_TheConnectionIsBuiltAtBootUnderTheBootRuntime(t *testing.T) {
     locker := melodylock.LockerMustFromResolver(t.Context(), serviceContainer).(*Locker)
     store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore)
 
-    if connection.Client() != locker.client || connection.Client() != store.client {
+    if connection != locker.connection || connection != store.connection {
         t.Fatalf("expected the roles to run on the one owner's client")
     }
 }

@@ -4,9 +4,9 @@ import (
     "context"
     "time"
 
+    melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    rueidis "github.com/redis/rueidis"
 )
 
 /* ServiceTokenNamespace names the token store's namespace on the shared redis, registered only when the store lives there */
@@ -17,13 +17,13 @@ const tokenNamespaceCallTimeout = time.Second
 
 /* TokenNamespace is every key the redis token store writes — the device tokens, the per-account indexes and the revocation epochs — under the one prefix the composition root hands it. The store has no door that empties it, and example:db:reset needs one: the reset removes the accounts through no door that publishes a deletion, and the reseed hands the identifiers out again, so a device token left standing would authenticate as the next holder of its identifier. A store that is the server process's own memory, without redis, is out of a console command's reach and has no namespace here. */
 type TokenNamespace struct {
-    client rueidis.Client
-    prefix string
+    connection *melodyrueidis.Connection
+    prefix     string
 }
 
 /* NewTokenNamespace answers the namespace of a token store built with TokenStoreConfig.Prefix: the store writes every key under "{prefix}:" */
-func NewTokenNamespace(client rueidis.Client, prefix string) *TokenNamespace {
-    return &TokenNamespace{client: client, prefix: prefix}
+func NewTokenNamespace(connection *melodyrueidis.Connection, prefix string) *TokenNamespace {
+    return &TokenNamespace{connection: connection, prefix: prefix}
 }
 
 /* TokenNamespaceFromResolver answers the namespace when the composition root registered one, and nil when the store is a process's own memory */
@@ -37,16 +37,22 @@ func TokenNamespaceFromResolver(ctx context.Context, resolver melodycontainercon
 }
 
 /* Clear deletes every key of the namespace and answers how many it deleted, walking it by SCAN so a large store is never asked for in one reply */
-func (instance *TokenNamespace) Clear(ctx context.Context) (int, error) {
+func (instance *TokenNamespace) Clear(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    client, clientErr := instance.connection.ClientWithRuntime(runtimeInstance)
+    if nil != clientErr {
+        return 0, clientErr
+    }
+
+    ctx := runtimeInstance.Context()
     pattern := "{" + instance.prefix + "}:*"
     cursor := uint64(0)
     removed := 0
 
     for {
         scanContext, scanCancel := context.WithTimeout(ctx, tokenNamespaceCallTimeout)
-        scan, scanErr := instance.client.Do(
+        scan, scanErr := client.Do(
             scanContext,
-            instance.client.B().Scan().Cursor(cursor).Match(pattern).Count(500).Build(),
+            client.B().Scan().Cursor(cursor).Match(pattern).Count(500).Build(),
         ).AsScanEntry()
         scanCancel()
         if nil != scanErr {
@@ -55,9 +61,9 @@ func (instance *TokenNamespace) Clear(ctx context.Context) (int, error) {
 
         if 0 < len(scan.Elements) {
             deleteContext, deleteCancel := context.WithTimeout(ctx, tokenNamespaceCallTimeout)
-            deleted, deleteErr := instance.client.Do(
+            deleted, deleteErr := client.Do(
                 deleteContext,
-                instance.client.B().Del().Key(scan.Elements...).Build(),
+                client.B().Del().Key(scan.Elements...).Build(),
             ).AsInt64()
             deleteCancel()
             if nil != deleteErr {

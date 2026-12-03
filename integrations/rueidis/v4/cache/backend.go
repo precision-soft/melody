@@ -15,6 +15,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/redis/rueidis"
@@ -149,7 +150,7 @@ func newBackendFromResolved(connection *melodyrueidis.Connection, resolved resol
     }
 
     return &Backend{
-        client:         connection.Client(),
+        connection:     connection,
         prefix:         prefix,
         scanCount:      resolved.scanCount,
         deleteBatch:    resolved.deleteBatch,
@@ -159,7 +160,7 @@ func newBackendFromResolved(connection *melodyrueidis.Connection, resolved resol
 }
 
 type Backend struct {
-    client         rueidis.Client
+    connection     *melodyrueidis.Connection
     prefix         string
     scanCount      int
     deleteBatch    int
@@ -222,6 +223,25 @@ func (instance *Backend) walkRoundTrip(ctx context.Context, operation string) ro
     }
 }
 
+/* clientWithin waits for the connection's client within the door's command context, so a lazy dial counts against BackendConfig.CallTimeout and a cut one is named as the call timeout */
+func (instance *Backend) clientWithin(runtimeInstance containercontract.Runtime, commandContext context.Context, operation string) (rueidis.Client, error) {
+    client, clientErr := instance.connection.ClientWithRuntime(melodyruntime.WithContext(runtimeInstance, commandContext))
+    if nil != clientErr {
+        return nil, instance.roundTripError(commandContext, operation, clientErr)
+    }
+
+    return client, nil
+}
+
+/* setCommand is the SET of one key, with its expiry when the ttl is not unlimited */
+func setCommand(client rueidis.Client, normalizedKey string, payload []byte, expiry time.Duration) rueidis.Completed {
+    if 0 < expiry {
+        return client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Px(expiry).Build()
+    }
+
+    return client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Build()
+}
+
 func (instance *Backend) refuseBeforeArguments(runtimeInstance containercontract.Runtime, door string) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, door); nil != nilErr {
         return nilErr
@@ -261,9 +281,14 @@ func (instance *Backend) Get(runtimeInstance containercontract.Runtime, key stri
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
-    response := instance.client.Do(
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, "Get")
+    if nil != clientErr {
+        return nil, false, clientErr
+    }
+
+    response := client.Do(
         commandContext,
-        instance.client.B().Get().Key(normalizedKey).Build(),
+        client.B().Get().Key(normalizedKey).Build(),
     )
     if err := response.Error(); nil != err {
         if true == rueidis.IsRedisNil(err) {
@@ -298,13 +323,6 @@ func (instance *Backend) Set(runtimeInstance containercontract.Runtime, key stri
         return ttlErr
     }
 
-    var command rueidis.Completed
-    if 0 < expiry {
-        command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Px(expiry).Build()
-    } else {
-        command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Build()
-    }
-
     if doneErr := ctx.Err(); nil != doneErr {
         return doneErr
     }
@@ -312,9 +330,14 @@ func (instance *Backend) Set(runtimeInstance containercontract.Runtime, key stri
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
-    return instance.roundTripError(commandContext, "Set", instance.client.Do(
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, "Set")
+    if nil != clientErr {
+        return clientErr
+    }
+
+    return instance.roundTripError(commandContext, "Set", client.Do(
         commandContext,
-        command,
+        setCommand(client, normalizedKey, payload, expiry),
     ).Error())
 }
 
@@ -337,9 +360,14 @@ func (instance *Backend) Delete(runtimeInstance containercontract.Runtime, key s
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
-    return instance.roundTripError(commandContext, "Delete", instance.client.Do(
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, "Delete")
+    if nil != clientErr {
+        return clientErr
+    }
+
+    return instance.roundTripError(commandContext, "Delete", client.Do(
         commandContext,
-        instance.client.B().Del().Key(normalizedKey).Build(),
+        client.B().Del().Key(normalizedKey).Build(),
     ).Error())
 }
 
@@ -362,9 +390,14 @@ func (instance *Backend) Has(runtimeInstance containercontract.Runtime, key stri
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
-    response := instance.client.Do(
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, "Has")
+    if nil != clientErr {
+        return false, clientErr
+    }
+
+    response := client.Do(
         commandContext,
-        instance.client.B().Exists().Key(normalizedKey).Build(),
+        client.B().Exists().Key(normalizedKey).Build(),
     )
     if err := response.Error(); nil != err {
         return false, instance.roundTripError(commandContext, "Has", err)
@@ -389,14 +422,21 @@ func (instance *Backend) Clear(runtimeInstance containercontract.Runtime) error 
         return doneErr
     }
 
-    return instance.deleteMatching(instance.walkRoundTrip(ctx, "Clear"), escapeRedisGlobMeta(instance.prefix)+"*")
+    dialContext, dialCancel := instance.commandContext(ctx)
+    client, clientErr := instance.clientWithin(runtimeInstance, dialContext, "Clear")
+    dialCancel()
+    if nil != clientErr {
+        return clientErr
+    }
+
+    return instance.deleteMatching(client, instance.walkRoundTrip(ctx, "Clear"), escapeRedisGlobMeta(instance.prefix)+"*")
 }
 
 /* deleteMatching deletes page by page as the scan walks, so memory holds one delete batch whatever the key count; a failure leaves the keys deleted so far deleted and names how many. */
-func (instance *Backend) deleteMatching(roundTrip roundTripContext, pattern string) error {
-    deleter := instance.newBatchDeleter(roundTrip)
+func (instance *Backend) deleteMatching(client rueidis.Client, roundTrip roundTripContext, pattern string) error {
+    deleter := instance.newBatchDeleter(client, roundTrip)
 
-    for _, node := range instance.client.Nodes() {
+    for _, node := range client.Nodes() {
         if scanErr := scanNodeKeys(roundTrip, node, pattern, instance.scanCount, deleter.add); nil != scanErr {
             /* a failed batch reaches here already answered by its flush, so only the scan's own failure is wrapped */
             if true == deleter.failed {
@@ -427,7 +467,14 @@ func (instance *Backend) ClearByPrefix(runtimeInstance containercontract.Runtime
         return doneErr
     }
 
-    return instance.deleteMatching(instance.walkRoundTrip(ctx, "ClearByPrefix"), escapeRedisGlobMeta(normalizedPrefix)+"*")
+    dialContext, dialCancel := instance.commandContext(ctx)
+    client, clientErr := instance.clientWithin(runtimeInstance, dialContext, "ClearByPrefix")
+    dialCancel()
+    if nil != clientErr {
+        return clientErr
+    }
+
+    return instance.deleteMatching(client, instance.walkRoundTrip(ctx, "ClearByPrefix"), escapeRedisGlobMeta(normalizedPrefix)+"*")
 }
 
 func (instance *Backend) Many(runtimeInstance containercontract.Runtime, keys []string) (map[string][]byte, error) {
@@ -460,8 +507,13 @@ func (instance *Backend) Many(runtimeInstance containercontract.Runtime, keys []
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, "Many")
+    if nil != clientErr {
+        return nil, clientErr
+    }
+
     values, err := rueidis.MGet(
-        instance.client,
+        client,
         commandContext,
         normalizedKeys,
     )
@@ -513,41 +565,42 @@ func (instance *Backend) SetMultiple(runtimeInstance containercontract.Runtime, 
     }
     sort.Strings(sortedKeys)
 
-    commandKeys := make([]string, 0, len(items))
-    commands := make(rueidis.Commands, 0, len(items))
+    /* every key is judged before the store is asked for anything */
+    normalizedKeys := make([]string, 0, len(items))
     for _, key := range sortedKeys {
-        payload := items[key]
-
         normalizedKey, normalizeErr := instance.normalizeKey(key)
         if nil != normalizeErr {
             return normalizeErr
         }
 
-        var command rueidis.Completed
-        if 0 < expiry {
-            command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Px(expiry).Build()
-        } else {
-            command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Build()
-        }
-
-        commandKeys = append(commandKeys, key)
-        commands = append(commands, command)
+        normalizedKeys = append(normalizedKeys, normalizedKey)
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
         return doneErr
     }
 
-    if 0 == len(commands) {
+    if 0 == len(normalizedKeys) {
         return nil
     }
 
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, "SetMultiple")
+    if nil != clientErr {
+        return clientErr
+    }
+
+    commandKeys := sortedKeys
+    commands := make(rueidis.Commands, 0, len(normalizedKeys))
+    for index, normalizedKey := range normalizedKeys {
+        commands = append(commands, setCommand(client, normalizedKey, items[sortedKeys[index]], expiry))
+    }
+
     /* every failure is collected first, so the report is deterministic */
     setErrors := make(map[string]error, len(commandKeys))
-    for index, response := range instance.client.DoMulti(commandContext, commands...) {
+    for index, response := range client.DoMulti(commandContext, commands...) {
         if err := response.Error(); nil != err {
             setErrors[commandKeys[index]] = instance.roundTripError(commandContext, "SetMultiple", err)
         }
@@ -607,8 +660,13 @@ func (instance *Backend) DeleteMultiple(runtimeInstance containercontract.Runtim
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, "DeleteMultiple")
+    if nil != clientErr {
+        return clientErr
+    }
+
     return instance.firstDeleteFailure(instance.namedDeleteErrors(commandContext, "DeleteMultiple", rueidis.MDel(
-        instance.client,
+        client,
         commandContext,
         normalizedKeys,
     )))
@@ -629,21 +687,21 @@ func (instance *Backend) Increment(runtimeInstance containercontract.Runtime, ke
         return 0, refusalErr
     }
 
-    ctx := runtimeInstance.Context()
-
     normalizedKey, normalizeErr := instance.normalizeKey(key)
     if nil != normalizeErr {
         return 0, normalizeErr
     }
 
-    return instance.addToCounter(ctx, "Increment", key, normalizedKey, delta, options)
+    return instance.addToCounter(runtimeInstance, "Increment", key, normalizedKey, delta, options)
 }
 
-func (instance *Backend) addToCounter(ctx context.Context, operation string, key string, normalizedKey string, delta int64, options cachecontract.CounterOptions) (int64, error) {
+func (instance *Backend) addToCounter(runtimeInstance containercontract.Runtime, operation string, key string, normalizedKey string, delta int64, options cachecontract.CounterOptions) (int64, error) {
     expiry, ttlErr := cachecontract.ResolveTtl(options.Ttl)
     if nil != ttlErr {
         return 0, ttlErr
     }
+
+    ctx := runtimeInstance.Context()
 
     if doneErr := ctx.Err(); nil != doneErr {
         return 0, doneErr
@@ -657,9 +715,14 @@ func (instance *Backend) addToCounter(ctx context.Context, operation string, key
     commandContext, cancel := instance.commandContext(ctx)
     defer cancel()
 
+    client, clientErr := instance.clientWithin(runtimeInstance, commandContext, operation)
+    if nil != clientErr {
+        return 0, clientErr
+    }
+
     value, err := counterScript.Exec(
         commandContext,
-        instance.client,
+        client,
         []string{normalizedKey},
         []string{strconv.FormatInt(delta, 10), strconv.FormatInt(expiry.Milliseconds(), 10), refresh},
     ).AsInt64()
@@ -680,8 +743,6 @@ func (instance *Backend) Decrement(runtimeInstance containercontract.Runtime, ke
         return 0, refusalErr
     }
 
-    ctx := runtimeInstance.Context()
-
     normalizedKey, normalizeErr := instance.normalizeKey(key)
     if nil != normalizeErr {
         return 0, normalizeErr
@@ -697,7 +758,7 @@ func (instance *Backend) Decrement(runtimeInstance containercontract.Runtime, ke
         )
     }
 
-    return instance.addToCounter(ctx, "Decrement", key, normalizedKey, -delta, options)
+    return instance.addToCounter(runtimeInstance, "Decrement", key, normalizedKey, -delta, options)
 }
 
 /* CloseWithContext refuses every later operation; the shared client is not closed here. */
@@ -876,8 +937,8 @@ func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern strin
     return nil
 }
 
-func (instance *Backend) deleteKeysInBatches(roundTrip roundTripContext, keys []string) error {
-    deleter := instance.newBatchDeleter(roundTrip)
+func (instance *Backend) deleteKeysInBatches(client rueidis.Client, roundTrip roundTripContext, keys []string) error {
+    deleter := instance.newBatchDeleter(client, roundTrip)
 
     for _, key := range keys {
         if addErr := deleter.add(key); nil != addErr {
@@ -891,14 +952,15 @@ func (instance *Backend) deleteKeysInBatches(roundTrip roundTripContext, keys []
 /* batchDeleter deletes keys DeleteBatch at a time as they are added, counting what it deleted so a failure after a batch names the extent */
 type batchDeleter struct {
     backend   *Backend
+    client    rueidis.Client
     roundTrip roundTripContext
     pending   []string
     deleted   int
     failed    bool
 }
 
-func (instance *Backend) newBatchDeleter(roundTrip roundTripContext) *batchDeleter {
-    return &batchDeleter{backend: instance, roundTrip: roundTrip, pending: make([]string, 0, instance.deleteBatch)}
+func (instance *Backend) newBatchDeleter(client rueidis.Client, roundTrip roundTripContext) *batchDeleter {
+    return &batchDeleter{backend: instance, client: client, roundTrip: roundTrip, pending: make([]string, 0, instance.deleteBatch)}
 }
 
 func (instance *batchDeleter) add(key string) error {
@@ -916,7 +978,7 @@ func (instance *batchDeleter) flush() error {
     }
 
     ctx, cancel, name := instance.roundTrip()
-    batchErr := instance.backend.firstDeleteFailure(namedEachError(name, rueidis.MDel(instance.backend.client, ctx, instance.pending)))
+    batchErr := instance.backend.firstDeleteFailure(namedEachError(name, rueidis.MDel(instance.client, ctx, instance.pending)))
     cancel()
 
     if nil != batchErr {

@@ -71,15 +71,15 @@ func newLockerFromResolved(connection *Connection, callTimeout time.Duration, ke
     }
 
     return &Locker{
-        client:      connection.Client(),
+        connection:  connection,
         keyPrefix:   keyPrefix,
         callTimeout: callTimeout,
     }
 }
 
-/* Locker holds a redis client, the key prefix and the per-call timeout, all fixed at construction. It keeps no state of its own, since a lease lives in redis under its key, so one Locker serves concurrent callers without a lock. */
+/* Locker holds the connection, the key prefix and the per-call timeout, all fixed at construction. It keeps no state of its own, since a lease lives in redis under its key, so one Locker serves concurrent callers without a lock. */
 type Locker struct {
-    client      rueidis.Client
+    connection  *Connection
     keyPrefix   string
     callTimeout time.Duration
 }
@@ -96,7 +96,7 @@ func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockO
     }
 
     return &redisLock{
-        client:      instance.client,
+        connection:  instance.connection,
         name:        name,
         key:         instance.keyPrefix + name,
         ttl:         options.Ttl,
@@ -105,7 +105,7 @@ func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockO
 }
 
 type redisLock struct {
-    client      rueidis.Client
+    connection  *Connection
     name        string
     key         string
     ttl         bound.Duration
@@ -140,6 +140,14 @@ func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (b
         return false, ttlErr
     }
 
+    /* taken before the handle's lock, so a first command waiting for a lazy dial holds no other door of the handle, and within the call timeout */
+    dialContext, dialCancel := instance.callContext(runtimeInstance)
+    client, clientErr := instance.connection.clientWithContext(dialContext)
+    dialCancel()
+    if nil != clientErr {
+        return false, exception.NewError("redis lock acquire failed", map[string]any{"name": instance.name}, clientErr)
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -160,7 +168,7 @@ func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (b
 
     result := lockAcquireScript.Exec(
         callContext,
-        instance.client,
+        client,
         []string{instance.key},
         []string{acquisitionToken, incumbentToken, milliseconds},
     )
@@ -169,7 +177,7 @@ func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (b
     if nil != resultErr {
         /* a context already done before the call refuses the command before it is written, so no lease was taken and no give-back is needed; a failed dial or a deadline firing mid-flight stays ambiguous and is still given back */
         if nil == dispatchContextErr {
-            instance.releaseAmbiguousAcquire(acquisitionToken)
+            instance.releaseAmbiguousAcquire(client, acquisitionToken)
         }
 
         return false, exception.NewError("redis lock acquire failed", map[string]any{"name": instance.name}, resultErr)
@@ -201,7 +209,7 @@ const (
 )
 
 /* releaseAmbiguousAcquire gives back a lease one acquisition may have taken without learning that it did. An acquire that ends in an error is ambiguous: a late answer or a dropped connection can leave the compare-and-set executed and the key holding that acquisition's token for its whole ttl while the caller is told it did not get the lock, and since every later acquisition mints a fresh token nothing else can clear it until the ttl lapses. It deletes the token of that acquisition and nothing else, so it needs no state: a re-acquisition never writes its token, so the delete matches nothing and the lease the caller holds is untouched, and no door of this handle ever adopts that token, so the delete cannot take a lease a later acquire was granted. It runs detached, on a goroutine with its own context, because the caller's context often ended the acquire and a caller with a deadline tighter than the call timeout keeps it. A failure is silent, and a process that exits before it lands leaves the lease a crash would leave, which the ttl covers. */
-func (instance *redisLock) releaseAmbiguousAcquire(acquisitionToken string) {
+func (instance *redisLock) releaseAmbiguousAcquire(client rueidis.Client, acquisitionToken string) {
     go func() {
         /* a panic on a bare goroutine takes the process down with it, and this one runs for a caller that has already been answered */
         defer func() { _ = recover() }()
@@ -209,7 +217,7 @@ func (instance *redisLock) releaseAmbiguousAcquire(acquisitionToken string) {
         releaseContext, cancel := context.WithTimeout(context.Background(), instance.callTimeout)
         defer cancel()
 
-        _ = lockReleaseScript.Exec(releaseContext, instance.client, []string{instance.key}, []string{acquisitionToken}).Error()
+        _ = lockReleaseScript.Exec(releaseContext, client, []string{instance.key}, []string{acquisitionToken}).Error()
     }()
 }
 
@@ -230,7 +238,12 @@ func (instance *redisLock) Release(runtimeInstance containercontract.Runtime) er
     callContext, cancel := instance.callContext(runtimeInstance)
     defer cancel()
 
-    result := lockReleaseScript.Exec(callContext, instance.client, []string{instance.key}, []string{heldToken})
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return exception.NewError("redis lock release failed", map[string]any{"name": instance.name}, clientErr)
+    }
+
+    result := lockReleaseScript.Exec(callContext, client, []string{instance.key}, []string{heldToken})
     if resultErr := result.Error(); nil != resultErr {
         return exception.NewError("redis lock release failed", map[string]any{"name": instance.name}, resultErr)
     }
@@ -269,7 +282,12 @@ func (instance *redisLock) Refresh(runtimeInstance containercontract.Runtime, op
     callContext, cancel := instance.callContext(runtimeInstance)
     defer cancel()
 
-    result := lockRefreshScript.Exec(callContext, instance.client, []string{instance.key}, []string{heldToken, milliseconds})
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return exception.NewError("redis lock refresh failed", map[string]any{"name": instance.name}, clientErr)
+    }
+
+    result := lockRefreshScript.Exec(callContext, client, []string{instance.key}, []string{heldToken, milliseconds})
 
     refreshed, resultErr := result.AsInt64()
     if nil != resultErr {

@@ -243,7 +243,7 @@ func TestServerSentEventBackplane_PublishAppliesCallTimeout(t *testing.T) {
 
     backplane := &ServerSentEventBackplane{
         logger: logging.NewNopLogger(),
-        client:      client,
+        connection:  newTestConnection(client),
         channel:     "melody:sse:test:timeout",
         origin:      "test-origin",
         ctx:         context.Background(),
@@ -286,7 +286,7 @@ func newDeadlineRecordingBackplane(client *deadlineRecordingClient, callTimeout 
 
     return &ServerSentEventBackplane{
         logger: logging.NewNopLogger(),
-        client:      client,
+        connection:  newTestConnection(client),
         channel:     "melody:sse:test:caller-context",
         origin:      "test-origin",
         ctx:         lifetime,

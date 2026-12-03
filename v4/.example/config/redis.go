@@ -176,7 +176,7 @@ func (instance *Module) registerRedisServices(registrar melodyapplicationcontrac
                 return nil, connectionErr
             }
 
-            return examplesecurity.NewTokenNamespace(connection.Client(), redisTokenStoreKeyPrefix(connection.Namespace())), nil
+            return examplesecurity.NewTokenNamespace(connection, redisTokenStoreKeyPrefix(connection.Namespace())), nil
         },
         melodycontainer.RegisterOptions{},
     )

@@ -141,10 +141,16 @@ func TestProvider_Open_UnreachableAddressFailsWithoutLeakingPassword(t *testing.
 func TestProvider_Ping_ANilConnectionReturnsError(t *testing.T) {
     provider := NewProvider("melody", ProviderConfig{})
 
-    for _, connection := range []*Connection{nil, {}} {
-        pingErr := provider.Ping(openRuntime(t), connection)
-        if nil == pingErr || false == strings.Contains(pingErr.Error(), "redis connection is nil") {
-            t.Fatalf("expected the nil-connection error, got: %v", pingErr)
+    for _, testCase := range []struct {
+        connection *Connection
+        message    string
+    }{
+        {connection: nil, message: "redis connection is nil"},
+        {connection: &Connection{}, message: "redis connection holds no client"},
+    } {
+        pingErr := provider.Ping(openRuntime(t), testCase.connection)
+        if nil == pingErr || false == strings.Contains(pingErr.Error(), testCase.message) {
+            t.Fatalf("expected %q, got: %v", testCase.message, pingErr)
         }
     }
 }
@@ -539,7 +545,7 @@ func TestProviderOpen_AnswersTheOwnerThatClosesItsClientOnce(t *testing.T) {
         t.Fatalf("open: %v", openErr)
     }
 
-    client := connection.Client()
+    client := connection.client
     if nil == client {
         t.Fatal("expected the owner to hold the client it opened")
     }
@@ -585,7 +591,7 @@ func TestProviderPing_RunsUnderTheCallersContextAlone(t *testing.T) {
 
     defer opened.CloseWithContext(context.Background())
 
-    recording := &contextRecordingClient{Client: opened.Client()}
+    recording := &contextRecordingClient{Client: opened.client}
     pingContext := context.WithValue(t.Context(), doneContextCause{}, "the caller's")
 
     if pingErr := provider.Ping(runtimeOver(pingContext), NewConnection(recording, "melody")); nil != pingErr {

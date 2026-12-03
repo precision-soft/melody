@@ -315,7 +315,7 @@ func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenSto
     }
 
     return &RedisTokenStore{
-        client:                     connection.Client(),
+        connection:                 connection,
         prefix:                     prefix,
         scanCount:                  resolved.scanCount,
         clock:                      clockInstance,
@@ -326,9 +326,9 @@ func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenSto
     }
 }
 
-/* RedisTokenStore holds a redis client and the settings of the store — the key prefix, the scan batch, the clock, the retention and skew bounds and the per-call timeout — all fixed at construction. The tokens and the revocation epochs live in redis, so one store serves concurrent callers without a lock. */
+/* RedisTokenStore holds the connection and the settings of the store — the key prefix, the scan batch, the clock, the retention and skew bounds and the per-call timeout — all fixed at construction. The tokens and the revocation epochs live in redis, so one store serves concurrent callers without a lock. */
 type RedisTokenStore struct {
-    client                     rueidis.Client
+    connection                 *Connection
     prefix                     string
     scanCount                  int
     clock                      clockcontract.Clock
@@ -393,7 +393,7 @@ func (instance *RedisTokenStore) Put(
         return err
     }
 
-    return instance.put(runtimeInstance.Context(), tokenString, claims, expiry)
+    return instance.put(runtimeInstance, tokenString, claims, expiry)
 }
 
 func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtime, tokenString string) error {
@@ -409,9 +409,14 @@ func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtim
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return storeFailure("redis token store delete failed", nil, parentContext, callContext, clientErr)
+    }
+
     result := tokenDeleteScript.Exec(
         callContext,
-        instance.client,
+        client,
         []string{instance.tokenKey(tokenString)},
         []string{instance.userKeyPrefix()},
     )
@@ -435,6 +440,14 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
     parentContext := runtimeInstance.Context()
     indexKey := instance.userKey(userIdentifier)
 
+    /* a lazy dial is waited for within the call timeout */
+    dialContext, dialCancel := instance.runtimeCallContext(parentContext)
+    client, clientErr := instance.connection.clientWithContext(dialContext)
+    dialCancel()
+    if nil != clientErr {
+        return 0, storeFailure("redis token store delete by user scan failed", map[string]any{"user": userIdentifier}, parentContext, dialContext, clientErr)
+    }
+
     removed := 0
     cursor := uint64(0)
 
@@ -444,9 +457,9 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
         }
 
         scanContext, scanCancel := instance.runtimeCallContext(parentContext)
-        scan, scanErr := instance.client.Do(
+        scan, scanErr := client.Do(
             scanContext,
-            instance.client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
+            client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
         ).AsScanEntry()
         scanCancel()
         if nil != scanErr {
@@ -459,7 +472,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
                 limit = len(scan.Elements)
             }
 
-            batchRemoved, batchErr := instance.deleteTokenBatch(parentContext, indexKey, userIdentifier, scan.Elements[offset:limit])
+            batchRemoved, batchErr := instance.deleteTokenBatch(parentContext, client, indexKey, userIdentifier, scan.Elements[offset:limit])
             removed += batchRemoved
             if nil != batchErr {
                 return removed, batchErr
@@ -475,7 +488,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
     return removed, nil
 }
 
-func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context, indexKey string, userIdentifier string, members []string) (int, error) {
+func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, userIdentifier string, members []string) (int, error) {
     if nil != parentContext.Err() {
         return 0, storeFailure("redis token store delete by user failed", map[string]any{"user": userIdentifier}, parentContext, nil, nil)
     }
@@ -487,7 +500,7 @@ func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context,
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
-    result := tokenDeleteByUserScript.Exec(callContext, instance.client, keys, []string{userIdentifier})
+    result := tokenDeleteByUserScript.Exec(callContext, client, keys, []string{userIdentifier})
 
     removed, resultErr := result.AsInt64()
     if nil != resultErr {
@@ -508,11 +521,19 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
         return 0, storeFailure("redis token store purge scan failed", nil, parentContext, nil, nil)
     }
 
+    /* a lazy dial is waited for within the call timeout */
+    dialContext, dialCancel := instance.runtimeCallContext(parentContext)
+    client, clientErr := instance.connection.clientWithContext(dialContext)
+    dialCancel()
+    if nil != clientErr {
+        return 0, storeFailure("redis token store purge scan failed", nil, parentContext, dialContext, clientErr)
+    }
+
     pruned := 0
     pattern := escapeRedisGlobMeta(instance.userKeyPrefix()) + "*"
 
     /* a keyless SCAN on a cluster client lands on an arbitrary node, so each node is walked on its own cursor */
-    for _, node := range instance.client.Nodes() {
+    for _, node := range client.Nodes() {
         cursor := uint64(0)
 
         for {
@@ -531,7 +552,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
             }
 
             for _, setKey := range scan.Elements {
-                setPruned, setErr := instance.purgeUserIndex(parentContext, setKey)
+                setPruned, setErr := instance.purgeUserIndex(parentContext, client, setKey)
                 pruned += setPruned
                 if nil != setErr {
                     return pruned, setErr
@@ -548,7 +569,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
     return pruned, nil
 }
 
-func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, indexKey string) (int, error) {
+func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, client rueidis.Client, indexKey string) (int, error) {
     pruned := 0
     cursor := uint64(0)
 
@@ -558,9 +579,9 @@ func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, i
         }
 
         scanContext, scanCancel := instance.runtimeCallContext(parentContext)
-        scan, scanErr := instance.client.Do(
+        scan, scanErr := client.Do(
             scanContext,
-            instance.client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
+            client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
         ).AsScanEntry()
         scanCancel()
         if nil != scanErr {
@@ -573,7 +594,7 @@ func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, i
                 limit = len(scan.Elements)
             }
 
-            batchPruned, batchErr := instance.pruneTokenBatch(parentContext, indexKey, scan.Elements[offset:limit])
+            batchPruned, batchErr := instance.pruneTokenBatch(parentContext, client, indexKey, scan.Elements[offset:limit])
             pruned += batchPruned
             if nil != batchErr {
                 return pruned, batchErr
@@ -589,7 +610,7 @@ func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, i
     return pruned, nil
 }
 
-func (instance *RedisTokenStore) pruneTokenBatch(parentContext context.Context, indexKey string, members []string) (int, error) {
+func (instance *RedisTokenStore) pruneTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, members []string) (int, error) {
     if nil != parentContext.Err() {
         return 0, storeFailure("redis token store purge failed", map[string]any{"set": indexKey}, parentContext, nil, nil)
     }
@@ -601,7 +622,7 @@ func (instance *RedisTokenStore) pruneTokenBatch(parentContext context.Context, 
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
-    result := tokenPurgeUserScript.Exec(callContext, instance.client, keys, nil)
+    result := tokenPurgeUserScript.Exec(callContext, client, keys, nil)
 
     pruned, resultErr := result.AsInt64()
     if nil != resultErr {
@@ -627,9 +648,14 @@ func (instance *RedisTokenStore) Lookup(
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return securitycontract.Claims{}, false, storeFailure("redis token store lookup failed", nil, parentContext, callContext, clientErr)
+    }
+
     values, lookupErr := tokenLookupScript.Exec(
         callContext,
-        instance.client,
+        client,
         []string{instance.tokenKey(tokenString)},
         []string{instance.epochKeyPrefix(), revocationUserField, revocationDeviceFieldPrefix},
     ).ToArray()
@@ -715,9 +741,14 @@ func (instance *RedisTokenStore) RevokeBefore(
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return storeFailure("redis token store revoke failed", map[string]any{"user": userIdentifier}, parentContext, callContext, clientErr)
+    }
+
     result := tokenRevokeEpochScript.Exec(
         callContext,
-        instance.client,
+        client,
         []string{instance.epochKey(userIdentifier), instance.userKey(userIdentifier)},
         []string{
             revocationField(options.DeviceIdentifier),
@@ -754,9 +785,14 @@ func (instance *RedisTokenStore) RevocationEpoch(
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
-    values, readErr := instance.client.Do(
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return time.Time{}, storeFailure("redis token store revocation epoch read failed", map[string]any{"user": userIdentifier}, parentContext, callContext, clientErr)
+    }
+
+    values, readErr := client.Do(
         callContext,
-        instance.client.B().Hmget().Key(instance.epochKey(userIdentifier)).Field(fields...).Build(),
+        client.B().Hmget().Key(instance.epochKey(userIdentifier)).Field(fields...).Build(),
     ).ToArray()
 
     if nil != readErr {
@@ -904,7 +940,7 @@ func refuseNonUtf8DeviceIdentifier(deviceIdentifier string, field string) error 
     return nil
 }
 
-func (instance *RedisTokenStore) put(parentContext context.Context, tokenString string, claims securitycontract.Claims, ttl time.Duration) error {
+func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, tokenString string, claims securitycontract.Claims, ttl time.Duration) error {
     if utf8Err := refuseNonUtf8UserIdentifier(claims.UserIdentifier); nil != utf8Err {
         return utf8Err
     }
@@ -938,6 +974,7 @@ func (instance *RedisTokenStore) put(parentContext context.Context, tokenString 
         indexPttl = strconv.FormatInt(tokenMilliseconds+tokenIndexExpiryGraceMilliseconds, 10)
     }
 
+    parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
         return storeFailure("redis token store put failed", map[string]any{"user": claims.UserIdentifier}, parentContext, nil, nil)
     }
@@ -945,9 +982,14 @@ func (instance *RedisTokenStore) put(parentContext context.Context, tokenString 
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return storeFailure("redis token store put failed", map[string]any{"user": claims.UserIdentifier}, parentContext, callContext, clientErr)
+    }
+
     result := tokenPutScript.Exec(
         callContext,
-        instance.client,
+        client,
         []string{instance.tokenKey(tokenString)},
         []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl},
     )

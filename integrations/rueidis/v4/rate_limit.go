@@ -91,7 +91,7 @@ func NewRateLimiter(connection *Connection, name string, limit int, window time.
     }
 
     return &RateLimiter{
-        client:      connection.Client(),
+        connection:  connection,
         name:        name,
         limit:       limit,
         window:      window,
@@ -152,7 +152,7 @@ func refuseArgumentBelowMinimum(isBelow bool, argument string, name string, valu
 }
 
 type RateLimiter struct {
-    client      rueidis.Client
+    connection  *Connection
     name        string
     limit       int
     window      time.Duration
@@ -177,9 +177,15 @@ func (instance *RateLimiter) Allow(runtimeInstance containercontract.Runtime, ke
 
     milliseconds := strconv.FormatInt(instance.window.Milliseconds(), 10)
 
-    reply, resultErr := rateLimiterScript.Exec(callContext, instance.client, []string{instance.counterKey(key)}, []string{milliseconds}).AsIntSlice()
-    if nil == resultErr && 2 != len(reply) {
-        resultErr = exception.NewError("redis rate limiter script answered an unexpected reply", map[string]any{"length": len(reply)}, nil)
+    /* a lazy dial is waited for within the call timeout, and one that fails is a store failure, answered under the failure mode */
+    client, resultErr := instance.connection.clientWithContext(callContext)
+
+    var reply []int64
+    if nil == resultErr {
+        reply, resultErr = rateLimiterScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{milliseconds}).AsIntSlice()
+        if nil == resultErr && 2 != len(reply) {
+            resultErr = exception.NewError("redis rate limiter script answered an unexpected reply", map[string]any{"length": len(reply)}, nil)
+        }
     }
 
     if nil != resultErr {
@@ -214,8 +220,12 @@ func (instance *RateLimiter) Reset(runtimeInstance containercontract.Runtime, ke
     callContext, cancel := context.WithTimeout(parentContext, instance.callTimeout)
     defer cancel()
 
-    command := instance.client.B().Del().Key(instance.counterKey(key)).Build()
-    if resultErr := instance.client.Do(callContext, command).Error(); nil != resultErr {
+    client, resultErr := instance.connection.clientWithContext(callContext)
+    if nil == resultErr {
+        resultErr = client.Do(callContext, client.B().Del().Key(instance.counterKey(key)).Build()).Error()
+    }
+
+    if nil != resultErr {
         return instance.failure(
             parentContext,
             callContext,

@@ -134,7 +134,7 @@ func TestBackendService_CloseRefusesLaterCallsAndLeavesTheClientOpen(t *testing.
         t.Fatalf("expected the in-memory backend's refusal, got %v", setErr)
     }
 
-    sibling, siblingErr := NewBackend(newTestConnection(service.backend.client), BackendConfig{Prefix: "melody:test:service:" + t.Name() + ":sibling:"})
+    sibling, siblingErr := NewBackend(newTestConnection(backendClient(t, service.backend)), BackendConfig{Prefix: "melody:test:service:" + t.Name() + ":sibling:"})
     if nil != siblingErr {
         t.Fatalf("sibling backend: %v", siblingErr)
     }

@@ -23,7 +23,7 @@ const serverSentEventBackplaneChannelSuffix = "sse"
 const defaultServerSentEventBackplaneCallTimeout = time.Second
 
 type ServerSentEventBackplane struct {
-    client      rueidis.Client
+    connection  *Connection
     hub         *melodyhttp.ServerSentEventHub
     channel     string
     origin      string
@@ -94,7 +94,7 @@ func NewServerSentEventBackplane(connection *Connection, hub *melodyhttp.ServerS
     ctx, cancel := context.WithCancel(context.Background())
 
     backplane := &ServerSentEventBackplane{
-        client:       connection.Client(),
+        connection:   connection,
         hub:          hub,
         channel:      channel,
         origin:       newBackplaneOrigin(),
@@ -136,9 +136,14 @@ func (instance *ServerSentEventBackplane) Publish(runtimeInstance containercontr
     stopCancelOnClose := context.AfterFunc(instance.ctx, cancel)
     defer stopCancelOnClose()
 
-    result := instance.client.Do(
+    client, clientErr := instance.connection.clientWithContext(callContext)
+    if nil != clientErr {
+        return exception.NewError("redis sse backplane publish failed", map[string]any{"topic": topic}, clientErr)
+    }
+
+    result := client.Do(
         callContext,
-        instance.client.B().Publish().Channel(instance.channel).Message(string(payload)).Build(),
+        client.B().Publish().Channel(instance.channel).Message(string(payload)).Build(),
     )
     if resultErr := result.Error(); nil != resultErr {
         return exception.NewError("redis sse backplane publish failed", map[string]any{"topic": topic}, resultErr)
@@ -181,22 +186,39 @@ func (instance *ServerSentEventBackplane) listen() {
             return
         }
 
+        /* a lazy connection dials here, under the backplane's own lifetime */
+        client, dialErr := instance.connection.clientWithContext(instance.ctx)
+
         startedAt := time.Now()
 
-        receiveErr := instance.client.Receive(
-            instance.ctx,
-            instance.client.B().Subscribe().Channel(instance.channel).Build(),
-            instance.handle,
-        )
+        var receiveErr error
+        if nil == dialErr {
+            receiveErr = client.Receive(
+                instance.ctx,
+                client.B().Subscribe().Channel(instance.channel).Build(),
+                instance.handle,
+            )
+        }
+
         if nil != instance.ctx.Err() {
             return
+        }
+
+        if nil != dialErr {
+            instance.logError("redis sse backplane could not dial its connection, retrying", dialErr)
         }
 
         if nil != receiveErr {
             instance.logError("redis sse backplane subscription lost, resubscribing", receiveErr)
         }
 
-        wait, waits := attempts.afterSubscription(time.Since(startedAt))
+        /* a failed dial counts as a subscription that never lived, so it waits out the reconnect schedule however long the dial took */
+        subscriptionDuration := time.Duration(0)
+        if nil == dialErr {
+            subscriptionDuration = time.Since(startedAt)
+        }
+
+        wait, waits := attempts.afterSubscription(subscriptionDuration)
         if false == waits {
             continue
         }
