@@ -145,7 +145,9 @@ func driverValueString(value driver.Value, valueErr error) string {
 const encryptRoundTripRoute = "/encrypt/roundtrip"
 
 /* runEncryptRoundTripOverHttp reads the served cipher through the example's own door: the ciphertext carries the marker the bulk migration writes, with the gcm scheme and the key id the example configures, and never the value itself, and the value decrypts back. Two calls must answer two ciphertexts, since every encryption draws a fresh nonce — a door answering one constant would pass every other assertion here. */
-func runEncryptRoundTripOverHttp(baseUrl string) {
+func runEncryptRoundTripOverHttp(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     const label = "encrypt round trip"
     client := newLiveExampleClient(baseUrl)
 

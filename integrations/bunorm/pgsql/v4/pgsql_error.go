@@ -33,3 +33,13 @@ func sqlStateOf(err error) string {
 
     return ""
 }
+
+/* IsConnectionFailure answers the SQLSTATE a PostgreSQL server gives a session it ends or refuses, the connection exception class 08 and admin_shutdown, crash_shutdown and cannot_connect_now (57P01, 57P02, 57P03), for a read/write splitter to verify the replica; pgdriver answers these on the failing query itself rather than a bad connection. */
+func (instance *Provider) IsConnectionFailure(err error) bool {
+    sqlState := sqlStateOf(err)
+    if 5 != len(sqlState) {
+        return false
+    }
+
+    return "08" == sqlState[:2] || "57P01" == sqlState || "57P02" == sqlState || "57P03" == sqlState
+}

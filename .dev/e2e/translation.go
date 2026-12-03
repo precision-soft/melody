@@ -33,7 +33,9 @@ Two things this section deliberately does NOT do:
     assertion on it would pass no matter what the framework did and would document a feature that does not exist;
   - it does not re-prove the login entry point's 302, which the per-major sections already cover. It proves the
     opposite case instead: the PER-FIREWALL entry point below. */
-func runTranslationCheck(baseUrl string) {
+func runTranslationCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
 
     assertTranslationCatalogue(client, "en", "Ada", "Hello, Ada!")

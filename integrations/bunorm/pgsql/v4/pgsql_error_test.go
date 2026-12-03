@@ -147,3 +147,27 @@ func TestIsDuplicateKey_ReturnsOnACyclicChain(t *testing.T) {
         }
     })
 }
+
+func TestProvider_IsConnectionFailureReadsTheSessionEndingStates(t *testing.T) {
+    provider := &Provider{}
+
+    for sqlState, expected := range map[string]bool{
+        "08006": true,
+        "08001": true,
+        "57P01": true,
+        "57P02": true,
+        "57P03": true,
+        "57014": false,
+        "23505": false,
+        "0800":  false,
+        "":      false,
+    } {
+        if expected != provider.IsConnectionFailure(fmt.Errorf("query: %w", &fakeSqlStateError{sqlState: sqlState})) {
+            t.Fatalf("%q: expected %v", sqlState, expected)
+        }
+    }
+
+    if true == provider.IsConnectionFailure(errors.New("08006")) {
+        t.Fatalf("expected a message carrying the digits read as no state")
+    }
+}

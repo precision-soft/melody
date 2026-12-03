@@ -29,10 +29,12 @@ type tokenAuthPayload struct {
 const tokenAuthForeignSecret = "melody-e2e-harness-key-not-the-application-secret"
 
 /* runTokenAuthCheck mints a real credential with the example's own auth:token command and drives the token firewall with it, then attacks it four ways. Minting through the application is the point: the harness never carries a copy of the demo jwt secret, so the positive proves the firewall accepts what the application itself issues rather than what the harness thinks the application should accept. */
-func runTokenAuthCheck(baseUrl string) {
+func runTokenAuthCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
 
-    output, elapsed := runExampleMintCommand(tokenAuthLabel, "auth:token", "--user", "e2e-token-user", "--role", "ROLE_USER")
+    output, elapsed := runExampleMintCommand(target, tokenAuthLabel, "auth:token", "--user", "e2e-token-user", "--role", "ROLE_USER")
     token := exampleMintedToken(tokenAuthLabel, output)
 
     assertTokenAuthAccepted(client, token, elapsed)
@@ -40,12 +42,12 @@ func runTokenAuthCheck(baseUrl string) {
     assertTokenAuthRejected(client, "a token signed with the harness's own secret", tokenAuthForeignToken("e2e-token-user", []string{"ROLE_USER"}))
     assertTokenAuthRejected(client, "a token whose signature was flipped", tokenAuthTamperedSignature(token))
     assertTokenAuthRejected(client, "an alg:none token", tokenAuthAlgorithmNoneToken("e2e-token-user", []string{"ROLE_USER"}))
-    assertTokenAuthScopeRolesGrant(client)
+    assertTokenAuthScopeRolesGrant(target, client)
 }
 
 /* a token an OAuth-style issuer mints carries its grant in the scope claim, which the firewall's scope enricher reads: minted with --scope-role alone, its roles claim is empty, so the role the principal holds on the route can only be the scope's. The control is a token whose roles claim names no role the route admits and that carries no scope, refused 403 on the same route */
-func assertTokenAuthScopeRolesGrant(client *liveExampleClient) {
-    output, _ := runExampleMintCommand(tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--scope-role", "ROLE_USER")
+func assertTokenAuthScopeRolesGrant(target supervisedExample, client *liveExampleClient) {
+    output, _ := runExampleMintCommand(target, tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--scope-role", "ROLE_USER")
     scoped := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + exampleMintedToken(tokenAuthLabel, output)}})
     requireLiveExampleStatus(tokenAuthLabel, tokenAuthRoute+" with a token granting ROLE_USER in its scope alone", scoped, http.StatusOK)
 
@@ -55,7 +57,7 @@ func assertTokenAuthScopeRolesGrant(client *liveExampleClient) {
         fail("%s: the scope-granted token authenticated as %q with roles %v, wanted e2e-scope-user holding the scope's ROLE_USER", tokenAuthLabel, payload.UserIdentifier, payload.Roles)
     }
 
-    controlOutput, _ := runExampleMintCommand(tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--role", "ROLE_NONE")
+    controlOutput, _ := runExampleMintCommand(target, tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--role", "ROLE_NONE")
     control := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + exampleMintedToken(tokenAuthLabel, controlOutput)}})
     requireLiveExampleStatus(tokenAuthLabel, tokenAuthRoute+" with a token granting no admitted role and no scope", control, http.StatusForbidden)
 

@@ -26,6 +26,11 @@ type ConnectionParametersValidator interface {
     ValidateConnectionParameters(parameters ConnectionParameters) error
 }
 
+/* ConnectionFailureClassifier is implemented by a provider that can tell, from a failed query, that its connection or its server is gone, in the shapes its driver answers that the framework does not read; a read/write splitter verifies a replica that answered one, and the provider's answer is added to the framework's own reading. */
+type ConnectionFailureClassifier interface {
+    IsConnectionFailure(err error) bool
+}
+
 /* ValidatePort answers nil for a port left out, which takes the provider's default, and for a decimal port from 1 to 65535, and a refusal under ErrConnectionPortIsInvalid otherwise, since a port the dialer cannot read reaches it as a host name lookup and reads as an outage. */
 func ValidatePort(port string) error {
     if "" == port {

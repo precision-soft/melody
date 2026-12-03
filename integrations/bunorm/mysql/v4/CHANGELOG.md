@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `provider.go`, `mysql_error.go`: `Provider.IsConnectionFailure`, the read/write splitter's reading of `ErrInvalidConn`, the driver's answer on a connection it found broken mid-query, as a connection failure.
 - `module.go`, `database_source.go`: `ModuleConfig.DatabaseFactory`, resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens; with `Locker` set exactly one of `Database` and `DatabaseFactory` is required, both refused naming `ModuleConfig.DatabaseFactory`.
 - `provider.go`: `Provider.ValidateConnectionParameters`, so `NewManagerRegistry` refuses at construction a `Port` that is not a decimal port from 1 to 65535.
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.

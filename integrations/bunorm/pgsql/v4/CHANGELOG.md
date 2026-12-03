@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `provider.go`, `pgsql_error.go`: `Provider.IsConnectionFailure`, the read/write splitter's reading of the SQLSTATE class 08 and of 57P01, 57P02 and 57P03, the states a server gives a session it ends or refuses, as a connection failure.
 - `module.go`, `database_source.go`: `ModuleConfig.DatabaseFactory`, resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens; with `Locker` set exactly one of `Database` and `DatabaseFactory` is required, both refused naming `ModuleConfig.DatabaseFactory`.
 - `provider.go`: `Provider.ValidateConnectionParameters`, so `NewManagerRegistry` refuses at construction an empty `User` and a `Port` that is not a decimal port from 1 to 65535.
 - This major includes every change of the third major up to v3.3.0; that history is in the third major's changelog.

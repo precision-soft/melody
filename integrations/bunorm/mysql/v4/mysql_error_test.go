@@ -93,3 +93,17 @@ func TestIsDuplicateKey_ReturnsOnACyclicChain(t *testing.T) {
         }
     })
 }
+
+func TestProvider_IsConnectionFailureReadsTheInvalidConnection(t *testing.T) {
+    provider := &Provider{}
+
+    if false == provider.IsConnectionFailure(fmt.Errorf("query: %w", driver.ErrInvalidConn)) {
+        t.Fatalf("expected the invalid connection read as a connection failure")
+    }
+
+    for _, other := range []error{&driver.MySQLError{Number: 1062}, &driver.MySQLError{Number: 3024}, errors.New("invalid connection")} {
+        if true == provider.IsConnectionFailure(other) {
+            t.Fatalf("expected %v read as no connection failure", other)
+        }
+    }
+}

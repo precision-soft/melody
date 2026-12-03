@@ -48,11 +48,13 @@ func newLiveExampleClient(baseUrl string) *liveExampleClient {
 }
 
 /* newSignedInLiveExampleClient is the same client with a cookie jar and a session already established. A section needs it once a route it drives stops being public: the jar is what carries the session id onto the following calls, exactly as newExampleHttpClient does for the sections that write. */
-func newSignedInLiveExampleClient(baseUrl string, username string, password string) *liveExampleClient {
+func newSignedInLiveExampleClient(target supervisedExample, username string, password string) *liveExampleClient {
+    baseUrl := target.baseUrl
+
     client := newExampleHttpClient()
     client.Timeout = 15 * time.Second
 
-    signInExampleHttp(client, baseUrl, "", username, password)
+    signInExampleHttp(client, target, "", username, password)
 
     return &liveExampleClient{
         baseUrl: strings.TrimRight(baseUrl, "/"),

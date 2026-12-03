@@ -67,7 +67,8 @@ The properties covered, and what each one catches:
 Cleanup matters more here than anywhere else in the harness: an abandoned stream request leaves a subscriber and a
 goroutine inside the LONG-LIVED supervised application, which no later run can clean up. The streaming body is
 therefore closed through pushFailureCleanup as well as on the happy path. */
-func runServerSentEventCheck(baseUrl string, redisAddress string) {
+func runServerSentEventCheck(target supervisedExample, redisAddress string) {
+    baseUrl := target.baseUrl
     client := newLiveExampleClient(baseUrl)
 
     redisClient := openRedis(redisAddress)
@@ -77,11 +78,11 @@ func runServerSentEventCheck(baseUrl string, redisAddress string) {
 
     /* the event routes are behind the firewall now — publishing injects a frame into every stream open across the cluster, so it carries the write role, and the stream carries the catalog writes made behind it. /events sits under the MAIN firewall, whose token source resolves a SESSION, so the identity travels as a cookie: this section opens its own jar and signs in, which is what a section that authenticates does here. The shared jar-less client above still drives the transport, with the cookie passed explicitly, so no session leaks onto any later section. */
     /* the sign-in and the publish door spend the per-address write budget, which the sections before this one spent from the same address: it is reset here, as every section that writes resets it, and after, so no later section inherits what this one spent */
-    resetExampleRateLimitCounters(serverSentEventLabel, redisAddress, exampleRateLimitPrefix)
-    defer resetExampleRateLimitCounters(serverSentEventLabel, redisAddress, exampleRateLimitPrefix)
+    resetExampleRateLimitCounters(serverSentEventLabel, redisAddress, target.rateLimitPrefix())
+    defer resetExampleRateLimitCounters(serverSentEventLabel, redisAddress, target.rateLimitPrefix())
 
     editorClient := newExampleHttpClient()
-    signInExampleHttpEditor(editorClient, baseUrl, "")
+    signInExampleHttpEditor(editorClient, target, "")
 
     sessionCookieHeader := exampleSessionCookieHeader(editorClient, baseUrl)
 

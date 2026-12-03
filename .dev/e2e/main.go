@@ -186,14 +186,16 @@ func main() {
         sections++
     }
 
-    if baseUrl := os.Getenv("EXAMPLE_BASE_URL"); "" != baseUrl {
+    if baseUrl := os.Getenv(supervisedExampleV3BaseUrlVariable); "" != baseUrl {
+        target := newSupervisedExampleV3(baseUrl)
+
         /* the section resets the example's rate limit counters straight in redis, so it needs redis as much as it needs the application: without this it hard-failed on the very "clear REDIS_ADDRESS to skip the redis-backed sections" run that run.sh documents */
         if "" == redisAddress {
             fmt.Println("\nSKIPPED: EXAMPLE OVER HTTP needs REDIS_ADDRESS to reset the rate limit counters")
         } else {
             infrastructureSections++
             section("EXAMPLE OVER HTTP (live example application)")
-            runExampleHttpCheck(baseUrl, os.Getenv("EXAMPLE_LOAD_BALANCER_URL"), redisAddress)
+            runExampleHttpCheck(target, os.Getenv("EXAMPLE_LOAD_BALANCER_URL"), redisAddress)
             sections++
         }
 
@@ -202,7 +204,7 @@ func main() {
         } else {
             infrastructureSections++
             section("THREE HOSTS (live load balancer)")
-            runThreeHostsCheck(os.Getenv("EXAMPLE_LOAD_BALANCER_URL"), os.Getenv("MYSQL_DSN"), redisAddress)
+            runThreeHostsCheck(target, os.Getenv("EXAMPLE_LOAD_BALANCER_URL"), os.Getenv("MYSQL_DSN"), redisAddress)
             sections++
         }
 
@@ -210,58 +212,58 @@ func main() {
         infrastructureSections++
 
         section("OPENAPI SERVED (live example application)")
-        runOpenApiCheck(baseUrl)
+        runOpenApiCheck(target)
         sections++
 
         section("ENCRYPT ROUND TRIP (live example application)")
-        runEncryptRoundTripOverHttp(baseUrl)
+        runEncryptRoundTripOverHttp(target)
         sections++
 
         section("SCOPED SERVICE (live example application)")
-        runScopedServiceCheck(baseUrl, os.Getenv("MYSQL_DSN"), redisAddress)
+        runScopedServiceCheck(target, os.Getenv("MYSQL_DSN"), redisAddress)
         sections++
 
         section("CATALOG NOTIFICATION (live example application)")
-        runCatalogNotificationCheck(baseUrl, os.Getenv("MYSQL_DSN"), redisAddress)
+        runCatalogNotificationCheck(target, os.Getenv("MYSQL_DSN"), redisAddress)
         sections++
 
         section("TRANSLATION (live example application)")
-        runTranslationCheck(baseUrl)
+        runTranslationCheck(target)
         sections++
 
         section("TOKEN AUTHENTICATION (live example application)")
-        runTokenAuthCheck(baseUrl)
+        runTokenAuthCheck(target)
         sections++
 
         if "" == os.Getenv("REDIS_ADDRESS") {
             fmt.Println("\nSKIPPED: OPAQUE TOKEN REVOCATION needs REDIS_ADDRESS — every signal that tells a refusal by the revocation boundary apart from a deleted entry is an out-of-band read, and the entry written after the revocation cannot be planted at all without one")
         } else {
             section("OPAQUE TOKEN REVOCATION (live example application + redis)")
-            runOpaqueTokenRevocationCheck(baseUrl, os.Getenv("REDIS_ADDRESS"))
+            runOpaqueTokenRevocationCheck(target, os.Getenv("REDIS_ADDRESS"))
             sections++
         }
 
         section("SWITCH-USER IMPERSONATION (live example application)")
-        runImpersonationCheck(baseUrl)
+        runImpersonationCheck(target)
         sections++
 
         section("HMAC OVER HTTP (live example application)")
-        runInternalAuthCheck(baseUrl, os.Getenv("REDIS_ADDRESS"))
+        runInternalAuthCheck(target, os.Getenv("REDIS_ADDRESS"))
         sections++
 
         section("TWO-FACTOR (live example application)")
-        runTwoFactorCheck(baseUrl, redisAddress)
+        runTwoFactorCheck(target, redisAddress)
         sections++
 
         /* the mint workspace is shared by the sections above, so it cannot be torn down by whichever of them finishes first */
-        releaseExampleMintWorkspace()
+        releaseExampleMintWorkspace(target)
 
         section("MYSQL AND AUDIT (live example application)")
-        runMysqlCheck(baseUrl, redisAddress)
+        runMysqlCheck(target, redisAddress)
         sections++
 
         section("MULTIPART (live example application)")
-        runMultipartCheck(baseUrl)
+        runMultipartCheck(target)
         sections++
 
         /* the server-sent-event section needs BOTH halves: the application to stream from and redis to reach it through as a second replica. Clearing either one must announce what did not run rather than degrade to a single-replica check that silently drops the cross-replica, origin-suppression and framing coverage. */
@@ -269,14 +271,50 @@ func main() {
             fmt.Println("\nSKIPPED: SERVER-SENT EVENTS needs REDIS_ADDRESS — the cross-replica delivery, id/retry framing, id sanitisation, origin suppression, topic isolation and malformed-payload coverage did not run")
         } else {
             section("SERVER-SENT EVENTS (live example application + redis backplane)")
-            runServerSentEventCheck(baseUrl, redisAddress)
+            runServerSentEventCheck(target, redisAddress)
             sections++
         }
 
         /* LAST of the group on purpose: the metrics assertions are exact request-count deltas, so anything issued against this application afterwards would move a counter that was already measured */
         section("METRICS (live example application)")
-        runMetricsCheck(baseUrl)
+        runMetricsCheck(target)
         sections++
+    }
+
+    if baseUrl := os.Getenv(supervisedExampleV4BaseUrlVariable); "" == baseUrl {
+        fmt.Printf("\nSKIPPED: %s is empty — the supervised v4 example was not driven\n", supervisedExampleV4BaseUrlVariable)
+    } else {
+        infrastructureSections++
+        target := newSupervisedExampleV4(baseUrl)
+
+        /* the group heals the seed itself, under the gate and a hand-run alike: a browser round or an earlier run that changed the seeded accounts would otherwise fail the sign-ins below */
+        resetSupervisedExampleDatabase(target)
+
+        section("SUPERVISED V4 (reachable)")
+        runSupervisedReachableCheck(target)
+        sections++
+
+        section("V4 TOKEN AUTHENTICATION (live example application)")
+        runTokenAuthCheck(target)
+        sections++
+
+        if "" == redisAddress {
+            fmt.Println("\nSKIPPED: V4 OPAQUE TOKEN REVOCATION needs REDIS_ADDRESS")
+        } else {
+            section("V4 OPAQUE TOKEN REVOCATION (live example application + redis)")
+            runOpaqueTokenRevocationCheck(target, redisAddress)
+            sections++
+        }
+
+        section("V4 SWITCH-USER IMPERSONATION (live example application)")
+        runImpersonationCheck(target)
+        sections++
+
+        section("V4 HMAC OVER HTTP (live example application)")
+        runInternalAuthCheck(target, redisAddress)
+        sections++
+
+        releaseExampleMintWorkspace(target)
     }
 
     /* the per-major example sections need no backend of the harness's own: each application is configured from the .env beside its own executable, which is what keeps clearing REDIS_ADDRESS (or any other backend variable) from reconfiguring them. The harness's own connections are handed in for the out-of-band half of the integration demos — the read that proves the application really reached the backend rather than merely reporting that it did. Clearing one of them therefore skips the verification, not the application's behaviour: the example still wires and still serves the demo. */

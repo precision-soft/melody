@@ -30,7 +30,9 @@ const (
 )
 
 /* runOpenApiCheck proves the document the SERVING process produces, which is a different property from stack.sh's OPENAPI GENERATE check: that one greps a file a command wrote in a separate process, so it can only ever prove the generator. This one asks the live application for its own document over http and therefore also covers the handler, the router the handler reads its routes from and the registry it resolves out of the container. */
-func runOpenApiCheck(baseUrl string) {
+func runOpenApiCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
 
     response := client.get(openApiLabel, openApiRoute)

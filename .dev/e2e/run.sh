@@ -14,6 +14,7 @@
 #                                                  # whose cross-replica half needs the backplane)
 #   MINIO_ENDPOINT= .dev/e2e/run.sh                # skip the object storage section
 #   EXAMPLE_BASE_URL= .dev/e2e/run.sh              # skip ALL thirteen sections that drive the supervised example
+#   EXAMPLE_V4_BASE_URL= .dev/e2e/run.sh           # skip the sections that drive the supervised v4 example
 #   MYSQL_DSN= .dev/e2e/run.sh                     # keep MYSQL AND AUDIT but skip the out-of-band re-read of the
 #                                                  # ciphertext, and leave the two-factor enrollment row behind
 #                                                  # (both are announced, never silent)

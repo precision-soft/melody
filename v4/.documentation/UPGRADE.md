@@ -4222,6 +4222,14 @@ doors, so the default service is spelled `cors.NewService(cors.Config{})`, which
 
 **Remedy.** None is required, and the change is in the safe direction: the failure was permanent in both cases and the retries only delayed the report. The `io.EOF` and `net.Error` checks that run ahead of the message scan are untouched, so a genuine end-of-file or timeout is classified by type as before, and every marker that appears as its own word — `i/o timeout`, `connection refused`, `bad connection`, a bare `EOF` — matches exactly as it did. An operator who wants a permanent failure retried anyway raises the retry budget rather than relying on a substring collision.
 
+### Bunorm: a replica that dies after its open moves its reads to the primary
+
+**What changed.** [`ReadWriteSplitter`](../../integrations/bunorm/v4/split.go) judges a replica after its open as well: a background probe pings every open replica each `SplitterConfig.ReplicaRetryInterval` until the registry is closed, and a query that fails on the replica's connection asks for a ping; a failed ping, bounded by the new `SplitterConfig.ProbeTimeout` (1s), marks the replica unreachable, so its share of the reads goes to the primary, and an answered one forgets it. Before, a replica was judged only by its open, and one that died afterwards failed its share of the reads for the life of the process. A provider takes part through the new [`ConnectionFailureClassifier`](../../integrations/bunorm/v4/provider.go), which the `mysql` and `pgsql` providers implement.
+
+**Symptom.** A replica that dies under a running process moves its reads to the primary within about one `ReplicaRetryInterval`, with the same warning a failed open journals, and each splitter runs a goroutine and a ping per open replica each interval. A replica already open when the splitter is built has its queries not watched, named by a warning. Under `PrimaryFallbackDisabled` its reads are refused instead.
+
+**Remedy.** None for the default. Build the splitter before the first read of a replica so its queries are watched. Set `HealthProbeDisabled` where a proxy already judges the replicas, `QueryFailureWatchDisabled` to judge them by the probe alone, and `ProbeTimeout` above a replica's ordinary ping time on a slow network.
+
 ### Bunorm: `ReadWriteSplitter.Reader` falls back to the primary on an unreachable replica only
 
 **What changed.** [`ReadWriteSplitter.Reader`](../../integrations/bunorm/v4/split.go) serves the primary in place of a replica only when the replica's provider filed its open failure under [`ErrDatabaseUnreachable`](../../integrations/bunorm/v4/errors.go) — an outage the transient classifier admitted and the retry budget could not get past. Every other failure of the replica is handed back. It used to refuse a denylist of four registry sentinels and absorb everything else.

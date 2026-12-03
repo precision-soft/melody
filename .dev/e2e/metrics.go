@@ -67,7 +67,9 @@ const metricsScrapeBudget = 30 * time.Second
 /* runMetricsCheck asserts the metrics pipeline end to end, and it runs LAST of the example-over-http group because its assertions are on EXACT deltas: any request issued by a later section against the same application would move a count this section already read.
 
    The delta assertions are the point. "The count exists" is satisfied by a middleware that recorded one request and then stopped, and "the count is above zero" is satisfied by requests from earlier sections. Growing by EXACTLY the number of requests issued is satisfied by neither, and the untouched control route is what separates "the count grows" from "the count grows for the route that was called". */
-func runMetricsCheck(baseUrl string) {
+func runMetricsCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
 
     /* the exposition is the scraper's alone: a caller without the credential, or with another one, is refused 401 before the baseline is read with it, so these two refusals move no series the deltas below are taken over */

@@ -15,9 +15,6 @@ import (
 /* exampleRateLimitBudget mirrors the write allowance the example wires on the nomenclature's write endpoints (config/redis.go, catalogWriteAllowance). */
 const exampleRateLimitBudget = 30
 
-/* exampleRateLimitPrefix mirrors the key prefix the supervised v3 example gives its redis rate limiter, so the harness can clear the counters of a previous run rather than inherit a spent budget inside the same fixed window. It carries the major for the same reason the application does: three applications share one redis. */
-const exampleRateLimitPrefix = "melody-example-v3:rate_limit:"
-
 /* the throttled endpoint is a real one — creating a product — so the body below is deliberately invalid: the rate-limit middleware runs before the handler, so a refused write still spends the allowance and the catalogue is left exactly as it was. */
 const (
     exampleThrottledWriteRoute = "/products/api/create/"
@@ -49,12 +46,14 @@ anonymous write with 401 before the limiter ever sees it, and a section that nev
 report a budget it had not measured.
 
 The section runs when EXAMPLE_BASE_URL is set and needs REDIS_ADDRESS to clear the counters first. */
-func runExampleHttpCheck(baseUrl string, loadBalancerUrl string, redisAddress string) {
+func runExampleHttpCheck(target supervisedExample, loadBalancerUrl string, redisAddress string) {
+    baseUrl := target.baseUrl
+
     /* the sign-in spends the same per-address budget the section counts, so it runs before the counters are cleared: the count below starts at zero */
     client := newExampleHttpClient()
-    signInExampleHttpEditor(client, baseUrl, "")
+    signInExampleHttpEditor(client, target, "")
 
-    resetExampleRateLimitCounters("example http", redisAddress, exampleRateLimitPrefix)
+    resetExampleRateLimitCounters("example http", redisAddress, target.rateLimitPrefix())
 
     /* a spoofed forwarded address from an untrusted peer must not mint a fresh budget: every call below is counted against the loopback peer address, so the budget is spent once and stays spent */
     spentAt := 0
@@ -98,27 +97,27 @@ func runExampleHttpCheck(baseUrl string, loadBalancerUrl string, redisAddress st
        a section of its own */
     runExampleCurrencyConversionCheck(client, baseUrl)
 
-    runExampleLoadBalancerCheck(client, loadBalancerUrl, redisAddress)
+    runExampleLoadBalancerCheck(client, target, loadBalancerUrl, redisAddress)
 }
 
 /* runExampleLoadBalancerCheck drives the load-balancer half — the ONLY place the trusted-proxy chain is proven: through the load balancer the peer is nginx (a trusted proxy), so the forwarded chain is honoured and the budget is enforced against the resolved client address.
 
    Because it is the sole proof of that property, an unset EXAMPLE_LOAD_BALANCER_URL must announce a SKIP rather than pass silently — otherwise a regression in the forwarded-chain resolution goes green (the same false-green class the REDIS_ADDRESS skip already guards against: the direct-path checks still pass, this assertion never runs, and the section is reported fully passed). */
-func runExampleLoadBalancerCheck(client *http.Client, loadBalancerUrl string, redisAddress string) {
+func runExampleLoadBalancerCheck(client *http.Client, target supervisedExample, loadBalancerUrl string, redisAddress string) {
     if "" == loadBalancerUrl {
         skip("example http: EXAMPLE_LOAD_BALANCER_URL is not set — the load balancer trusted-proxy half did not run")
         return
     }
 
-    resetExampleRateLimitCounters("example http", redisAddress, exampleRateLimitPrefix)
+    resetExampleRateLimitCounters("example http", redisAddress, target.rateLimitPrefix())
 
     /* the cookie jar keys sessions by the host of the url, so the session established against the direct address is not sent to the load balancer: this half signs in through the load balancer itself */
-    signInExampleHttpEditor(client, loadBalancerUrl, exampleHostHeader)
+    signInExampleHttpEditor(client, target.at(loadBalancerUrl), exampleHostHeader)
 
     /* the key the budget charges through the balancer must NOT be the balancer's own address, and that is what separates the chain being honoured from its FALLBACK: with the balancer's name unresolved or stale the list is empty, no header is believed, and every client behind the balancer is charged to the balancer's own address — the peer the example sees. The counts alone (budget+1 in both arms below) read the same in both states, so a fallback would have been green. The balancer's addresses are read off the url's host, the way the example resolves the name it trusts. */
     balancerAddressList := balancerAddressesOf(loadBalancerUrl)
 
-    resetExampleRateLimitCounters("example http", redisAddress, exampleRateLimitPrefix)
+    resetExampleRateLimitCounters("example http", redisAddress, target.rateLimitPrefix())
 
     balancerSpentAt := 0
     for attempt := 1; attempt <= exampleRateLimitBudget+1; attempt++ {
@@ -141,7 +140,7 @@ func runExampleLoadBalancerCheck(client *http.Client, loadBalancerUrl string, re
     }
     pass("example rate limit enforced the shared budget through the load balancer (429 past the budget)")
 
-    balancerKeys := exampleRateLimitKeys("example http", redisAddress, exampleRateLimitPrefix)
+    balancerKeys := exampleRateLimitKeys("example http", redisAddress, target.rateLimitPrefix())
     if 1 != len(balancerKeys) {
         fail("example http: expected the writes through the load balancer to charge exactly one key, found %v", balancerKeys)
     }
@@ -157,7 +156,7 @@ func runExampleLoadBalancerCheck(client *http.Client, loadBalancerUrl string, re
     pass("example rate limit charged the client the balancer attested, not the balancer itself (the trusted proxy list resolves)")
 
     /* the balancer APPENDS the peer it saw to the chain the client sent, so a client that sends its own X-Forwarded-For arrives as "<what it sent>, <its address>". With the whole private space trusted, the address the balancer appended — this harness's container, and the docker gateway for every host client — read as one more hop, and the client's own entry became the key: a fresh budget per call. Trusting the balancer alone, the appended address is the client the balancer attested, and what the client wrote to its left is never read. */
-    resetExampleRateLimitCounters("example http", redisAddress, exampleRateLimitPrefix)
+    resetExampleRateLimitCounters("example http", redisAddress, target.rateLimitPrefix())
 
     balancerSpoofSpentAt := 0
     for attempt := 1; attempt <= exampleRateLimitBudget+1; attempt++ {
@@ -236,17 +235,17 @@ func newExampleHttpClient() *http.Client {
     }
 }
 
-func signInExampleHttpEditor(client *http.Client, baseUrl string, hostHeader string) {
-    signInExampleHttp(client, baseUrl, hostHeader, exampleHttpEditorUsername, exampleHttpEditorPassword)
+func signInExampleHttpEditor(client *http.Client, target supervisedExample, hostHeader string) {
+    signInExampleHttp(client, target, hostHeader, exampleHttpEditorUsername, exampleHttpEditorPassword)
 }
 
 /* the admin is what a section signs in as when it drives the directory: the user routes are behind ROLE_ADMIN, which the editor does not hold. */
-func signInExampleHttpAdmin(client *http.Client, baseUrl string) {
-    signInExampleHttp(client, baseUrl, "", exampleHttpAdminUsername, exampleHttpAdminPassword)
+func signInExampleHttpAdmin(client *http.Client, target supervisedExample) {
+    signInExampleHttp(client, target, "", exampleHttpAdminUsername, exampleHttpAdminPassword)
 }
 
-func signInExampleHttp(client *http.Client, baseUrl string, hostHeader string, username string, password string) {
-    signInExampleHttpOn(client, baseUrl, exampleLoginRoute, hostHeader, username, password)
+func signInExampleHttp(client *http.Client, target supervisedExample, hostHeader string, username string, password string) {
+    signInExampleHttpOn(client, target.baseUrl, target.signInRoute(), hostHeader, username, password)
 }
 
 /* signInExampleHttpMajorEditor signs the seeded editor in where this major's sign-in posts. */

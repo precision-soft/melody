@@ -47,7 +47,9 @@ type ManagerRegistry struct {
     migrationDatabases map[string]*bun.DB
     /* how many callers hold each dedicated migration connection: every MigrationDatabase answering it takes a hold, and CloseMigrationDatabase closes it when the last hold is released */
     migrationHolders map[string]int
-    closed           bool
+    /* the hooks every later open of a name runs on its fresh pool before the pool is published, so nothing queries it while a hook adds to it */
+    openHooks map[string][]func(*bun.DB)
+    closed    bool
 }
 
 /* managerOpen tracks a single in-flight Provider.Open for one definition name so that concurrent openers of the same name coalesce onto one attempt instead of each dialing the database while holding the registry-wide lock. */
@@ -138,6 +140,7 @@ func NewManagerRegistry(providerDefinitions []ProviderDefinition, config Manager
         pendingOpenByName:             make(map[string]*managerOpen),
         pendingMigrationOpens:         make(map[chan struct{}]struct{}),
         migrationDatabases:            make(map[string]*bun.DB),
+        openHooks:                     make(map[string][]func(*bun.DB)),
         migrationHolders:              make(map[string]int),
     }, nil
 }
@@ -528,6 +531,7 @@ func (instance *ManagerRegistry) openManager(runtimeInstance containercontract.R
 
     settled := false
     providerReturned := false
+    var database *bun.DB
     defer func() {
         if true == settled {
             return
@@ -537,7 +541,13 @@ func (instance *ManagerRegistry) openManager(runtimeInstance containercontract.R
 
         instance.lock.Lock()
         delete(instance.pendingOpenByName, name)
+        _, published := instance.managers[name]
         instance.lock.Unlock()
+
+        /* a pool the provider returned that the unwind kept from being published is the last reference anyone holds */
+        if true == providerReturned && nil != database && false == published {
+            _ = database.Close()
+        }
 
         /* the refusal names what unwound: an unwind after the provider returned is the registry's own publish, and one carrying no value is a goroutine exit such as runtime.Goexit, not a panic */
         stage := "provider"
@@ -576,7 +586,8 @@ func (instance *ManagerRegistry) openManager(runtimeInstance containercontract.R
     openRuntime, releaseOpenRuntime := instance.openRuntimeOf(runtimeInstance)
     defer releaseOpenRuntime()
 
-    database, openErr := providerDefinition.Provider.Open(openRuntime, providerDefinition.Parameters, instance.logger)
+    var openErr error
+    database, openErr = providerDefinition.Provider.Open(openRuntime, providerDefinition.Parameters, instance.logger)
     providerReturned = true
 
     /* a database opened into a registry closed meanwhile is closed after the lock is released, so a slow close does not hold every other registry call; the teardown photographed this open before the publish deleted it, so it still waits for it */
@@ -633,9 +644,25 @@ func (instance *ManagerRegistry) openManager(runtimeInstance containercontract.R
         }
 
         /* a migration connection kept before this pool that is this very pool belongs to the pool from now on: CloseMigrationDatabase must not close what the registry serves */
+        sharedWithMigration := false
         if migrationDatabase, exists := instance.migrationDatabases[name]; true == exists && migrationDatabase == database {
             delete(instance.migrationDatabases, name)
             delete(instance.migrationHolders, name)
+            sharedWithMigration = true
+        }
+
+        /* the open hooks add to the pool before anything can query it; a pool a migration already queries is skipped, since bun's hooks are not added under a lock */
+        if hooks := instance.openHooks[name]; 0 < len(hooks) {
+            if true == sharedWithMigration {
+                instance.logger.Warning(
+                    "bunorm pool shared with a migration connection already in use, its open hooks are skipped",
+                    map[string]any{"manager": name},
+                )
+            } else {
+                for _, hook := range hooks {
+                    hook(database)
+                }
+            }
         }
 
         manager := NewManager(name, database)
@@ -653,6 +680,44 @@ func (instance *ManagerRegistry) openManager(runtimeInstance containercontract.R
     close(pendingOpen.done)
 
     return pendingOpen.manager, pendingOpen.openError
+}
+
+/* addOpenHook files a hook every later open of name runs on its fresh pool before publishing it, and answers the pool already open under name, which the hook never reaches, and whether an open is in flight, which reaches it only if it has not passed its publish yet */
+func (instance *ManagerRegistry) addOpenHook(name string, hook func(*bun.DB)) (*bun.DB, bool) {
+    instance.lock.Lock()
+    defer instance.lock.Unlock()
+
+    instance.openHooks[name] = append(instance.openHooks[name], hook)
+
+    if manager, exists := instance.managers[name]; true == exists {
+        return manager.Database(), false
+    }
+
+    _, opening := instance.pendingOpenByName[name]
+
+    return nil, opening
+}
+
+/* openedDatabase answers the pool open under name without dialling, for a probe that judges only a pool already open */
+func (instance *ManagerRegistry) openedDatabase(name string) (*bun.DB, bool) {
+    instance.lock.Lock()
+    defer instance.lock.Unlock()
+
+    if true == instance.closed {
+        return nil, false
+    }
+
+    manager, exists := instance.managers[name]
+    if false == exists {
+        return nil, false
+    }
+
+    return manager.Database(), true
+}
+
+/* providerOf answers the provider of name's definition, read without the lock since the definitions never change after the constructor */
+func (instance *ManagerRegistry) providerOf(name string) Provider {
+    return instance.providerDefinitionByName[name].Provider
 }
 
 /* refuseOpenRuntime refuses a runtime an open cannot run under: nil, a typed nil, one carrying no context, and one carrying no scope, since the provider is handed the runtime re-based on the open's context over the caller's scope */

@@ -524,3 +524,4 @@ func (instance *Provider) ValidateConnectionParameters(parameters bunorm.Connect
 }
 
 var _ bunorm.ConnectionParametersValidator = (*Provider)(nil)
+var _ bunorm.ConnectionFailureClassifier = (*Provider)(nil)

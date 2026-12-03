@@ -99,6 +99,8 @@ SMTP_ADDRESS="${SMTP_ADDRESS-mailpit:1025}"
 MAILPIT_API_URL="${MAILPIT_API_URL-http://mailpit:8025}"
 EXAMPLE_BASE_URL="${EXAMPLE_BASE_URL-http://127.0.0.1:8080}"
 EXAMPLE_LOAD_BALANCER_URL="${EXAMPLE_LOAD_BALANCER_URL-http://load-balancer:80}"
+# the supervised v4 example, served by the dev-v4 compose service and reached by its compose name from the dev container
+EXAMPLE_V4_BASE_URL="${EXAMPLE_V4_BASE_URL-http://dev-v4:8080}"
 # the harness's OWN connection to the database the example writes through: the mysql and two-factor sections
 # re-read a column out of band instead of trusting the value the application reported, and delete the row they
 # created. Clearing it keeps both sections running with their out-of-band halves announced as skipped.
@@ -303,6 +305,7 @@ e2e_dev_command() {
         " MAILPIT_API_URL='${MAILPIT_API_URL}'" \
         " EXAMPLE_BASE_URL='${EXAMPLE_BASE_URL}'" \
         " EXAMPLE_LOAD_BALANCER_URL='${EXAMPLE_LOAD_BALANCER_URL}'" \
+        " EXAMPLE_V4_BASE_URL='${EXAMPLE_V4_BASE_URL}'" \
         " MYSQL_DSN='${MYSQL_DSN}'" \
         " PROMETHEUS_URL='${PROMETHEUS_URL}'" \
         " MELODY_E2E_MAJORS='${MELODY_E2E_MAJORS}'" \
