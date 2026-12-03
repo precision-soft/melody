@@ -4,7 +4,6 @@ import (
     "context"
     "crypto/rand"
     "encoding/hex"
-    "encoding/json"
     "errors"
     "sync"
     "time"
@@ -16,6 +15,8 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodyserializer "github.com/precision-soft/melody/v4/serializer"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     amqp091 "github.com/rabbitmq/amqp091-go"
 )
 
@@ -43,12 +44,6 @@ var errServerSentEventBackplanePublishTimedOut = errors.New("amqp sse backplane 
 /* sentinel matched with exception.ChainIs when the caller's context ended while the publish waited for its turn: the socket was never touched, so the channel is kept and nothing is retried */
 var errServerSentEventBackplanePublishCallerDone = errors.New("amqp sse backplane publish was abandoned by the caller's context")
 
-type serverSentEventWireEvent struct {
-    Origin string                     `json:"origin"`
-    Topic  string                     `json:"topic"`
-    Event  melodyhttp.ServerSentEvent `json:"event"`
-}
-
 type ServerSentEventBackplane struct {
     connection *amqp091.Connection
     dialer     Dialer
@@ -58,6 +53,7 @@ type ServerSentEventBackplane struct {
     exchange      string
     origin        string
     logger        loggingcontract.Logger
+    supportedFormatVersions []serializercontract.FormatVersion
     reconnect     bound.ResolvedBackoff
     callTimeout   time.Duration
 
@@ -90,6 +86,8 @@ type ServerSentEventBackplaneConfig struct {
     CallTimeout bound.Duration
     /* CloseTimeout bounds each stretch of CloseWithContext that cannot observe its signal, the close of an owned connection and of a dial that lands after the close began included, and every wait on a call the client may park behind a wedged write: the provider's when built through one, 30s otherwise, at least 1ms, unlimited refused. */
     CloseTimeout bound.Duration
+    /* SupportedFormatVersions is the application's Kernel().SupportedFormatVersions(), the versions of the messages read from other instances: a marked message is read by its exact keys, and one without the marker, which an instance of the third major published, is translated when FormatVersion3 is listed, with the legacy read warning on Logger, and dropped as undecodable otherwise. Nil is the current version and FormatVersion3; a version without a translator or listed twice is refused naming the field. */
+    SupportedFormatVersions []serializercontract.FormatVersion
 }
 
 /* NewServerSentEventBackplane fans hub's broadcasts out across instances over the connection source handed; a nil hub or the zero source panics naming the argument. Built outside a provider, it reads the default namespace, so its default exchange is melody.sse; Provider.NewServerSentEventBackplane derives it from the provider's namespace. */
@@ -129,6 +127,11 @@ func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source Conn
         exception.Panic(exception.FromError(loggerErr))
     }
 
+    supportedFormatVersions, supportedFormatVersionsErr := melodyserializer.ResolveSupportedFormatVersions(config.SupportedFormatVersions, "ServerSentEventBackplaneConfig.SupportedFormatVersions")
+    if nil != supportedFormatVersionsErr {
+        exception.Panic(exception.FromError(supportedFormatVersionsErr))
+    }
+
     ctx, cancel := context.WithCancel(context.Background())
 
     backplane := &ServerSentEventBackplane{
@@ -139,6 +142,7 @@ func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source Conn
         exchange:      exchange,
         origin:        newServerSentEventBackplaneOrigin(),
         logger:        logger,
+        supportedFormatVersions: supportedFormatVersions,
         reconnect:     reconnect,
         callTimeout:   callTimeout.Value,
         publishHalf:   publishHalf{joinBound: closeTimeout},
@@ -167,7 +171,7 @@ func (instance *ServerSentEventBackplane) Publish(runtimeInstance containercontr
         return refuseServerSentEventPublishForDoneContext(callerContext, topic)
     }
 
-    payload, marshalErr := json.Marshal(serverSentEventWireEvent{Origin: instance.origin, Topic: topic, Event: event})
+    payload, marshalErr := melodyhttp.EncodeServerSentEventBackplaneMessage(melodyhttp.ServerSentEventBackplaneMessage{Origin: instance.origin, Topic: topic, Event: event})
     if nil != marshalErr {
         return exception.NewError("amqp sse backplane could not encode the event", map[string]any{"topic": topic}, marshalErr)
     }
@@ -443,20 +447,24 @@ func (instance *ServerSentEventBackplane) forward(deliveries <-chan amqp091.Deli
                 return
             }
 
-            wire := serverSentEventWireEvent{}
-            if unmarshalErr := json.Unmarshal(delivery.Body, &wire); nil != unmarshalErr {
-                instance.logError("amqp sse backplane could not decode an event", unmarshalErr)
-
-                continue
-            }
-
-            if wire.Origin == instance.origin {
-                continue
-            }
-
-            instance.hub.DeliverLocal(wire.Topic, wire.Event)
+            instance.handle(delivery.Body)
         }
     }
+}
+
+func (instance *ServerSentEventBackplane) handle(body []byte) {
+    wire, unmarshalErr := melodyhttp.DecodeServerSentEventBackplaneMessage(body, instance.supportedFormatVersions, instance.logger)
+    if nil != unmarshalErr {
+        instance.logError("amqp sse backplane could not decode an event", unmarshalErr)
+
+        return
+    }
+
+    if wire.Origin == instance.origin {
+        return
+    }
+
+    instance.hub.DeliverLocal(wire.Topic, wire.Event)
 }
 
 func (instance *ServerSentEventBackplane) subscribe() (<-chan amqp091.Delivery, error) {

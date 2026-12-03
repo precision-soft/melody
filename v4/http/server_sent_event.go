@@ -14,11 +14,12 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
+/* ServerSentEvent is one frame of an event stream; a backplane carries it between instances under its json names */
 type ServerSentEvent struct {
-    Id    string
-    Event string
-    Data  string
-    Retry int
+    Id    string `json:"id"`
+    Event string `json:"event"`
+    Data  string `json:"data"`
+    Retry int    `json:"retry"`
 }
 
 /* ServerSentEventWriterConfig is what the writer declares beyond the response it writes to; the zero value is the default. */

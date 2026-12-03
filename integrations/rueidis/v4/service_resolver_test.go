@@ -240,14 +240,6 @@ func TestRegisterServices_TheRegisteredLockerAndTokenStoreDeriveTheirNamesFromTh
     if store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore); "shop:token" != store.prefix {
         t.Fatalf("expected the registered token store under shop:token, got %q", store.prefix)
     }
-
-    disabledContainer := container.NewContainer(container.ContainerConfig{})
-    NewModule(ModuleConfig{Connection: shopConnection, Locker: &LockerConfig{KeyPrefixDisabled: true}}).RegisterServices(&containerRegistrar{target: disabledContainer})
-
-    bareLock := mustCreateLock(melodylock.LockerMustFromResolver(t.Context(), disabledContainer).CreateLock("x", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
-    if key := bareLock.(*redisLock).key; "x" != key {
-        t.Fatalf("expected the registered locker with its prefix disabled to key the bare name, got %q", key)
-    }
 }
 
 type twinClient struct{ rueidis.Client }

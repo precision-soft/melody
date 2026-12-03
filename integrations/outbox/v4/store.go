@@ -103,7 +103,7 @@ func (instance *Store) TableName() string {
     return instance.tableName
 }
 
-/* EnsureSchema creates the outbox table for demos and tests, its payload a LONGBLOB on MySQL, and adds sent_at, headers and transport to a table created before those columns existed. Production code would express this through the bunorm migrate package. */
+/* EnsureSchema creates the outbox table for demos and tests, its payload a LONGBLOB on MySQL; a table that exists is left as it is, one created by the third major migrated by hand. Production code would express this through the bunorm migrate package. */
 func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.EnsureSchema"); nil != refuseErr {
         return refuseErr
@@ -138,47 +138,6 @@ func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) e
         }
     }
 
-    /* DATETIME, the type bun gives every time column of the table on MySQL, so a created and an upgraded table agree */
-    columns := []struct {
-        name      string
-        mysqlType string
-        pgsqlType string
-    }{
-        {name: "sent_at", mysqlType: "DATETIME", pgsqlType: "TIMESTAMPTZ"},
-        {name: "headers", mysqlType: "TEXT", pgsqlType: "TEXT"},
-        {name: "transport", mysqlType: "VARCHAR(64)", pgsqlType: "VARCHAR(64)"},
-    }
-
-    for _, column := range columns {
-        if columnErr := instance.ensureColumn(ctx, column.name, column.mysqlType, column.pgsqlType); nil != columnErr {
-            return columnErr
-        }
-    }
-
-    return nil
-}
-
-/* PostgreSQL adds the column only when it is missing, in one statement; MySQL has no such form, so the column is looked up and, when a replica added it in between, the duplicate is read back as done */
-func (instance *Store) ensureColumn(ctx context.Context, name string, mysqlType string, pgsqlType string) error {
-    if dialect.MySQL != instance.database.Dialect().Name() {
-        _, alterErr := instance.database.NewRaw("ALTER TABLE ? ADD COLUMN IF NOT EXISTS ? "+pgsqlType+" NULL", instance.table, bun.Ident(name)).Exec(ctx)
-
-        return alterErr
-    }
-
-    present, presentErr := instance.mysqlColumnPresent(ctx, name)
-    if nil != presentErr || true == present {
-        return presentErr
-    }
-
-    if _, alterErr := instance.database.NewRaw("ALTER TABLE ? ADD COLUMN ? "+mysqlType+" NULL", instance.table, bun.Ident(name)).Exec(ctx); nil != alterErr {
-        if presentAfter, _ := instance.mysqlColumnPresent(ctx, name); true == presentAfter {
-            return nil
-        }
-
-        return alterErr
-    }
-
     return nil
 }
 
@@ -192,19 +151,6 @@ func (instance *Store) mysqlTablePresent(ctx context.Context) (bool, error) {
     }
 
     return 0 < tables, nil
-}
-
-func (instance *Store) mysqlColumnPresent(ctx context.Context, name string) (bool, error) {
-    columns := 0
-    if scanErr := instance.database.NewRaw(
-        "SELECT count(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?",
-        instance.tableName,
-        name,
-    ).Scan(ctx, &columns); nil != scanErr {
-        return false, scanErr
-    }
-
-    return 0 < columns, nil
 }
 
 /* Enqueue serializes a message and inserts it as a pending outbox row using the given executor — pass the caller's bun.Tx so the outbox write commits atomically with the business write, which is the whole point of the pattern. It stays on a context, since it runs inside the caller's transaction. Headers above StoreConfig.Headers and a malformed transport name are refused before the insert. */

@@ -466,3 +466,130 @@ func TestReadMarker_AnAbsentMarkerIsUnmarkedAndAnUnreadableOneIsRefused(t *testi
         }
     }
 }
+
+func TestDecode_ASliceElementPastItsLengthIsJudgedByTheValueItHolds(t *testing.T) {
+    held := &exactInner{}
+    slice := []any{held}[:0]
+    if decodeErr := Decode([]byte(`[{"name":"kept","NAME":"smuggled"}]`), &slice); nil != decodeErr {
+        t.Fatalf("unexpected decode error: %v", decodeErr)
+    }
+
+    if "kept" != held.Name {
+        t.Fatalf("expected the element reused within the capacity decoded by its exact key, got %q", held.Name)
+    }
+}
+
+type exactEmbedsATime struct {
+    time.Time
+    Name string `json:"name"`
+}
+
+func TestDecode_AnUnnamedStructEmbeddingASelfDecodingTypeIsReadFieldByField(t *testing.T) {
+    type holder struct {
+        Inline struct {
+            time.Time
+            Name string `json:"name"`
+        } `json:"inline"`
+    }
+
+    var exact, plain holder
+    payload := []byte(`{"inline":{"NAME":"smuggled"}}`)
+    exactErr := Decode(payload, &exact)
+    plainErr := json.Unmarshal(payload, &plain)
+    if "" != exact.Inline.Name || (nil == exactErr) != (nil == plainErr) {
+        t.Fatalf("expected a key in another case left out of an unnamed struct, got %+v %v against %v", exact, exactErr, plainErr)
+    }
+
+    var named, namedPlain exactEmbedsATime
+    namedPayload := []byte(`"2026-12-03T10:00:00Z"`)
+    namedErr := Decode(namedPayload, &named)
+    namedPlainErr := json.Unmarshal(namedPayload, &namedPlain)
+    if (nil == namedErr) != (nil == namedPlainErr) || false == named.Time.Equal(namedPlain.Time) {
+        t.Fatalf("expected a named type decoding itself through its pointer handed its bytes, got %v %v against %v %v", named, namedErr, namedPlain, namedPlainErr)
+    }
+}
+
+func TestDecode_AnUnnamedTargetWhosePointerDecodesItselfReceivesItsOriginalBytes(t *testing.T) {
+    var target struct {
+        selfDecoding
+    }
+
+    payload := `{"NAME":"kept as written"}`
+    if decodeErr := Decode([]byte(payload), &target); nil != decodeErr || payload != target.received {
+        t.Fatalf("expected the promoted decoder handed the original bytes, got %q %v", target.received, decodeErr)
+    }
+}
+
+func TestDecode_ASelfReferentialInterfaceEnds(t *testing.T) {
+    var cycle any
+    cycle = &cycle
+
+    done := make(chan error, 1)
+    go func() {
+        done <- Decode([]byte(`{"a":1}`), &cycle)
+    }()
+
+    select {
+    case <-done:
+    case <-time.After(5 * time.Second):
+        t.Fatalf("expected the decoding of a self-referential interface to end")
+    }
+}
+
+type exactLeaf struct {
+    X int `json:"x"`
+}
+
+type exactMiddle struct {
+    exactLeaf
+}
+
+type exactLeft struct {
+    exactMiddle
+}
+
+type exactRight struct {
+    exactMiddle
+}
+
+func TestDecode_AStructEmbeddedTwiceAtOneDepthKeepsTheFieldsEncodingJsonKeeps(t *testing.T) {
+    type twice struct {
+        exactLeft
+        exactRight
+    }
+
+    var exact, plain twice
+    payload := []byte(`{"x":7}`)
+    _ = Decode(payload, &exact)
+    _ = json.Unmarshal(payload, &plain)
+    if plain != exact {
+        t.Fatalf("expected encoding/json's field set, got %+v against %+v", exact, plain)
+    }
+}
+
+type exactShared struct {
+    Y int `json:"y"`
+}
+
+type exactFirstHolder struct {
+    exactShared
+}
+
+type exactSecondHolder struct {
+    exactShared
+}
+
+func TestDecode_AFieldOfAStructEmbeddedTwiceAtOneDepthCancelsAsInEncodingJson(t *testing.T) {
+    type twice struct {
+        exactFirstHolder
+        exactSecondHolder
+    }
+
+    var exact, plain twice
+    payload := []byte(`{"y":7}`)
+    _ = Decode(payload, &exact)
+    _ = json.Unmarshal(payload, &plain)
+    if plain != exact || 0 != exact.exactFirstHolder.Y {
+        t.Fatalf("expected the ambiguous field left out as encoding/json leaves it, got %+v against %+v", exact, plain)
+    }
+}

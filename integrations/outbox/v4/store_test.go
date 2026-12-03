@@ -43,6 +43,12 @@ func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
     store := NewStore(database, &stringCodec{}, config)
 
     ctx := context.Background()
+
+    /* the third major's suite shares the database and creates the table without this major's columns, and EnsureSchema alters no existing table: each test starts from a table this major created */
+    if _, dropErr := database.NewDropTable().ModelTableExpr(bareTableExpression, bun.Ident(store.TableName())).IfExists().Exec(ctx); nil != dropErr {
+        t.Fatalf("drop table: %v", dropErr)
+    }
+
     if schemaErr := store.EnsureSchema(outboxTestRuntime(ctx)); nil != schemaErr {
         t.Fatalf("ensure schema: %v", schemaErr)
     }
@@ -728,27 +734,6 @@ func TestStore_MarkSentRecordsTheSendTimeAndARowWithNoSendTimeIsNeverPruned(t *t
     }
 }
 
-func TestStore_EnsureSchemaAddsTheSendTimeToATableCreatedWithoutIt(t *testing.T) {
-    store := outboxTestStore(t)
-
-    if _, dropErr := store.database.NewRaw("ALTER TABLE melody_outbox DROP COLUMN sent_at").Exec(context.Background()); nil != dropErr {
-        t.Fatalf("drop the column: %v", dropErr)
-    }
-
-    if schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background())); nil != schemaErr {
-        t.Fatalf("ensure schema: %v", schemaErr)
-    }
-
-    if schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background())); nil != schemaErr {
-        t.Fatalf("ensure schema again: %v", schemaErr)
-    }
-
-    columns := 0
-    if scanErr := store.database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'melody_outbox' AND column_name = 'sent_at'").Scan(context.Background(), &columns); nil != scanErr || 1 != columns {
-        t.Fatalf("expected the column added once, got %d: %v", columns, scanErr)
-    }
-}
-
 func outboxTableRowCount(t *testing.T, store *Store, tableName string) int {
     t.Helper()
 
@@ -924,23 +909,21 @@ func TestStore_EnqueueAndClaimRefuseAMalformedTransportOrHeaders(t *testing.T) {
     }
 }
 
-func TestStore_EnsureSchemaAddsTheTwoColumnsToAnOlderTable(t *testing.T) {
+func TestStore_EnsureSchemaLeavesAnExistingTableAsItIs(t *testing.T) {
     store := outboxTestStore(t)
     ctx := context.Background()
 
-    if _, dropErr := store.database.NewRaw("ALTER TABLE melody_outbox DROP COLUMN headers, DROP COLUMN transport").Exec(ctx); nil != dropErr {
-        t.Fatalf("drop the columns: %v", dropErr)
+    if _, dropErr := store.database.NewRaw("ALTER TABLE melody_outbox DROP COLUMN headers").Exec(ctx); nil != dropErr {
+        t.Fatalf("drop the column: %v", dropErr)
     }
 
-    for range 2 {
-        if schemaErr := store.EnsureSchema(outboxTestRuntime(ctx)); nil != schemaErr {
-            t.Fatalf("ensure schema: %v", schemaErr)
-        }
+    if schemaErr := store.EnsureSchema(outboxTestRuntime(ctx)); nil != schemaErr {
+        t.Fatalf("ensure schema: %v", schemaErr)
     }
 
     columns := 0
-    if scanErr := store.database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'melody_outbox' AND column_name IN ('headers', 'transport') AND is_nullable = 'YES'").Scan(ctx, &columns); nil != scanErr || 2 != columns {
-        t.Fatalf("expected the two nullable columns added once, got %d: %v", columns, scanErr)
+    if scanErr := store.database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'melody_outbox' AND column_name = 'headers'").Scan(ctx, &columns); nil != scanErr || 0 != columns {
+        t.Fatalf("expected the existing table left without the column, got %d: %v", columns, scanErr)
     }
 
     if nilErr := store.EnsureSchema(nil); nil == nilErr || false == strings.Contains(nilErr.Error(), "the runtime is nil or carries no context") {

@@ -4,7 +4,6 @@ import (
     "context"
     "crypto/rand"
     "encoding/hex"
-    "encoding/json"
     "errors"
     "time"
 
@@ -14,6 +13,8 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodyserializer "github.com/precision-soft/melody/v4/serializer"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     "github.com/redis/rueidis"
 )
 
@@ -21,18 +22,13 @@ const serverSentEventBackplaneChannelSuffix = "sse"
 
 const defaultServerSentEventBackplaneCallTimeout = time.Second
 
-type serverSentEventWireEvent struct {
-    Origin string                     `json:"origin"`
-    Topic  string                     `json:"topic"`
-    Event  melodyhttp.ServerSentEvent `json:"event"`
-}
-
 type ServerSentEventBackplane struct {
     client      rueidis.Client
     hub         *melodyhttp.ServerSentEventHub
     channel     string
     origin      string
     logger      loggingcontract.Logger
+    supportedFormatVersions []serializercontract.FormatVersion
     reconnect   bound.ResolvedBackoff
     callTimeout time.Duration
 
@@ -52,6 +48,9 @@ type ServerSentEventBackplaneConfig struct {
 
     /* Reconnect is the re-subscribe backoff. */
     Reconnect ReconnectConfig
+
+    /* SupportedFormatVersions is the application's Kernel().SupportedFormatVersions(), the versions of the messages read from other instances: a marked message is read by its exact keys, and one without the marker, which an instance of the third major published, is translated when FormatVersion3 is listed, with the legacy read warning on Logger, and dropped as undecodable otherwise. Nil is the current version and FormatVersion3; a version without a translator or listed twice is refused naming the field. */
+    SupportedFormatVersions []serializercontract.FormatVersion
 
     /* CallTimeout bounds one Publish round trip, so a broadcasting request, whose context typically carries no deadline, fails fast against an unresponsive store: 1s by default, at least 1ms, unlimited refused. */
     CallTimeout bound.Duration
@@ -87,6 +86,11 @@ func NewServerSentEventBackplane(connection *Connection, hub *melodyhttp.ServerS
         exception.Panic(exception.FromError(loggerErr))
     }
 
+    supportedFormatVersions, supportedFormatVersionsErr := melodyserializer.ResolveSupportedFormatVersions(config.SupportedFormatVersions, "ServerSentEventBackplaneConfig.SupportedFormatVersions")
+    if nil != supportedFormatVersionsErr {
+        exception.Panic(exception.FromError(supportedFormatVersionsErr))
+    }
+
     ctx, cancel := context.WithCancel(context.Background())
 
     backplane := &ServerSentEventBackplane{
@@ -95,6 +99,7 @@ func NewServerSentEventBackplane(connection *Connection, hub *melodyhttp.ServerS
         channel:      channel,
         origin:       newBackplaneOrigin(),
         logger:       logger,
+        supportedFormatVersions: supportedFormatVersions,
         reconnect:    reconnect,
         callTimeout:  callTimeout.Value,
         ctx:          ctx,
@@ -120,7 +125,7 @@ func (instance *ServerSentEventBackplane) Publish(runtimeInstance containercontr
         return exception.NewError("sse backplane publish refused: the caller's context is done", map[string]any{"topic": topic}, context.Cause(callerContext))
     }
 
-    payload, marshalErr := json.Marshal(serverSentEventWireEvent{Origin: instance.origin, Topic: topic, Event: event})
+    payload, marshalErr := melodyhttp.EncodeServerSentEventBackplaneMessage(melodyhttp.ServerSentEventBackplaneMessage{Origin: instance.origin, Topic: topic, Event: event})
     if nil != marshalErr {
         return exception.NewError("redis sse backplane could not encode the event", map[string]any{"topic": topic}, marshalErr)
     }
@@ -205,8 +210,8 @@ func (instance *ServerSentEventBackplane) listen() {
 }
 
 func (instance *ServerSentEventBackplane) handle(message rueidis.PubSubMessage) {
-    wire := serverSentEventWireEvent{}
-    if unmarshalErr := json.Unmarshal([]byte(message.Message), &wire); nil != unmarshalErr {
+    wire, unmarshalErr := melodyhttp.DecodeServerSentEventBackplaneMessage([]byte(message.Message), instance.supportedFormatVersions, instance.logger)
+    if nil != unmarshalErr {
         instance.logError("redis sse backplane could not decode an event", unmarshalErr)
 
         return

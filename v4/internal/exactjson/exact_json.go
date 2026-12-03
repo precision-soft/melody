@@ -6,6 +6,8 @@ import (
     "encoding/json"
     "fmt"
     "reflect"
+    "slices"
+    "sort"
     "strconv"
     "strings"
     "sync"
@@ -22,7 +24,7 @@ var (
     structFieldsCache sync.Map
 )
 
-/* Decode decodes payload into target the way json.Unmarshal does, except that an object key decoded into a struct field must equal the field's json name exactly: a key spelled with another case, which json.Unmarshal would match, is left out like an unknown key. The payload is walked once beside the target's types and the values it already holds, an interface holding a pointer followed as json.Unmarshal follows it, and json.Unmarshal reads the kept members as they were written: a map keeps every key, a repeated key keeps every occurrence in its order, and a value a type decodes itself (json.Unmarshaler, encoding.TextUnmarshaler, json.RawMessage) receives its original bytes. A malformed payload answers json.Unmarshal's own error. */
+/* Decode decodes payload into target the way json.Unmarshal does, except that an object key decoded into a struct field must equal the field's json name exactly: a key spelled with another case, which json.Unmarshal would match, is left out like an unknown key. The payload is walked once beside the target's types and the values it already holds, an interface holding a pointer followed as json.Unmarshal follows it, and json.Unmarshal reads the kept members as they were written: a map keeps every key, a repeated key keeps every occurrence in its order, and a value a type decodes itself (json.Unmarshaler, encoding.TextUnmarshaler, json.RawMessage) receives its original bytes. A repeated key is judged against the value the target held before the decoding, not the one an earlier occurrence left. A malformed payload answers json.Unmarshal's own error; a type error's offset counts in the kept members, not in the payload. */
 func Decode(payload []byte, target any) error {
     targetValue := reflect.ValueOf(target)
     if nil == target || reflect.Pointer != targetValue.Kind() || true == targetValue.IsNil() {
@@ -34,7 +36,7 @@ func Decode(payload []byte, target any) error {
     }
 
     walker := &exactWalker{input: payload, output: make([]byte, 0, len(payload))}
-    walker.value(targetValue.Type().Elem(), targetValue.Elem())
+    walker.value(targetValue.Type(), targetValue)
 
     return json.Unmarshal(walker.output, target)
 }
@@ -170,6 +172,9 @@ func topLevelMembers(payload []byte) ([]objectMember, error) {
 }
 
 /* exactWalker copies a valid json document member by member, leaving out the struct members whose key is no field's exact name; it never reparses what it copied, so its cost is the document's length */
+/* maximumFollowedIndirections bounds the pointers and interfaces one value is followed through, a target's own cycle ending as a value copied whole */
+const maximumFollowedIndirections = 64
+
 type exactWalker struct {
     input    []byte
     position int
@@ -185,8 +190,9 @@ func (instance *exactWalker) value(targetType reflect.Type, targetValue reflect.
         return
     }
 
-    for {
-        if true == decodesItself(targetType) {
+    /* a target can hold an interface that points back at itself, which json.Unmarshal stops following */
+    for followed := 0; ; followed++ {
+        if true == decodesItself(targetType) || maximumFollowedIndirections < followed {
             instance.copyValue()
 
             return
@@ -360,9 +366,14 @@ func (instance *exactWalker) array(arrayType reflect.Type, arrayValue reflect.Va
             instance.output = append(instance.output, ',')
         }
 
+        /* json.Unmarshal grows a slice within its capacity over the elements already there, without zeroing them */
         elementValue := reflect.Value{}
-        if true == arrayValue.IsValid() && index < arrayValue.Len() {
-            elementValue = arrayValue.Index(index)
+        if true == arrayValue.IsValid() {
+            if reflect.Slice == arrayValue.Kind() && index < arrayValue.Cap() {
+                elementValue = arrayValue.Slice(0, arrayValue.Cap()).Index(index)
+            } else if reflect.Array == arrayValue.Kind() && index < arrayValue.Len() {
+                elementValue = arrayValue.Index(index)
+            }
         }
 
         instance.value(arrayType.Elem(), elementValue)
@@ -460,7 +471,8 @@ func decodesItself(targetType reflect.Type) bool {
         return true
     }
 
-    if reflect.Pointer != targetType.Kind() && reflect.Interface != targetType.Kind() {
+    /* json.Unmarshal takes the address of a named type alone */
+    if reflect.Pointer != targetType.Kind() && reflect.Interface != targetType.Kind() && "" != targetType.Name() {
         pointerType := reflect.PointerTo(targetType)
 
         return true == pointerType.Implements(jsonUnmarshalerType) || true == pointerType.Implements(textUnmarshalerType)
@@ -476,115 +488,124 @@ type structField struct {
     tagged    bool
 }
 
-/* structFields answers the json names encoding/json decodes into a struct, by encoding/json's own rules: an exported field, or an unexported embedded struct, under its valid tag name or its Go name; the fields of an untagged embedded struct promoted; the shallowest field taking a name, a tagged one winning at the same depth, and a name two fields share otherwise dropped */
+/* structFields answers the json names encoding/json decodes into a struct, by encoding/json's own typeFields: a breadth-first walk over the embedded structs, each type explored once per level, the direct fields of a type embedded twice at one level doubled so they cancel; then per name the shallowest field, a tagged one winning at the same depth, and a name two fields share otherwise dropped */
 func structFields(structType reflect.Type) map[string]structField {
     if cached, found := structFieldsCache.Load(structType); true == found {
         return cached.(map[string]structField)
     }
 
-    collected := map[string][]structField{}
-    collectStructFields(structType, nil, map[reflect.Type]bool{}, collected)
+    type pending struct {
+        structType reflect.Type
+        index      []int
+    }
 
-    fields := make(map[string]structField, len(collected))
-    for name, candidates := range collected {
-        if dominant, found := dominantField(candidates); true == found {
-            fields[name] = dominant
+    var collected []structField
+    current := []pending{}
+    next := []pending{{structType: structType}}
+    count := map[reflect.Type]int{}
+    nextCount := map[reflect.Type]int{}
+    visited := map[reflect.Type]bool{}
+
+    for 0 < len(next) {
+        current, next = next, current[:0]
+        count, nextCount = nextCount, map[reflect.Type]int{}
+
+        for _, explored := range current {
+            if true == visited[explored.structType] {
+                continue
+            }
+            visited[explored.structType] = true
+
+            for position := 0; position < explored.structType.NumField(); position++ {
+                field := explored.structType.Field(position)
+
+                if true == field.Anonymous {
+                    embeddedType := field.Type
+                    if reflect.Pointer == embeddedType.Kind() {
+                        embeddedType = embeddedType.Elem()
+                    }
+
+                    if false == field.IsExported() && reflect.Struct != embeddedType.Kind() {
+                        continue
+                    }
+                } else if false == field.IsExported() {
+                    continue
+                }
+
+                tag := field.Tag.Get("json")
+                if "-" == tag {
+                    continue
+                }
+
+                name, _, _ := strings.Cut(tag, ",")
+                if false == isValidTagName(name) {
+                    name = ""
+                }
+
+                index := make([]int, len(explored.index)+1)
+                copy(index, explored.index)
+                index[len(explored.index)] = position
+
+                exploredType := field.Type
+                if "" == exploredType.Name() && reflect.Pointer == exploredType.Kind() {
+                    exploredType = exploredType.Elem()
+                }
+
+                if "" != name || false == field.Anonymous || reflect.Struct != exploredType.Kind() {
+                    tagged := "" != name
+                    if false == tagged {
+                        name = field.Name
+                    }
+
+                    found := structField{name: name, fieldType: field.Type, index: index, tagged: tagged}
+                    collected = append(collected, found)
+                    if 1 < count[explored.structType] {
+                        collected = append(collected, found)
+                    }
+
+                    continue
+                }
+
+                nextCount[exploredType]++
+                if 1 == nextCount[exploredType] {
+                    next = append(next, pending{structType: exploredType, index: index})
+                }
+            }
         }
+    }
+
+    sort.SliceStable(collected, func(left int, right int) bool {
+        if collected[left].name != collected[right].name {
+            return collected[left].name < collected[right].name
+        }
+        if len(collected[left].index) != len(collected[right].index) {
+            return len(collected[left].index) < len(collected[right].index)
+        }
+        if collected[left].tagged != collected[right].tagged {
+            return collected[left].tagged
+        }
+
+        return slices.Compare(collected[left].index, collected[right].index) < 0
+    })
+
+    fields := map[string]structField{}
+    for start := 0; start < len(collected); {
+        end := start + 1
+        for end < len(collected) && collected[start].name == collected[end].name {
+            end++
+        }
+
+        candidates := collected[start:end]
+        if 1 == len(candidates) || len(candidates[0].index) != len(candidates[1].index) || candidates[0].tagged != candidates[1].tagged {
+            fields[candidates[0].name] = candidates[0]
+        }
+
+        start = end
     }
 
     structFieldsCache.Store(structType, fields)
 
     return fields
-}
-
-func collectStructFields(structType reflect.Type, parentIndex []int, visiting map[reflect.Type]bool, collected map[string][]structField) {
-    if true == visiting[structType] {
-        return
-    }
-    visiting[structType] = true
-    defer delete(visiting, structType)
-
-    for position := 0; position < structType.NumField(); position++ {
-        field := structType.Field(position)
-
-        fieldType := field.Type
-        if true == field.Anonymous && reflect.Pointer == fieldType.Kind() {
-            fieldType = fieldType.Elem()
-        }
-
-        if true == field.Anonymous {
-            if false == field.IsExported() && reflect.Struct != fieldType.Kind() {
-                continue
-            }
-        } else if false == field.IsExported() {
-            continue
-        }
-
-        tag := field.Tag.Get("json")
-        if "-" == tag {
-            continue
-        }
-
-        name, _, _ := strings.Cut(tag, ",")
-        if false == isValidTagName(name) {
-            name = ""
-        }
-
-        index := make([]int, len(parentIndex)+1)
-        copy(index, parentIndex)
-        index[len(parentIndex)] = position
-
-        if "" == name && true == field.Anonymous && reflect.Struct == fieldType.Kind() {
-            collectStructFields(fieldType, index, visiting, collected)
-
-            continue
-        }
-
-        tagged := "" != name
-        if false == tagged {
-            name = field.Name
-        }
-
-        collected[name] = append(collected[name], structField{
-            name:      name,
-            fieldType: field.Type,
-            index:     index,
-            tagged:    tagged,
-        })
-    }
-}
-
-func dominantField(candidates []structField) (structField, bool) {
-    shallowest := len(candidates[0].index)
-    for _, candidate := range candidates[1:] {
-        if len(candidate.index) < shallowest {
-            shallowest = len(candidate.index)
-        }
-    }
-
-    var atDepth []structField
-    for _, candidate := range candidates {
-        if shallowest == len(candidate.index) {
-            atDepth = append(atDepth, candidate)
-        }
-    }
-
-    if 1 == len(atDepth) {
-        return atDepth[0], true
-    }
-
-    var tagged []structField
-    for _, candidate := range atDepth {
-        if true == candidate.tagged {
-            tagged = append(tagged, candidate)
-        }
-    }
-
-    if 1 == len(tagged) {
-        return tagged[0], true
-    }
-
-    return structField{}, false
 }
 
 /* isValidTagName is encoding/json's rule for a tag name; a name it refuses leaves the field under its Go name */

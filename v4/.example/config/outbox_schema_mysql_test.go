@@ -41,61 +41,42 @@ func outboxSchemaTestDatabase(t *testing.T) *bun.DB {
     return database
 }
 
-func TestOutboxSchema_EnsureSchemaAddsTheSendTimeOnMySql(t *testing.T) {
+/* on a table of its own, since EnsureSchema alters no existing table and the example's melody_outbox is the stack's */
+func TestOutboxSchema_ACreatedTableHoldsEveryColumnAndAnExistingOneIsNotAlteredOnMySql(t *testing.T) {
     database := outboxSchemaTestDatabase(t)
-    store := outbox.NewStore(database, &outboxNoticeCodec{}, outbox.StoreConfig{})
     ctx := context.Background()
 
+    if _, dropErr := database.NewRaw("DROP TABLE IF EXISTS schema_outbox").Exec(ctx); nil != dropErr {
+        t.Fatalf("drop the table: %v", dropErr)
+    }
+    t.Cleanup(func() { _, _ = database.NewRaw("DROP TABLE IF EXISTS schema_outbox").Exec(context.Background()) })
+
+    store := outbox.NewStore(database, &outboxNoticeCodec{}, outbox.StoreConfig{TableName: "schema_outbox"})
     if schemaErr := store.EnsureSchema(outboxSchemaTestRuntime(ctx)); nil != schemaErr {
         t.Fatalf("ensure schema: %v", schemaErr)
     }
 
-    if _, dropErr := database.NewRaw("ALTER TABLE melody_outbox DROP COLUMN sent_at").Exec(ctx); nil != dropErr {
+    sentAtType := ""
+    if scanErr := database.NewRaw("SELECT column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'schema_outbox' AND column_name = 'sent_at'").Scan(ctx, &sentAtType); nil != scanErr || "datetime" != sentAtType {
+        t.Fatalf("expected sent_at as datetime, got %q: %v", sentAtType, scanErr)
+    }
+
+    nullable := 0
+    if scanErr := database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'schema_outbox' AND column_name IN ('headers', 'transport') AND is_nullable = 'YES'").Scan(ctx, &nullable); nil != scanErr || 2 != nullable {
+        t.Fatalf("expected the two nullable columns, got %d: %v", nullable, scanErr)
+    }
+
+    if _, dropErr := database.NewRaw("ALTER TABLE schema_outbox DROP COLUMN headers").Exec(ctx); nil != dropErr {
         t.Fatalf("drop the column: %v", dropErr)
     }
 
-    for range 2 {
-        if schemaErr := store.EnsureSchema(outboxSchemaTestRuntime(ctx)); nil != schemaErr {
-            t.Fatalf("ensure schema: %v", schemaErr)
-        }
-    }
-
-    columnType := ""
-    if scanErr := database.NewRaw("SELECT column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'melody_outbox' AND column_name = 'sent_at'").Scan(ctx, &columnType); nil != scanErr || "datetime" != columnType {
-        t.Fatalf("expected the column added once as datetime, got %q: %v", columnType, scanErr)
-    }
-}
-
-func TestOutboxSchema_EnsureSchemaAddsTheHeadersAndTheTransportOnMySql(t *testing.T) {
-    database := outboxSchemaTestDatabase(t)
-    store := outbox.NewStore(database, &outboxNoticeCodec{}, outbox.StoreConfig{})
-    ctx := context.Background()
-
     if schemaErr := store.EnsureSchema(outboxSchemaTestRuntime(ctx)); nil != schemaErr {
-        t.Fatalf("ensure schema: %v", schemaErr)
+        t.Fatalf("ensure schema again: %v", schemaErr)
     }
 
-    if _, dropErr := database.NewRaw("ALTER TABLE melody_outbox DROP COLUMN headers, DROP COLUMN transport").Exec(ctx); nil != dropErr {
-        t.Fatalf("drop the columns: %v", dropErr)
-    }
-
-    if _, dropErr := database.NewRaw("DROP TABLE IF EXISTS orders_outbox").Exec(ctx); nil != dropErr {
-        t.Fatalf("drop the fresh table: %v", dropErr)
-    }
-
-    fresh := outbox.NewStore(database, &outboxNoticeCodec{}, outbox.StoreConfig{TableName: "orders_outbox"})
-
-    for _, schemaStore := range []*outbox.Store{store, store, fresh} {
-        if schemaErr := schemaStore.EnsureSchema(outboxSchemaTestRuntime(ctx)); nil != schemaErr {
-            t.Fatalf("ensure schema: %v", schemaErr)
-        }
-    }
-
-    for _, tableName := range []string{"melody_outbox", "orders_outbox"} {
-        columns := 0
-        if scanErr := database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name IN ('headers', 'transport') AND is_nullable = 'YES'", tableName).Scan(ctx, &columns); nil != scanErr || 2 != columns {
-            t.Fatalf("%s: expected the two nullable columns, got %d: %v", tableName, columns, scanErr)
-        }
+    headers := 0
+    if scanErr := database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'schema_outbox' AND column_name = 'headers'").Scan(ctx, &headers); nil != scanErr || 0 != headers {
+        t.Fatalf("expected the existing table left as it was, got %d: %v", headers, scanErr)
     }
 }
 

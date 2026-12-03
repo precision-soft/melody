@@ -68,7 +68,7 @@ func registerLockerService(registrar serviceRegistrar, config LockerConfig) {
                 return nil, connectionErr
             }
 
-            return newLockerFromResolved(connection, callTimeout, keyPrefix, config.KeyPrefixDisabled), nil
+            return newLockerFromResolved(connection, callTimeout, keyPrefix), nil
         },
         container.RegisterOptions{},
     )

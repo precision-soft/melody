@@ -838,7 +838,7 @@ func defaultLockKey(name string) string {
     return "melody:lock:" + name
 }
 
-func TestLocker_TheKeyIsPrefixedAndTheDoorKeysTheBareName(t *testing.T) {
+func TestLocker_TheKeyIsPrefixedByTheNamespaceOrTheGivenPrefix(t *testing.T) {
     connection := NewConnection(&stubClient{}, "shop")
 
     for label, testCase := range map[string]struct {
@@ -847,17 +847,12 @@ func TestLocker_TheKeyIsPrefixedAndTheDoorKeysTheBareName(t *testing.T) {
     }{
         "the namespace's prefix": {config: LockerConfig{}, expected: "shop:lock:x"},
         "an explicit prefix":     {config: LockerConfig{KeyPrefix: "legacy:"}, expected: "legacy:x"},
-        "the bare name":          {config: LockerConfig{KeyPrefixDisabled: true}, expected: "x"},
     } {
         lock := mustCreateLock(NewLocker(connection, testCase.config).CreateLock("x", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
         if key := lock.(*redisLock).key; testCase.expected != key {
             t.Fatalf("%s: expected the key %q, got %q", label, testCase.expected, key)
         }
     }
-
-    expectPanicNamingField(t, "LockerConfig.KeyPrefix", func() {
-        NewLocker(connection, LockerConfig{KeyPrefix: "legacy:", KeyPrefixDisabled: true})
-    })
 }
 
 func TestLocker_AnswersTheSharedLeaseMark(t *testing.T) {

@@ -117,6 +117,7 @@ A value deeper than `MaxDepth` maps, structs and lists is written as `...`, whil
 
 - [`DecodeExactJson(payload []byte, target any) error`](../../serializer/json_exact.go) — decodes as `json.Unmarshal` does, except that a key decoded into a struct field must equal its json name exactly, a key in another case left out like an unknown one; one pass over the payload, an interface holding a pointer followed as `json.Unmarshal` follows it, and a value that decodes itself handed its original bytes
 - [`EncodeMarkedJson(value any) ([]byte, error)`](../../serializer/json_exact.go) — encodes a value that encodes as an object with `"_melody": 4` before its own keys, refusing one that is not an object or already carries the key
+- [`ResolveSupportedFormatVersions(declared []serializercontract.FormatVersion, field string)`](../../serializer/json_exact.go) — resolves a declared list as the application resolves its own, nil the current version and `FormatVersion3`, an empty list the current version alone, a version without a translator or listed twice refused naming the field
 
 ### Manager (`serializer`)
 

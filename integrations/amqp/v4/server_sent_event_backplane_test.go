@@ -17,6 +17,7 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     amqp091 "github.com/rabbitmq/amqp091-go"
 )
 
@@ -1922,4 +1923,46 @@ func TestServerSentEventBackplane_AFailedPublishIsNotRetriedOnceTheCallersContex
     if 1 != dials.Load() {
         t.Fatalf("expected one dial and no retry, got %d", dials.Load())
     }
+}
+
+func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSupportedVersions(t *testing.T) {
+    thirdMajorMessage := []byte(`{"origin":"another-instance","topic":"orders","event":{"Id":"1","Event":"tick","Data":"from-v3","Retry":0}}`)
+
+    for _, testCase := range []struct {
+        name      string
+        supported []serializercontract.FormatVersion
+        delivered bool
+    }{
+        {name: "the default", supported: nil, delivered: true},
+        {name: "the current version alone", supported: []serializercontract.FormatVersion{serializercontract.FormatVersion4}, delivered: false},
+    } {
+        hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+        backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{Logger: &recordingBackplaneLogger{}, SupportedFormatVersions: testCase.supported})
+
+        subscriber := subscribeTestTopic(t, hub, "orders")
+
+        backplane.handle(thirdMajorMessage)
+
+        select {
+        case event := <-subscriber.Events():
+            if false == testCase.delivered || "from-v3" != event.Data || "tick" != event.Event || "1" != event.Id {
+                t.Fatalf("%s: unexpected delivery %+v", testCase.name, event)
+            }
+        case <-time.After(200 * time.Millisecond):
+            if true == testCase.delivered {
+                t.Fatalf("%s: expected the third major's message delivered", testCase.name)
+            }
+        }
+
+        hub.Unsubscribe(subscriber)
+        _ = backplane.CloseWithContext(context.Background())
+    }
+}
+
+func TestNewServerSentEventBackplane_RefusesASupportedFormatVersionWithoutATranslatorNamingTheField(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+
+    expectPanicNamingField(t, "ServerSentEventBackplaneConfig.SupportedFormatVersions", func() {
+        NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{SupportedFormatVersions: []serializercontract.FormatVersion{2}})
+    })
 }

@@ -3,17 +3,19 @@ package rueidis
 import (
     "context"
     "errors"
+    "fmt"
     "strings"
     "sync"
     "testing"
     "time"
 
-    redisclient "github.com/redis/rueidis"
-
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
+    redisclient "github.com/redis/rueidis"
+    "github.com/redis/rueidis"
 )
 
 func TestServerSentEventBackplane_ReplicatesBroadcastToAnotherInstance(t *testing.T) {
@@ -512,4 +514,58 @@ func TestServerSentEventBackplane_ASubscriptionThatLivedTheInitialBackoffResetsT
 
         time.Sleep(5 * time.Millisecond)
     }
+}
+
+func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSupportedVersions(t *testing.T) {
+    client := newTokenStoreClient(t)
+    thirdMajorMessage := `{"origin":"another-instance","topic":"orders","event":{"Id":"1","Event":"tick","Data":"from-v3","Retry":0}}`
+
+    for _, testCase := range []struct {
+        name      string
+        supported []serializercontract.FormatVersion
+        delivered bool
+    }{
+        {name: "the default", supported: nil, delivered: true},
+        {name: "the current version alone", supported: []serializercontract.FormatVersion{serializercontract.FormatVersion4}, delivered: false},
+    } {
+        hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+        backplane := NewServerSentEventBackplane(newTestConnection(client), hub, ServerSentEventBackplaneConfig{Channel: "melody:sse:test:third-major", Logger: &capturingLogger{}, SupportedFormatVersions: testCase.supported})
+
+        subscriber := subscribeTestTopic(t, hub, "orders")
+        backplane.handle(rueidis.PubSubMessage{Message: thirdMajorMessage})
+
+        select {
+        case event := <-subscriber.Events():
+            if false == testCase.delivered || "from-v3" != event.Data || "tick" != event.Event || "1" != event.Id {
+                t.Fatalf("%s: unexpected delivery %+v", testCase.name, event)
+            }
+        case <-time.After(200 * time.Millisecond):
+            if true == testCase.delivered {
+                t.Fatalf("%s: expected the third major's message delivered", testCase.name)
+            }
+        }
+
+        hub.Unsubscribe(subscriber)
+        _ = backplane.CloseWithContext(context.Background())
+    }
+}
+
+func TestServerSentEventBackplane_PublishesTheMessageMarked(t *testing.T) {
+    payload, encodeErr := melodyhttp.EncodeServerSentEventBackplaneMessage(melodyhttp.ServerSentEventBackplaneMessage{Origin: "o", Topic: "t", Event: melodyhttp.ServerSentEvent{Data: "d"}})
+    if nil != encodeErr || `{"_melody":4,"origin":"o","topic":"t","event":{"id":"","event":"","data":"d","retry":0}}` != string(payload) {
+        t.Fatalf("unexpected wire %s %v", payload, encodeErr)
+    }
+}
+
+func TestNewServerSentEventBackplane_RefusesASupportedFormatVersionWithoutATranslatorNamingTheField(t *testing.T) {
+    client := newTokenStoreClient(t)
+
+    defer func() {
+        recovered := recover()
+        if nil == recovered || false == strings.Contains(fmt.Sprint(exception.LogContext(recovered.(error), exception.LogContextOptions{})), "ServerSentEventBackplaneConfig.SupportedFormatVersions") {
+            t.Fatalf("expected the field named in the refusal, got %v", recovered)
+        }
+    }()
+
+    NewServerSentEventBackplane(newTestConnection(client), melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ServerSentEventBackplaneConfig{SupportedFormatVersions: []serializercontract.FormatVersion{2}})
 }

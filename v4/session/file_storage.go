@@ -51,7 +51,7 @@ type FileStorageConfig struct {
     /* FileMode is the permission of the session file over a path, set exactly on every snapshot it writes, and the creation mode of the journal, which the process umask narrows: DefaultFileStorageFileMode when left out; permission bits only, the owner's read and write required, any bit of others refused; unused over an open handle. */
     FileMode os.FileMode
 
-    /* SupportedFormatVersions is the application's ApplicationConfig.SupportedFormatVersions, Kernel().SupportedFormatVersions(), the versions of the snapshot read at construction: a snapshot marked with the current version is read by its exact keys, and one without the marker, which the third major wrote, is read when FormatVersion3 is listed, with the legacy read warning on Logger, and refused otherwise; the next write stores it marked. Nil is the current version and FormatVersion3; a version without a translator or listed twice is refused naming the field. */
+    /* SupportedFormatVersions is the application's ApplicationConfig.SupportedFormatVersions, Kernel().SupportedFormatVersions(), the versions of the snapshot read at construction: a snapshot marked with the current version is read by its exact keys, and one without the marker, which the third major wrote, is read when FormatVersion3 is listed, with the legacy read warning on Logger, and refused otherwise; the construction rewrites it marked, over a path and over a handle alike. Nil is the current version and FormatVersion3; a version without a translator or listed twice is refused naming the field. */
     SupportedFormatVersions []serializercontract.FormatVersion
 
     /* DirectoryMode is the creation mode of every missing directory of the path, which the process umask narrows: DefaultFileStorageDirectoryMode when left out; permission bits only, the owner's read, write and search required, any bit of others refused; an existing directory keeps its own, and it is unused over an open handle. */
@@ -213,7 +213,7 @@ func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, jour
 
     removeOrphanSessionTemporaryFiles(trimmedPath)
 
-    decoded, err := readSessionFileAtPath(trimmedPath, format)
+    decoded, thirdMajor, err := readSessionFileAtPath(trimmedPath, format)
     if nil != err {
         return nil, err
     }
@@ -227,7 +227,8 @@ func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, jour
         modes:           modes,
     }
 
-    journalErr := storage.openJournal(journalEnabled, logger)
+    /* a snapshot of the third major is rewritten at once, so it is read through the translation once */
+    journalErr := storage.openJournal(journalEnabled, logger, thirdMajor)
     if nil != journalErr {
         return nil, journalErr
     }
@@ -236,11 +237,15 @@ func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, jour
 }
 
 /* replayed even with the journal off, so turning it off loses no write */
-func (instance *FileStorage) openJournal(journalEnabled bool, logger loggingcontract.Logger) error {
+func (instance *FileStorage) openJournal(journalEnabled bool, logger loggingcontract.Logger, rewriteSnapshot bool) error {
     journalPath := sessionJournalPath(instance.path)
 
     if false == journalEnabled {
         if _, statErr := os.Stat(journalPath); true == os.IsNotExist(statErr) {
+            if true == rewriteSnapshot {
+                return instance.flushLocked()
+            }
+
             return nil
         }
     }
@@ -260,7 +265,7 @@ func (instance *FileStorage) openJournal(journalEnabled bool, logger loggingcont
     reportSessionJournalReplay(logger, instance.path, replay)
 
     var settleErr error
-    if 0 < replay.replayed {
+    if 0 < replay.replayed || true == rewriteSnapshot {
         settleErr = instance.compactLocked()
     } else {
         settleErr = instance.resetJournalLocked(snapshotDigest)
@@ -294,9 +299,15 @@ func newFileStorageFromFile(fileInstance *os.File, clockInstance clockcontract.C
         return nil, handleErr
     }
 
-    decoded, err := readSessionFileFromHandle(fileInstance, format)
+    decoded, thirdMajor, err := readSessionFileFromHandle(fileInstance, format)
     if nil != err {
         return nil, err
+    }
+
+    if true == thirdMajor {
+        if rewriteErr := writeSessionFileInPlace(fileInstance, decoded); nil != rewriteErr {
+            return nil, rewriteErr
+        }
     }
 
     storage := &FileStorage{
@@ -678,14 +689,15 @@ type fileSessionSnapshot struct {
     Sessions map[string]fileSessionEntry `json:"sessions"`
 }
 
-func readSessionFileAtPath(path string, format sessionSnapshotFormat) (map[string]fileSessionEntry, error) {
+/* readSessionFileAtPath answers the sessions and whether the snapshot was the third major's, read through the translation */
+func readSessionFileAtPath(path string, format sessionSnapshotFormat) (map[string]fileSessionEntry, bool, error) {
     fileInstance, err := os.Open(path)
     if nil != err {
         if true == os.IsNotExist(err) {
-            return make(map[string]fileSessionEntry), nil
+            return make(map[string]fileSessionEntry), false, nil
         }
 
-        return nil, exception.NewError(
+        return nil, false, exception.NewError(
             "failed to open session storage file",
             exceptioncontract.Context{
                 "path": path,
@@ -699,44 +711,49 @@ func readSessionFileAtPath(path string, format sessionSnapshotFormat) (map[strin
     return readSessionFileFromHandle(fileInstance, format)
 }
 
-func readSessionFileFromHandle(fileInstance *os.File, format sessionSnapshotFormat) (map[string]fileSessionEntry, error) {
+func readSessionFileFromHandle(fileInstance *os.File, format sessionSnapshotFormat) (map[string]fileSessionEntry, bool, error) {
     _, err := fileInstance.Seek(0, io.SeekStart)
     if nil != err {
-        return nil, exception.NewError("failed to seek session storage file", nil, err)
+        return nil, false, exception.NewError("failed to seek session storage file", nil, err)
     }
 
     fileInfo, err := fileInstance.Stat()
     if nil != err {
-        return nil, exception.NewError("failed to stat session storage file", nil, err)
+        return nil, false, exception.NewError("failed to stat session storage file", nil, err)
     }
 
     decoded := make(map[string]fileSessionEntry)
 
     if 0 == fileInfo.Size() {
-        return decoded, nil
+        return decoded, false, nil
     }
 
     /* the first document alone: an in-place rewrite leaves no stale tail, but a single document is what was ever read */
     var document json.RawMessage
     err = json.NewDecoder(fileInstance).Decode(&document)
     if nil != err {
-        return nil, exception.NewError("failed to decode session storage file", nil, err)
+        return nil, false, exception.NewError("failed to decode session storage file", nil, err)
+    }
+
+    _, marked, markerErr := exactjson.ReadMarker(document, serializercontract.FormatMarkerKey)
+    if nil != markerErr && false == marked {
+        return nil, false, exception.NewError("session storage snapshot must be a JSON object", nil, markerErr)
     }
 
     if _, objectErr := exactjson.TopLevelKeys(document); nil != objectErr {
-        return nil, exception.NewError("session storage snapshot must be a JSON object", nil, objectErr)
+        return nil, false, exception.NewError("session storage snapshot must be a JSON object", nil, objectErr)
     }
 
     snapshot := fileSessionSnapshot{}
     if decodeErr := legacyv3.Decode(legacyv3.PayloadKindSessionSnapshot, document, &snapshot, format.supported, format.logger); nil != decodeErr {
-        return nil, exception.NewError("failed to decode session storage file", nil, decodeErr)
+        return nil, false, exception.NewError("failed to decode session storage file", nil, decodeErr)
     }
 
     if nil == snapshot.Sessions {
-        return nil, exception.NewError("session storage snapshot must hold its sessions as a JSON object", nil, nil)
+        return nil, false, exception.NewError("session storage snapshot must hold its sessions as a JSON object", nil, nil)
     }
 
-    return snapshot.Sessions, nil
+    return snapshot.Sessions, false == marked, nil
 }
 
 func encodeSessionSnapshot(snapshot map[string]fileSessionEntry) ([]byte, error) {

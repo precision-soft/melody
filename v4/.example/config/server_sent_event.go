@@ -7,9 +7,9 @@ import (
     melodywebsocket "github.com/precision-soft/melody/integrations/websocket/v4"
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
     "github.com/precision-soft/melody/v4/.example/route"
+    "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/subscriber"
     "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/.example/security"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
@@ -38,7 +38,8 @@ func (instance *Module) newServerSentEventHub(resolver melodycontainercontract.R
 
     if nil != connection {
         melodyrueidis.NewServerSentEventBackplane(connection, serverSentEventHub, melodyrueidis.ServerSentEventBackplaneConfig{
-            Logger: logger,
+            Logger:                  logger,
+            SupportedFormatVersions: melodyconfig.SupportedFormatVersionsFromRuntime(resolver.Runtime()),
         })
     }
 

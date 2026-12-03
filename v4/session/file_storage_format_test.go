@@ -42,6 +42,10 @@ func TestFileStorage_ReadsAThirdMajorSnapshotWarnsAndWritesItBackMarked(t *testi
     }
     t.Cleanup(func() { _ = storage.CloseWithContext(context.Background()) })
 
+    if constructed, _ := os.ReadFile(path); false == strings.HasPrefix(string(constructed), `{"_melody":4,"sessions":{`) {
+        t.Fatalf("expected the snapshot rewritten marked at construction, got %s", constructed)
+    }
+
     data, exists, loadErr := storage.Load(sessionRuntime(), "session-a")
     if nil != loadErr || false == exists || "three items" != data["cart"] {
         t.Fatalf("expected the third major's session read, got %v %t %v", data, exists, loadErr)
@@ -200,5 +204,68 @@ func TestReplaySessionJournal_AHeaderOrARecordWithoutTheMarkerReadsAsTheTornTail
         if _, unmarked := sessionById["unmarked"]; true == unmarked {
             t.Fatalf("%s: expected the unmarked record not applied", name)
         }
+    }
+}
+
+func TestFileStorage_RewritesAThirdMajorSnapshotMarkedAtConstructionWithTheJournalOn(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "session.json")
+    if writeErr := os.WriteFile(path, []byte(thirdMajorSessionSnapshot), 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    storage, storageErr := NewFileStorage(path, FileStorageConfig{Logger: &recordingJournalLogger{}})
+    if nil != storageErr {
+        t.Fatalf("unexpected construction error: %v", storageErr)
+    }
+    t.Cleanup(func() { _ = storage.CloseWithContext(context.Background()) })
+
+    content, _ := os.ReadFile(path)
+    if false == strings.HasPrefix(string(content), `{"_melody":4,"sessions":{"session-a":`) {
+        t.Fatalf("expected the snapshot rewritten marked at construction, got %s", content)
+    }
+
+    journal, _ := os.ReadFile(sessionJournalPath(path))
+    if false == strings.Contains(string(journal), digestOf(content)) {
+        t.Fatalf("expected the journal to extend the rewritten snapshot, got %s", journal)
+    }
+}
+
+func TestFileStorage_OverAHandleRewritesAThirdMajorSnapshotMarkedAtConstruction(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "session.json")
+    if writeErr := os.WriteFile(path, []byte(thirdMajorSessionSnapshot), 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    fileInstance, openErr := os.OpenFile(path, os.O_RDWR, 0o600)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    t.Cleanup(func() { _ = fileInstance.Close() })
+
+    if _, storageErr := NewFileStorageOverFile(fileInstance, FileStorageConfig{Logger: &recordingJournalLogger{}}); nil != storageErr {
+        t.Fatalf("unexpected construction error: %v", storageErr)
+    }
+
+    content, _ := os.ReadFile(path)
+    if false == strings.HasPrefix(string(content), `{"_melody":4,"sessions":{"session-a":`) {
+        t.Fatalf("expected the snapshot rewritten marked at construction, got %s", content)
+    }
+}
+
+func TestFileStorage_AMarkedSnapshotIsNotRewrittenAtConstruction(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "session.json")
+    marked := `{"_melody":4, "sessions":{}}`
+    if writeErr := os.WriteFile(path, []byte(marked), 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    storage, storageErr := NewFileStorage(path, FileStorageConfig{JournalDisabled: true})
+    if nil != storageErr {
+        t.Fatalf("unexpected construction error: %v", storageErr)
+    }
+    t.Cleanup(func() { _ = storage.CloseWithContext(context.Background()) })
+
+    if content, _ := os.ReadFile(path); marked != string(content) {
+        t.Fatalf("expected a marked snapshot left as it was, got %s", content)
     }
 }

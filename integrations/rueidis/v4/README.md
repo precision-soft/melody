@@ -105,7 +105,6 @@ Every door is one Lua round trip on the caller's runtime context, capped at the 
 An `Acquire` whose reply was lost gives back, detached and best-effort, the lease it may have taken; when that give-back fails as well, the key keeps a token this handle no longer knows, and the same handle is refused like any other until the ttl lapses — the cost of a lost reply is one lost round, bounded by the ttl.
 
 - [`LockerConfig.KeyPrefix`](./lock.go) — opens every lock's key, used verbatim: `<namespace>:lock:` when left out, so applications sharing a store never take each other's locks and no lock lands on a key of another type.
-- [`LockerConfig.KeyPrefixDisabled`](./lock.go) — keys a lock by its bare name, as the third major did: the door of a rolling deploy whose replicas still lock bare keys must exclude them; refused beside a `KeyPrefix`, naming both fields.
 - [`LockerConfig.CallTimeout`](./lock.go) — bounds one round trip of `Acquire`, `Release` and `Refresh`: 1s when left out, at least 1ms, unlimited refused, a value outside the rule panicking at `NewLocker` naming the field. Unbounded, a store that accepts connections but stops answering holds each call for the client's own connection timeout — five seconds at the provider's default — which is what a readiness handler taking the lock on the request path, or a leader gate campaigning on the caller's context, then waits on every attempt; melody's http kernel attaches no deadline to a request.
 
 ## Token store
@@ -174,6 +173,8 @@ rateLimit := middleware.RateLimitMiddleware(limiter, middleware.RateLimitConfig{
 ## Server-Sent Event backplane
 
 [`NewServerSentEventBackplane(connection, hub, ServerSentEventBackplaneConfig)`](./server_sent_event_backplane.go) makes the core `http.ServerSentEventHub` fan its broadcasts out across every application instance behind a load balancer over a Redis pub/sub channel — without it, a `Broadcast` reaches only the clients connected to the instance that emitted it. Each broadcast is published to a shared channel tagged with a per-instance random origin; a dedicated subscription forwards the events of other instances into the hub via `DeliverLocal` and skips the echo of its own origin, so nothing is delivered twice. The subscription re-subscribes with bounded backoff after a connection drop. The same hub backs the WebSocket integration, so both transports fan out cluster-wide.
+
+The wire is `http.ServerSentEventBackplaneMessage`, marked with the format version and read by its exact keys. `ServerSentEventBackplaneConfig.SupportedFormatVersions` is the application's `Kernel().SupportedFormatVersions()`: a message an instance of the third major published, its event under the Go field names, is translated when `FormatVersion3` is listed, nil being the current version and `FormatVersion3`, and dropped as undecodable otherwise; a version without a translator or listed twice panics at `NewServerSentEventBackplane` naming the field.
 
 ```go
 hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})

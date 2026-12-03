@@ -130,7 +130,7 @@ func journalRecordCount(t *testing.T, path string) int {
 func readSnapshot(t *testing.T, path string) map[string]fileSessionEntry {
     t.Helper()
 
-    snapshot, readErr := readSessionFileAtPath(path, sessionSnapshotFormat{})
+    snapshot, _, readErr := readSessionFileAtPath(path, sessionSnapshotFormat{})
     if nil != readErr {
         t.Fatalf("unexpected snapshot read error: %v", readErr)
     }
@@ -149,8 +149,8 @@ func mustSave(t *testing.T, storage *FileStorage, sessionId string, data map[str
 func TestFileStorage_Journal_ASaveAppendsOneRecordAndLeavesTheSnapshotUntouched(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
 
-    if writeErr := os.WriteFile(path, []byte("{\"third\":{\"data\":{\"user\":\"v3\"},\"expiresAt\":0}}\n"), 0600); nil != writeErr {
-        t.Fatalf("could not seed the third major's snapshot: %v", writeErr)
+    if writeErr := os.WriteFile(path, []byte("{\"_melody\":4,\"sessions\":{\"third\":{\"data\":{\"user\":\"v3\"},\"expiresAt\":0}}}\n"), 0600); nil != writeErr {
+        t.Fatalf("could not seed the snapshot: %v", writeErr)
     }
 
     before, _ := os.ReadFile(path)
@@ -159,7 +159,7 @@ func TestFileStorage_Journal_ASaveAppendsOneRecordAndLeavesTheSnapshotUntouched(
     defer storage.CloseWithContext(context.Background())
 
     if _, exists, _ := storage.Load(sessionRuntime(), "third"); false == exists {
-        t.Fatalf("expected the third major's snapshot to be read as is")
+        t.Fatalf("expected the snapshot to be read as is")
     }
 
     mustSave(t, storage, "fresh", map[string]any{"user": "v4"})
@@ -699,7 +699,8 @@ func TestFileStorage_Journal_AJournalBehindASnapshotAnotherBuildRewroteIsDiscard
     mustSave(t, storage, "resurrected", map[string]any{"user": "admin"})
     _ = storage.journal.Close()
 
-    if writeErr := os.WriteFile(path, []byte("{}\n"), 0600); nil != writeErr {
+    otherBuildSnapshot := []byte("{\"_melody\":4,\"sessions\":{}}\n")
+    if writeErr := os.WriteFile(path, otherBuildSnapshot, 0600); nil != writeErr {
         t.Fatalf("could not stand in for the other build: %v", writeErr)
     }
 
@@ -714,7 +715,7 @@ func TestFileStorage_Journal_AJournalBehindASnapshotAnotherBuildRewroteIsDiscard
         t.Fatalf("expected one warning naming one discarded record, got %+v", logger.records)
     }
 
-    if 0 != journalRecordCount(t, path) || false == strings.HasPrefix(mustReadJournal(t, path), string(encodeSessionJournalHeader(digestOf([]byte("{}\n"))))) {
+    if 0 != journalRecordCount(t, path) || false == strings.HasPrefix(mustReadJournal(t, path), string(encodeSessionJournalHeader(digestOf(otherBuildSnapshot)))) {
         t.Fatalf("expected the journal reset to a header naming the snapshot on disk, got %q", mustReadJournal(t, path))
     }
 }

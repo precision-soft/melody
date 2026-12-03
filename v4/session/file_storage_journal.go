@@ -136,7 +136,7 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
     headerEnd := bytes.IndexByte(content, '\n')
     header := sessionJournalHeader{}
 
-    /* a header or a record without the format marker, or spelled in another case, reads as the torn tail: no earlier major kept a journal */
+    /* a header or a record without the format marker reads as the torn tail, no earlier major having kept a journal, and so does one whose operation, id or snapshot is spelled in another case; any other key in another case is left out like an unknown one */
     if -1 == headerEnd || nil != legacyv3.Decode(legacyv3.PayloadKindSessionJournalHeader, content[:headerEnd], &header, nil, nil) || sessionJournalOperationHeader != header.Operation {
         return sessionJournalReplay{tailCut: 0 < len(content), reset: true}, nil
     }

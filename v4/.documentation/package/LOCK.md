@@ -64,7 +64,7 @@ Redis-backed (`integrations/rueidis`):
 locker := rueidis.NewLocker(connection, rueidis.LockerConfig{})
 ```
 
-A lock of the redis locker is keyed `<namespace>:lock:<name>`, the connection's application namespace opening it, so applications sharing a store never take each other's locks; `LockerConfig.KeyPrefix` sets the prefix verbatim and `LockerConfig.KeyPrefixDisabled` keys a lock by its bare name, the door of a rolling deploy beside replicas still on bare keys.
+A lock of the redis locker is keyed `<namespace>:lock:<name>`, the connection's application namespace opening it, so applications sharing a store never take each other's locks; `LockerConfig.KeyPrefix` sets the prefix verbatim. A replica of the third major locks the bare name, so a job under a redis lock is upgraded by stopping every replica of the third major first.
 
 MySQL-backed (`integrations/bunorm/mysql`):
 

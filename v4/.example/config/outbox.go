@@ -15,6 +15,7 @@ import (
     melodylock "github.com/precision-soft/melody/v4/lock"
     melodylockcontract "github.com/precision-soft/melody/v4/lock/contract"
     melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
+    melodyserializer "github.com/precision-soft/melody/v4/serializer"
     bun "github.com/uptrace/bun"
 )
 
@@ -123,8 +124,9 @@ func (instance *outboxNoticeCodec) Decode(typeName string, payload []byte) (any,
         return nil, exception.NewError("outbox notice codec: unknown type", map[string]any{"type": typeName}, nil)
     }
 
+    /* read by its exact keys, as every other reader of the row would match them */
     var notice message.OutboxNotice
-    if unmarshalErr := json.Unmarshal(payload, &notice); nil != unmarshalErr {
+    if unmarshalErr := melodyserializer.DecodeExactJson(payload, &notice); nil != unmarshalErr {
         return nil, unmarshalErr
     }
 
