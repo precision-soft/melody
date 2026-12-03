@@ -13,6 +13,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     redisclient "github.com/redis/rueidis"
     "github.com/redis/rueidis"
@@ -529,7 +530,8 @@ func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSu
         {name: "the current version alone", supported: []serializercontract.FormatVersion{serializercontract.FormatVersion4}, delivered: false},
     } {
         hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-        backplane := NewServerSentEventBackplane(newTestConnection(client), hub, ServerSentEventBackplaneConfig{Channel: "melody:sse:test:third-major", Logger: &capturingLogger{}, SupportedFormatVersions: testCase.supported})
+        logger := &capturingLogger{}
+        backplane := NewServerSentEventBackplane(newTestConnection(client), hub, ServerSentEventBackplaneConfig{Channel: "melody:sse:test:third-major", Logger: logger, SupportedFormatVersions: testCase.supported})
 
         subscriber := subscribeTestTopic(t, hub, "orders")
         backplane.handle(rueidis.PubSubMessage{Message: thirdMajorMessage})
@@ -542,6 +544,15 @@ func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSu
         case <-time.After(200 * time.Millisecond):
             if true == testCase.delivered {
                 t.Fatalf("%s: expected the third major's message delivered", testCase.name)
+            }
+        }
+
+        /* a refused message is journaled by the decoding at most once a minute, never as a decode error per message */
+        backplane.handle(rueidis.PubSubMessage{Message: thirdMajorMessage})
+        backplane.handle(rueidis.PubSubMessage{Message: thirdMajorMessage})
+        for _, record := range logger.records {
+            if loggingcontract.LevelError == record.level {
+                t.Fatalf("%s: expected no error line for a third-major message, got %q", testCase.name, record.message)
             }
         }
 

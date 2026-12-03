@@ -528,25 +528,71 @@ func TestInMemoryTransport_ADelayedRequeueAfterCloseIsRefused(t *testing.T) {
 
 func TestInMemoryTransport_CloseAnswersTheContextsCauseWhenARequeueOutlivesIt(t *testing.T) {
     transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4)})
-    runtimeInstance, _ := newTestRuntimeWithRecordingLogger()
 
-    /* the requeue's goroutine is held on the read lock the close takes as a writer, so it cannot journal before the deadline */
     blocked := make(chan struct{})
-    transport.requeues.Add(1)
+    transport.addRequeue()
     go func() {
         <-blocked
-        transport.requeues.Done()
+        transport.doneRequeue()
     }()
     defer close(blocked)
 
-    if nackErr := transport.Nack(runtimeInstance, NewEnvelope(taskCreated{TaskId: 1}, nil), messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
-        t.Fatalf("unexpected nack error: %v", nackErr)
+    closeCause := errors.New("the shutdown budget ran out")
+    closeContext, cancel := context.WithCancelCause(context.Background())
+    cancel(closeCause)
+
+    if closeErr := transport.CloseWithContext(closeContext); false == errors.Is(closeErr, closeCause) {
+        t.Fatalf("expected the context's cause as the close's cause, got %v", closeErr)
+    }
+}
+
+func TestInMemoryTransport_CloseUnderAnEndedContextWithNothingPendingAnswersNil(t *testing.T) {
+    endedContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    for attempt := 0; attempt < 500; attempt++ {
+        transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4)})
+
+        if closeErr := transport.CloseWithContext(endedContext); nil != closeErr {
+            t.Fatalf("attempt %d: expected nil from a close with nothing pending, got %v", attempt, closeErr)
+        }
+
+        if closeErr := transport.CloseWithContext(endedContext); nil != closeErr {
+            t.Fatalf("attempt %d: expected nil from a second close with nothing pending, got %v", attempt, closeErr)
+        }
+    }
+}
+
+func TestInMemoryTransport_AHandBackParkedAtCloseIsJournaledBeforeTheCloseAnswers(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(0)})
+    runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
+
+    stoppedContext, stop := context.WithCancel(context.Background())
+    if _, receiveErr := transport.Receive(runtime.WithContext(runtimeInstance, stoppedContext)); nil != receiveErr {
+        t.Fatalf("receive: %v", receiveErr)
     }
 
-    closeContext, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-    defer cancel()
+    go func() {
+        _ = transport.Send(runtimeInstance, NewEnvelope(taskCreated{TaskId: 7}, nil))
+    }()
 
-    if closeErr := transport.CloseWithContext(closeContext); false == errors.Is(closeErr, context.DeadlineExceeded) {
-        t.Fatalf("expected the deadline as the close's cause, got %v", closeErr)
+    time.Sleep(20 * time.Millisecond)
+    stop()
+
+    deadline := time.Now().Add(2 * time.Second)
+    for 0 == transport.pendingRequeues.Load() {
+        if time.Now().After(deadline) {
+            t.Fatalf("expected the stopped subscription's delivery handed back and counted")
+        }
+
+        time.Sleep(time.Millisecond)
+    }
+
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if false == logger.hasMessageContaining("dropped a delivery its stopped subscription took") {
+        t.Fatalf("expected the hand-back parked at close journaled by the time the close answered")
     }
 }

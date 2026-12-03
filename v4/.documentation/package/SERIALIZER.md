@@ -105,6 +105,7 @@ A value deeper than `MaxDepth` maps, structs and lists is written as `...`, whil
 - [`FormatMarkerKey`](../../serializer/contract/format_version.go) — `_melody`, the top-level key a marked payload carries its version under
 - [`ErrFormatVersionRefused`](../../serializer/contract/format_version.go) — a payload whose version is not supported, a marker that is not an integer or is written twice, or an unmarked payload of a kind with no third-major form or with `FormatVersion3` not listed
 - [`LegacyFormatReadWarningMessage`](../../serializer/contract/format_version.go) — the warning written once a third-major payload was read and translated, at most once a minute per payload kind for the whole process
+- [`LegacyFormatRefusedWarningMessage`](../../serializer/contract/format_version.go) — the warning written when a payload is refused by its format version, at most once a minute per payload kind for the whole process; the read still answers `ErrFormatVersionRefused` each time
 
 ### Serializers (`serializer`)
 

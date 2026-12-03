@@ -59,7 +59,7 @@ func withClock(t *testing.T, current *time.Time) {
 
     warnedAtMutex.Lock()
     previousWarnedAt := warnedAt
-    warnedAt = map[PayloadKind]time.Time{}
+    warnedAt = map[warningKey]time.Time{}
     warnedAtMutex.Unlock()
 
     previousNow := now
@@ -330,5 +330,64 @@ func TestDecode_AnUnmarkedSnapshotWhoseEntriesAreNotThirdMajorSessionsIsRefused(
         if decodeErr := Decode(PayloadKindSessionSnapshot, []byte(payload), &snapshot, DefaultSupportedFormatVersions(), nil); nil == decodeErr {
             t.Fatalf("%s: expected the snapshot refused, got %+v", payload, snapshot)
         }
+    }
+}
+
+func TestDecode_ARefusedVersionWritesItsWarningOnceAMinutePerKindApartFromTheReadWarning(t *testing.T) {
+    current := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+    withClock(t, &current)
+    logger := &legacyLogger{}
+
+    refusedWarnings := func() []legacyRecord {
+        found := []legacyRecord{}
+        for _, record := range logger.warnings() {
+            if serializercontract.LegacyFormatRefusedWarningMessage == record.message {
+                found = append(found, record)
+            }
+        }
+
+        return found
+    }
+
+    currentOnly := []serializercontract.FormatVersion{serializercontract.FormatVersionCurrent}
+    for attempt := 0; attempt < 3; attempt++ {
+        var wire legacyWireEvent
+        if decodeErr := Decode(PayloadKindServerSentEvent, []byte(`{"origin":"o","topic":"t","event":{"Event":"e"}}`), &wire, currentOnly, logger); false == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) {
+            t.Fatalf("attempt %d: expected the unmarked payload refused, got %v", attempt, decodeErr)
+        }
+    }
+
+    var marked legacyWireEvent
+    if decodeErr := Decode(PayloadKindServerSentEvent, []byte(`{"_melody":5,"origin":"o"}`), &marked, currentOnly, logger); false == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) {
+        t.Fatalf("expected a later version refused, got %v", decodeErr)
+    }
+
+    if warnings := refusedWarnings(); 1 != len(warnings) || string(PayloadKindServerSentEvent) != warnings[0].context["kind"] || 3 != warnings[0].context["version"] {
+        t.Fatalf("expected one refusal warning naming the kind and the version within the interval, got %+v", warnings)
+    }
+
+    var translated legacyWireEvent
+    if decodeErr := Decode(PayloadKindServerSentEvent, []byte(`{"origin":"o","topic":"t","event":{"Event":"e"}}`), &translated, DefaultSupportedFormatVersions(), logger); nil != decodeErr {
+        t.Fatalf("unexpected decode error: %v", decodeErr)
+    }
+
+    readWarnings := 0
+    for _, record := range logger.warnings() {
+        if serializercontract.LegacyFormatReadWarningMessage == record.message {
+            readWarnings++
+        }
+    }
+
+    if 1 != readWarnings {
+        t.Fatalf("expected the refusal warning not to quiet the read warning, got %d read warnings", readWarnings)
+    }
+
+    current = current.Add(LegacyReadWarningInterval)
+
+    var later legacyWireEvent
+    _ = Decode(PayloadKindServerSentEvent, []byte(`{"origin":"o"}`), &later, currentOnly, logger)
+
+    if warnings := refusedWarnings(); 2 != len(warnings) {
+        t.Fatalf("expected the refusal warning written again once the interval ran out, got %d", len(warnings))
     }
 }

@@ -1937,7 +1937,8 @@ func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSu
         {name: "the current version alone", supported: []serializercontract.FormatVersion{serializercontract.FormatVersion4}, delivered: false},
     } {
         hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-        backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{Logger: &recordingBackplaneLogger{}, SupportedFormatVersions: testCase.supported})
+        logger := &recordingBackplaneLogger{}
+        backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{Logger: logger, SupportedFormatVersions: testCase.supported})
 
         subscriber := subscribeTestTopic(t, hub, "orders")
 
@@ -1953,6 +1954,18 @@ func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSu
                 t.Fatalf("%s: expected the third major's message delivered", testCase.name)
             }
         }
+
+        /* a refused message is journaled by the decoding at most once a minute, never as a decode error per message */
+        backplane.handle(thirdMajorMessage)
+        backplane.handle(thirdMajorMessage)
+        logger.mutex.Lock()
+        for _, message := range logger.messages {
+            if true == strings.Contains(message, "could not decode") {
+                logger.mutex.Unlock()
+                t.Fatalf("%s: expected no decode error line for a third-major message, got %q", testCase.name, message)
+            }
+        }
+        logger.mutex.Unlock()
 
         hub.Unsubscribe(subscriber)
         _ = backplane.CloseWithContext(context.Background())

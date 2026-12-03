@@ -1673,3 +1673,61 @@ func TestExitFileLogger_HandsTheWriterTheKernelModes(t *testing.T) {
         }
     }
 }
+
+func TestApplicationRegisterHttpSession_AStorageThatRefusesIsTheManagersErrorNotAPanic(t *testing.T) {
+    applicationInstance := newSessionTtlTestApplication(t, "30m")
+
+    refusal := errors.New("the session file's format version is refused")
+    applicationInstance.RegisterService(
+        session.ServiceSessionStorage,
+        func(resolver containercontract.Resolver) (sessioncontract.Storage, error) {
+            return nil, refusal
+        },
+        container.RegisterOptions{},
+    )
+
+    registerSessionCollaborators(applicationInstance)
+    applicationInstance.registerHttpSession()
+
+    _, resolveErr := container.FromResolver[sessioncontract.Manager](t.Context(), applicationInstance.kernel.ServiceContainer(), session.ServiceSessionManager)
+    if false == errors.Is(resolveErr, refusal) || true == strings.Contains(resolveErr.Error(), "panicked") {
+        t.Fatalf("expected the storage's refusal answered as the manager's error, without a panic, got %v", resolveErr)
+    }
+}
+
+func TestApplicationRegisterCache_ABackendOrASerializerThatRefusesIsTheCachesErrorNotAPanic(t *testing.T) {
+    for _, refusingService := range []string{cache.ServiceCacheBackend, cache.ServiceCacheSerializer} {
+        applicationInstance := newSessionTtlTestApplication(t, "30m")
+        refusal := errors.New("refused: " + refusingService)
+
+        applicationInstance.RegisterService(
+            cache.ServiceCacheSerializer,
+            func(resolver containercontract.Resolver) (cachecontract.Serializer, error) {
+                if cache.ServiceCacheSerializer == refusingService {
+                    return nil, refusal
+                }
+
+                return cache.NewJsonSerializer(), nil
+            },
+            container.RegisterOptions{},
+        )
+        applicationInstance.RegisterService(
+            cache.ServiceCacheBackend,
+            func(resolver containercontract.Resolver) (cachecontract.Backend, error) {
+                if cache.ServiceCacheBackend == refusingService {
+                    return nil, refusal
+                }
+
+                return cache.NewInMemoryBackend(cache.InMemoryBackendConfig{MaxItems: bound.Of(8), CleanupInterval: bound.Of(time.Hour), Clock: clock.NewSystemClock()}), nil
+            },
+            container.RegisterOptions{},
+        )
+
+        applicationInstance.registerCache()
+
+        _, resolveErr := container.FromResolver[cachecontract.Cache](t.Context(), applicationInstance.kernel.ServiceContainer(), cache.ServiceCache)
+        if false == errors.Is(resolveErr, refusal) || true == strings.Contains(resolveErr.Error(), "panicked") {
+            t.Fatalf("%s: expected the refusal answered as the cache's error, without a panic, got %v", refusingService, resolveErr)
+        }
+    }
+}

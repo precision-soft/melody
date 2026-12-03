@@ -490,8 +490,16 @@ func (instance *Application) registerCache() {
         instance.RegisterService(
             cache.ServiceCache,
             func(resolver containercontract.Resolver) (cachecontract.Cache, error) {
-                backend := cache.CacheBackendMustFromResolver(resolver.Runtime().Context(), resolver)
-                serializerInstance := cache.CacheSerializerMustFromResolver(resolver.Runtime().Context(), resolver)
+                /* the error forms: a backend or a serializer the application registered may refuse, and its refusal is this provider's error, not a panic */
+                backend, backendErr := container.FromResolver[cachecontract.Backend](resolver.Runtime().Context(), resolver, cache.ServiceCacheBackend)
+                if nil != backendErr {
+                    return nil, backendErr
+                }
+
+                serializerInstance, serializerErr := container.FromResolver[cachecontract.Serializer](resolver.Runtime().Context(), resolver, cache.ServiceCacheSerializer)
+                if nil != serializerErr {
+                    return nil, serializerErr
+                }
 
                 return cache.NewManager(
                     backend,
@@ -529,7 +537,12 @@ func (instance *Application) registerHttpSession() {
             session.ServiceSessionManager,
             func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
                 resolutionContext := resolver.Runtime().Context()
-                storage := session.SessionStorageMustFromResolver(resolutionContext, resolver)
+                /* the error form: a storage the application registered may refuse, a session file of an unsupported format version among others, and its refusal is this provider's error, not a panic */
+                storage, storageErr := container.FromResolver[sessioncontract.Storage](resolutionContext, resolver, session.ServiceSessionStorage)
+                if nil != storageErr {
+                    return nil, storageErr
+                }
+
                 resolvedConfiguration := config.ConfigMustFromResolver(resolutionContext, resolver)
 
                 /* the clock the storage resolves: the tombstone record and the entry expiry are two halves of one lifetime */

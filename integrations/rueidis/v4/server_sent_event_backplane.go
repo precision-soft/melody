@@ -212,6 +212,11 @@ func (instance *ServerSentEventBackplane) listen() {
 func (instance *ServerSentEventBackplane) handle(message rueidis.PubSubMessage) {
     wire, unmarshalErr := melodyhttp.DecodeServerSentEventBackplaneMessage([]byte(message.Message), instance.supportedFormatVersions, instance.logger)
     if nil != unmarshalErr {
+        /* a refused version was journaled by the decoding, at most once a minute, so a peer of an unsupported major is not a line per event */
+        if true == errors.Is(unmarshalErr, serializercontract.ErrFormatVersionRefused) {
+            return
+        }
+
         instance.logError("redis sse backplane could not decode an event", unmarshalErr)
 
         return

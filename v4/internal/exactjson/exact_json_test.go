@@ -593,3 +593,46 @@ func TestDecode_AFieldOfAStructEmbeddedTwiceAtOneDepthCancelsAsInEncodingJson(t 
         t.Fatalf("expected the ambiguous field left out as encoding/json leaves it, got %+v against %+v", exact, plain)
     }
 }
+
+type ExactPromotedDecoder struct {
+    Name     string `json:"name"`
+    received string
+}
+
+func (instance *ExactPromotedDecoder) UnmarshalJSON(payload []byte) error {
+    instance.received = string(payload)
+
+    return nil
+}
+
+func TestDecode_AnUnnamedFieldThatPromotesADecoderIsDecodedFieldByFieldAsJsonUnmarshalDecodesIt(t *testing.T) {
+    type holder struct {
+        Field struct {
+            *ExactPromotedDecoder
+        } `json:"field"`
+    }
+
+    var exact holder
+    var plain holder
+    payload := []byte(`{"field":{"name":"exact"}}`)
+    if decodeErr := Decode(payload, &exact); nil != decodeErr {
+        t.Fatalf("unexpected decode error: %v", decodeErr)
+    }
+
+    if unmarshalErr := json.Unmarshal(payload, &plain); nil != unmarshalErr {
+        t.Fatalf("unexpected unmarshal error: %v", unmarshalErr)
+    }
+
+    if nil == exact.Field.ExactPromotedDecoder || "exact" != exact.Field.Name || "" != exact.Field.received || plain.Field.Name != exact.Field.Name {
+        t.Fatalf("expected the field decoded by its promoted fields as json.Unmarshal decodes it, got %+v against %+v", exact.Field.ExactPromotedDecoder, plain.Field.ExactPromotedDecoder)
+    }
+
+    var otherCase holder
+    if decodeErr := Decode([]byte(`{"field":{"NAME":"other case"}}`), &otherCase); nil != decodeErr {
+        t.Fatalf("unexpected decode error: %v", decodeErr)
+    }
+
+    if nil != otherCase.Field.ExactPromotedDecoder && ("" != otherCase.Field.Name || "" != otherCase.Field.received) {
+        t.Fatalf("expected the key in another case ignored, got %+v", otherCase.Field.ExactPromotedDecoder)
+    }
+}

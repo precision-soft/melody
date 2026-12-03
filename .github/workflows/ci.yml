@@ -232,10 +232,9 @@ jobs:
                         TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys \
                         TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider \
                         TestRegisterServerSentEventHubService_ClosesTheHubBeforeTheRedisConnectionItsBackplaneCaptured \
-                        TestOutboxSchema_EnsureSchemaAddsTheSendTimeOnMySql \
+                        TestOutboxSchema_ACreatedTableHoldsEveryColumnAndAnExistingOneIsNotAlteredOnMySql \
                         TestOutboxSchema_ACreatedTableHoldsALongBlobPayloadAndAnExistingOneIsLeftOnMySql \
                         TestAuditSchema_EnsureSchemaIndexesTheTrailByRowAndByTransactionOnMySql \
-                        TestOutboxSchema_EnsureSchemaAddsTheHeadersAndTheTransportOnMySql \
                         TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql \
                         TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue)
                     echo "::endgroup::"

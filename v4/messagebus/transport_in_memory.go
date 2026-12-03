@@ -3,6 +3,7 @@ package messagebus
 import (
     "context"
     "sync"
+    "sync/atomic"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -69,8 +70,10 @@ type InMemoryTransport struct {
     /* sendMutex lets CloseWithContext close the queue without racing a send: every send holds it as a reader across its closed-check and the send, and CloseWithContext holds it as the writer around close(queue), after closing done. The queue is closed so every subscription's stream sees the end of stream. */
     sendMutex sync.RWMutex
 
-    /* requeues counts the delayed requeues still waiting on a goroutine, each added under sendMutex as a reader after the closed check, so CloseWithContext, which takes the writer after closing done, waits for every one it can see */
+    /* requeues counts the delayed requeues and the hand-backs still waiting on a goroutine, each added under sendMutex as a reader after the closed check, so CloseWithContext, which takes the writer after closing done, waits for every one it can see */
     requeues sync.WaitGroup
+    /* pendingRequeues mirrors requeues as a count CloseWithContext can read, so a close with nothing pending answers nil even under a context that already ended */
+    pendingRequeues atomic.Int64
 
     logger loggingcontract.Logger
 
@@ -154,12 +157,45 @@ func (instance *InMemoryTransport) forward(
                     return
                 }
 
-                go instance.handBack(envelopeInstance, logger)
+                instance.startHandBack(envelopeInstance, logger)
 
                 return
             }
         }
     }
+}
+
+/* startHandBack counts the hand-back like a delayed requeue, under the read lock after the closed check, so CloseWithContext waits for it to journal its drop; once the transport is closed the drop is journaled at once */
+func (instance *InMemoryTransport) startHandBack(envelopeInstance messagebuscontract.Envelope, logger loggingcontract.Logger) {
+    instance.sendMutex.RLock()
+
+    select {
+    case <-instance.done:
+        instance.sendMutex.RUnlock()
+        instance.handBack(envelopeInstance, logger)
+
+        return
+    default:
+    }
+
+    instance.addRequeue()
+    instance.sendMutex.RUnlock()
+
+    go func() {
+        defer instance.doneRequeue()
+
+        instance.handBack(envelopeInstance, logger)
+    }()
+}
+
+func (instance *InMemoryTransport) addRequeue() {
+    instance.pendingRequeues.Add(1)
+    instance.requeues.Add(1)
+}
+
+func (instance *InMemoryTransport) doneRequeue() {
+    instance.pendingRequeues.Add(-1)
+    instance.requeues.Done()
 }
 
 /* handBack returns a delivery no consumer received to the queue, waiting for room or for the transport's close, which journals the drop */
@@ -200,6 +236,11 @@ func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context
         closeContext = context.Background()
     }
 
+    /* no requeue is counted once done is closed, so a zero here is final */
+    if 0 == instance.pendingRequeues.Load() {
+        return nil
+    }
+
     requeuesDone := make(chan struct{})
     go func() {
         instance.requeues.Wait()
@@ -210,6 +251,10 @@ func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context
     case <-requeuesDone:
         return nil
     case <-closeContext.Done():
+        if 0 == instance.pendingRequeues.Load() {
+            return nil
+        }
+
         return exception.NewError("in-memory transport closed before its delayed requeues journaled their drop", nil, context.Cause(closeContext))
     }
 }
@@ -305,10 +350,10 @@ func (instance *InMemoryTransport) startRequeueAfter(
     default:
     }
 
-    instance.requeues.Add(1)
+    instance.addRequeue()
 
     go func() {
-        defer instance.requeues.Done()
+        defer instance.doneRequeue()
 
         instance.requeueAfter(envelopeInstance, delay, logger)
     }()

@@ -24,3 +24,6 @@ var ErrFormatVersionRefused = errors.New("the payload's format version is refuse
 
 /* LegacyFormatReadWarningMessage is the warning a read of a payload in the third major's format writes once it was translated, at most once a minute per payload kind, its context naming the kind and the version read. */
 const LegacyFormatReadWarningMessage = "a payload in the third major's format was read and translated"
+
+/* LegacyFormatRefusedWarningMessage is the warning a read writes when it refuses a payload by its format version, at most once a minute per payload kind, its context naming the kind and the version refused; the read still answers ErrFormatVersionRefused each time. */
+const LegacyFormatRefusedWarningMessage = "a payload in a format version this application does not support was refused"

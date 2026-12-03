@@ -32,6 +32,9 @@
 #   - V4 SHUTDOWN        built binaries beside their own .env: one SIGINT, the mysql handles closed on exit, the
 #                        trace flushed by the teardown and named by the route's pattern, the teardown budget and the
 #                        http shutdown timeout with the refusals that bound them
+#   - V4 UPGRADE         a session file the third major's own FileStorage wrote is read by a built v4 binary: the
+#                        session it carries stays signed in, the file is rewritten marked and one read warning
+#                        names its kind
 #
 # The checks run inside the dev container, through the helpers in common.sh; the supervised v4 example answers
 # at EXAMPLE_V4_BASE_URL over compose DNS and writes its journal under v4/.example/var, which both containers mount.
@@ -49,7 +52,7 @@ e2e_require_dev_service
 
 # the number of checks a complete run executes, asserted by finish_checks at the end: deleting a check block
 # otherwise still ends green, with the run doing less
-EXPECTED_CHECK_COUNT_INTEGER=199
+EXPECTED_CHECK_COUNT_INTEGER=203
 readonly EXPECTED_CHECK_COUNT_INTEGER
 
 V4_EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 4)"
@@ -3562,6 +3565,119 @@ else
 fi
 
 check_section_end "V4 HTTP SHUTDOWN TIMEOUT" "${TAG_VALIDATE}" "e2e"
+
+# ---------------------------------------------------------------------------------------------------
+# V4 UPGRADE FROM V3 SESSION — the third major's session file read by the fourth major
+# ---------------------------------------------------------------------------------------------------
+
+check_section_start "V4 UPGRADE FROM V3 SESSION" "${TAG_VALIDATE}" "e2e"
+
+# an upgrade keeps the session file and the database, so the session the check carries over is one the v4 binary
+# opened itself, on its own database: signed in, stopped, and its data written back by the third major's own
+# FileStorage, through a program built against v3/session in the workspace (GOWORK off, the module replaced by the
+# checkout's v3), with no journal, which the third major never wrote. The v4 binary started again over that file must
+# keep the session signed in, rewrite the file marked at construction and write one read warning naming its kind.
+# The port is 18097, the next one free after the sections above.
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-v4-upgrade-e2e
+    WRITER_DIRECTORY=/tmp/example-v4-upgrade-e2e-writer
+    rm -rf \"\${WORK_DIRECTORY}\" \"\${WRITER_DIRECTORY}\"
+    mkdir -p \"\${WORK_DIRECTORY}/var/session\" \"\${WRITER_DIRECTORY}\"
+    if ! go build -o \"\${WORK_DIRECTORY}/example-upgrade\" . >/tmp/example-v4-upgrade-build.log 2>&1; then
+        echo build_failed=1
+        cat /tmp/example-v4-upgrade-build.log
+        exit 0
+    fi
+    V3_MODULE_DIRECTORY=\$(cd ../../v3 && pwd)
+    printf 'module upgradewriter\n\ngo 1.25.0\n\nrequire github.com/precision-soft/melody/v3 v3.0.0\n\nreplace github.com/precision-soft/melody/v3 => %s\n' \"\${V3_MODULE_DIRECTORY}\" > \"\${WRITER_DIRECTORY}/go.mod\"
+    cp \"\${V3_MODULE_DIRECTORY}/go.sum\" \"\${WRITER_DIRECTORY}/go.sum\"
+    printf '%s\n' 'package main' '' 'import (' '    \"encoding/json\"' '    \"os\"' '    \"time\"' '' '    melodysession \"github.com/precision-soft/melody/v3/session\"' ')' '' 'func main() {' '    var data map[string]any' '    if err := json.Unmarshal([]byte(os.Args[3]), &data); nil != err {' '        panic(err)' '    }' '    storage, err := melodysession.NewFileStorageFromPath(os.Args[1])' '    if nil != err {' '        panic(err)' '    }' '    if err := storage.Save(os.Args[2], data, 24*time.Hour); nil != err {' '        panic(err)' '    }' '    if err := storage.Close(); nil != err {' '        panic(err)' '    }' '}' > \"\${WRITER_DIRECTORY}/main.go\"
+    cp .env \"\${WORK_DIRECTORY}/.env\"
+    cp -r public \"\${WORK_DIRECTORY}/public\"
+    cd \"\${WORK_DIRECTORY}\" || exit 1
+    printf 'APP_HTTP_ADDRESS=:18097\n' > .env.local
+    wait_ready() {
+        for _ in \$(seq 1 150); do
+            if wget -q -O /dev/null http://127.0.0.1:18097/health 2>/dev/null; then
+                echo 1
+                return
+            fi
+            if ! kill -0 \"\$1\" 2>/dev/null; then
+                break
+            fi
+            sleep 0.2
+        done
+        echo 0
+    }
+    stop_app() {
+        kill -INT \"\$1\" 2>/dev/null || true
+        for _ in \$(seq 1 150); do
+            if ! kill -0 \"\$1\" 2>/dev/null; then
+                break
+            fi
+            sleep 0.2
+        done
+        kill -KILL \"\$1\" 2>/dev/null || true
+        wait \"\$1\" 2>/dev/null || true
+    }
+    ./example-upgrade > /tmp/example-v4-upgrade-first.log 2>&1 &
+    APP_PID=\$!
+    echo \"ready_first=\$(wait_ready \${APP_PID})\"
+    COOKIE=\$(wget -q -S -O /dev/null --header='Content-Type: application/json' --header='Accept: application/json' --post-data='{\"username\":\"editor\",\"password\":\"editor\"}' http://127.0.0.1:18097/login/check/ 2>&1 | sed -n 's/^ *Set-Cookie: *\([^;]*\).*/\1/p' | head -1)
+    SESSION_ID=\${COOKIE#*=}
+    stop_app \${APP_PID}
+    # the close compacts the journal into the snapshot, so the session is read there, its data object holding no other
+    SESSION_DATA=\$(sed -n \"s/.*\\\"\${SESSION_ID}\\\":{\\\"data\\\":\\({[^}]*}\\).*/\\1/p\" var/session/session.json 2>/dev/null)
+    echo \"session_carried=\$([ -n \"\${SESSION_ID}\" ] && [ -n \"\${SESSION_DATA}\" ] && echo 1 || echo 0)\"
+    rm -f var/session/session.json var/session/session.json.journal
+    if (cd \"\${WRITER_DIRECTORY}\" && GOWORK=off GOFLAGS=-mod=mod go run . \"\${WORK_DIRECTORY}/var/session/session.json\" \"\${SESSION_ID}\" \"\${SESSION_DATA}\") >/tmp/example-v4-upgrade-writer.log 2>&1; then
+        echo written_by_v3=\$([ ! -e var/session/session.json.journal ] && grep -qF \"\${SESSION_ID}\" var/session/session.json && ! head -c 12 var/session/session.json | grep -qF '_melody' && echo 1 || echo 0)
+    else
+        echo written_by_v3=0
+        cat /tmp/example-v4-upgrade-writer.log
+    fi
+    ./example-upgrade > /tmp/example-v4-upgrade-second.log 2>&1 &
+    APP_PID=\$!
+    echo \"ready_second=\$(wait_ready \${APP_PID})\"
+    echo \"marked=\$(head -c 30 var/session/session.json | grep -c '^{\"_melody\":4,\"sessions\":{')\"
+    echo \"carried_status=\$(wget -q -S -O /dev/null --header=\"Cookie: \${COOKIE}\" --header='Accept: application/json' http://127.0.0.1:18097/outbox/status 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1)\"
+    echo \"anonymous_status=\$(wget -q -S -O /dev/null --header='Accept: application/json' http://127.0.0.1:18097/outbox/status 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1)\"
+    stop_app \${APP_PID}
+    echo \"read_warnings=\$(cat var/log/*.log /tmp/example-v4-upgrade-second.log 2>/dev/null | grep \"a payload in the third major's format was read and translated\" | grep -c '\"kind\":\"session.snapshot\"')\"
+    rm -rf \"\${WORK_DIRECTORY}\" \"\${WRITER_DIRECTORY}\" /tmp/example-v4-upgrade-*.log"
+UPGRADE_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+
+printf '%s\n' "${UPGRADE_OUTPUT_STRING}"
+
+if grep -q 'build_failed=1' <<<"${UPGRADE_OUTPUT_STRING}"; then
+    check_fail "the example did not build, so the upgrade from a third-major session file was not exercised"
+else
+    if grep -qx 'ready_first=1' <<<"${UPGRADE_OUTPUT_STRING}" && grep -qx 'session_carried=1' <<<"${UPGRADE_OUTPUT_STRING}" \
+        && grep -qx 'written_by_v3=1' <<<"${UPGRADE_OUTPUT_STRING}" && grep -qx 'ready_second=1' <<<"${UPGRADE_OUTPUT_STRING}"; then
+        check_pass "a session the v4 binary opened was written back by the third major's FileStorage, unmarked and without a journal, and the v4 binary boots over that file"
+    else
+        check_fail "the third-major session file was not produced or the v4 binary did not boot over it ($(printf '%s' "${UPGRADE_OUTPUT_STRING}" | grep -o 'ready_first=[0-9]*\|session_carried=[0-9]*\|written_by_v3=[0-9]*\|ready_second=[0-9]*' | tr '\n' ' '))"
+    fi
+
+    if grep -qx 'carried_status=200' <<<"${UPGRADE_OUTPUT_STRING}" && grep -qx 'anonymous_status=401' <<<"${UPGRADE_OUTPUT_STRING}"; then
+        check_pass "the session carried in the third major's file stays signed in on the fourth major (200), where a request without it answers 401"
+    else
+        check_fail "the session carried in the third major's file did not stay signed in ($(printf '%s' "${UPGRADE_OUTPUT_STRING}" | grep -o 'carried_status=[0-9]*\|anonymous_status=[0-9]*' | tr '\n' ' '))"
+    fi
+
+    if grep -qx 'marked=1' <<<"${UPGRADE_OUTPUT_STRING}"; then
+        check_pass "the third major's session file is rewritten marked with the format version at construction, before any request"
+    else
+        check_fail "the third major's session file was not rewritten marked at construction ($(printf '%s' "${UPGRADE_OUTPUT_STRING}" | grep -o 'marked=[0-9]*'))"
+    fi
+
+    if grep -qx 'read_warnings=1' <<<"${UPGRADE_OUTPUT_STRING}"; then
+        check_pass "the read of the third major's session file writes one read warning naming the session snapshot kind"
+    else
+        check_fail "the read of the third major's session file did not write exactly one read warning ($(printf '%s' "${UPGRADE_OUTPUT_STRING}" | grep -o 'read_warnings=[0-9]*'))"
+    fi
+fi
+
+check_section_end "V4 UPGRADE FROM V3 SESSION" "${TAG_VALIDATE}" "e2e"
 
 # ---------------------------------------------------------------------------------------------------
 

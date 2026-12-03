@@ -32,6 +32,12 @@ const (
 /* LegacyReadWarningInterval is how long the legacy read warning of one kind stays quiet after it was written; the warning is a signal to the operator, not a record of each read, and its state is the process's, shared by every application in it */
 const LegacyReadWarningInterval = time.Minute
 
+/* warningKey keeps the read warning and the refusal warning of one kind apart, so the one does not quiet the other */
+type warningKey struct {
+    kind    PayloadKind
+    refused bool
+}
+
 /* translator turns the top-level keys of a payload the third major wrote into the keys this major reads */
 type translator func(object map[string]json.RawMessage) (map[string]json.RawMessage, error)
 
@@ -48,7 +54,7 @@ var (
     now = time.Now
 
     warnedAtMutex sync.Mutex
-    warnedAt      = map[PayloadKind]time.Time{}
+    warnedAt      = map[warningKey]time.Time{}
 )
 
 /* DefaultSupportedFormatVersions answers the versions an application that declares none supports: the current one and the third major's */
@@ -90,7 +96,7 @@ func ResolveSupportedFormatVersions(declared []serializercontract.FormatVersion)
     return resolved, nil
 }
 
-/* Decode decodes a payload of kind into target, a struct. A payload marked with the current version is decoded by its exact keys. A payload without the marker was written by the third major: when supported lists FormatVersion3 and the kind has a third-major shape it is translated and decoded by its exact keys, and once that succeeded serializercontract.LegacyFormatReadWarningMessage is written to logger at most once per LegacyReadWarningInterval per kind; otherwise, for a marker naming another version, a marker that is not an integer and a marker written twice, the payload is refused with serializercontract.ErrFormatVersionRefused. A nil supported is the current version alone, so a reader that could not learn the application's versions admits no earlier one; a nil logger writes no warning. */
+/* Decode decodes a payload of kind into target, a struct. A payload marked with the current version is decoded by its exact keys. A payload without the marker was written by the third major: when supported lists FormatVersion3 and the kind has a third-major shape it is translated and decoded by its exact keys, and once that succeeded serializercontract.LegacyFormatReadWarningMessage is written to logger at most once per LegacyReadWarningInterval per kind; otherwise, for a marker naming another version, a marker that is not an integer and a marker written twice, the payload is refused with serializercontract.ErrFormatVersionRefused, a refused version writing serializercontract.LegacyFormatRefusedWarningMessage at most once per LegacyReadWarningInterval per kind. A nil supported is the current version alone, so a reader that could not learn the application's versions admits no earlier one; a nil logger writes no warning. */
 func Decode(
     kind PayloadKind,
     payload []byte,
@@ -109,7 +115,7 @@ func Decode(
 
     if true == marked {
         if int(serializercontract.FormatVersionCurrent) != version {
-            return refused(kind, version)
+            return refused(kind, version, logger)
         }
 
         return exactjson.Decode(payload, target)
@@ -117,7 +123,7 @@ func Decode(
 
     translate, translated := translators[kind]
     if false == translated || false == slices.Contains(supported, serializercontract.FormatVersion3) {
-        return refused(kind, int(serializercontract.FormatVersion3))
+        return refused(kind, int(serializercontract.FormatVersion3), logger)
     }
 
     object := map[string]json.RawMessage{}
@@ -144,7 +150,15 @@ func Decode(
     return nil
 }
 
-func refused(kind PayloadKind, version int) error {
+/* refused answers the refusal of a payload's version, and writes serializercontract.LegacyFormatRefusedWarningMessage at most once per LegacyReadWarningInterval per kind, so a peer that keeps publishing a refused version is a signal to the operator, not a line per payload */
+func refused(kind PayloadKind, version int, logger loggingcontract.Logger) error {
+    if false == internal.IsNilInterface(logger) && true == claimWarning(warningKey{kind: kind, refused: true}) {
+        logger.Warning(
+            serializercontract.LegacyFormatRefusedWarningMessage,
+            loggingcontract.Context{"kind": string(kind), "version": version},
+        )
+    }
+
     return exception.NewError(
         "the payload's format version is not supported",
         exceptioncontract.Context{"kind": string(kind), "version": version},
@@ -153,7 +167,7 @@ func refused(kind PayloadKind, version int) error {
 }
 
 func warnLegacyRead(kind PayloadKind, logger loggingcontract.Logger) {
-    if true == internal.IsNilInterface(logger) || false == claimLegacyReadWarning(kind) {
+    if true == internal.IsNilInterface(logger) || false == claimWarning(warningKey{kind: kind}) {
         return
     }
 
@@ -163,17 +177,17 @@ func warnLegacyRead(kind PayloadKind, logger loggingcontract.Logger) {
     )
 }
 
-/* claimLegacyReadWarning answers whether this read writes the warning of its kind, true at most once per LegacyReadWarningInterval; the kinds are a fixed handful, so the map stays bounded */
-func claimLegacyReadWarning(kind PayloadKind) bool {
+/* claimWarning answers whether this read writes the warning of its key, true at most once per LegacyReadWarningInterval; the kinds are a fixed handful, so the map stays bounded */
+func claimWarning(key warningKey) bool {
     warnedAtMutex.Lock()
     defer warnedAtMutex.Unlock()
 
     current := now()
-    if lastWarnedAt, warned := warnedAt[kind]; true == warned && LegacyReadWarningInterval > current.Sub(lastWarnedAt) {
+    if lastWarnedAt, warned := warnedAt[key]; true == warned && LegacyReadWarningInterval > current.Sub(lastWarnedAt) {
         return false
     }
 
-    warnedAt[kind] = current
+    warnedAt[key] = current
 
     return true
 }

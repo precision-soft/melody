@@ -467,18 +467,18 @@ func unquoteKey(quoted []byte) string {
 }
 
 func decodesItself(targetType reflect.Type) bool {
-    if true == targetType.Implements(jsonUnmarshalerType) || true == targetType.Implements(textUnmarshalerType) {
-        return true
+    if reflect.Pointer == targetType.Kind() || reflect.Interface == targetType.Kind() {
+        return true == targetType.Implements(jsonUnmarshalerType) || true == targetType.Implements(textUnmarshalerType)
     }
 
-    /* json.Unmarshal takes the address of a named type alone */
-    if reflect.Pointer != targetType.Kind() && reflect.Interface != targetType.Kind() && "" != targetType.Name() {
-        pointerType := reflect.PointerTo(targetType)
-
-        return true == pointerType.Implements(jsonUnmarshalerType) || true == pointerType.Implements(textUnmarshalerType)
+    /* json.Unmarshal looks at the methods of a value through its address, which it takes for a named type alone, so an unnamed struct that promotes an unmarshaler is decoded field by field */
+    if "" == targetType.Name() {
+        return false
     }
 
-    return false
+    pointerType := reflect.PointerTo(targetType)
+
+    return true == pointerType.Implements(jsonUnmarshalerType) || true == pointerType.Implements(textUnmarshalerType)
 }
 
 type structField struct {

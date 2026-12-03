@@ -455,6 +455,11 @@ func (instance *ServerSentEventBackplane) forward(deliveries <-chan amqp091.Deli
 func (instance *ServerSentEventBackplane) handle(body []byte) {
     wire, unmarshalErr := melodyhttp.DecodeServerSentEventBackplaneMessage(body, instance.supportedFormatVersions, instance.logger)
     if nil != unmarshalErr {
+        /* a refused version was journaled by the decoding, at most once a minute, so a peer of an unsupported major is not a line per event */
+        if true == errors.Is(unmarshalErr, serializercontract.ErrFormatVersionRefused) {
+            return
+        }
+
         instance.logError("amqp sse backplane could not decode an event", unmarshalErr)
 
         return
