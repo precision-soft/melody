@@ -333,19 +333,19 @@ func TestInMemoryTransport_ADelayedNackOnARuntimeWithoutALoggerWritesNoEmergency
         t.Fatalf("unexpected nack error: %v", nackErr)
     }
 
-    /* the close drops the delayed requeue, and its goroutine journals the drop on the captured logger; the capture is restored only once that line is in, so the goroutine reads no global the next test swaps */
-    _ = transport.CloseWithContext(t.Context())
-
-    for deadline := time.Now().Add(2 * time.Second); false == strings.Contains(capture.text(), "the transport was closed before its delay ran out"); time.Sleep(5 * time.Millisecond) {
-        if time.Now().After(deadline) {
-            capture.restore()
-            t.Fatalf("expected the closed transport to journal the dropped requeue, got %q", capture.text())
-        }
+    /* the close waits for the dropped requeue to journal its drop, so its goroutine reads no global the next test swaps */
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        capture.restore()
+        t.Fatalf("unexpected close error: %v", closeErr)
     }
 
     /* closed before it is read: closing waits for its reader to drain the pipe */
     capture.restore()
     written := capture.text()
+
+    if false == strings.Contains(written, "the transport was closed before its delay ran out") {
+        t.Fatalf("expected the drop journaled by the time the close answered, got %q", written)
+    }
 
     if true == strings.Contains(written, "could not get the logger from runtime") {
         t.Fatalf("expected no emergency line for a Nack that lost nothing, got %q", written)
@@ -418,17 +418,13 @@ func TestInMemoryTransport_ARequeueWaitingOnAnUnbufferedQueueIsDroppedAtCloseAnd
         t.Fatalf("unexpected nack error: %v", nackErr)
     }
 
-    _ = transport.CloseWithContext(t.Context())
-
-    deadline := time.Now().Add(2 * time.Second)
-    for time.Now().Before(deadline) {
-        if true == logger.hasMessageContaining("dropped a delayed requeue") {
-            return
-        }
-        time.Sleep(5 * time.Millisecond)
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
     }
 
-    t.Fatalf("expected the requeue waiting at close to be logged as dropped")
+    if false == logger.hasMessageContaining("dropped a delayed requeue") {
+        t.Fatalf("expected the requeue waiting at close logged as dropped by the time the close answered")
+    }
 }
 
 func TestNewInMemoryTransport_AnAbsentBufferSizeIsSixtyFour(t *testing.T) {
@@ -515,5 +511,42 @@ func TestInMemoryTransport_SendRefusesANilRuntimeNamingTheDoor(t *testing.T) {
     sendErr := NewInMemoryTransport(InMemoryTransportConfig{}).Send(nil, NewEnvelope("payload", nil))
     if nil == sendErr || "messagebus.InMemoryTransport.Send" != exception.LogContext(sendErr, exception.LogContextOptions{})["door"] {
         t.Fatalf("expected a nil runtime refused naming the door, got %v", sendErr)
+    }
+}
+
+func TestInMemoryTransport_ADelayedRequeueAfterCloseIsRefused(t *testing.T) {
+    for _, bufferSize := range []int{0, 4} {
+        transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(bufferSize)})
+        _ = transport.CloseWithContext(t.Context())
+
+        delayed := NewEnvelope(taskCreated{TaskId: 1}, nil).WithStamps([]messagebuscontract.Stamp{DelayStamp{Delay: time.Hour}})
+        if nackErr := transport.Nack(newTestRuntime(), delayed, messagebuscontract.NackOptions{Requeue: true}); nil == nackErr {
+            t.Fatalf("size %d: expected a delayed requeue after close refused", bufferSize)
+        }
+    }
+}
+
+func TestInMemoryTransport_CloseAnswersTheContextsCauseWhenARequeueOutlivesIt(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4)})
+    runtimeInstance, _ := newTestRuntimeWithRecordingLogger()
+
+    /* the requeue's goroutine is held on the read lock the close takes as a writer, so it cannot journal before the deadline */
+    blocked := make(chan struct{})
+    transport.requeues.Add(1)
+    go func() {
+        <-blocked
+        transport.requeues.Done()
+    }()
+    defer close(blocked)
+
+    if nackErr := transport.Nack(runtimeInstance, NewEnvelope(taskCreated{TaskId: 1}, nil), messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+        t.Fatalf("unexpected nack error: %v", nackErr)
+    }
+
+    closeContext, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+    defer cancel()
+
+    if closeErr := transport.CloseWithContext(closeContext); false == errors.Is(closeErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the deadline as the close's cause, got %v", closeErr)
     }
 }

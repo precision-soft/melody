@@ -69,6 +69,9 @@ type InMemoryTransport struct {
     /* sendMutex lets CloseWithContext close the queue without racing a send: every send holds it as a reader across its closed-check and the send, and CloseWithContext holds it as the writer around close(queue), after closing done. The queue is closed so every subscription's stream sees the end of stream. */
     sendMutex sync.RWMutex
 
+    /* requeues counts the delayed requeues still waiting on a goroutine, each added under sendMutex as a reader after the closed check, so CloseWithContext, which takes the writer after closing done, waits for every one it can see */
+    requeues sync.WaitGroup
+
     logger loggingcontract.Logger
 
     headerLimits HeaderLimits
@@ -182,7 +185,7 @@ func (instance *inMemorySubscription) Err() error {
     return nil
 }
 
-/* CloseWithContext ends the transport at once: a parked send leaves through its done case, and the queue closes once the sends in flight release their lock, which none holds past a send. */
+/* CloseWithContext ends the transport at once: a parked send leaves through its done case, and the queue closes once the sends in flight release their lock, which none holds past a send. It then waits, under closeContext, for the delayed requeues it dropped to journal their drop, answering the context's cause when it ends first; a nil context waits without a deadline. */
 func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context) error {
     instance.closeOnce.Do(func() {
         /* done is closed first, outside the write lock, so a send parked on the queue leaves through its done case and releases its read lock; the write lock then waits for every in-flight send before the queue is closed */
@@ -193,7 +196,22 @@ func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context
         instance.sendMutex.Unlock()
     })
 
-    return nil
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
+    requeuesDone := make(chan struct{})
+    go func() {
+        instance.requeues.Wait()
+        close(requeuesDone)
+    }()
+
+    select {
+    case <-requeuesDone:
+        return nil
+    case <-closeContext.Done():
+        return exception.NewError("in-memory transport closed before its delayed requeues journaled their drop", nil, context.Cause(closeContext))
+    }
 }
 
 func (instance *InMemoryTransport) Ack(
@@ -219,16 +237,12 @@ func (instance *InMemoryTransport) Nack(
             delay = delayStamp.Delay
         }
 
-        go instance.requeueAfter(envelopeInstance, delay, instance.resolveLogger(runtimeInstance))
-
-        return nil
+        return instance.startRequeueAfter(envelopeInstance, delay, instance.resolveLogger(runtimeInstance))
     }
 
     if delayStamp, hasDelay := LastStampOfType[DelayStamp](envelopeInstance); true == hasDelay && 0 < delayStamp.Delay {
         /* the requeue runs after the Nack answered, on a goroutine the caller cannot observe, so the logger is captured now from the Nack's runtime */
-        go instance.requeueAfter(envelopeInstance, delayStamp.Delay, instance.resolveLogger(runtimeInstance))
-
-        return nil
+        return instance.startRequeueAfter(envelopeInstance, delayStamp.Delay, instance.resolveLogger(runtimeInstance))
     }
 
     return instance.requeue(envelopeInstance)
@@ -274,6 +288,32 @@ func (instance *InMemoryTransport) requeueWhenReceived(envelopeInstance messageb
     case <-instance.done:
         return exception.NewError("in-memory transport is closed", nil, nil)
     }
+}
+
+/* startRequeueAfter refuses a requeue once the transport is closed, and otherwise counts it before its goroutine starts, under the read lock CloseWithContext must take after closing done, so the close waits for it */
+func (instance *InMemoryTransport) startRequeueAfter(
+    envelopeInstance messagebuscontract.Envelope,
+    delay time.Duration,
+    logger loggingcontract.Logger,
+) error {
+    instance.sendMutex.RLock()
+    defer instance.sendMutex.RUnlock()
+
+    select {
+    case <-instance.done:
+        return exception.NewError("in-memory transport is closed", nil, nil)
+    default:
+    }
+
+    instance.requeues.Add(1)
+
+    go func() {
+        defer instance.requeues.Done()
+
+        instance.requeueAfter(envelopeInstance, delay, logger)
+    }()
+
+    return nil
 }
 
 func (instance *InMemoryTransport) requeueAfter(
