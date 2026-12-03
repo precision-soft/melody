@@ -2,6 +2,7 @@ package security
 
 import (
     "bytes"
+    "context"
     "encoding/base64"
     "encoding/json"
     "errors"
@@ -15,13 +16,18 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
+    "github.com/precision-soft/melody/v4/config"
+    configcontract "github.com/precision-soft/melody/v4/config/contract"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 func hmacTestSecrets() *StaticHmacSecretProvider {
@@ -1323,32 +1329,141 @@ func TestHmacTokenSource_HandsTheProviderAndTheRegistryTheSameRequestRuntime(t *
     }
 }
 
-func TestHmacTokenSource_ReadsAnActorSignedWithTheLegacySpelling(t *testing.T) {
-    secrets := hmacTestSecrets()
-    secret, _, _ := secrets.Secret(hmacTestRuntime(), "key-current")
+/* signHmacTestEnvelope signs a header and a payload spelled by hand, the way a sender of another major writes them */
+func signHmacTestEnvelope(t *testing.T, header string, payload string) string {
+    t.Helper()
+
+    secret, _, _ := hmacTestSecrets().Secret(hmacTestRuntime(), "key-current")
+    part0 := base64.RawURLEncoding.EncodeToString([]byte(header))
+    part1 := base64.RawURLEncoding.EncodeToString([]byte(payload))
+
+    return part0 + "." + part1 + "." + base64.RawURLEncoding.EncodeToString(signHmacSha256(part0+"."+part1, secret))
+}
+
+func hmacTestEnvelopePayload(marker string, actor string) string {
     now := time.Now()
 
-    headerBytes, _ := json.Marshal(hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: hmacEnvelopeType, KeyId: "key-current"})
-    payload := fmt.Sprintf(
-        `{"app":"wms-service","method":"GET","path":"/internal/ping","iat":%d,"exp":%d,"nonce":"legacy-actor-nonce","bodyHash":%q,"actor":{"Identifier":"user-7","Type":"user","Roles":["ROLE_BUYER"],"Attributes":{"tenant":"acme"}}}`,
+    return fmt.Sprintf(
+        `{%s"app":"wms-service","method":"GET","path":"/internal/ping","iat":%d,"exp":%d,"nonce":"envelope-nonce-%d","bodyHash":%q,"actor":%s}`,
+        marker,
         now.Unix(),
         now.Add(30*time.Second).Unix(),
+        now.UnixNano(),
         hashBody(nil),
+        actor,
+    )
+}
+
+const hmacTestThirdMajorActor = `{"Identifier":"user-7","Type":"user","Roles":["ROLE_BUYER"],"Attributes":{"tenant":"acme"},"Impersonator":{"Identifier":"admin-1","Type":"user"}}`
+
+/* the runtime of an application whose configuration lists the format versions given */
+func hmacFormatVersionRuntime(supported []serializercontract.FormatVersion) containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        config.ServiceConfig,
+        func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+            return formatVersionConfiguration{kernel: formatVersionKernel{supported: supported}}, nil
+        },
+        container.RegisterOptions{},
     )
 
-    part0 := base64.RawURLEncoding.EncodeToString(headerBytes)
-    part1 := base64.RawURLEncoding.EncodeToString([]byte(payload))
-    headerValue := part0 + "." + part1 + "." + base64.RawURLEncoding.EncodeToString(signHmacSha256(part0+"."+part1, secret))
+    return runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+}
 
-    source := NewHmacTokenSource(secrets, hmacTestApplications(), HmacTokenSourceConfig{})
+type formatVersionConfiguration struct {
+    configcontract.Configuration
+    kernel configcontract.KernelConfiguration
+}
+
+func (instance formatVersionConfiguration) Kernel() configcontract.KernelConfiguration {
+    return instance.kernel
+}
+
+type formatVersionKernel struct {
+    configcontract.KernelConfiguration
+    supported []serializercontract.FormatVersion
+}
+
+func (instance formatVersionKernel) SupportedFormatVersions() []serializercontract.FormatVersion {
+    return instance.supported
+}
+
+func TestHmacTokenSource_TranslatesTheActorOfAThirdMajorEnvelope(t *testing.T) {
+    headerValue := signHmacTestEnvelope(t, `{"alg":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload("", hmacTestThirdMajorActor))
+
+    source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{})
     token, resolveErr := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, headerValue))
     if nil != resolveErr || false == token.IsAuthenticated() {
-        t.Fatalf("expected the legacy envelope to authenticate, got %v", resolveErr)
+        t.Fatalf("expected the third major's envelope to authenticate, got %v", resolveErr)
     }
 
     actor, hasActor := ActorFromToken(token)
     if false == hasActor || "user-7" != actor.Identifier() || "acme" != actor.Attributes()["tenant"] || 1 != len(actor.Roles()) {
-        t.Fatalf("expected the PascalCase actor read, got %v", actor)
+        t.Fatalf("expected the third major's actor translated, got %v", actor)
+    }
+
+    impersonating, isImpersonating := actor.(securitycontract.ActorImpersonating)
+    if false == isImpersonating {
+        t.Fatalf("expected the translated actor to carry its impersonator, got %T", actor)
+    }
+    if impersonator, impersonated := impersonating.Impersonator(); false == impersonated || "admin-1" != impersonator.Identifier() {
+        t.Fatalf("expected the impersonator translated, got %v %v", impersonator, impersonated)
+    }
+}
+
+func TestHmacTokenSource_RefusesAThirdMajorEnvelopeWhenOnlyTheCurrentFormatIsSupported(t *testing.T) {
+    source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{})
+    currentOnly := hmacFormatVersionRuntime([]serializercontract.FormatVersion{serializercontract.FormatVersion4})
+
+    for name, headerValue := range map[string]string{
+        "the payload unmarked": signHmacTestEnvelope(t, `{"_melody":4,"alg":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload("", `{"identifier":"user-7","type":"user"}`)),
+        "the header unmarked":  signHmacTestEnvelope(t, `{"alg":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload(`"_melody":4,`, `{"identifier":"user-7","type":"user"}`)),
+    } {
+        if _, _, decodeErr := decodeHmacHeaderValue(currentOnly, headerValue, hmacTestSecrets(), 1); false == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) {
+            t.Fatalf("%s: expected the envelope refused for its format version, got %v", name, decodeErr)
+        }
+
+        if token, resolveErr := source.Resolve(currentOnly, hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, headerValue)); nil != resolveErr || true == token.IsAuthenticated() {
+            t.Fatalf("%s: expected the refused envelope answered as the anonymous token, got %v", name, resolveErr)
+        }
+    }
+
+    marked := signHmacTestEnvelope(t, `{"_melody":4,"alg":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload(`"_melody":4,`, `{"identifier":"user-7","type":"user"}`))
+    if token, resolveErr := source.Resolve(currentOnly, hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, marked)); nil != resolveErr || false == token.IsAuthenticated() {
+        t.Fatalf("expected a marked envelope admitted under the current version alone, got %v", resolveErr)
+    }
+}
+
+func TestHmacTokenSource_AMarkedEnvelopeReadsNoKeySpelledInAnotherCase(t *testing.T) {
+    headerValue := signHmacTestEnvelope(t, `{"_melody":4,"alg":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload(`"_melody":4,`, hmacTestThirdMajorActor))
+
+    source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{})
+    token, resolveErr := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, headerValue))
+    if nil == resolveErr && nil != token && true == token.IsAuthenticated() {
+        if actor, hasActor := ActorFromToken(token); true == hasActor && "" != actor.Identifier() {
+            t.Fatalf("expected an actor spelled in another case unread on a marked envelope, got %v", actor)
+        }
+    }
+
+    otherCaseHeader := signHmacTestEnvelope(t, `{"_melody":4,"ALG":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload(`"_melody":4,`, `{"identifier":"user-7","type":"user"}`))
+    if _, _, otherCaseErr := decodeHmacHeaderValue(testRuntime(), otherCaseHeader, hmacTestSecrets(), 1); nil == otherCaseErr || false == strings.Contains(otherCaseErr.Error(), "algorithm is not supported") {
+        t.Fatalf("expected an algorithm spelled under another case unread, got %v", otherCaseErr)
+    }
+}
+
+func TestEncodeHmacHeaderValue_MarksTheHeaderAndTheEnvelope(t *testing.T) {
+    secret, _, _ := hmacTestSecrets().Secret(hmacTestRuntime(), "key-current")
+    headerValue, encodeErr := encodeHmacHeaderValue("key-current", hmacEnvelope{Application: "wms-service", Nonce: "n"}, secret)
+    if nil != encodeErr {
+        t.Fatalf("unexpected encode error: %v", encodeErr)
+    }
+
+    parts := strings.Split(headerValue, ".")
+    for index, part := range parts[:2] {
+        decoded, decodeErr := base64.RawURLEncoding.DecodeString(part)
+        if nil != decodeErr || false == strings.HasPrefix(string(decoded), `{"_melody":4,`) {
+            t.Fatalf("expected part %d marked with the format version, got %s %v", index, decoded, decodeErr)
+        }
     }
 }
 

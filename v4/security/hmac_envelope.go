@@ -4,13 +4,17 @@ import (
     "crypto/hmac"
     "crypto/sha256"
     "encoding/base64"
-    "encoding/json"
     "strings"
 
+    "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/exactjson"
+    "github.com/precision-soft/melody/v4/internal/legacyv3"
+    "github.com/precision-soft/melody/v4/logging"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 const (
@@ -49,12 +53,12 @@ func hashBody(body []byte) string {
 }
 
 func encodeHmacHeaderValue(keyId string, envelope hmacEnvelope, secret []byte) (string, error) {
-    headerBytes, headerErr := json.Marshal(hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: hmacEnvelopeType, KeyId: keyId})
+    headerBytes, headerErr := exactjson.EncodeMarked(hmacEnvelopeHeader{Algorithm: hmacEnvelopeAlgorithm, Type: hmacEnvelopeType, KeyId: keyId}, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
     if nil != headerErr {
         return "", exception.NewError("could not encode internal-auth header", nil, headerErr)
     }
 
-    payloadBytes, payloadErr := json.Marshal(envelope)
+    payloadBytes, payloadErr := exactjson.EncodeMarked(envelope, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
     if nil != payloadErr {
         return "", exception.NewError("could not encode internal-auth envelope", nil, payloadErr)
     }
@@ -84,8 +88,12 @@ func decodeHmacHeaderValue(
         return hmacEnvelope{}, "", exception.NewError("internal-auth header is not valid base64url", nil, headerErr)
     }
 
+    /* a sender of the third major marks neither part and spells the actor in another case; the supported format versions decide whether it is translated */
+    supportedFormatVersions := config.SupportedFormatVersionsFromRuntime(runtimeInstance)
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+
     var header hmacEnvelopeHeader
-    if unmarshalErr := json.Unmarshal(headerBytes, &header); nil != unmarshalErr {
+    if unmarshalErr := legacyv3.Decode(legacyv3.PayloadKindHmacEnvelopeHeader, headerBytes, &header, supportedFormatVersions, logger); nil != unmarshalErr {
         return hmacEnvelope{}, "", exception.NewError("internal-auth header is not valid json", nil, unmarshalErr)
     }
 
@@ -148,7 +156,7 @@ func decodeHmacHeaderValue(
     }
 
     var envelope hmacEnvelope
-    if unmarshalErr := json.Unmarshal(payloadBytes, &envelope); nil != unmarshalErr {
+    if unmarshalErr := legacyv3.Decode(legacyv3.PayloadKindHmacEnvelope, payloadBytes, &envelope, supportedFormatVersions, logger); nil != unmarshalErr {
         return hmacEnvelope{}, "", exception.NewError("internal-auth envelope is not valid json", nil, unmarshalErr)
     }
 

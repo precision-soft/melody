@@ -4,7 +4,7 @@ import (
     "context"
     "crypto/sha256"
     "encoding/hex"
-    "encoding/json"
+    "errors"
     "fmt"
     "math"
     "strconv"
@@ -17,6 +17,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     "github.com/redis/rueidis"
 )
 
@@ -89,14 +90,14 @@ end
 return 1
 `)
 
-/* only this script reads the PascalCase owner older records carry, since a missed owner here would leave a token of the user alive; an undecodable record is removed */
+/* an undecodable record is removed */
 var tokenDeleteByUserScript = rueidis.NewLuaScript(`
 local removed = 0
 for index = 2, #KEYS do
     local value = redis.call("get", KEYS[index])
     if value then
         local decodedOk, decoded = pcall(cjson.decode, value)
-        if not decodedOk or type(decoded) ~= "table" or (decoded["userIdentifier"] or decoded["UserIdentifier"]) == ARGV[1] then
+        if not decodedOk or type(decoded) ~= "table" or decoded["userIdentifier"] == ARGV[1] then
             redis.call("del", KEYS[index])
             redis.call("srem", KEYS[1], KEYS[index])
             removed = removed + 1
@@ -646,9 +647,14 @@ func (instance *RedisTokenStore) Lookup(
         return securitycontract.Claims{}, false, exception.NewError("redis token store lookup returned no payload", nil, payloadErr)
     }
 
-    claims := securitycontract.Claims{}
-    if unmarshalErr := json.Unmarshal([]byte(payload), &claims); nil != unmarshalErr {
-        return securitycontract.Claims{}, false, exception.NewError("redis token store could not decode claims", nil, unmarshalErr)
+    /* an entry without the format marker was written before this major, which keyed it elsewhere, or by a hand outside the store: not a token */
+    claims, decodeErr := securitycontract.DecodeClaims([]byte(payload))
+    if true == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) {
+        return securitycontract.Claims{}, false, nil
+    }
+
+    if nil != decodeErr {
+        return securitycontract.Claims{}, false, exception.NewError("redis token store could not decode claims", nil, decodeErr)
     }
 
     revoked, revokedErr := instance.tokenIsRevoked(claims.IssuedAt, epochValueAt(values, 1), epochValueAt(values, 2))
@@ -918,7 +924,7 @@ func (instance *RedisTokenStore) put(parentContext context.Context, tokenString 
     /* stamped from the injected clock, not redis's; a RevokeBefore slipping into the round trip fails closed */
     claims.IssuedAt = instance.clock.Now()
 
-    payload, marshalErr := json.Marshal(claims)
+    payload, marshalErr := securitycontract.EncodeClaims(claims)
     if nil != marshalErr {
         return exception.NewError("redis token store could not encode claims", map[string]any{"user": claims.UserIdentifier}, marshalErr)
     }

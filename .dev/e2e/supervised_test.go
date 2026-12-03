@@ -52,6 +52,10 @@ func TestSupervisedExampleV4_AnswersItsOwnNamesAndTheFirewallDoor(t *testing.T) 
             t.Fatalf("%s: got %q, want %q", name, pair[0], pair[1])
         }
     }
+
+    if 4 != target.formatVersion || 0 != newSupervisedExampleV3("http://127.0.0.1:8080").formatVersion {
+        t.Fatalf("expected the fourth major's payloads marked with format version 4 and the third major's unmarked, got %d", target.formatVersion)
+    }
 }
 
 func TestSupervisedExample_AtKeepsTheIdentityAndChangesTheAddress(t *testing.T) {

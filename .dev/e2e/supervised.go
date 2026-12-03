@@ -58,6 +58,9 @@ type supervisedExample struct {
 
     /* tokenKeyDigested: the token store keys an entry by the sha256 of the token, so the token string itself is never a key */
     tokenKeyDigested bool
+
+    /* formatVersion is the format version the target's framework writes beside every payload it reads back under the _melody key, 0 for a major that writes none */
+    formatVersion int
 }
 
 const (
@@ -90,6 +93,7 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         exampleDirectory: "../../v4/.example",
         firewallDoors:    true,
         tokenKeyDigested: true,
+        formatVersion:    4,
         switchTarget:     "user-2",
         loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",
         prometheusJob:    "melody-example-v4",

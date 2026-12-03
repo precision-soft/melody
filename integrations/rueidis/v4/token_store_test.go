@@ -705,7 +705,7 @@ func TestRedisTokenStore_LookupRejectsAnUnstampedTokenOnlyOnceABoundaryExists(t 
     defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("uma")).Build())
     if setErr := client.Do(
         context.Background(),
-        client.B().Set().Key(tokenKey).Value(`{"userIdentifier":"uma","roles":["ROLE_USER"]}`).Build(),
+        client.B().Set().Key(tokenKey).Value(`{"_melody":4,"userIdentifier":"uma","roles":["ROLE_USER"]}`).Build(),
     ).Error(); nil != setErr {
         t.Fatalf("planting the legacy payload: %v", setErr)
     }
@@ -1682,28 +1682,85 @@ func TestRedisTokenStore_ATokenUnderItsVerbatimKeyIsNotFound(t *testing.T) {
     }
 }
 
-func TestRedisTokenStore_DeleteByUserRemovesAVerbatimKeyLeftByAnEarlierRelease(t *testing.T) {
+func TestRedisTokenStore_DeleteByUserReadsTheOwnerByItsExactKey(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:verbatimreclaim"})
-    verbatimKey := store.keyspace() + ":token:earlier-release-token"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:exactowner"})
+    otherCaseKey := store.tokenKey("other-case-token")
     indexKey := store.userKey("walt")
-    defer client.Do(context.Background(), client.B().Del().Key(verbatimKey).Build())
+    defer client.Do(context.Background(), client.B().Del().Key(otherCaseKey).Build())
     defer client.Do(context.Background(), client.B().Del().Key(indexKey).Build())
 
-    if setErr := client.Do(context.Background(), client.B().Set().Key(verbatimKey).Value(`{"UserIdentifier":"walt","Roles":["ROLE_USER"]}`).Build()).Error(); nil != setErr {
-        t.Fatalf("planting the verbatim key: %v", setErr)
+    if setErr := client.Do(context.Background(), client.B().Set().Key(otherCaseKey).Value(`{"_melody":4,"UserIdentifier":"walt","roles":["ROLE_USER"]}`).Build()).Error(); nil != setErr {
+        t.Fatalf("planting the entry: %v", setErr)
     }
 
-    if addErr := client.Do(context.Background(), client.B().Sadd().Key(indexKey).Member(verbatimKey).Build()).Error(); nil != addErr {
+    if addErr := client.Do(context.Background(), client.B().Sadd().Key(indexKey).Member(otherCaseKey).Build()).Error(); nil != addErr {
         t.Fatalf("planting the index member: %v", addErr)
     }
 
-    if removed := mustDeleteByUser(t, store, "walt"); 1 != removed {
-        t.Fatalf("expected the earlier release's PascalCase value removed, got %d", removed)
+    if removed := mustDeleteByUser(t, store, "walt"); 0 != removed {
+        t.Fatalf("expected an owner spelled in another case not read as the user, got %d removed", removed)
     }
 
-    if exists, _ := client.Do(context.Background(), client.B().Exists().Key(verbatimKey).Build()).AsInt64(); 0 != exists {
-        t.Fatalf("expected the verbatim key gone")
+    if exists, _ := client.Do(context.Background(), client.B().Exists().Key(otherCaseKey).Build()).AsInt64(); 1 != exists {
+        t.Fatalf("expected the entry kept, its owner unread")
+    }
+}
+
+func TestRedisTokenStore_PutWritesTheFormatMarkerBeforeTheClaims(t *testing.T) {
+    client := newTokenStoreClient(t)
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:marker"})
+    defer store.DeleteByUser(newTokenStoreRuntime(), "mara")
+
+    if putErr := store.Put(newTokenStoreRuntime(), "token-marked", securitycontract.Claims{UserIdentifier: "mara", Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration()); nil != putErr {
+        t.Fatalf("unexpected put error: %v", putErr)
+    }
+
+    stored, getErr := client.Do(context.Background(), client.B().Get().Key(store.tokenKey("token-marked")).Build()).ToString()
+    if nil != getErr || false == strings.HasPrefix(stored, `{"_melody":4,"userIdentifier":"mara",`) {
+        t.Fatalf("expected the entry marked with the format version, got %s %v", stored, getErr)
+    }
+}
+
+func TestRedisTokenStore_AnEntryWithoutTheFormatMarkerIsNotAToken(t *testing.T) {
+    client := newTokenStoreClient(t)
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:unmarked"})
+    tokenKey := store.tokenKey("token-unmarked")
+    defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
+
+    for _, payload := range []string{
+        `{"userIdentifier":"una","roles":["ROLE_USER"]}`,
+        `{"_melody":3,"userIdentifier":"una","roles":["ROLE_USER"]}`,
+    } {
+        if setErr := client.Do(context.Background(), client.B().Set().Key(tokenKey).Value(payload).Build()).Error(); nil != setErr {
+            t.Fatalf("planting the entry: %v", setErr)
+        }
+
+        claims, found, lookupErr := store.Lookup(newTokenStoreRuntime(), "token-unmarked")
+        if true == found || nil != lookupErr || "" != claims.UserIdentifier {
+            t.Fatalf("%s: expected the entry answered as no token, got found=%v claims=%+v err=%v", payload, found, claims, lookupErr)
+        }
+    }
+}
+
+func TestRedisTokenStore_AnOwnerSpelledInAnotherCaseIsReadByNeitherTheScriptNorGo(t *testing.T) {
+    client := newTokenStoreClient(t)
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:othercase"})
+    tokenKey := store.tokenKey("token-other-case")
+    defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
+    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("otto")).Build())
+
+    if setErr := client.Do(context.Background(), client.B().Set().Key(tokenKey).Value(`{"_melody":4,"UserIdentifier":"otto","Roles":["ROLE_ADMIN"],"DeviceIdentifier":"d"}`).Build()).Error(); nil != setErr {
+        t.Fatalf("planting the entry: %v", setErr)
+    }
+
+    if revokeErr := store.RevokeBefore(newTokenStoreRuntime(), "otto", time.Now().Add(time.Hour), securitycontract.RevocationOptions{}); nil != revokeErr {
+        t.Fatalf("unexpected revoke error: %v", revokeErr)
+    }
+
+    claims, _, lookupErr := store.Lookup(newTokenStoreRuntime(), "token-other-case")
+    if nil != lookupErr || "" != claims.UserIdentifier || 0 != len(claims.Roles) || "" != claims.DeviceIdentifier {
+        t.Fatalf("expected no field read from keys in another case, the subject the revocation check never saw, got %+v %v", claims, lookupErr)
     }
 }
 

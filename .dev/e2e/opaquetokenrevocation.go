@@ -559,18 +559,23 @@ func readExampleEpoch(target supervisedExample, redisClient rueidis.Client, user
 }
 
 func plantExampleTokenEntry(target supervisedExample, redisClient rueidis.Client, tokenString string, deviceIdentifier string, issuedAt time.Time) {
-    /* the entry is written in the shape the target's own store writes, the names its lookup script reads the epoch by */
+    /* the entry is written in the shape the target's own store writes, the names its lookup script reads the epoch by and the format marker its decoding requires */
     fieldNames := [4]string{"UserIdentifier", "Roles", "DeviceIdentifier", "IssuedAt"}
     if true == target.tokenKeyDigested {
         fieldNames = [4]string{"userIdentifier", "roles", "deviceIdentifier", "issuedAt"}
     }
 
-    payload, marshalErr := json.Marshal(map[string]any{
+    entry := map[string]any{
         fieldNames[0]: exampleRevocationEditorIdentifier,
         fieldNames[1]: []string{"ROLE_USER"},
         fieldNames[2]: deviceIdentifier,
         fieldNames[3]: issuedAt,
-    })
+    }
+    if 0 < target.formatVersion {
+        entry["_melody"] = target.formatVersion
+    }
+
+    payload, marshalErr := json.Marshal(entry)
     if nil != marshalErr {
         fail("opaque token revocation: encode the planted entry: %v", marshalErr)
     }
