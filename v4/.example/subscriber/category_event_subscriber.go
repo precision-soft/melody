@@ -43,7 +43,10 @@ func (instance *CategoryEventSubscriber) onCategoryCreated() melodyeventcontract
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyCategoryById(payloadInstance.Category().Id))
         if nil != byIdDeleteErr {
@@ -76,7 +79,10 @@ func (instance *CategoryEventSubscriber) onCategoryUpdated() melodyeventcontract
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyCategoryById(payloadInstance.Category().Id))
         if nil != byIdDeleteErr {
@@ -109,7 +115,10 @@ func (instance *CategoryEventSubscriber) onCategoryDeleted() melodyeventcontract
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyCategoryById(payloadInstance.CategoryId()))
         if nil != byIdDeleteErr {

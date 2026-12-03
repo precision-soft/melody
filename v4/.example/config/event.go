@@ -65,7 +65,7 @@ func (instance *Module) registerSubscribers(eventDispatcher melodyeventcontract.
     /* the tokens go with the account, from the store the token firewalls read: redis when wired, the process's own otherwise. The release carries the release tag the deletion declares, so no failure of a listener ahead of it skips it; an outage of its own store fails the deletion loudly, the two-factor release and the cache drop behind it still run, and the device firewall refuses the tokens it left, its account being gone */
     eventDispatcher.AddSubscriber(
         subscriber.NewAccessTokenReleaseSubscriber(func(runtimeInstance melodycontainercontract.Runtime) melodysecuritycontract.EpochRevocableTokenStore {
-            return examplesecurity.TokenStoreFromRuntime(runtimeInstance).TokenStore()
+            return examplesecurity.TokenStoreMustFromRuntime(runtimeInstance).TokenStore()
         }),
     )
 

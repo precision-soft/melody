@@ -24,8 +24,17 @@ func For(runtimeInstance containercontract.Runtime, storageInstance storagecontr
     }
 }
 
-/* FromRuntime resolves the application's storage, ServiceStorage, through the runtime's scope and binds it; a missing one panics as runtime.MustFromRuntime does. */
-func FromRuntime(runtimeInstance containercontract.Runtime) Bound {
+/* FromRuntime resolves the application's storage, ServiceStorage, through the runtime's scope and binds it; a missing one is answered as the error, beside the zero view. */
+func FromRuntime(runtimeInstance containercontract.Runtime) (Bound, error) {
+    storageInstance, resolveErr := runtime.FromRuntime[storagecontract.Storage](runtimeInstance, ServiceStorage)
+    if nil != resolveErr {
+        return Bound{}, resolveErr
+    }
+
+    return For(runtimeInstance, storageInstance), nil
+}
+
+func MustFromRuntime(runtimeInstance containercontract.Runtime) Bound {
     return For(runtimeInstance, runtime.MustFromRuntime[storagecontract.Storage](runtimeInstance, ServiceStorage))
 }
 

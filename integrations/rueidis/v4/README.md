@@ -110,7 +110,7 @@ An `Acquire` whose reply was lost gives back, detached and best-effort, the leas
 
 ## Token store
 
-[`NewTokenStore(connection, TokenStoreConfig)`](./token_store.go) returns a `*RedisTokenStore` implementing the security `RevocableTokenStore`. Every door takes the caller's runtime first, refuses a nil one, and runs each round trip on the runtime's context capped by `CallTimeout`, so a write is cancelled with the request; a context already done is refused before any round trip. A round trip that did not answer returns an error marked with `exception.MarkInfrastructureFailure`, naming `TokenStoreConfig.CallTimeout` when that bound's own deadline passed, and a refused argument returns an unmarked one; no door panics. A stored record that is not JSON is unmarked at `Lookup`, removed by `Delete` and `DeleteByUser` and overwritten by `Put`. Code holding a runtime calls the store through the view bound to it, `security.TokenStoreFromRuntime(runtimeInstance, rueidis.ServiceTokenStore)`, whose doors take no runtime; a provider reads it through `EpochRevocableTokenStoreMustFromResolver`.
+[`NewTokenStore(connection, TokenStoreConfig)`](./token_store.go) returns a `*RedisTokenStore` implementing the security `RevocableTokenStore`. Every door takes the caller's runtime first, refuses a nil one, and runs each round trip on the runtime's context capped by `CallTimeout`, so a write is cancelled with the request; a context already done is refused before any round trip. A round trip that did not answer returns an error marked with `exception.MarkInfrastructureFailure`, naming `TokenStoreConfig.CallTimeout` when that bound's own deadline passed, and a refused argument returns an unmarked one; no door panics. A stored record that is not JSON is unmarked at `Lookup`, removed by `Delete` and `DeleteByUser` and overwritten by `Put`. Code holding a runtime calls the store through the view bound to it, `security.TokenStoreFromRuntime(runtimeInstance, rueidis.ServiceTokenStore)`, which answers the view and the error of a missing store and whose doors take no runtime, or `security.TokenStoreMustFromRuntime` where a missing store is a panic; a provider reads it through `EpochRevocableTokenStoreMustFromResolver`.
 
 A token is stored under `{<prefix>}:token:<hex SHA-256 of the token>`, and the user's index set holds that key, so neither the keyspace, `MONITOR`, the slow log nor a backup holds a credential. The digest is unkeyed, which is sound for a random credential: a token must carry at least 128 bits of entropy, since a guessable one is found from its digest by whoever reads the keyspace. The claims are stored with camelCase keys.
 
@@ -216,15 +216,19 @@ if true == errors.Is(err, cache.ErrCallTimeout) {
 
 ### BackendFromRuntime
 
-Helper: [`cache.BackendFromRuntime`](./cache/backend_service.go)
+Helpers: [`cache.BackendFromRuntime`](./cache/backend_service.go) and `cache.BackendMustFromRuntime`
 
-Returns the registered service's `*Backend`; every operation takes the caller's runtime first, so the request's deadline travels with each call. Despite carrying no `Must` in its name, it panics when the service is absent or mistyped — the signature has no error slot to answer through, so treat it as the Must door it is:
+Answer the registered service's `*Backend`; every operation takes the caller's runtime first, so the request's deadline travels with each call. `BackendFromRuntime` answers a service absent or mistyped as the error, beside nil; `BackendMustFromRuntime` panics there instead:
 
 ```go
 package main
 
 func main() {
-    backend := rueidiscache.BackendFromRuntime(runtimeInstance, cache.ServiceCacheBackend)
+    backend, bindErr := rueidiscache.BackendFromRuntime(runtimeInstance, cache.ServiceCacheBackend)
+    if nil != bindErr {
+        return
+    }
+
     backend.Get(runtimeInstance, "my-key")
 }
 ```

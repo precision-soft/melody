@@ -276,12 +276,16 @@ func TestFromRuntime_BindsTheRegistryRegisteredUnderTheApplicationsName(t *testi
     }
 
     runtimeInstance := melodyruntime.NewRun(context.Background(), serviceContainer.NewScope())
-    if bound := FromRuntime(runtimeInstance, "app.database.first"); first != bound.Registry() || runtimeInstance != bound.Runtime() {
-        t.Fatalf("expected the first registry bound to the runtime")
+    if bound, resolveErr := FromRuntime(runtimeInstance, "app.database.first"); nil != resolveErr || first != bound.Registry() || runtimeInstance != bound.Runtime() {
+        t.Fatalf("expected the first registry bound to the runtime, got %v", resolveErr)
     }
 
-    if second != FromRuntime(runtimeInstance, "app.database.second").Registry() {
+    if mustBound := MustFromRuntime(runtimeInstance, "app.database.second"); second != mustBound.Registry() || runtimeInstance != mustBound.Runtime() {
         t.Fatalf("expected the registry of the name asked for")
+    }
+
+    if missingBound, missingErr := FromRuntime(runtimeInstance, "app.database.missing"); false == errors.Is(missingErr, container.ErrServiceNotRegistered) || nil != missingBound.Registry() || nil != missingBound.Runtime() {
+        t.Fatalf("expected a name nothing registered answered as the error beside the zero view")
     }
 
     panicked := func() (recovered bool) {
@@ -289,7 +293,7 @@ func TestFromRuntime_BindsTheRegistryRegisteredUnderTheApplicationsName(t *testi
             recovered = nil != recover()
         }()
 
-        FromRuntime(runtimeInstance, "app.database.missing")
+        MustFromRuntime(runtimeInstance, "app.database.missing")
 
         return false
     }()

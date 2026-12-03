@@ -16,6 +16,7 @@ import (
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
@@ -504,6 +505,9 @@ type containerServiceListItem struct {
 /* ContainerSweepNotBuiltNeedsRequest is the reason the --build sweep gives a scoped registration that needs a request-phase service, which a console run cannot answer: it is listed as not built and counts as no failure. */
 const ContainerSweepNotBuiltNeedsRequest = "not built: needs a request"
 
+/* ContainerSweepNotBuiltPhaseValueNotInstalled is the reason the --build sweep gives a scoped registration that needs a phase service the console run is allowed to hold but did not install, the security context of a run that set none: it is listed as not built and counts as no failure. */
+const ContainerSweepNotBuiltPhaseValueNotInstalled = "not built: needs a phase value the run did not install"
+
 type containerServiceDetails struct {
     Name             string                        `json:"name"`
     Lifetime         string                        `json:"lifetime"`
@@ -695,13 +699,13 @@ func (instance *ContainerCommand) populateServiceList(
 
         serviceInstance, getErr := resolveServiceForLifetime(ctx, serviceContainer, runScope, name, registration.lifetime)
 
-        if nil != getErr && containercontract.ServiceLifetimeScoped == registration.lifetime && true == errors.Is(getErr, containercontract.ErrRuntimeKindRefused) {
+        if notBuiltReason := sweepNotBuiltReason(getErr, registration.lifetime); "" != notBuiltReason {
             notBuiltItems = append(notBuiltItems, containerServiceListItem{
                 Name:             name,
                 Lifetime:         registration.lifetime,
                 ErrorCauseChain:  []string{},
                 ErrorContextJson: emptyErrorContextJsonForFormat(options),
-                NotBuilt:         ContainerSweepNotBuiltNeedsRequest,
+                NotBuilt:         notBuiltReason,
             })
 
             continue
@@ -1427,3 +1431,20 @@ func (instance *ContainerCommand) populateSingleService(
 }
 
 var _ clicontract.Command = (*ContainerCommand)(nil)
+
+/* sweepNotBuiltReason answers why a scoped registration the run cannot build is no failure, a phase service of another phase or one the run did not install, and empty otherwise */
+func sweepNotBuiltReason(getErr error, lifetime string) string {
+    if nil == getErr || containercontract.ServiceLifetimeScoped != lifetime {
+        return ""
+    }
+
+    if true == errors.Is(getErr, containercontract.ErrRuntimeKindRefused) {
+        return ContainerSweepNotBuiltNeedsRequest
+    }
+
+    if true == errors.Is(getErr, container.ErrPhaseServiceNotInstalled) {
+        return ContainerSweepNotBuiltPhaseValueNotInstalled
+    }
+
+    return ""
+}

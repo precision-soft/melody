@@ -24,7 +24,7 @@ Storage is opt-in. Userland builds a `Storage` and registers it under [`ServiceS
 - Provide a filesystem implementation:
     - [`LocalStorage`](../../storage/local.go), [`NewLocalStorage`](../../storage/local.go)
 - Provide the bound view:
-    - [`Bound`](../../storage/bound.go), [`For`](../../storage/bound.go), [`FromRuntime`](../../storage/bound.go)
+    - [`Bound`](../../storage/bound.go), [`For`](../../storage/bound.go), [`FromRuntime`](../../storage/bound.go), [`MustFromRuntime`](../../storage/bound.go)
     - [`Exists`](../../storage/exists.go) — whether a key names an object, derived from `Stat`
 - Provide container resolver helpers:
     - [`ServiceStorage`](../../storage/service_resolver.go)
@@ -53,7 +53,7 @@ exists, existsErr := storage.Exists(labels, "labels/awb-123.pdf")
 link, presignErr := labels.PresignedUrl("labels/awb-123.pdf", storagecontract.PresignOptions{Expiry: bound.Of(10 * time.Minute)})
 ```
 
-A handler that resolves the application's storage binds it in one call: `storage.FromRuntime(runtimeInstance)` resolves `ServiceStorage` through the runtime's scope and answers a `storage.Bound`.
+A handler that resolves the application's storage binds it in one call: `storage.FromRuntime(runtimeInstance)` resolves `ServiceStorage` through the runtime's scope and answers a `storage.Bound` and the error of a missing storage; `storage.MustFromRuntime(runtimeInstance)` panics there instead.
 
 For S3-compatible object storage, use the [`awss3`](../../../integrations/aws/s3/v4) integration, which implements the same contract over `minio-go`:
 
@@ -108,7 +108,7 @@ Every door of `storagecontract.Storage` takes the runtime it runs under first; t
 
 ### Bound view (`storage`)
 
-- [`Bound`](../../storage/bound.go) — [`For(containercontract.Runtime, storagecontract.Storage) Bound`](../../storage/bound.go), [`FromRuntime(containercontract.Runtime) Bound`](../../storage/bound.go)
+- [`Bound`](../../storage/bound.go) — [`For(containercontract.Runtime, storagecontract.Storage) Bound`](../../storage/bound.go), [`FromRuntime(containercontract.Runtime) (Bound, error)`](../../storage/bound.go), [`MustFromRuntime(containercontract.Runtime) Bound`](../../storage/bound.go)
 - [`Exists(Bound, string) (bool, error)`](../../storage/exists.go)
 
 ### Container helpers (`storage`)

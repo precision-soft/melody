@@ -11,7 +11,9 @@ import (
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/config"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -232,13 +234,16 @@ func TestReservePhaseServices_TheFrameworkPhaseTypesAreRefusedByTypeAtBoot(t *te
     applicationInstance := newCollisionTestApplication(t)
     applicationInstance.reservePhaseServices()
 
-    bootScope := applicationInstance.kernel.ServiceContainer().NewBootScope()
+    serviceContainer := applicationInstance.kernel.ServiceContainer()
+    bootScope := serviceContainer.NewBootScope()
     defer func() { _ = bootScope.CloseWithContext(context.Background()) }()
 
     for serviceType, serviceName := range map[reflect.Type]string{
-        reflect.TypeOf((*http.RequestContext)(nil)):     http.ServiceRequestContext,
-        reflect.TypeOf((*security.SecurityContext)(nil)): securitycontract.ServiceSecurityContext,
-        reflect.TypeOf((*ProcessContext)(nil)):           ServiceProcessContext,
+        reflect.TypeOf((*http.RequestContext)(nil)):                       http.ServiceRequestContext,
+        reflect.TypeOf((*httpcontract.RequestContext)(nil)).Elem():        http.ServiceRequestContext,
+        reflect.TypeOf((*security.SecurityContext)(nil)):                  securitycontract.ServiceSecurityContext,
+        reflect.TypeOf((*ProcessContext)(nil)):                            ServiceProcessContext,
+        reflect.TypeOf((*applicationcontract.ProcessContext)(nil)).Elem(): ServiceProcessContext,
     } {
         _, lookupErr := bootScope.GetByType(context.Background(), serviceType)
 
@@ -247,9 +252,66 @@ func TestReservePhaseServices_TheFrameworkPhaseTypesAreRefusedByTypeAtBoot(t *te
             t.Fatalf("%s: expected the boot scope to refuse it naming %s, got %v", serviceType, serviceName, lookupErr)
         }
     }
+}
 
-    if _, lookupErr := bootScope.GetByType(context.Background(), reflect.TypeOf((*httpcontract.RequestContext)(nil)).Elem()); true == errors.Is(lookupErr, containercontract.ErrRuntimeKindRefused) {
-        t.Fatalf("expected a contract type no phase exposes by type left unbound, got %v", lookupErr)
+func TestReservePhaseServices_TheSecurityContextIsAPhaseValueOfARequestAndOfARun(t *testing.T) {
+    applicationInstance := newCollisionTestApplication(t)
+    applicationInstance.reservePhaseServices()
+
+    serviceContainer := applicationInstance.kernel.ServiceContainer()
+    securityContextType := reflect.TypeOf((*security.SecurityContext)(nil))
+
+    for _, kind := range []containercontract.Kind{containercontract.KindRequest, containercontract.KindRun} {
+        scopeInstance := serviceContainer.NewScope()
+        if containercontract.KindRequest == kind {
+            runtime.NewRequest(context.Background(), scopeInstance)
+        } else {
+            runtime.NewRun(context.Background(), scopeInstance)
+        }
+
+        _, lookupErr := scopeInstance.GetByType(context.Background(), securityContextType)
+        if false == errors.Is(lookupErr, container.ErrPhaseServiceNotInstalled) || true == errors.Is(lookupErr, containercontract.ErrRuntimeKindRefused) {
+            t.Fatalf("%s: expected the security context answered not installed, got %v", kind, lookupErr)
+        }
+
+        _ = scopeInstance.CloseWithContext(context.Background())
+    }
+}
+
+func TestReservePhaseServices_ARequestContextInstalledResolvesUnderItsContractType(t *testing.T) {
+    applicationInstance := newCollisionTestApplication(t)
+    applicationInstance.reservePhaseServices()
+
+    requestScope := applicationInstance.kernel.ServiceContainer().NewScope()
+    runtime.NewRequest(context.Background(), requestScope)
+    defer func() { _ = requestScope.CloseWithContext(context.Background()) }()
+
+    installed := &http.RequestContext{}
+    if overrideErr := requestScope.OverrideProtectedInstance(http.ServiceRequestContext, installed, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    resolved, lookupErr := requestScope.GetByType(context.Background(), reflect.TypeOf((*httpcontract.RequestContext)(nil)).Elem())
+    if nil != lookupErr || any(installed) != resolved {
+        t.Fatalf("expected the installed request context under its contract type, got %v %v", resolved, lookupErr)
+    }
+}
+
+func TestReservePhaseServices_AnOwnRegistrationUnderAFrameworkPhaseContractIsRefusedNamingBoth(t *testing.T) {
+    applicationInstance := newCollisionTestApplication(t)
+    applicationInstance.reservePhaseServices()
+
+    registerErr := applicationInstance.kernel.ServiceContainer().Register(
+        "app.own.request_context",
+        func(resolver containercontract.Resolver) (httpcontract.RequestContext, error) {
+            return &http.RequestContext{}, nil
+        },
+        containercontract.RegisterOptions{},
+    )
+
+    var refusal *exception.Error
+    if false == errors.Is(registerErr, container.ErrPhaseServiceTypeReserved) || false == errors.As(registerErr, &refusal) || "app.own.request_context" != refusal.Context()["serviceName"] || http.ServiceRequestContext != refusal.Context()["reservedName"] {
+        t.Fatalf("expected the registration refused naming both names, got %v", registerErr)
     }
 }
 

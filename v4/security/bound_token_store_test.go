@@ -314,14 +314,19 @@ func TestTokenStoreFromRuntime_BindsTheStoreRegisteredUnderTheApplicationsName(t
 
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 
-    firstBound := TokenStoreFromRuntime(runtimeInstance, "app.first.token_store")
-    if securitycontract.EpochRevocableTokenStore(firstStore) != firstBound.TokenStore() || runtimeInstance != firstBound.Runtime() {
-        t.Fatalf("expected the first registered store bound to the runtime")
+    firstBound, firstErr := TokenStoreFromRuntime(runtimeInstance, "app.first.token_store")
+    if nil != firstErr || securitycontract.EpochRevocableTokenStore(firstStore) != firstBound.TokenStore() || runtimeInstance != firstBound.Runtime() {
+        t.Fatalf("expected the first registered store bound to the runtime, got %v", firstErr)
     }
 
-    secondBound := TokenStoreFromRuntime(runtimeInstance, "app.second.token_store")
-    if securitycontract.EpochRevocableTokenStore(secondStore) != secondBound.TokenStore() {
+    secondBound := TokenStoreMustFromRuntime(runtimeInstance, "app.second.token_store")
+    if securitycontract.EpochRevocableTokenStore(secondStore) != secondBound.TokenStore() || runtimeInstance != secondBound.Runtime() {
         t.Fatalf("expected each name to bind its own store")
+    }
+
+    missingBound, missingErr := TokenStoreFromRuntime(runtimeInstance, "app.missing.token_store")
+    if false == errors.Is(missingErr, container.ErrServiceNotRegistered) || nil != missingBound.TokenStore() || nil != missingBound.Runtime() {
+        t.Fatalf("expected a name nothing registered answered as the error beside the zero view")
     }
 
     panicked := func() (recovered bool) {
@@ -329,7 +334,7 @@ func TestTokenStoreFromRuntime_BindsTheStoreRegisteredUnderTheApplicationsName(t
             recovered = nil != recover()
         }()
 
-        TokenStoreFromRuntime(runtimeInstance, "app.missing.token_store")
+        TokenStoreMustFromRuntime(runtimeInstance, "app.missing.token_store")
 
         return false
     }()
@@ -347,12 +352,16 @@ func TestTokenStoreFromRuntime_BindsTheStoreRegisteredUnderTheApplicationsName(t
         t.Fatalf("register: %v", registerErr)
     }
 
+    if _, revocableOnlyErr := TokenStoreFromRuntime(runtime.NewRun(context.Background(), serviceContainer.NewScope()), "app.revocable_only.token_store"); nil == revocableOnlyErr {
+        t.Fatalf("expected a store without the revocation epochs answered as the error")
+    }
+
     revocableOnlyPanicked := func() (recovered bool) {
         defer func() {
             recovered = nil != recover()
         }()
 
-        TokenStoreFromRuntime(runtime.NewRun(context.Background(), serviceContainer.NewScope()), "app.revocable_only.token_store")
+        TokenStoreMustFromRuntime(runtime.NewRun(context.Background(), serviceContainer.NewScope()), "app.revocable_only.token_store")
 
         return false
     }()

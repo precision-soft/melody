@@ -43,7 +43,10 @@ func (instance *CurrencyEventSubscriber) onCurrencyCreated() melodyeventcontract
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyCurrencyById(payloadInstance.Currency().Id))
         if nil != byIdDeleteErr {
@@ -76,7 +79,10 @@ func (instance *CurrencyEventSubscriber) onCurrencyUpdated() melodyeventcontract
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyCurrencyById(payloadInstance.Currency().Id))
         if nil != byIdDeleteErr {
@@ -109,7 +115,10 @@ func (instance *CurrencyEventSubscriber) onCurrencyDeleted() melodyeventcontract
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyCurrencyById(payloadInstance.CurrencyId()))
         if nil != byIdDeleteErr {

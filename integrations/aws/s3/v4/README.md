@@ -54,7 +54,7 @@ missing bucket is created in; left empty, minio creates it in the client's regio
 
 ### Plug-and-play registration
 
-The module registers the S3 backend under the core `storage.ServiceStorage` service name, so a handler binds it with `storage.FromRuntime(runtimeInstance)` and a provider resolves it with `storage.StorageMustFromResolver`; one `RegisterModule` call registers the storage service (an empty `ModuleConfig{}` registers nothing; a bucket or a storage configuration with no client, or a configured client with an empty bucket or a limit outside its rule is refused at boot):
+The module registers the S3 backend under the core `storage.ServiceStorage` service name, so a handler binds it with `storage.FromRuntime(runtimeInstance)`, which answers the view and its error, and a provider resolves it with `storage.StorageMustFromResolver`; one `RegisterModule` call registers the storage service (an empty `ModuleConfig{}` registers nothing; a bucket or a storage configuration with no client, or a configured client with an empty bucket or a limit outside its rule is refused at boot):
 
 ```go
 app.RegisterModule(awss3.NewModule(awss3.ModuleConfig{Client: client, Bucket: "documents"}))

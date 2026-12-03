@@ -373,7 +373,11 @@ algorithm says the key is not known: the token is refused, `jwt key is not known
 [`BoundTokenStore`](../../security/bound_token_store.go) is an `EpochRevocableTokenStore` bound to one runtime: its seven doors, `Lookup`, `Put`, `Delete`, `DeleteByUser`, `PurgeExpired`, `RevokeBefore` and `RevocationEpoch`, take no runtime and run under the bound one. Bind once at the top of a handler, a command or a listener and call it as often as needed; the view is a value of that request, run or delivery, never kept in a service or a field, and the wiring generator refuses a constructor argument of its type.
 
 ```go
-boundStore := security.TokenStoreFromRuntime(runtimeInstance, rueidis.ServiceTokenStore)
+boundStore, bindErr := security.TokenStoreFromRuntime(runtimeInstance, rueidis.ServiceTokenStore)
+if nil != bindErr {
+    return nil, bindErr
+}
+
 if putErr := boundStore.Put(tokenString, claims, bound.Of(time.Hour)); nil != putErr {
     return nil, putErr
 }
@@ -383,7 +387,7 @@ detachedRuntime := runtime.WithContext(runtimeInstance, context.WithoutCancel(ru
 deleteErr := security.TokenStoreFor(detachedRuntime, boundStore.TokenStore()).Delete(tokenString)
 ```
 
-`TokenStoreFor(runtimeInstance, store)` binds a store a service holds and allocates nothing; `TokenStoreFromRuntime(runtimeInstance, serviceName)` resolves the store the application registered under its own name, the framework registering none, and panics on a name nothing registered as `runtime.MustFromRuntime` does. `Runtime()` and `TokenStore()` answer the two halves, for a callee that binds something else to the runtime or the store to another runtime. A zero view, or one over a nil or typed-nil store, refuses every door with `token store instance is nil`; a nil runtime is refused by the store itself. A store that implements only one half of the composed contract is called through that contract.
+`TokenStoreFor(runtimeInstance, store)` binds a store a service holds and allocates nothing; `TokenStoreFromRuntime(runtimeInstance, serviceName)` resolves the store the application registered under its own name, the framework registering none, and answers a name nothing registered as the error beside the zero view; `TokenStoreMustFromRuntime(runtimeInstance, serviceName)` panics there instead, as `runtime.MustFromRuntime` does. `Runtime()` and `TokenStore()` answer the two halves, for a callee that binds something else to the runtime or the store to another runtime. A zero view, or one over a nil or typed-nil store, refuses every door with `token store instance is nil`; a nil runtime is refused by the store itself. A store that implements only one half of the composed contract is called through that contract.
 
 #### Resolving roles after validation (enrichment hook)
 
@@ -695,7 +699,8 @@ A configuration whose hazard has no legitimate reading is refused where it is co
 - [`NewOpaqueTokenValidator(store securitycontract.TokenStore)`](../../security/opaque_token_validator.go)
 - [`NewInMemoryTokenStore(config InMemoryTokenStoreConfig)`](../../security/in_memory_token_store.go)
 - [`TokenStoreFor(runtimeInstance containercontract.Runtime, storeInstance securitycontract.EpochRevocableTokenStore)`](../../security/bound_token_store.go)
-- [`TokenStoreFromRuntime(runtimeInstance containercontract.Runtime, serviceName string)`](../../security/bound_token_store.go)
+- [`TokenStoreFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) (BoundTokenStore, error)`](../../security/bound_token_store.go)
+- [`TokenStoreMustFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) BoundTokenStore`](../../security/bound_token_store.go)
 - [`NewMemoryNonceGuard(config MemoryNonceGuardConfig)`](../../security/memory_nonce_guard.go)
 - [`NewStaticHmacSecretProvider(ring HmacKeyRing)`](../../security/hmac_secret_provider.go)
 - [`NewActor(identifier string, actorType string, config ActorConfig)`](../../security/actor.go) — `Roles`, `Attributes` and `Impersonator`, left out for none, a typed-nil impersonator refused naming `ActorConfig.Impersonator`

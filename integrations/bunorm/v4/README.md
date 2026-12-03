@@ -169,16 +169,19 @@ func (instance *ApiService) Database() {
 ### Consuming a non-default database
 
 ```go
-adminManager := melodybunorm.FromRuntime(runtimeInstance, ServiceManagerRegistryId).MustManager(ManagerAdminName)
+adminManager := melodybunorm.MustFromRuntime(runtimeInstance, ServiceManagerRegistryId).MustManager(ManagerAdminName)
 adminDatabase := adminManager.Database()
 ```
 
 ### The bound registry
 
-A handler, a command or a subscriber calls the registry through [`bunorm.Bound`](./bound.go), the registry bound to the runtime it runs under: its nine doors, `Manager`, `MustManager`, `Database`, `MustDatabase`, `DefaultManager`, `MustDefaultManager`, `DefaultDatabase`, `MustDefaultDatabase` and `MigrationDatabase`, take no runtime, and `Runtime()` and `Registry()` answer the two halves. `FromRuntime(runtimeInstance, serviceName)` resolves the registry the application registered under its own name through the runtime's scope and binds it, the module registering none; `For(runtimeInstance, registry)` binds a registry already in hand and allocates nothing. The view is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field; a call that needs another deadline binds again over `runtime.WithContext`.
+A handler, a command or a subscriber calls the registry through [`bunorm.Bound`](./bound.go), the registry bound to the runtime it runs under: its nine doors, `Manager`, `MustManager`, `Database`, `MustDatabase`, `DefaultManager`, `MustDefaultManager`, `DefaultDatabase`, `MustDefaultDatabase` and `MigrationDatabase`, take no runtime, and `Runtime()` and `Registry()` answer the two halves. `FromRuntime(runtimeInstance, serviceName)` resolves the registry the application registered under its own name through the runtime's scope and binds it, the module registering none, and answers a missing one as the error beside the zero view; `MustFromRuntime(runtimeInstance, serviceName)` panics there instead; `For(runtimeInstance, registry)` binds a registry already in hand and allocates nothing. The view is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field; a call that needs another deadline binds again over `runtime.WithContext`.
 
 ```go
-boundRegistry := melodybunorm.FromRuntime(runtimeInstance, ServiceManagerRegistryId)
+boundRegistry, bindErr := melodybunorm.FromRuntime(runtimeInstance, ServiceManagerRegistryId)
+if nil != bindErr {
+    return nil, bindErr
+}
 
 reportDatabase, openErr := boundRegistry.Database(ManagerAdminName)
 ```

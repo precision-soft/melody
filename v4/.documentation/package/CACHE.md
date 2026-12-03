@@ -99,7 +99,7 @@ The cache package exposes retrieval helpers for the three services (see [`cache/
 - `cache.CacheBackendMustFromResolver(ctx, resolver)`
 - `cache.CacheSerializerMustFromResolver(ctx, resolver)`
 
-Code holding a runtime, a handler, a command, a listener or a message handler, binds the cache to it instead: `cache.FromRuntime(runtimeInstance)` resolves the application's cache through the runtime's scope and answers a `cache.Bound`.
+Code holding a runtime, a handler, a command, a listener or a message handler, binds the cache to it instead: `cache.FromRuntime(runtimeInstance)` resolves the application's cache through the runtime's scope and answers a `cache.Bound` and the error of a missing cache; `cache.MustFromRuntime(runtimeInstance)` panics there instead.
 
 The framework writes into the application's cache itself in one place: the TOTP second factor's failed attempt counters, under `melody:2fa:failed:` (`security.DefaultFailedAttemptKeyPrefix`), each beside a `:until` key holding its window's deadline, so a `Clear` unlocks every account the throttle locked ([SECURITY.md](SECURITY.md#two-factor-authentication-totp)).
 
@@ -108,7 +108,10 @@ The framework writes into the application's cache itself in one place: the TOTP 
 Every door of `cachecontract.Cache` takes the runtime it runs under first; that is the contract a manager, a decorator or a fake implements. Userland calls it through `cache.Bound`, a view bound once to its request, run or delivery, whose methods take no runtime:
 
 ```go
-products := cache.FromRuntime(runtimeInstance)
+products, bindErr := cache.FromRuntime(runtimeInstance)
+if nil != bindErr {
+    return nil, bindErr
+}
 
 found, getErr := products.Get(productCacheKey, &product)
 deleteErr := products.Delete(productListCacheKey)
@@ -204,7 +207,7 @@ func loadUserProfile(
     runtimeInstance containercontract.Runtime,
 ) (userProfile, error) {
     return cache.Remember(
-        cache.FromRuntime(runtimeInstance),
+        cache.MustFromRuntime(runtimeInstance),
         userProfileCacheKey,
         cache.RememberOptions{
             Ttl: bound.Of(30 * time.Minute),
@@ -356,7 +359,8 @@ type Cache interface {
 ### Constructors
 
 - `cache.For(runtimeInstance, cacheInstance) cache.Bound` ([`cache/bound.go`](../../cache/bound.go)) — allocates nothing and never panics
-- `cache.FromRuntime(runtimeInstance) cache.Bound` ([`cache/bound.go`](../../cache/bound.go)) — resolves `cache.ServiceCache` through the runtime's scope and panics where it is missing
+- `cache.FromRuntime(runtimeInstance) (cache.Bound, error)` ([`cache/bound.go`](../../cache/bound.go)) — resolves `cache.ServiceCache` through the runtime's scope and answers a missing one as the error, beside the zero view
+- `cache.MustFromRuntime(runtimeInstance) cache.Bound` ([`cache/bound.go`](../../cache/bound.go)) — the same, panicking where the cache is missing
 - `cache.NewManager(backend, serializer, config) *cache.Manager` ([`cache/manager.go`](../../cache/manager.go)) — the zero config does not own the backend, which the container path wants; `OwnsBackend` cascades Close into the backend, for the caller that builds both by hand.
 - `cache.NewInMemoryBackend(config) *cache.InMemoryBackend` ([`cache/in_memory.go`](../../cache/in_memory.go))
 - `cache.NewDeserializationError(keys, causeErr) *cache.DeserializationError` ([`cache/deserialization_error.go`](../../cache/deserialization_error.go))

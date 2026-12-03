@@ -9,7 +9,9 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
 )
 
 var _ interface {
@@ -312,4 +314,55 @@ func (instance *boundCountingCache) Get(runtimeInstance containercontract.Runtim
 func (instance *boundCountingCache) Increment(runtimeInstance containercontract.Runtime, key string, delta int64, options cachecontract.CounterOptions) (int64, error) {
     instance.calls = instance.calls + 1
     return delta, nil
+}
+
+func TestFromRuntime_BindsTheApplicationsCacheAndAnswersAMissingOneAsTheError(t *testing.T) {
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
+    defer func() {
+        _ = backend.CloseWithContext(context.Background())
+    }()
+
+    cacheInstance := NewManager(backend, NewJsonSerializer(), ManagerConfig{})
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    if registerErr := serviceContainer.Register(
+        ServiceCache,
+        func(resolver containercontract.Resolver) (*Manager, error) {
+            return cacheInstance, nil
+        },
+        container.RegisterOptions{},
+    ); nil != registerErr {
+        t.Fatalf("register: %v", registerErr)
+    }
+
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    boundCache, resolveErr := FromRuntime(runtimeInstance)
+    if nil != resolveErr || cachecontract.Cache(cacheInstance) != boundCache.Cache() || runtimeInstance != boundCache.Runtime() {
+        t.Fatalf("expected the registered cache bound to the runtime, got %v", resolveErr)
+    }
+
+    if mustBound := MustFromRuntime(runtimeInstance); cachecontract.Cache(cacheInstance) != mustBound.Cache() || runtimeInstance != mustBound.Runtime() {
+        t.Fatalf("expected the must twin to bind the registered cache")
+    }
+
+    emptyRuntime := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+
+    missingBound, missingErr := FromRuntime(emptyRuntime)
+    if false == errors.Is(missingErr, container.ErrServiceNotRegistered) || nil != missingBound.Cache() || nil != missingBound.Runtime() {
+        t.Fatalf("expected a runtime whose container registers no cache answered as the error beside the zero view")
+    }
+
+    panicked := func() (recovered bool) {
+        defer func() {
+            recovered = nil != recover()
+        }()
+
+        MustFromRuntime(emptyRuntime)
+
+        return false
+    }()
+    if false == panicked {
+        t.Fatalf("expected the must twin to panic on a runtime whose container registers no cache")
+    }
 }

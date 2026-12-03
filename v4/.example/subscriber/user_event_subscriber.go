@@ -55,7 +55,10 @@ func (instance *UserEventSubscriber) onUserCreated() melodyeventcontract.EventLi
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyUserById(payloadInstance.User().Id))
         if nil != byIdDeleteErr {
@@ -96,7 +99,10 @@ func (instance *UserEventSubscriber) onUserUpdated() melodyeventcontract.EventLi
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyUserById(payloadInstance.User().Id))
         if nil != byIdDeleteErr {
@@ -146,7 +152,10 @@ func (instance *UserEventSubscriber) onUserDeleted() melodyeventcontract.EventLi
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         byIdDeleteErr := detachedCache.Delete(service.CacheKeyUserById(payloadInstance.UserId()))
         if nil != byIdDeleteErr {

@@ -151,6 +151,12 @@ func (instance *scope) registerOnScope(
         return newContainerClosedError(serviceName)
     }
 
+    if nil != canonicalType && false == options.TypeRegistrationDisabled {
+        if reservedName, reserved := containerInstance.phaseTypeReservedForAnotherName(canonicalType, serviceName); true == reserved {
+            return newPhaseServiceTypeReservedError(serviceName, canonicalType, reservedName)
+        }
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

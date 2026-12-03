@@ -58,7 +58,10 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
         if false == validDeviceIdentifier(body.DeviceIdentifier, deviceIdentifierMaximumBytes) {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, deviceIdentifierRefusal(deviceIdentifierMaximumBytes)), nil
         }
-        store := examplesecurity.TokenStoreFromRuntime(runtimeInstance)
+        store, bindErr := examplesecurity.TokenStoreFromRuntime(runtimeInstance)
+        if nil != bindErr {
+            return nil, bindErr
+        }
 
         tokenString, tokenErr := newOpaqueToken()
         if nil != tokenErr {
@@ -146,7 +149,11 @@ func publishBoundary(
     deviceIdentifier string,
 ) (melodyhttpcontract.Response, error) {
     /* the boundary is published over a runtime detached from the request's cancellation, as the withdraw and the release are: a client that hangs up cannot leave the revocation it asked for undone, and the store's CallTimeout still bounds the round trip */
-    store := examplesecurity.TokenStoreFromRuntime(examplesecurity.DetachedRuntime(runtimeInstance))
+    store, bindErr := examplesecurity.TokenStoreFromRuntime(examplesecurity.DetachedRuntime(runtimeInstance))
+    if nil != bindErr {
+        return nil, bindErr
+    }
+
     instant := melodyclock.ClockMustFromRuntime(runtimeInstance).Now()
 
     options := melodysecuritycontract.RevocationOptions{DeviceIdentifier: deviceIdentifier}

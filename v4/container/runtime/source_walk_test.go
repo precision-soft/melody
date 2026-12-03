@@ -576,14 +576,12 @@ func probe(runtimeInstance Runtime) {
     }
 }
 
-/* softDoorShapeExceptions are the doors named FromRuntime or FromResolver without Must that do not answer (T, error), each with why: a seam where absence is a normal state or a value with a default, and the bound view constructors of a handle, which panic as their Must twin would; a bound package's own FromRuntime is no service door and is not walked */
+/* softDoorShapeExceptions are the doors named FromRuntime or FromResolver without Must that do not answer (T, error), each with why: a seam where absence is a normal state or a value with a default */
 var softDoorShapeExceptions = map[string]string{
     "LoggerFromRuntime":          "best-effort journal seam: nil means no journal",
     "SecurityContextFromRuntime": "(T, bool): no security context is a normal state",
     "NamespaceFromRuntime":       "a value with a default",
     "InfoFromResolver":           "optional document metadata with a default",
-    "TokenStoreFromRuntime":      "bound view constructor",
-    "BackendFromRuntime":         "bound view constructor",
 }
 
 func TestSourceWalk_EverySoftResolveDoorAnswersAValueAndAnError(t *testing.T) {
@@ -611,7 +609,7 @@ func TestSourceWalk_EverySoftResolveDoorAnswersAValueAndAnError(t *testing.T) {
                 continue
             }
 
-            if true == strings.Contains(name, "Must") || "FromRuntime" == name || "FromResolver" == name {
+            if true == strings.Contains(name, "Must") {
                 continue
             }
 

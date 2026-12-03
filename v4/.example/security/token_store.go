@@ -25,7 +25,8 @@ func (instance ResolvedTokenStore) Lookup(
     runtimeInstance melodycontainercontract.Runtime,
     tokenString string,
 ) (melodysecuritycontract.Claims, bool, error) {
-    return TokenStoreFromRuntime(runtimeInstance).Lookup(tokenString)
+    /* a store nothing registered is a wiring defect: a returned error would read as an outage of the store and answer 503 */
+    return TokenStoreMustFromRuntime(runtimeInstance).Lookup(tokenString)
 }
 
 func (instance ResolvedTokenStore) RevokeBefore(
@@ -42,12 +43,17 @@ func (instance ResolvedTokenStore) RevocationEpoch(
     userIdentifier string,
     options melodysecuritycontract.RevocationOptions,
 ) (time.Time, error) {
-    return TokenStoreFromRuntime(runtimeInstance).RevocationEpoch(userIdentifier, options)
+    /* a store nothing registered is a wiring defect: a returned error would read as an outage of the store and answer 503 */
+    return TokenStoreMustFromRuntime(runtimeInstance).RevocationEpoch(userIdentifier, options)
 }
 
 /* TokenStoreFromRuntime binds the store the token firewalls read, redis when wired and the process's own otherwise, both registered under the rueidis module's name */
-func TokenStoreFromRuntime(runtimeInstance melodycontainercontract.Runtime) melodysecurity.BoundTokenStore {
+func TokenStoreFromRuntime(runtimeInstance melodycontainercontract.Runtime) (melodysecurity.BoundTokenStore, error) {
     return melodysecurity.TokenStoreFromRuntime(runtimeInstance, melodyrueidis.ServiceTokenStore)
+}
+
+func TokenStoreMustFromRuntime(runtimeInstance melodycontainercontract.Runtime) melodysecurity.BoundTokenStore {
+    return melodysecurity.TokenStoreMustFromRuntime(runtimeInstance, melodyrueidis.ServiceTokenStore)
 }
 
 var _ melodysecuritycontract.TokenStore = ResolvedTokenStore{}

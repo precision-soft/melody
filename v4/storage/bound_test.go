@@ -260,9 +260,20 @@ func TestFromRuntime_BindsTheApplicationsStorage(t *testing.T) {
 
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 
-    boundStorage := FromRuntime(runtimeInstance)
-    if storagecontract.Storage(local) != boundStorage.Storage() || runtimeInstance != boundStorage.Runtime() {
-        t.Fatalf("expected the registered storage bound to the runtime")
+    boundStorage, resolveErr := FromRuntime(runtimeInstance)
+    if nil != resolveErr || storagecontract.Storage(local) != boundStorage.Storage() || runtimeInstance != boundStorage.Runtime() {
+        t.Fatalf("expected the registered storage bound to the runtime, got %v", resolveErr)
+    }
+
+    if mustBound := MustFromRuntime(runtimeInstance); storagecontract.Storage(local) != mustBound.Storage() || runtimeInstance != mustBound.Runtime() {
+        t.Fatalf("expected the must twin to bind the registered storage")
+    }
+
+    emptyRuntime := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+
+    missingBound, missingErr := FromRuntime(emptyRuntime)
+    if false == errors.Is(missingErr, container.ErrServiceNotRegistered) || nil != missingBound.Storage() || nil != missingBound.Runtime() {
+        t.Fatalf("expected a runtime whose container registers no storage answered as the error beside the zero view")
     }
 
     panicked := func() (recovered bool) {
@@ -270,7 +281,7 @@ func TestFromRuntime_BindsTheApplicationsStorage(t *testing.T) {
             recovered = nil != recover()
         }()
 
-        FromRuntime(runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()))
+        MustFromRuntime(emptyRuntime)
 
         return false
     }()

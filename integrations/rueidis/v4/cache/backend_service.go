@@ -8,6 +8,8 @@ import (
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
 func NewBackendService(connection *melodyrueidis.Connection, config BackendConfig) (*BackendService, error) {
@@ -80,7 +82,20 @@ func (instance *BackendService) CloseWithContext(closeContext context.Context) e
 
 var _ cachecontract.Backend = (*BackendService)(nil)
 
-/* BackendFromRuntime panics when the service is absent, despite carrying no Must in its name: it wraps the framework's MustFromRuntime and has no error slot. */
-func BackendFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) *Backend {
+/* BackendFromRuntime answers the backend of the service registered under serviceName; a missing service is answered as the error, beside nil. */
+func BackendFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) (*Backend, error) {
+    service, resolveErr := runtime.FromRuntime[*BackendService](runtimeInstance, serviceName)
+    if nil != resolveErr {
+        return nil, resolveErr
+    }
+
+    if nil == service.Backend() {
+        return nil, exception.NewError("the backend service holds no backend", exceptioncontract.Context{"serviceName": serviceName}, nil)
+    }
+
+    return service.Backend(), nil
+}
+
+func BackendMustFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) *Backend {
     return runtime.MustFromRuntime[*BackendService](runtimeInstance, serviceName).Backend()
 }

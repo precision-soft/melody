@@ -172,9 +172,54 @@ func TestBackendFromRuntime_AnswersTheRegisteredServicesBackend(t *testing.T) {
 
     runtimeInstance := runtime.NewRun(t.Context(), serviceContainer.NewScope())
 
-    answered := BackendFromRuntime(runtimeInstance, "cache.backend")
-    if service.Backend() != answered {
-        t.Fatal("BackendFromRuntime must answer the registered service's backend")
+    answered, resolveErr := BackendFromRuntime(runtimeInstance, "cache.backend")
+    if nil != resolveErr || service.Backend() != answered {
+        t.Fatalf("BackendFromRuntime must answer the registered service's backend, got %v", resolveErr)
+    }
+
+    if service.Backend() != BackendMustFromRuntime(runtimeInstance, "cache.backend") {
+        t.Fatal("BackendMustFromRuntime must answer the registered service's backend")
+    }
+
+}
+
+func TestBackendFromRuntime_AnswersAMissingAMistypedAndAnEmptyServiceAsTheError(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "cache.mistyped",
+        func(resolver containercontract.Resolver) (string, error) { return "not a backend service", nil },
+        container.RegisterOptions{TypeRegistrationDisabled: true},
+    )
+    serviceContainer.MustRegister(
+        "cache.empty",
+        func(resolver containercontract.Resolver) (*BackendService, error) { return &BackendService{}, nil },
+        container.RegisterOptions{},
+    )
+
+    runtimeInstance := runtime.NewRun(t.Context(), serviceContainer.NewScope())
+
+    for serviceName, expectedCause := range map[string]error{
+        "cache.missing":  container.ErrServiceNotRegistered,
+        "cache.mistyped": container.ErrServiceTypeMismatch,
+        "cache.empty":    nil,
+    } {
+        answered, resolveErr := BackendFromRuntime(runtimeInstance, serviceName)
+        if nil == resolveErr || nil != answered || (nil != expectedCause && false == errors.Is(resolveErr, expectedCause)) {
+            t.Fatalf("%s: expected the error beside nil, got %v %v", serviceName, answered, resolveErr)
+        }
+    }
+
+    panicked := func() (recovered bool) {
+        defer func() {
+            recovered = nil != recover()
+        }()
+
+        BackendMustFromRuntime(runtimeInstance, "cache.missing")
+
+        return false
+    }()
+    if false == panicked {
+        t.Fatal("BackendMustFromRuntime must panic on a name nothing registered")
     }
 }
 

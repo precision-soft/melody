@@ -381,6 +381,9 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
 
     propagatedTypes := containerInstance.registeredTypesForServiceName(serviceName)
 
+    /* a phase install is exposed under every type bound to its name, the contract types beside the concrete one, so a resolution by type finds the value in its phase */
+    propagatedTypes = append(propagatedTypes, containerInstance.phaseTypesForServiceName(serviceName)...)
+
     /* the override is exposed under its own canonical type only when no service anywhere registered that type */
     canonicalTypeClaimed := 0 < len(containerInstance.serviceNamesForRegisteredType(canonicalType))
     if false == canonicalTypeClaimed {

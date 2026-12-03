@@ -124,7 +124,7 @@ func TestReservePhaseService_AScopeOfAnotherKindRefusesTheNameNamingBothKinds(t 
     }
 }
 
-func TestReservePhaseService_RefusesAnEmptyNameAKindThatIsNoPhaseAndAConflictingKind(t *testing.T) {
+func TestReservePhaseService_RefusesAnEmptyNameAndAKindThatIsNoPhase(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
     if nil == serviceContainer.ReservePhaseService("", containercontract.KindRun) {
@@ -145,8 +145,40 @@ func TestReservePhaseService_RefusesAnEmptyNameAKindThatIsNoPhaseAndAConflicting
         t.Fatalf("expected the same reservation again to be admitted, got %v", reserveErr)
     }
 
-    if nil == serviceContainer.ReservePhaseService("app.phase", containercontract.KindRequest) {
-        t.Fatalf("expected a conflicting kind to be refused")
+}
+
+func TestReservePhaseService_ASecondKindWidensTheReservation(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    for _, kind := range []containercontract.Kind{containercontract.KindRun, containercontract.KindRequest, containercontract.KindRun} {
+        if reserveErr := serviceContainer.ReservePhaseService("app.phase.shared", kind); nil != reserveErr {
+            t.Fatalf("%s: unexpected reserve error: %v", kind, reserveErr)
+        }
+    }
+
+    for _, kind := range []containercontract.Kind{containercontract.KindRun, containercontract.KindRequest} {
+        _, lookupErr := boundScope(t, serviceContainer, kind).Get(context.Background(), "app.phase.shared")
+
+        var refusal *exception.Error
+        if false == errors.Is(lookupErr, ErrPhaseServiceNotInstalled) || false == errors.Is(lookupErr, ErrServiceNotRegistered) || true == errors.Is(lookupErr, containercontract.ErrRuntimeKindRefused) || false == errors.As(lookupErr, &refusal) || kind.String() != refusal.Context()["kind"] {
+            t.Fatalf("%s: expected the reserved phase without its value answered not installed, got %v", kind, lookupErr)
+        }
+    }
+
+    bootScope := serviceContainer.NewBootScope()
+    defer func() {
+        _ = bootScope.CloseWithContext(context.Background())
+    }()
+
+    _, bootErr := bootScope.Get(context.Background(), "app.phase.shared")
+
+    var refusal *exception.Error
+    if false == errors.Is(bootErr, containercontract.ErrRuntimeKindRefused) || false == errors.As(bootErr, &refusal) || "run, request" != refusal.Context()["required"] {
+        t.Fatalf("expected the boot scope refused naming both kinds in reservation order, got %v", bootErr)
+    }
+
+    if _, detachedErr := serviceContainer.Get(context.Background(), "app.phase.shared"); false == errors.Is(detachedErr, ErrServiceNotRegistered) || true == errors.Is(detachedErr, ErrPhaseServiceNotInstalled) {
+        t.Fatalf("expected the container door to answer not registered, got %v", detachedErr)
     }
 }
 
@@ -275,6 +307,8 @@ func TestBuiltAtBoot_IsRecordedInRegistrationOrderOnlyWhenTheRegistrationSucceed
 
 type phaseTypedValue struct{}
 
+func (instance *phaseTypedValue) PhaseTyped() {}
+
 type phaseTypedContract interface {
     PhaseTyped()
 }
@@ -380,3 +414,145 @@ func TestReservePhaseServiceType_AnInstalledValueAndARegisteredNameWinOverTheRes
         t.Fatalf("expected a registered name to win over its type's reservation, got %v", lookupErr)
     }
 }
+
+func TestOverrideProtectedInstance_APhaseInstallIsExposedUnderEveryTypeBoundToItsName(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    _ = serviceContainer.ReservePhaseService("app.phase.request", containercontract.KindRequest)
+
+    contractType := reflect.TypeOf((*phaseTypedContract)(nil)).Elem()
+    for _, serviceType := range []reflect.Type{reflect.TypeOf(phaseTypedValue{}), contractType} {
+        if bindErr := serviceContainer.ReservePhaseServiceType("app.phase.request", serviceType); nil != bindErr {
+            t.Fatalf("unexpected bind error: %v", bindErr)
+        }
+    }
+
+    requestScope := boundScope(t, serviceContainer, containercontract.KindRequest)
+    if _, lookupErr := requestScope.GetByType(context.Background(), contractType); false == errors.Is(lookupErr, ErrPhaseServiceNotInstalled) {
+        t.Fatalf("expected the contract type answered not installed before the phase installs it, got %v", lookupErr)
+    }
+
+    installed := &phaseTypedValue{}
+    if overrideErr := requestScope.OverrideProtectedInstance("app.phase.request", installed, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    for _, serviceType := range []reflect.Type{reflect.TypeOf(installed), contractType} {
+        if resolved, lookupErr := requestScope.GetByType(context.Background(), serviceType); nil != lookupErr || any(installed) != resolved {
+            t.Fatalf("%s: expected the installed value, got %v %v", serviceType, resolved, lookupErr)
+        }
+    }
+
+    if false == requestScope.HasType(contractType) {
+        t.Fatalf("expected the contract type held once the phase installed it")
+    }
+
+    otherScope := boundScope(t, serviceContainer, containercontract.KindRequest)
+    if overrideErr := otherScope.OverrideProtectedInstance("app.phase.request", struct{ Other bool }{}, containercontract.OverrideOptions{}); nil == overrideErr {
+        t.Fatalf("expected a value the bound contract cannot hold refused")
+    }
+}
+
+func TestOverrideProtectedInstance_AScopeOfAnotherKindHoldingTheValueResolvesItsBoundType(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    _ = serviceContainer.ReservePhaseService("app.phase.request", containercontract.KindRequest)
+    if bindErr := serviceContainer.ReservePhaseServiceType("app.phase.request", reflect.TypeOf(phaseTypedValue{})); nil != bindErr {
+        t.Fatalf("unexpected bind error: %v", bindErr)
+    }
+
+    runScope := boundScope(t, serviceContainer, containercontract.KindRun)
+    installed := &phaseTypedValue{}
+    if overrideErr := runScope.OverrideProtectedInstance("app.phase.request", installed, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    if resolved, lookupErr := runScope.GetByType(context.Background(), reflect.TypeOf(installed)); nil != lookupErr || any(installed) != resolved {
+        t.Fatalf("expected the held value to win over the reservation, got %v %v", resolved, lookupErr)
+    }
+}
+
+func TestPhaseServiceType_ARegistrationUnderABoundTypeOfAnotherNameIsRefusedNamingBoth(t *testing.T) {
+    contractType := reflect.TypeOf((*phaseTypedContract)(nil)).Elem()
+
+    newReserved := func(t *testing.T) containercontract.Container {
+        serviceContainer := NewContainer(ContainerConfig{})
+        _ = serviceContainer.ReservePhaseService("app.phase.request", containercontract.KindRequest)
+        if bindErr := serviceContainer.ReservePhaseServiceType("app.phase.request", contractType); nil != bindErr {
+            t.Fatalf("unexpected bind error: %v", bindErr)
+        }
+
+        return serviceContainer
+    }
+
+    provider := func(resolver containercontract.Resolver) (phaseTypedContract, error) {
+        return &phaseTypedValue{}, nil
+    }
+
+    assertRefused := func(t *testing.T, door string, registerErr error) {
+        t.Helper()
+
+        var refusal *exception.Error
+        if false == errors.Is(registerErr, ErrPhaseServiceTypeReserved) || false == errors.As(registerErr, &refusal) || "app.own.contract" != refusal.Context()["serviceName"] || "app.phase.request" != refusal.Context()["reservedName"] {
+            t.Fatalf("%s: expected the registration refused naming both names, got %v", door, registerErr)
+        }
+    }
+
+    assertRefused(t, "Register", newReserved(t).Register("app.own.contract", provider, containercontract.RegisterOptions{}))
+    assertRefused(t, "RegisterScoped", newReserved(t).RegisterScoped("app.own.contract", provider, containercontract.RegisterOptions{}))
+    assertRefused(t, "scope RegisterScoped", boundScope(t, newReserved(t), containercontract.KindRequest).RegisterScoped("app.own.contract", provider, containercontract.RegisterOptions{}))
+
+    if registerErr := newReserved(t).Register("app.own.contract", provider, containercontract.RegisterOptions{TypeRegistrationDisabled: true}); nil != registerErr {
+        t.Fatalf("expected a registration that binds no type admitted, got %v", registerErr)
+    }
+
+    if registerErr := boundScope(t, newReserved(t), containercontract.KindRequest).RegisterScoped("app.own.contract", provider, containercontract.RegisterOptions{TypeRegistrationDisabled: true}); nil != registerErr {
+        t.Fatalf("expected a scope registration that binds no type admitted, got %v", registerErr)
+    }
+
+    if registerErr := newReserved(t).Register("app.phase.request", provider, containercontract.RegisterOptions{}); nil != registerErr {
+        t.Fatalf("expected a registration under the reserved name itself admitted, got %v", registerErr)
+    }
+
+    for door, register := range map[string]func(containercontract.Container) error{
+        "Register":       func(serviceContainer containercontract.Container) error { return serviceContainer.Register("app.own.contract", provider, containercontract.RegisterOptions{}) },
+        "RegisterScoped": func(serviceContainer containercontract.Container) error { return serviceContainer.RegisterScoped("app.own.contract", provider, containercontract.RegisterOptions{}) },
+    } {
+        registeredFirst := NewContainer(ContainerConfig{})
+        _ = registeredFirst.ReservePhaseService("app.phase.request", containercontract.KindRequest)
+        if registerErr := register(registeredFirst); nil != registerErr {
+            t.Fatalf("%s: unexpected register error: %v", door, registerErr)
+        }
+
+        var refusal *exception.Error
+        if bindErr := registeredFirst.ReservePhaseServiceType("app.phase.request", contractType); false == errors.Is(bindErr, ErrPhaseServiceTypeReserved) || false == errors.As(bindErr, &refusal) || "app.own.contract" != refusal.Context()["registeredName"] {
+            t.Fatalf("%s: expected a binding of a type another name registered refused naming it, got %v", door, bindErr)
+        }
+    }
+}
+
+func TestPhaseRefusal_AContainerServiceBuiltThroughAScopeHoldingTheValueIsNotToldThePhaseInstalledNothing(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    _ = serviceContainer.ReservePhaseService("app.phase.request", containercontract.KindRequest)
+    if bindErr := serviceContainer.ReservePhaseServiceType("app.phase.request", reflect.TypeOf(&phaseTypedValue{})); nil != bindErr {
+        t.Fatalf("unexpected bind error: %v", bindErr)
+    }
+
+    if registerErr := serviceContainer.Register("app.singleton.over.phase", func(resolver containercontract.Resolver) (*phaseSingleton, error) {
+        _, getErr := resolver.Get(context.Background(), "app.phase.request")
+
+        return nil, getErr
+    }, containercontract.RegisterOptions{}); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    requestScope := boundScope(t, serviceContainer, containercontract.KindRequest)
+    if overrideErr := requestScope.OverrideProtectedInstance("app.phase.request", &phaseTypedValue{}, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    _, getErr := requestScope.Get(context.Background(), "app.singleton.over.phase")
+    if nil == getErr || true == errors.Is(getErr, ErrPhaseServiceNotInstalled) || false == errors.Is(getErr, ErrServiceNotRegistered) {
+        t.Fatalf("expected the value out of a container service's reach answered as not registered, never as not installed, got %v", getErr)
+    }
+}
+
+type phaseSingleton struct{}

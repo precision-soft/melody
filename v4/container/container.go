@@ -189,7 +189,7 @@ type container struct {
     mutex                       sync.RWMutex
     /* the kind each phase name is installed under, read where a scope answers that a name is not registered */
     phaseReservationMutex sync.RWMutex
-    phaseReservations     map[string]containercontract.Kind
+    phaseReservations     map[string][]containercontract.Kind
     phaseTypeReservations map[reflect.Type]string
     builtAtBootMutex      sync.Mutex
     builtAtBootRegistrations []containercontract.BuiltAtBootRegistration
@@ -597,19 +597,18 @@ func (instance *container) ReservePhaseService(serviceName string, kind containe
     instance.phaseReservationMutex.Lock()
     defer instance.phaseReservationMutex.Unlock()
 
-    if reservedKind, reserved := instance.phaseReservations[serviceName]; true == reserved && reservedKind != kind {
-        return exception.NewError(
-            "the phase service is already reserved for another kind",
-            exceptioncontract.Context{"serviceName": serviceName, "reservedKind": reservedKind.String(), "kind": kind.String()},
-            nil,
-        )
-    }
-
     if nil == instance.phaseReservations {
-        instance.phaseReservations = make(map[string]containercontract.Kind)
+        instance.phaseReservations = make(map[string][]containercontract.Kind)
     }
 
-    instance.phaseReservations[serviceName] = kind
+    /* a name a value is installed into by several phases is reserved once per kind */
+    for _, reservedKind := range instance.phaseReservations[serviceName] {
+        if reservedKind == kind {
+            return nil
+        }
+    }
+
+    instance.phaseReservations[serviceName] = append(instance.phaseReservations[serviceName], kind)
 
     return nil
 }
@@ -621,6 +620,10 @@ func (instance *container) ReservePhaseServiceType(serviceName string, serviceTy
 
     canonicalType := canonicalServiceType(serviceType)
 
+    /* the container's lock is taken before the reservation's, the only order the two are held in */
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
     instance.phaseReservationMutex.Lock()
     defer instance.phaseReservationMutex.Unlock()
 
@@ -629,6 +632,14 @@ func (instance *container) ReservePhaseServiceType(serviceName string, serviceTy
             "a phase service type is bound to a name the phase did not reserve",
             exceptioncontract.Context{"serviceName": serviceName, "type": canonicalType.String()},
             nil,
+        )
+    }
+
+    if registeredName, registered := instance.typeRegisteredUnderAnotherNameLocked(canonicalType, serviceName); true == registered {
+        return exception.NewError(
+            "the phase service type is already registered under another name",
+            exceptioncontract.Context{"serviceName": serviceName, "registeredName": registeredName, "type": canonicalType.String()},
+            ErrPhaseServiceTypeReserved,
         )
     }
 
@@ -658,13 +669,62 @@ func (instance *container) phaseTypeReservation(canonicalType reflect.Type) (str
     return serviceName, bound
 }
 
-func (instance *container) phaseReservation(serviceName string) (containercontract.Kind, bool) {
+func (instance *container) phaseReservation(serviceName string) ([]containercontract.Kind, bool) {
     instance.phaseReservationMutex.RLock()
     defer instance.phaseReservationMutex.RUnlock()
 
-    kind, reserved := instance.phaseReservations[serviceName]
+    kinds, reserved := instance.phaseReservations[serviceName]
 
-    return kind, reserved
+    return kinds, reserved
+}
+
+/* phaseTypesForServiceName lists the types bound to a reserved name, the types a phase install of the name is exposed under */
+func (instance *container) phaseTypesForServiceName(serviceName string) []reflect.Type {
+    instance.phaseReservationMutex.RLock()
+    defer instance.phaseReservationMutex.RUnlock()
+
+    var boundTypes []reflect.Type
+    for boundType, boundName := range instance.phaseTypeReservations {
+        if serviceName == boundName {
+            boundTypes = append(boundTypes, boundType)
+        }
+    }
+
+    return boundTypes
+}
+
+/* phaseTypeReservedForAnotherName answers the reserved name a type is bound to when it is not serviceName, for a registration of the type under serviceName to refuse; a caller holding the container's lock took it before the reservation's, the only order the two are held in */
+func (instance *container) phaseTypeReservedForAnotherName(canonicalType reflect.Type, serviceName string) (string, bool) {
+    instance.phaseReservationMutex.RLock()
+    defer instance.phaseReservationMutex.RUnlock()
+
+    boundName, bound := instance.phaseTypeReservations[canonicalType]
+    if false == bound || boundName == serviceName {
+        return "", false
+    }
+
+    return boundName, true
+}
+
+/* typeRegisteredUnderAnotherNameLocked answers a name other than serviceName the type is registered under, on the container or in the scope plan; the caller holds the container's lock */
+func (instance *container) typeRegisteredUnderAnotherNameLocked(canonicalType reflect.Type, serviceName string) (string, bool) {
+    for _, registeredNames := range [][]string{instance.typeRegistrationNamesByType[canonicalType], instance.scopedTypeRegistrationNamesByType[canonicalType]} {
+        for _, registeredName := range registeredNames {
+            if registeredName != serviceName {
+                return registeredName, true
+            }
+        }
+    }
+
+    return "", false
+}
+
+func newPhaseServiceTypeReservedError(serviceName string, canonicalType reflect.Type, reservedName string) error {
+    return exception.NewError(
+        "the service type is bound to a phase service of another name",
+        exceptioncontract.Context{"serviceName": serviceName, "serviceType": canonicalType.String(), "reservedName": reservedName},
+        ErrPhaseServiceTypeReserved,
+    )
 }
 
 /* serviceNamesForRegisteredType lists the service names a type is registered under. */
@@ -1188,6 +1248,10 @@ func (instance *container) registerType(
         }
 
         return nil
+    }
+
+    if reservedName, reserved := instance.phaseTypeReservedForAnotherName(canonicalType, serviceName); true == reserved {
+        return newPhaseServiceTypeReservedError(serviceName, canonicalType, reservedName)
     }
 
     if scopedServiceName, blocked := instance.scopedTypeRegistrationBlocksLocked(canonicalType); true == blocked {

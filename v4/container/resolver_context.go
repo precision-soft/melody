@@ -253,7 +253,7 @@ func (instance *resolverContext) uncoalescedPhaseRefusalLocked(serviceName strin
 
 /* phaseRefusal judges the kind of the resolution in flight: the visible scope's bound kind, otherwise the kind the chain carries, a late creation or a handle over the container carrying its caller's, so the three sources a name is reached through answer alike */
 func (instance *resolverContext) phaseRefusal(serviceName string) error {
-    reservedKind, reserved := instance.containerInstance.phaseReservation(serviceName)
+    reservedKinds, reserved := instance.containerInstance.phaseReservation(serviceName)
     if false == reserved {
         return nil
     }
@@ -268,15 +268,44 @@ func (instance *resolverContext) phaseRefusal(serviceName string) error {
         scopeKind = containercontract.KindDetached
     }
 
-    if reservedKind == scopeKind || containercontract.KindDetached == scopeKind {
+    if containercontract.KindDetached == scopeKind {
         return nil
+    }
+
+    requiredKindNames := make([]string, 0, len(reservedKinds))
+    for _, reservedKind := range reservedKinds {
+        if reservedKind == scopeKind && false == instance.scopeVisible() {
+            /* a container service is built with the scope suspended, so the phase value the scope may hold is out of its reach: no claim that the phase installed nothing */
+            return exception.NewError(
+                "the phase service is out of reach of a service built outside the scope",
+                exceptioncontract.Context{
+                    "serviceName": serviceName,
+                    "kind":        scopeKind.String(),
+                },
+                ErrServiceNotRegistered,
+            )
+        }
+
+        /* a scope of a phase the name is reserved for that installed nothing: the phase's value is missing, not the registration */
+        if reservedKind == scopeKind {
+            return exception.NewError(
+                "the phase service is not installed in this scope",
+                exceptioncontract.Context{
+                    "serviceName": serviceName,
+                    "kind":        scopeKind.String(),
+                },
+                ErrPhaseServiceNotInstalled,
+            )
+        }
+
+        requiredKindNames = append(requiredKindNames, reservedKind.String())
     }
 
     return exception.NewError(
         "the service is installed by another phase",
         exceptioncontract.Context{
             "serviceName": serviceName,
-            "required":    reservedKind.String(),
+            "required":    strings.Join(requiredKindNames, ", "),
             "given":       scopeKind.String(),
         },
         containercontract.ErrRuntimeKindRefused,

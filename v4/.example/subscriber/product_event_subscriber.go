@@ -47,7 +47,10 @@ func (instance *ProductEventSubscriber) onProductCreated() melodyeventcontract.E
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         productByIdCacheDeleteErr := detachedCache.Delete(
             service.CacheKeyProductById(payloadInstance.Product().Id),
@@ -83,7 +86,10 @@ func (instance *ProductEventSubscriber) onProductUpdated() melodyeventcontract.E
         }
 
         logger := melodylogging.LoggerMustFromRuntime(runtimeInstance)
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         productByIdCacheDeleteErr := detachedCache.Delete(
             service.CacheKeyProductById(payloadInstance.Product().Id),
@@ -132,7 +138,10 @@ func (instance *ProductEventSubscriber) onProductDeleted() melodyeventcontract.E
             return nil
         }
 
-        detachedCache := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != bindErr {
+            return bindErr
+        }
 
         productByIdCacheDeleteErr := detachedCache.Delete(
             service.CacheKeyProductById(payloadInstance.ProductId()),

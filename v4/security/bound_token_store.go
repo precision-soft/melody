@@ -25,8 +25,17 @@ func TokenStoreFor(runtimeInstance containercontract.Runtime, storeInstance secu
     }
 }
 
-/* TokenStoreFromRuntime resolves the store the application registered under serviceName through the runtime's scope and binds it; the framework registers none, and a missing one panics as runtime.MustFromRuntime does. */
-func TokenStoreFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) BoundTokenStore {
+/* TokenStoreFromRuntime resolves the store the application registered under serviceName through the runtime's scope and binds it; the framework registers none, and a missing one is answered as the error, beside the zero view. */
+func TokenStoreFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) (BoundTokenStore, error) {
+    storeInstance, resolveErr := runtime.FromRuntime[securitycontract.EpochRevocableTokenStore](runtimeInstance, serviceName)
+    if nil != resolveErr {
+        return BoundTokenStore{}, resolveErr
+    }
+
+    return TokenStoreFor(runtimeInstance, storeInstance), nil
+}
+
+func TokenStoreMustFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) BoundTokenStore {
     return TokenStoreFor(runtimeInstance, runtime.MustFromRuntime[securitycontract.EpochRevocableTokenStore](runtimeInstance, serviceName))
 }
 

@@ -22,8 +22,17 @@ func For(runtimeInstance containercontract.Runtime, registry *ManagerRegistry) B
     }
 }
 
-/* FromRuntime resolves the registry the application registered under serviceName through the runtime's scope and binds it; the module registers none, and a missing one panics as runtime.MustFromRuntime does. */
-func FromRuntime(runtimeInstance containercontract.Runtime, serviceName string) Bound {
+/* FromRuntime resolves the registry the application registered under serviceName through the runtime's scope and binds it; the module registers none, and a missing one is answered as the error, beside the zero view. */
+func FromRuntime(runtimeInstance containercontract.Runtime, serviceName string) (Bound, error) {
+    registry, resolveErr := runtime.FromRuntime[*ManagerRegistry](runtimeInstance, serviceName)
+    if nil != resolveErr {
+        return Bound{}, resolveErr
+    }
+
+    return For(runtimeInstance, registry), nil
+}
+
+func MustFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) Bound {
     return For(runtimeInstance, runtime.MustFromRuntime[*ManagerRegistry](runtimeInstance, serviceName))
 }
 

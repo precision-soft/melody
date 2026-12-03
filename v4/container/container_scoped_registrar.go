@@ -217,6 +217,10 @@ func (instance *container) registerScopedType(
         return nil
     }
 
+    if reservedName, reserved := instance.phaseTypeReservedForAnotherName(canonicalType, serviceName); true == reserved {
+        return newPhaseServiceTypeReservedError(serviceName, canonicalType, reservedName)
+    }
+
     if identityCollisionErr := instance.recordTypeIdentityKeyLocked(serviceName, canonicalType); nil != identityCollisionErr {
         return identityCollisionErr
     }

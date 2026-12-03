@@ -2,6 +2,7 @@ package container
 
 import (
     "errors"
+    "fmt"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
@@ -72,6 +73,12 @@ var ErrBootFailureModeUnknown = errors.New("the boot failure mode is not known")
 
 /* ErrServiceNotRegistered is the cause of a resolution's refusal for a name or a type nothing registered, the container's and a scope's alike. */
 var ErrServiceNotRegistered = errors.New("service is not registered")
+
+/* ErrPhaseServiceNotInstalled is the cause of a resolution's refusal for a reserved phase name, or a type bound to one, in a scope of a kind the name is reserved for whose phase installed no value; it wraps ErrServiceNotRegistered. */
+var ErrPhaseServiceNotInstalled = fmt.Errorf("the phase service is not installed in this scope: %w", ErrServiceNotRegistered)
+
+/* ErrPhaseServiceTypeReserved is the cause of a registration's refusal for a type bound to a reserved phase name the registration does not carry, and of a binding's refusal for a type another name is registered under: the phase's value and the registration would answer the type alike. */
+var ErrPhaseServiceTypeReserved = errors.New("the service type is bound to a phase service")
 
 /* ErrServiceTypeAmbiguous is the cause of a by-type resolution's refusal for a type more than one service is registered under, in the container or in a scope. */
 var ErrServiceTypeAmbiguous = errors.New("service type has multiple registrations")

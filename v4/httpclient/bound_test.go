@@ -247,9 +247,18 @@ func TestFromRuntime_BindsTheClientRegisteredUnderTheApplicationsName(t *testing
     }
 
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
-    boundClient := FromRuntime(runtimeInstance, "app.rates.client")
-    if httpclientcontract.Client(client) != boundClient.Client() || runtimeInstance != boundClient.Runtime() {
-        t.Fatalf("expected the registered client bound to the runtime")
+    boundClient, resolveErr := FromRuntime(runtimeInstance, "app.rates.client")
+    if nil != resolveErr || httpclientcontract.Client(client) != boundClient.Client() || runtimeInstance != boundClient.Runtime() {
+        t.Fatalf("expected the registered client bound to the runtime, got %v", resolveErr)
+    }
+
+    if mustBound := MustFromRuntime(runtimeInstance, "app.rates.client"); httpclientcontract.Client(client) != mustBound.Client() || runtimeInstance != mustBound.Runtime() {
+        t.Fatalf("expected the must twin to bind the registered client")
+    }
+
+    missingBound, missingErr := FromRuntime(runtimeInstance, "app.missing.client")
+    if false == errors.Is(missingErr, container.ErrServiceNotRegistered) || nil != missingBound.Client() || nil != missingBound.Runtime() {
+        t.Fatalf("expected a name nothing registered answered as the error beside the zero view")
     }
 
     panicked := func() (recovered bool) {
@@ -257,7 +266,7 @@ func TestFromRuntime_BindsTheClientRegisteredUnderTheApplicationsName(t *testing
             recovered = nil != recover()
         }()
 
-        FromRuntime(runtimeInstance, "app.missing.client")
+        MustFromRuntime(runtimeInstance, "app.missing.client")
 
         return false
     }()

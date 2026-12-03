@@ -23,8 +23,17 @@ func For(runtimeInstance containercontract.Runtime, cacheInstance cachecontract.
     }
 }
 
-/* FromRuntime resolves the application's cache through the runtime's scope and binds it; a missing cache panics as runtime.MustFromRuntime does. The resolution is the cost, so a function binds once and calls many times. */
-func FromRuntime(runtimeInstance containercontract.Runtime) Bound {
+/* FromRuntime resolves the application's cache through the runtime's scope and binds it; a missing cache is answered as the error, beside the zero view. The resolution is the cost, so a function binds once and calls many times. */
+func FromRuntime(runtimeInstance containercontract.Runtime) (Bound, error) {
+    cacheInstance, resolveErr := runtime.FromRuntime[cachecontract.Cache](runtimeInstance, ServiceCache)
+    if nil != resolveErr {
+        return Bound{}, resolveErr
+    }
+
+    return For(runtimeInstance, cacheInstance), nil
+}
+
+func MustFromRuntime(runtimeInstance containercontract.Runtime) Bound {
     return For(runtimeInstance, runtime.MustFromRuntime[cachecontract.Cache](runtimeInstance, ServiceCache))
 }
 

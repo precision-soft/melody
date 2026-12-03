@@ -7,6 +7,7 @@ import (
     "fmt"
     "os"
     "os/exec"
+    "reflect"
     "slices"
     "strings"
     "testing"
@@ -17,6 +18,7 @@ import (
     "github.com/precision-soft/melody/v4/cli/output"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
@@ -2184,6 +2186,98 @@ func TestContainerCommand_BuildSweepListsAScopedServiceNeedingARequestAsNotBuilt
     if nil != tableErr || false == strings.Contains(table, "1 not built") || false == strings.Contains(table, ContainerSweepNotBuiltNeedsRequest) {
         t.Fatalf("expected the table to list the service as not built, got %v with %q", tableErr, table)
     }
+}
+
+type sweepPhaseContract interface {
+    SweepPhase()
+}
+
+func TestContainerCommand_BuildSweepListsAScopedServiceNeedingAPhaseValueByItsBoundTypeAsNotBuilt(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    contractType := reflect.TypeOf((*sweepPhaseContract)(nil)).Elem()
+
+    for serviceName, kind := range map[string]containercontract.Kind{"sweep.phase.request": containercontract.KindRequest, "sweep.phase.run": containercontract.KindRun} {
+        if reserveErr := serviceContainer.ReservePhaseService(serviceName, kind); nil != reserveErr {
+            t.Fatalf("unexpected reserve error: %v", reserveErr)
+        }
+    }
+
+    if bindErr := serviceContainer.ReservePhaseServiceType("sweep.phase.request", contractType); nil != bindErr {
+        t.Fatalf("unexpected bind error: %v", bindErr)
+    }
+
+    if bindErr := serviceContainer.ReservePhaseServiceType("sweep.phase.run", reflect.TypeOf(sweepHealthyService{})); nil != bindErr {
+        t.Fatalf("unexpected bind error: %v", bindErr)
+    }
+
+    serviceContainer.MustRegisterScoped(
+        "sweep.needs.request.contract",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            _, resolveErr := resolver.GetByType(context.Background(), contractType)
+
+            return nil, resolveErr
+        },
+        container.RegisterOptions{},
+    )
+    serviceContainer.MustRegisterScoped(
+        "sweep.needs.run.value",
+        func(resolver containercontract.Resolver) (*sweepBrokenServiceOfARun, error) {
+            _, resolveErr := resolver.GetByType(context.Background(), reflect.TypeOf(&sweepHealthyService{}))
+
+            return nil, resolveErr
+        },
+        container.RegisterOptions{},
+    )
+
+    /* the console's run scope, bound to its kind as a command's run binds it */
+    runRuntime := newTestRuntime(serviceContainer)
+    runtime.NewRun(context.Background(), runRuntime.scopeValue)
+
+    rendered, runErr := runContainerCommand(runRuntime, []string{"--format=json", "--build"})
+    if nil != runErr {
+        t.Fatalf("expected the phase values to fail no run, got %v with %q", runErr, rendered)
+    }
+
+    decoded := struct {
+        Data struct {
+            Items []struct {
+                Name     string `json:"name"`
+                Error    string `json:"error"`
+                NotBuilt string `json:"notBuilt"`
+            } `json:"items"`
+        } `json:"data"`
+    }{}
+    if decodeErr := json.Unmarshal([]byte(rendered), &decoded); nil != decodeErr {
+        t.Fatalf("failed to decode the rendered envelope: %v, rendered %q", decodeErr, rendered)
+    }
+
+    expected := map[string]string{
+        "sweep.needs.request.contract": ContainerSweepNotBuiltNeedsRequest,
+        "sweep.needs.run.value":        ContainerSweepNotBuiltPhaseValueNotInstalled,
+    }
+
+    for _, item := range decoded.Data.Items {
+        reason, listed := expected[item.Name]
+        if false == listed {
+            continue
+        }
+
+        if reason != item.NotBuilt || "" != item.Error {
+            t.Fatalf("expected %s listed as %q, got %+v", item.Name, reason, item)
+        }
+
+        delete(expected, item.Name)
+    }
+
+    if 0 != len(expected) {
+        t.Fatalf("expected every phase consumer listed, missing %v in %q", expected, rendered)
+    }
+}
+
+type sweepBrokenServiceOfARun struct{}
+
+func (instance *sweepBrokenServiceOfARun) Describe() string {
+    return "broken"
 }
 
 func TestContainerCommand_BuildSweepStillFailsAContainerServiceRefusedByTheRunKind(t *testing.T) {

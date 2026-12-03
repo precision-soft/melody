@@ -22,8 +22,17 @@ func For(runtimeInstance containercontract.Runtime, clientInstance httpclientcon
     }
 }
 
-/* FromRuntime resolves the client the application registered under serviceName through the runtime's scope and binds it; the framework registers none, and a missing one panics as runtime.MustFromRuntime does. */
-func FromRuntime(runtimeInstance containercontract.Runtime, serviceName string) Bound {
+/* FromRuntime resolves the client the application registered under serviceName through the runtime's scope and binds it; the framework registers none, and a missing one is answered as the error, beside the zero view. */
+func FromRuntime(runtimeInstance containercontract.Runtime, serviceName string) (Bound, error) {
+    clientInstance, resolveErr := runtime.FromRuntime[httpclientcontract.Client](runtimeInstance, serviceName)
+    if nil != resolveErr {
+        return Bound{}, resolveErr
+    }
+
+    return For(runtimeInstance, clientInstance), nil
+}
+
+func MustFromRuntime(runtimeInstance containercontract.Runtime, serviceName string) Bound {
     return For(runtimeInstance, runtime.MustFromRuntime[httpclientcontract.Client](runtimeInstance, serviceName))
 }
 

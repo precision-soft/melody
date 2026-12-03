@@ -27,8 +27,13 @@ func PlatformCheckHandler() melodyhttpcontract.Handler {
             "example.platform.check",
             melodylock.ExclusiveOptions{Ttl: melodybound.Of(5 * time.Second)},
             func(exclusiveRuntime melodycontainercontract.Runtime) error {
+                boundStorage, bindErr := melodystorage.FromRuntime(exclusiveRuntime)
+                if nil != bindErr {
+                    return bindErr
+                }
+
                 var checkErr error
-                stored, checkErr = checkStorage(melodystorage.FromRuntime(exclusiveRuntime))
+                stored, checkErr = checkStorage(boundStorage)
 
                 return checkErr
             },
