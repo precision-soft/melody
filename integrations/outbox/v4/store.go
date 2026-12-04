@@ -7,9 +7,11 @@ import (
     "encoding/base64"
     "encoding/json"
     "errors"
+    "fmt"
     "regexp"
     "time"
 
+    "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -18,7 +20,7 @@ import (
     "github.com/uptrace/bun/dialect"
 )
 
-/* Message is the outbox table row. The relay-facing fields (status, attempts, delivery_attempts, available_at) drive retry scheduling; payload + type_name are what the codec needs to rebuild the message. Attempts counts send failures (drives backoff and the MaxAttempts dead-letter); delivery_attempts counts every delivery the relay actually attempts for this row (drives the MaxDeliveryAttempts crash-poison cap) — it is advanced per row at delivery time, not for the whole batch at claim time, so a batch-mate the relay never reached is never charged. claim_token is a fencing token rewritten on every claim: each transition write carries the token of the claim it belongs to, so a stale run whose claim has lapsed and been re-claimed by another instance matches no row and cannot clobber the new owner (guarding on status alone is not enough, because a re-claim returns the row to the in-flight state the stale run also holds). */
+/* Message is the outbox row; claim_token fences every transition write to its claim, since a re-claim returns the row to the same in-flight state. */
 type Message struct {
     bun.BaseModel `bun:"table:melody_outbox"`
 
@@ -42,8 +44,17 @@ type StoreConfig struct {
     /* TableName is the store's table: DefaultTableName when left out, a plain identifier of at most 64 characters. */
     TableName string
 
-    /* Headers bounds the headers one enqueue stores. */
     Headers melodymessagebus.HeaderLimitsConfig
+
+    /* MaintenanceBatchTimeout bounds one batch of a RequeueDead or PruneSent pass, its select and its statement, which run detached from the run's cancellation: 30s when left out, at least 1ms, bound.UnlimitedDuration() leaving a batch bounded by the database alone. */
+    MaintenanceBatchTimeout bound.Duration
+}
+
+var storeMaintenanceBatchTimeoutRule = bound.Rule[time.Duration]{
+    Name:              "StoreConfig.MaintenanceBatchTimeout",
+    Default:           30 * time.Second,
+    Minimum:           bound.TimeoutMinimum,
+    UnlimitedAdmitted: true,
 }
 
 var tableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
@@ -81,79 +92,106 @@ func NewStore(database *bun.DB, codec MessageCodec, config StoreConfig) *Store {
         exception.Panic(exception.FromError(headerLimitsErr))
     }
 
+    maintenanceBatchTimeout, maintenanceBatchTimeoutErr := bound.Resolve(config.MaintenanceBatchTimeout, storeMaintenanceBatchTimeoutRule)
+    if nil != maintenanceBatchTimeoutErr {
+        exception.Panic(exception.FromError(maintenanceBatchTimeoutErr))
+    }
+
     return &Store{
-        database:     database,
-        codec:        codec,
-        tableName:    tableName,
-        table:        bun.Ident(tableName),
-        headerLimits: headerLimits,
+        database:                database,
+        codec:                   codec,
+        tableName:               tableName,
+        table:                   bun.Ident(tableName),
+        headerLimits:            headerLimits,
+        maintenanceBatchTimeout: maintenanceBatchTimeout,
     }
 }
 
 type Store struct {
-    database     *bun.DB
-    codec        MessageCodec
-    tableName    string
-    table        bun.Ident
-    headerLimits melodymessagebus.HeaderLimits
+    database                *bun.DB
+    codec                   MessageCodec
+    tableName               string
+    table                   bun.Ident
+    headerLimits            melodymessagebus.HeaderLimits
+    maintenanceBatchTimeout bound.Resolved[time.Duration]
+
+    /* test hooks run after each maintenance batch and between its select and its statement; nil in production */
+    maintenanceBatchDone     func()
+    maintenanceBatchSelected func()
 }
 
-/* TableName answers the table the store reads and writes. */
 func (instance *Store) TableName() string {
     return instance.tableName
 }
 
-/* EnsureSchema creates the outbox table for demos and tests, its payload a LONGBLOB on MySQL; a table that exists is left as it is, one created by the third major migrated by hand. Production code would express this through the bunorm migrate package. */
+/* EnsureSchema executes SchemaStatements for demos and tests, adding the claim index to an existing table; production runs them from a migration. */
 func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.EnsureSchema"); nil != refuseErr {
         return refuseErr
     }
 
+    statements, statementsErr := instance.SchemaStatements()
+    if nil != statementsErr {
+        return statementsErr
+    }
+
     ctx := runtimeInstance.Context()
+    indexName := claimIndexName(instance.tableName)
 
-    isMySql := dialect.MySQL == instance.database.Dialect().Name()
+    for position, statement := range statements {
+        if _, execErr := instance.database.ExecContext(ctx, statement); nil != execErr {
+            /* CREATE INDEX IF NOT EXISTS is not safe against a concurrent creation on PostgreSQL: the loser reads the winner's index back */
+            if dialect.PG == instance.database.Dialect().Name() && len(statements)-1 == position {
+                if present, _ := instance.claimIndexPresent(ctx, indexName); true == present {
+                    continue
+                }
+            }
 
-    tableExisted := false
-    if true == isMySql {
-        existed, existedErr := instance.mysqlTablePresent(ctx)
-        if nil != existedErr {
-            return existedErr
-        }
-
-        tableExisted = existed
-    }
-
-    if _, execErr := instance.database.NewCreateTable().
-        Model((*Message)(nil)).
-        ModelTableExpr(bareTableExpression, instance.table).
-        IfNotExists().
-        Exec(ctx); nil != execErr {
-        return execErr
-    }
-
-    /* bun maps []byte to BLOB on MySQL, 64 KiB; a table this call created takes LONGBLOB, and an existing one is migrated by hand, since altering it rewrites every row */
-    if true == isMySql && false == tableExisted {
-        if _, alterErr := instance.database.NewRaw("ALTER TABLE ? MODIFY COLUMN payload LONGBLOB NOT NULL", instance.table).Exec(ctx); nil != alterErr {
-            return alterErr
+            return execErr
         }
     }
 
-    return nil
-}
-
-func (instance *Store) mysqlTablePresent(ctx context.Context) (bool, error) {
-    tables := 0
-    if scanErr := instance.database.NewRaw(
-        "SELECT count(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?",
-        instance.tableName,
-    ).Scan(ctx, &tables); nil != scanErr {
-        return false, scanErr
+    if dialect.MySQL != instance.database.Dialect().Name() {
+        return nil
     }
 
-    return 0 < tables, nil
+    return instance.ensureMysqlClaimIndex(ctx, indexName)
 }
 
-/* Enqueue serializes a message and inserts it as a pending outbox row using the given executor — pass the caller's bun.Tx so the outbox write commits atomically with the business write, which is the whole point of the pattern. It stays on a context, since it runs inside the caller's transaction. Headers above StoreConfig.Headers and a malformed transport name are refused before the insert. */
+/* MySQL has no CREATE INDEX IF NOT EXISTS; a concurrent creation that wins is read back and accepted */
+func (instance *Store) ensureMysqlClaimIndex(ctx context.Context, indexName string) error {
+    present, presentErr := instance.claimIndexPresent(ctx, indexName)
+    if nil != presentErr || true == present {
+        return presentErr
+    }
+
+    _, createErr := instance.database.ExecContext(ctx, fmt.Sprintf("CREATE INDEX `%s` ON `%s` (`transport`, `status`, `available_at`)", indexName, instance.tableName))
+    if nil == createErr {
+        return nil
+    }
+
+    if present, _ = instance.claimIndexPresent(ctx, indexName); true == present {
+        return nil
+    }
+
+    return exception.NewError("could not create the outbox claim index", exceptioncontract.Context{"table": instance.tableName, "index": indexName}, createErr)
+}
+
+func (instance *Store) claimIndexPresent(ctx context.Context, indexName string) (bool, error) {
+    query := "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?"
+    if dialect.PG == instance.database.Dialect().Name() {
+        query = "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ? AND indexname = ?"
+    }
+
+    count := 0
+    if scanErr := instance.database.QueryRowContext(ctx, query, instance.tableName, indexName).Scan(&count); nil != scanErr {
+        return false, exception.NewError("could not read the outbox claim index", exceptioncontract.Context{"table": instance.tableName, "index": indexName}, scanErr)
+    }
+
+    return 0 < count, nil
+}
+
+/* Enqueue inserts through executor, the caller's bun.Tx, so the row commits with the business write; it takes a context since it runs inside that transaction. */
 func (instance *Store) Enqueue(ctx context.Context, executor bun.IDB, message any, options EnqueueOptions) error {
     if transportErr := validateTransportName(options.Transport, "EnqueueOptions.Transport"); nil != transportErr {
         return transportErr
@@ -199,7 +237,7 @@ func (instance *Store) Enqueue(ctx context.Context, executor bun.IDB, message an
     return nil
 }
 
-/* ClaimDueMessages atomically claims a batch of due rows so that concurrent relay instances — even without a shared Locker — never grab the same row. It requires a backend that supports SELECT … FOR UPDATE SKIP LOCKED (PostgreSQL, or MySQL 8+). It selects due rows FOR UPDATE SKIP LOCKED inside a transaction (so a row another instance is claiming is skipped, not blocked on) and flips them to the in-flight state with available_at pushed out by the visibility timeout. A claimed row is therefore invisible to every other claimer until either the relay resolves it (sent/rescheduled/dead) or the visibility timeout lapses — which re-surfaces rows an instance claimed but crashed before resolving. A due row is one that is pending, or already in-flight but past its visibility deadline. Claiming does NOT touch delivery_attempts — that counter is advanced per row when the relay actually attempts delivery (RecordDeliveryAttempt), so a row the relay never reaches (a batch-mate behind a crashing row) is not charged a delivery attempt it never received. */
+/* ClaimDueMessages claims due rows FOR UPDATE SKIP LOCKED (PostgreSQL, MySQL 8+), hiding them for the visibility timeout; it charges no delivery attempt. */
 func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.ClaimDueMessages"); nil != refuseErr {
         return nil, refuseErr
@@ -221,7 +259,7 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
         return nil, tokenErr
     }
 
-    /* the limit is only an allocation HINT here, capped on its own: a claim within the clamp can still ask for a hundred thousand rows, and the query's own LIMIT below carries the clamped value. */
+    /* only an allocation hint, capped on its own; the query's LIMIT carries the clamped value */
     rows := make([]Message, 0, min(limit, 1024))
 
     claimErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -254,7 +292,7 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
             ids = append(ids, row.Id)
         }
 
-        /* stamp this claim's fencing token on every claimed row so the resolution/record writes below can pin themselves to this claim. A later re-claim (after the visibility timeout) overwrites the token, which is what makes a stale run's guarded writes match no row. */
+        /* a re-claim overwrites the token, so a stale run's guarded writes match no row */
         _, updateErr := tx.NewUpdate().
             Model((*Message)(nil)).
             ModelTableExpr(aliasedTableExpression, instance.table).
@@ -288,7 +326,7 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
     return pending, nil
 }
 
-/* claimLimit holds a claim's limit to what the query can carry: bun writes no LIMIT for a non-positive value and narrows the value to int32 first, so such a value would claim the whole table. A non-positive limit is refused by name, and so is a value past maximumBatchSize, the ceiling the relay's BatchSize is refused above. */
+/* bun writes no LIMIT for a non-positive value and narrows to int32, so either would claim the whole table */
 func claimLimit(limit int) (int, error) {
     if 0 >= limit {
         return 0, exception.NewError("outbox claim limit must be positive", map[string]any{"limit": limit}, nil)
@@ -301,7 +339,6 @@ func claimLimit(limit int) (int, error) {
     return limit, nil
 }
 
-/* newClaimToken returns a fresh, unguessable fencing token for one claim of due messages, distinct per claim, so a row re-claimed after its visibility lapsed does not match the token a stale run still holds. */
 func newClaimToken() (string, error) {
     raw := make([]byte, 16)
     if _, readErr := rand.Read(raw); nil != readErr {
@@ -311,7 +348,7 @@ func newClaimToken() (string, error) {
     return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-/* RecordDeliveryAttempt increments a single in-flight row's delivery_attempts and returns the post-increment count, charging only a row the relay actually reached. The read and write run in one transaction under FOR UPDATE, so a concurrent claimer cannot lose an increment. A row whose claim_token does not match this claim, re-claimed by another instance or already resolved, returns claimed=false so the relay skips it; the token, not the status, tells "still mine" from "re-claimed", since a re-claim returns the row to the same in-flight state. */
+/* RecordDeliveryAttempt increments under FOR UPDATE, so a concurrent claimer loses no increment. */
 func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (int, bool, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.RecordDeliveryAttempt"); nil != refuseErr {
         return 0, false, refuseErr
@@ -364,7 +401,7 @@ func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.R
     return deliveryAttempts, claimed, nil
 }
 
-/* MarkSent resolves the row as sent and records the send time PruneSent judges. Every resolution write is guarded on status in-flight and on the claim's fencing token, since a lapsed claim can be re-claimed back to in-flight by another instance and a status-only write would clobber that owner; with the token a stale run's write matches no row. */
+/* MarkSent records the send time PruneSent judges; every resolution write is guarded on in-flight and the claim token. */
 func (instance *Store) MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.MarkSent"); nil != refuseErr {
         return refuseErr
@@ -519,22 +556,41 @@ func (instance *Store) RequeueDead(runtimeInstance containercontract.Runtime, op
 
     ctx := runtimeInstance.Context()
 
-    selected := instance.database.NewSelect().
-        Model((*Message)(nil)).
-        ModelTableExpr(aliasedTableExpression, instance.table).
-        Column("id").
-        Where("status = ?", StatusDead).
-        Order("id ASC").
-        Limit(limit)
     if 0 < len(options.Ids) {
-        selected = selected.Where("id IN (?)", bun.In(options.Ids))
+        ids := make([]int64, 0)
+        selectErr := instance.database.NewSelect().
+            Model((*Message)(nil)).
+            ModelTableExpr(aliasedTableExpression, instance.table).
+            Column("id").
+            Where("status = ?", StatusDead).
+            Where("id IN (?)", bun.In(options.Ids)).
+            Order("id ASC").
+            Limit(limit).
+            Scan(ctx, &ids)
+        if nil != selectErr {
+            return 0, exception.NewError("could not select dead outbox messages", nil, selectErr)
+        }
+
+        return instance.requeueDeadIds(ctx, ids)
     }
 
-    ids := make([]int64, 0)
-    if scanErr := selected.Scan(ctx, &ids); nil != scanErr {
-        return 0, exception.NewError("could not select dead outbox messages", nil, scanErr)
+    batchSize, batchSizeErr := maintenanceBatchSize(options.Limit)
+    if nil != batchSizeErr {
+        return 0, batchSizeErr
     }
 
+    return instance.maintenancePass(
+        ctx,
+        batchSize,
+        func(query *bun.SelectQuery) *bun.SelectQuery {
+            return query.Where("status = ?", StatusDead)
+        },
+        instance.requeueDeadIds,
+        "could not select dead outbox messages",
+    )
+}
+
+func (instance *Store) requeueDeadIds(ctx context.Context, ids []int64) (int, error) {
     if 0 == len(ids) {
         return 0, nil
     }
@@ -565,31 +621,23 @@ func (instance *Store) PruneSent(runtimeInstance containercontract.Runtime, opti
         return 0, exception.NewError("outbox prune cut-off is zero", map[string]any{"field": "PruneSentOptions.SentBefore"}, nil)
     }
 
-    limit, limitErr := maintenanceLimit(options.Limit)
-    if nil != limitErr {
-        return 0, limitErr
+    batchSize, batchSizeErr := maintenanceBatchSize(options.Limit)
+    if nil != batchSizeErr {
+        return 0, batchSizeErr
     }
 
-    ctx := runtimeInstance.Context()
+    return instance.maintenancePass(
+        runtimeInstance.Context(),
+        batchSize,
+        func(query *bun.SelectQuery) *bun.SelectQuery {
+            return query.Where("status = ?", StatusSent).Where("sent_at < ?", options.SentBefore)
+        },
+        instance.pruneSentIds,
+        "could not select sent outbox messages",
+    )
+}
 
-    ids := make([]int64, 0)
-    scanErr := instance.database.NewSelect().
-        Model((*Message)(nil)).
-        ModelTableExpr(aliasedTableExpression, instance.table).
-        Column("id").
-        Where("status = ?", StatusSent).
-        Where("sent_at < ?", options.SentBefore).
-        Order("id ASC").
-        Limit(limit).
-        Scan(ctx, &ids)
-    if nil != scanErr {
-        return 0, exception.NewError("could not select sent outbox messages", nil, scanErr)
-    }
-
-    if 0 == len(ids) {
-        return 0, nil
-    }
-
+func (instance *Store) pruneSentIds(ctx context.Context, ids []int64) (int, error) {
     result, deleteErr := instance.database.NewDelete().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
@@ -603,10 +651,125 @@ func (instance *Store) PruneSent(runtimeInstance containercontract.Runtime, opti
     return affectedRows(result)
 }
 
-/* maintenanceLimit answers the rows a maintenance door may touch: 0 is the maximum batch size, a negative value and one above it are refused by name. */
+/* one pass in id order up to the start's highest id, each batch read past the previous one's last id; a batch once begun runs under the context's values without its cancellation, bounded by MaintenanceBatchTimeout, the cancellation ending the pass before the next batch, and a short batch or one reaching the ceiling ends it complete */
+func (instance *Store) maintenancePass(
+    ctx context.Context,
+    batchSize int,
+    filter func(query *bun.SelectQuery) *bun.SelectQuery,
+    apply func(ctx context.Context, ids []int64) (int, error),
+    selectFailure string,
+) (int, error) {
+    var ceiling int64
+    ceilingErr := filter(instance.database.NewSelect().
+        Model((*Message)(nil)).
+        ModelTableExpr(aliasedTableExpression, instance.table).
+        ColumnExpr("COALESCE(MAX(id), 0)")).
+        Scan(ctx, &ceiling)
+    if nil != ceilingErr {
+        return 0, exception.NewError(selectFailure, nil, ceilingErr)
+    }
+
+    total := 0
+    var lastId int64
+    for 0 < ceiling {
+        if contextErr := ctx.Err(); nil != contextErr {
+            return total, exception.NewError("outbox maintenance pass interrupted", map[string]any{"lastId": lastId, "ceiling": ceiling}, contextErr)
+        }
+
+        touched, ids, batchErr := instance.maintenanceBatch(ctx, batchSize, lastId, ceiling, filter, apply, selectFailure)
+        total += touched
+        if nil != batchErr {
+            return total, batchErr
+        }
+
+        if 0 == len(ids) {
+            break
+        }
+
+        lastId = ids[len(ids)-1]
+
+        if nil != instance.maintenanceBatchDone {
+            instance.maintenanceBatchDone()
+        }
+
+        if batchSize > len(ids) || ceiling <= lastId {
+            break
+        }
+    }
+
+    return total, nil
+}
+
+func (instance *Store) maintenanceBatch(
+    ctx context.Context,
+    batchSize int,
+    lastId int64,
+    ceiling int64,
+    filter func(query *bun.SelectQuery) *bun.SelectQuery,
+    apply func(ctx context.Context, ids []int64) (int, error),
+    selectFailure string,
+) (int, []int64, error) {
+    batchContext := context.WithoutCancel(ctx)
+    if false == instance.maintenanceBatchTimeout.Unlimited {
+        var cancel context.CancelFunc
+        batchContext, cancel = context.WithTimeout(batchContext, instance.maintenanceBatchTimeout.Value)
+        defer cancel()
+    }
+
+    ids := make([]int64, 0)
+    selectErr := filter(instance.database.NewSelect().
+        Model((*Message)(nil)).
+        ModelTableExpr(aliasedTableExpression, instance.table).
+        Column("id").
+        Where("id > ?", lastId).
+        Where("id <= ?", ceiling)).
+        Order("id ASC").
+        Limit(batchSize).
+        Scan(batchContext, &ids)
+    if nil != selectErr {
+        return 0, nil, instance.maintenanceBatchFailure(batchContext, exception.NewError(selectFailure, nil, selectErr))
+    }
+
+    if 0 == len(ids) {
+        return 0, ids, nil
+    }
+
+    if nil != instance.maintenanceBatchSelected {
+        instance.maintenanceBatchSelected()
+    }
+
+    touched, applyErr := apply(batchContext, ids)
+    if nil != applyErr {
+        return touched, ids, instance.maintenanceBatchFailure(batchContext, applyErr)
+    }
+
+    return touched, ids, nil
+}
+
+/* the batch context carries no cancellation, so its error is the batch's own timeout */
+func (instance *Store) maintenanceBatchFailure(batchContext context.Context, cause error) error {
+    if nil == batchContext.Err() {
+        return cause
+    }
+
+    return exception.NewError(
+        "outbox maintenance batch exceeded its timeout",
+        map[string]any{"bound": storeMaintenanceBatchTimeoutRule.Name, "timeout": instance.maintenanceBatchTimeout.Value.String()},
+        cause,
+    )
+}
+
 func maintenanceLimit(limit int) (int, error) {
     if 0 == limit {
         return maximumBatchSize, nil
+    }
+
+    return claimLimit(limit)
+}
+
+func maintenanceBatchSize(limit int) (int, error) {
+    if 0 == limit {
+        return DefaultMaintenanceBatchSize, nil
     }
 
     return claimLimit(limit)

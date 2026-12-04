@@ -145,7 +145,7 @@ func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (b
     client, clientErr := instance.connection.clientWithContext(dialContext)
     dialCancel()
     if nil != clientErr {
-        return false, exception.NewError("redis lock acquire failed", map[string]any{"name": instance.name}, clientErr)
+        return false, instance.storeFailure(runtimeInstance, "redis lock acquire failed", clientErr)
     }
 
     instance.mutex.Lock()
@@ -180,7 +180,7 @@ func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (b
             instance.releaseAmbiguousAcquire(client, acquisitionToken)
         }
 
-        return false, exception.NewError("redis lock acquire failed", map[string]any{"name": instance.name}, resultErr)
+        return false, instance.storeFailure(runtimeInstance, "redis lock acquire failed", resultErr)
     }
 
     if lockAcquireTaken == acquired {
@@ -200,6 +200,17 @@ func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (b
     instance.held = ""
 
     return false, nil
+}
+
+/* only a store that could not answer is marked an infrastructure failure, as storeCouldNotAnswer tells it */
+func (instance *redisLock) storeFailure(runtimeInstance containercontract.Runtime, message string, cause error) error {
+    errorContext := map[string]any{"name": instance.name}
+
+    if false == storeCouldNotAnswer(runtimeInstance.Context(), instance.connection, cause) {
+        return exception.NewError(message, errorContext, cause)
+    }
+
+    return exception.NewError(message, errorContext, exception.MarkInfrastructureFailure(cause))
 }
 
 const (
@@ -240,12 +251,12 @@ func (instance *redisLock) Release(runtimeInstance containercontract.Runtime) er
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return exception.NewError("redis lock release failed", map[string]any{"name": instance.name}, clientErr)
+        return instance.storeFailure(runtimeInstance, "redis lock release failed", clientErr)
     }
 
     result := lockReleaseScript.Exec(callContext, client, []string{instance.key}, []string{heldToken})
     if resultErr := result.Error(); nil != resultErr {
-        return exception.NewError("redis lock release failed", map[string]any{"name": instance.name}, resultErr)
+        return instance.storeFailure(runtimeInstance, "redis lock release failed", resultErr)
     }
 
     instance.held = ""
@@ -284,14 +295,14 @@ func (instance *redisLock) Refresh(runtimeInstance containercontract.Runtime, op
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return exception.NewError("redis lock refresh failed", map[string]any{"name": instance.name}, clientErr)
+        return instance.storeFailure(runtimeInstance, "redis lock refresh failed", clientErr)
     }
 
     result := lockRefreshScript.Exec(callContext, client, []string{instance.key}, []string{heldToken, milliseconds})
 
     refreshed, resultErr := result.AsInt64()
     if nil != resultErr {
-        return exception.NewError("redis lock refresh failed", map[string]any{"name": instance.name}, resultErr)
+        return instance.storeFailure(runtimeInstance, "redis lock refresh failed", resultErr)
     }
 
     if 0 == refreshed {

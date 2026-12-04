@@ -306,3 +306,18 @@ func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kin
 func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
+
+func TestModule_RegistersTheDeadLetterReplayCommand(t *testing.T) {
+    commands := NewModule(ModuleConfig{}).RegisterCliCommands(nil)
+    if 1 != len(commands) || DeadLetterReplayCommandName != commands[0].Name() {
+        t.Fatalf("expected the dead-letter replay command, got %v", commands)
+    }
+}
+
+func TestModule_RegistersNoDeadLetterReplayCommandWhenItIsDisabled(t *testing.T) {
+    commands := NewModule(ModuleConfig{DeadLetterReplayCommand: DeadLetterReplayCommandConfig{Disabled: true}}).RegisterCliCommands(nil)
+    if 0 != len(commands) {
+        t.Fatalf("expected no command, got %v", commands)
+    }
+}
+

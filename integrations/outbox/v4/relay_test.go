@@ -299,6 +299,7 @@ func (instance *fakeLocker) CreateLock(name string, options lockcontract.CreateL
 
 type fakeLock struct {
     acquire            bool
+    acquireErr         error
     refreshErr         error
     refreshCalls       int
     refreshTtls        []bound.Duration
@@ -310,7 +311,7 @@ type fakeLock struct {
 }
 
 func (instance *fakeLock) Acquire(_ containercontract.Runtime) (bool, error) {
-    return instance.acquire, nil
+    return instance.acquire, instance.acquireErr
 }
 
 func (instance *fakeLock) Release(runtimeInstance containercontract.Runtime) error {
@@ -587,7 +588,7 @@ func TestRelay_ALostLeaseDrainsTheClaimedBatchThenReportsTheFailure(t *testing.T
         Locker:     &fakeLocker{lock: lock},
         LockName:   "melody:outbox:test",
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     published, runErr := relay.RunOnce(relayTestRuntime())
@@ -621,7 +622,7 @@ func TestRelay_ARepositoryFailureAfterALostLeaseCarriesTheRefreshFailure(t *test
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     published, runErr := relay.RunOnce(relayTestRuntime())
@@ -651,7 +652,7 @@ func TestRelay_RefreshesLeaseAndDrainsWholeBatch(t *testing.T) {
     relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     published, runErr := relay.RunOnce(relayTestRuntime())
@@ -673,7 +674,7 @@ func TestRelay_RefreshesTheLeaseWithItsLockTtl(t *testing.T) {
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
         Locker: &fakeLocker{lock: lock},
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     if _, runErr := relay.RunOnce(relayTestRuntime()); nil != runErr {
@@ -888,7 +889,7 @@ func TestRelay_LeaseRefreshCadenceIsAnchoredAtAcquisitionNotAfterTheClaim(t *tes
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{acquire: true, lock: lock},
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 100 * time.Millisecond
 
     if _, runErr := relay.RunOnce(relayTestRuntime()); nil != runErr {
@@ -1387,7 +1388,7 @@ func TestRelay_ALostLeaseIsReportedAfterABatchAFailedSendEnded(t *testing.T) {
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     _, runErr := relay.RunOnce(relayTestRuntime())
@@ -1413,7 +1414,7 @@ func TestRelay_AFailedHoldWriteAfterALostLeaseCarriesTheRefreshFailure(t *testin
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     _, runErr := relay.RunOnce(relayTestRuntime())
@@ -1668,7 +1669,7 @@ func TestRelay_TheHoldKeepsTheLease(t *testing.T) {
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* a lease shorter than the rule admits, set past the door so the refresh cadence is observable within the test */
+    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     if _, runErr := relay.RunOnce(relayTestRuntime()); nil != runErr {
@@ -2286,5 +2287,213 @@ func TestRelay_AFailedLeaseReleaseWhoseLoggerPanicsDoesNotTakeTheRunDown(t *test
 
     if _, runErr := runOnceContained(t, relay, relayTestRuntimeWithLogger(&panickingErrorLogger{})); nil != runErr {
         t.Fatalf("run once: %v", runErr)
+    }
+}
+
+func TestRelay_WithLockerFailureOpenALockerThatErrsStillDrainsTheBatch(t *testing.T) {
+    lockers := map[string]*fakeLocker{
+        "create":  {createErr: exception.MarkInfrastructureFailure(errors.New("the locker is unreachable"))},
+        "acquire": {lock: &fakeLock{acquireErr: exception.MarkInfrastructureFailure(errors.New("the locker is unreachable"))}},
+    }
+
+    for name, locker := range lockers {
+        repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("a")}, {Id: 2, TypeName: "string", Payload: []byte("b")}}}
+        transport := &fakeTransport{}
+
+        relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{Locker: locker, LockerFailureOpen: true})
+
+        published, runErr := relay.RunOnce(relayTestRuntime())
+        if nil != runErr || 2 != published || 2 != len(transport.sent) {
+            t.Fatalf("%s: expected the batch drained without the lease, got %d %v", name, published, runErr)
+        }
+    }
+}
+
+func TestRelay_WithLockerFailureOpenALeaseHeldElsewhereStillAnswersZero(t *testing.T) {
+    repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("x")}}}
+    transport := &fakeTransport{}
+
+    relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{Locker: &fakeLocker{acquire: false}, LockerFailureOpen: true})
+
+    published, runErr := relay.RunOnce(relayTestRuntime())
+    if nil != runErr || 0 != published || 0 != len(transport.sent) || 0 != len(repository.claimLimits) {
+        t.Fatalf("expected a lease held elsewhere to answer 0 and claim nothing, got %d %v", published, runErr)
+    }
+}
+
+func TestRelay_WithLockerFailureOpenTheRunsOwnCancellationIsNoOutage(t *testing.T) {
+    repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("x")}}}
+    transport := &fakeTransport{}
+    logger := &recordingLogger{}
+
+    relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{Locker: &fakeLocker{lock: &fakeLock{acquireErr: exception.MarkInfrastructureFailure(context.Canceled)}}, LockerFailureOpen: true})
+
+    cancelled, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    published, runErr := relay.RunOnce(runtime.WithContext(relayTestRuntimeWithLogger(logger), cancelled))
+    if nil == runErr || 0 != published || 0 != len(transport.sent) || 0 != len(repository.claimLimits) || 0 != len(logger.records) || true == relay.lockerOutage.Load() {
+        t.Fatalf("expected a cancelled run ended with nothing claimed and nothing journalled, got %d %v %+v", published, runErr, logger.records)
+    }
+}
+
+func TestRelay_WithLockerFailureOpenALockerRefusalIsNoOutage(t *testing.T) {
+    refusal := errors.New("the locker refuses the lock name")
+    repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("x")}}}
+    transport := &fakeTransport{}
+
+    for name, locker := range map[string]*fakeLocker{"create": {createErr: refusal}, "acquire": {lock: &fakeLock{acquireErr: refusal}}} {
+        relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{Locker: locker, LockerFailureOpen: true})
+
+        if published, runErr := relay.RunOnce(relayTestRuntime()); false == errors.Is(runErr, refusal) || 0 != published || 0 != len(transport.sent) || 0 != len(repository.claimLimits) {
+            t.Fatalf("%s: expected an unmarked refusal to end the run, got %d %v", name, published, runErr)
+        }
+    }
+}
+
+func TestRelay_WithLockerFailureOpenTheOutageIsJournalledOncePerOutageAndTheRecoveryOnce(t *testing.T) {
+    lock := &fakeLock{acquire: true, acquireErr: exception.MarkInfrastructureFailure(errors.New("the locker is unreachable"))}
+    repository := &fakeRepository{}
+    logger := &recordingLogger{}
+
+    relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{Locker: &fakeLocker{lock: lock}, LockerFailureOpen: true})
+
+    countLevel := func(level loggingcontract.Level, message string) int {
+        logger.mutex.Lock()
+        defer logger.mutex.Unlock()
+
+        count := 0
+        for _, record := range logger.records {
+            if level == record.level && message == record.message {
+                count++
+            }
+        }
+
+        return count
+    }
+
+    for range 3 {
+        relay.RunOnce(relayTestRuntimeWithLogger(logger))
+    }
+
+    if 1 != countLevel(loggingcontract.LevelWarning, "outbox relay locker failed, draining without the lease") {
+        t.Fatalf("expected one warning for the outage, got %+v", logger.records)
+    }
+
+    lock.acquireErr = nil
+    for range 3 {
+        relay.RunOnce(relayTestRuntimeWithLogger(logger))
+    }
+
+    if 1 != countLevel(loggingcontract.LevelInfo, "outbox relay locker answers again") {
+        t.Fatalf("expected one info for the recovery, got %+v", logger.records)
+    }
+
+    lock.acquireErr = exception.MarkInfrastructureFailure(errors.New("the locker is unreachable again"))
+    relay.RunOnce(relayTestRuntimeWithLogger(logger))
+
+    if 2 != countLevel(loggingcontract.LevelWarning, "outbox relay locker failed, draining without the lease") {
+        t.Fatalf("expected a second outage journalled once more, got %+v", logger.records)
+    }
+}
+
+func TestRelay_TheZeroValueStillEndsTheRunOnALockerError(t *testing.T) {
+    refusal := exception.MarkInfrastructureFailure(errors.New("the locker is unreachable"))
+    repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("x")}}}
+    transport := &fakeTransport{}
+
+    relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{Locker: &fakeLocker{lock: &fakeLock{acquireErr: refusal}}})
+
+    published, runErr := relay.RunOnce(relayTestRuntime())
+    if false == errors.Is(runErr, refusal) || 0 != published || 0 != len(transport.sent) || 0 != len(repository.claimLimits) {
+        t.Fatalf("expected the locker's failure as the run's error and no claim, got %d %v", published, runErr)
+    }
+}
+
+type countingTransport struct {
+    fakeTransport
+    mutex sync.Mutex
+    sends map[any]int
+}
+
+func (instance *countingTransport) Send(_ containercontract.Runtime, envelope messagebuscontract.Envelope) error {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.sends[envelope.Message()]++
+
+    return nil
+}
+
+func TestRelay_TwoRelaysDrainingOpenOverTheStoreNeverSendARowTwiceOnEitherDialect(t *testing.T) {
+    for _, live := range liveSchemaDialects() {
+        t.Run(live.name, func(t *testing.T) {
+            database := live.database(t)
+            ctx := context.Background()
+
+            const tableName = "melody_outbox_relay_fail_open"
+
+            dropTable := func() {
+                if _, dropErr := database.DB.ExecContext(ctx, strings.Replace(live.dropStatement, "%s", tableName, 1)); nil != dropErr {
+                    t.Fatalf("drop %s: %v", tableName, dropErr)
+                }
+            }
+
+            dropTable()
+            t.Cleanup(dropTable)
+
+            store := NewStore(database, &stringCodec{}, StoreConfig{TableName: tableName})
+            if schemaErr := store.EnsureSchema(outboxTestRuntime(ctx)); nil != schemaErr {
+                t.Fatalf("ensure schema: %v", schemaErr)
+            }
+
+            for id := 1; id <= 200; id++ {
+                if enqueueErr := store.Enqueue(ctx, database, fmt.Sprintf("row-%d", id), EnqueueOptions{}); nil != enqueueErr {
+                    t.Fatalf("enqueue: %v", enqueueErr)
+                }
+            }
+
+            transport := &countingTransport{sends: map[any]int{}}
+            unreachableConfig := func() RelayConfig {
+                return RelayConfig{Locker: &fakeLocker{createErr: exception.MarkInfrastructureFailure(errors.New("the locker is unreachable"))}, LockerFailureOpen: true, BatchSize: bound.Of(7)}
+            }
+
+            relays := []*Relay{
+                NewRelay(store, transport, &stringCodec{}, unreachableConfig()),
+                NewRelay(store, transport, &stringCodec{}, unreachableConfig()),
+            }
+
+            var waitGroup sync.WaitGroup
+            for _, relay := range relays {
+                waitGroup.Add(1)
+                go func() {
+                    defer waitGroup.Done()
+
+                    for {
+                        published, runErr := relay.RunOnce(relayTestRuntime())
+                        if nil != runErr {
+                            t.Errorf("expected no run error, got %v", runErr)
+                            return
+                        }
+
+                        if 0 == published {
+                            return
+                        }
+                    }
+                }()
+            }
+
+            waitGroup.Wait()
+
+            if 200 != len(transport.sends) {
+                t.Fatalf("expected every row sent, got %d", len(transport.sends))
+            }
+
+            for message, count := range transport.sends {
+                if 1 != count {
+                    t.Fatalf("expected %v sent once, got %d", message, count)
+                }
+            }
+        })
     }
 }

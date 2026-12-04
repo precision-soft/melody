@@ -297,6 +297,37 @@ func TestSessionStorage_AnOutageIsMarkedAnInfrastructureFailureOnEveryDoor(t *te
     }
 }
 
+func TestSessionStorage_ADeterministicRefusalIsNoOutageAndAnUnreachableStoreIs(t *testing.T) {
+    client := liveSessionClient(t)
+    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
+
+    if setErr := client.Do(context.Background(), client.B().Set().Key(storage.sessionKey(sessionStorageTestId)).Value("not a hash").Build()).Error(); nil != setErr {
+        t.Fatalf("write a string under the session key: %v", setErr)
+    }
+
+    _, _, wrongTypeErr := storage.Load(sessionStorageRuntime(), sessionStorageTestId)
+    var redisErr *redisclient.RedisError
+    if false == errors.As(wrongTypeErr, &redisErr) || false == strings.HasPrefix(redisErr.Error(), "WRONGTYPE") || true == exception.IsInfrastructureFailure(wrongTypeErr) {
+        t.Fatalf("expected a WRONGTYPE reply left unmarked, got %v", wrongTypeErr)
+    }
+
+    connection, openErr := NewProvider("melody", ProviderConfig{
+        Client: ClientConfig{LazyDial: true, DialTimeout: bound.Of(100 * time.Millisecond)},
+        Retry:  RetryConfig{MaxAttempts: bound.Of(1)},
+        Logger: &capturingLogger{},
+    }).Open(openRuntime(t), ConnectionParameters{Address: "127.0.0.1:1"})
+    if nil != openErr {
+        t.Fatalf("expected the lazy open to answer, got %v", openErr)
+    }
+
+    defer connection.CloseWithContext(context.Background())
+
+    _, _, unreachableErr := NewSessionStorage(connection, SessionStorageConfig{}).Load(sessionStorageRuntime(), sessionStorageTestId)
+    if false == exception.IsInfrastructureFailure(unreachableErr) {
+        t.Fatalf("expected an unreachable store marked, got %v", unreachableErr)
+    }
+}
+
 func TestSessionStorage_ACallPastItsCallTimeoutNamesTheField(t *testing.T) {
     client, shared := dialGated(t)
     storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: liveSessionPrefix(t, liveSessionClient(t)), CallTimeout: bound.Of(50 * time.Millisecond)})

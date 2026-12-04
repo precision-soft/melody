@@ -6,6 +6,7 @@ import (
     "errors"
     "math"
     "os"
+    "reflect"
     "strings"
     "testing"
     "time"
@@ -44,7 +45,7 @@ func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
 
     ctx := context.Background()
 
-    /* the third major's suite shares the database and creates the table without this major's columns, and EnsureSchema alters no existing table: each test starts from a table this major created */
+    /* the third major's suite shares the database with a table lacking this major's columns */
     if _, dropErr := database.NewDropTable().ModelTableExpr(bareTableExpression, bun.Ident(store.TableName())).IfExists().Exec(ctx); nil != dropErr {
         t.Fatalf("drop table: %v", dropErr)
     }
@@ -53,7 +54,6 @@ func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
         t.Fatalf("ensure schema: %v", schemaErr)
     }
 
-    /* start from a clean table so counts are deterministic across runs */
     if _, deleteErr := database.NewDelete().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, bun.Ident(store.TableName())).Where("1 = 1").Exec(ctx); nil != deleteErr {
         t.Fatalf("clear table: %v", deleteErr)
     }
@@ -118,7 +118,7 @@ func TestStore_ClaimSkipsRowLockedByAnotherTransaction(t *testing.T) {
         t.Fatalf("lock row: %v", lockErr)
     }
 
-    /* bound the claim so a blocking (non-skip-locked) implementation fails on the deadline instead of hanging */
+    /* bounded so a blocking implementation fails on the deadline instead of hanging */
     claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
     defer cancel()
 
@@ -551,14 +551,13 @@ func TestStore_RequeueDeadReturnsTheSelectedDeadRowsWithTheirCountersReset(t *te
         t.Fatal("expected the row not named left dead")
     }
 
-    limited, limitedErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 1})
-    if nil != limitedErr || 1 != limited {
-        t.Fatalf("expected the limit to bound the requeue to one row, got %d: %v", limited, limitedErr)
+    every, everyErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 1})
+    if nil != everyErr || 2 != every {
+        t.Fatalf("expected the pass to requeue both remaining dead rows in batches of one, got %d: %v", every, everyErr)
     }
 
-    rest, restErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{})
-    if nil != restErr || 1 != rest {
-        t.Fatalf("expected the last dead row requeued, got %d: %v", rest, restErr)
+    if rest, restErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{}); nil != restErr || 0 != rest {
+        t.Fatalf("expected no dead row left, got %d: %v", rest, restErr)
     }
 
     if _, negativeErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: -1}); nil == negativeErr {
@@ -630,15 +629,255 @@ func TestStore_PruneSentDeletesOnlyRowsSentBeforeTheCutOff(t *testing.T) {
         }
     }
 
-    limited, limitedErr := store.PruneSent(runtimeInstance, PruneSentOptions{SentBefore: time.Now().Add(time.Hour), Limit: 1})
-    if nil != limitedErr || 1 != limited {
-        t.Fatalf("expected the limit to bound the prune to one row, got %d: %v", limited, limitedErr)
+    every, everyErr := store.PruneSent(runtimeInstance, PruneSentOptions{SentBefore: time.Now().Add(time.Hour), Limit: 1})
+    if nil != everyErr || 3 != every {
+        t.Fatalf("expected the pass to prune the three sent rows in batches of one, an older in-flight row passed over, got %d: %v", every, everyErr)
+    }
+}
+
+func TestStore_RequeueDeadPassRequeuesEveryDeadRowOnceAcrossBatches(t *testing.T) {
+    store := outboxTestStore(t)
+    runtimeInstance := outboxTestRuntime(context.Background())
+
+    dead := markOutboxRowsDead(t, store, 5)
+
+    batches := 0
+    store.maintenanceBatchDone = func() {
+        batches++
     }
 
-    afterAnInFlightRow, afterErr := store.PruneSent(runtimeInstance, PruneSentOptions{SentBefore: time.Now().Add(time.Hour), Limit: 1})
-    if nil != afterErr || 1 != afterAnInFlightRow {
-        t.Fatalf("expected the limit to count sent rows only, an older in-flight row passed over, got %d: %v", afterAnInFlightRow, afterErr)
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    if nil != requeueErr || 5 != requeued || 3 != batches {
+        t.Fatalf("expected five rows requeued in three batches of two, got %d in %d: %v", requeued, batches, requeueErr)
     }
+
+    for _, id := range dead {
+        if StatusPending != reloadOutboxRow(t, store, id).Status {
+            t.Fatalf("expected row %d pending", id)
+        }
+    }
+}
+
+func TestStore_RequeueDeadPassVisitsARowThatDiesAgainBehindItsCursorOnlyOnce(t *testing.T) {
+    store := outboxTestStore(t)
+    runtimeInstance := outboxTestRuntime(context.Background())
+
+    dead := markOutboxRowsDead(t, store, 4)
+
+    store.maintenanceBatchDone = func() {
+        store.maintenanceBatchDone = nil
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id IN (?)", bun.In([]int64{dead[0], dead[1]})).Exec(context.Background()); nil != updateErr {
+            t.Fatalf("kill the rows again: %v", updateErr)
+        }
+    }
+
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    if nil != requeueErr || 4 != requeued {
+        t.Fatalf("expected the four rows requeued once each, got %d: %v", requeued, requeueErr)
+    }
+
+    for _, id := range dead[:2] {
+        if StatusDead != reloadOutboxRow(t, store, id).Status {
+            t.Fatalf("expected row %d, dead again behind the cursor or at it, left dead", id)
+        }
+    }
+}
+
+func TestStore_RequeueDeadPassLeavesARowThatDiesAfterItsStartAboveTheCeiling(t *testing.T) {
+    store := outboxTestStore(t)
+    runtimeInstance := outboxTestRuntime(context.Background())
+
+    markOutboxRowsDead(t, store, 3)
+
+    var later int64
+    store.maintenanceBatchDone = func() {
+        store.maintenanceBatchDone = nil
+        enqueueOutboxRows(t, store, 1)
+        if scanErr := store.database.NewSelect().Model((*Message)(nil)).ColumnExpr("MAX(id)").Scan(context.Background(), &later); nil != scanErr {
+            t.Fatalf("read the new row: %v", scanErr)
+        }
+
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id = ?", later).Exec(context.Background()); nil != updateErr {
+            t.Fatalf("kill the new row: %v", updateErr)
+        }
+    }
+
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    if nil != requeueErr || 3 != requeued {
+        t.Fatalf("expected the three rows dead at the start requeued, got %d: %v", requeued, requeueErr)
+    }
+
+    if 0 == later || StatusDead != reloadOutboxRow(t, store, later).Status {
+        t.Fatal("expected the row dead after the start, above the ceiling, left dead")
+    }
+}
+
+func TestStore_RequeueDeadPassRequeuesARowThatDiesAheadOfItsCursorBelowTheCeiling(t *testing.T) {
+    store := outboxTestStore(t)
+    runtimeInstance := outboxTestRuntime(context.Background())
+
+    enqueueOutboxRows(t, store, 5)
+
+    ids := make([]int64, 0)
+    if scanErr := store.database.NewSelect().Model((*Message)(nil)).Column("id").Order("id ASC").Scan(context.Background(), &ids); nil != scanErr || 5 != len(ids) {
+        t.Fatalf("read the rows: %v", scanErr)
+    }
+
+    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id IN (?)", bun.In([]int64{ids[0], ids[1], ids[2], ids[4]})).Exec(context.Background()); nil != updateErr {
+        t.Fatalf("kill the rows: %v", updateErr)
+    }
+
+    store.maintenanceBatchDone = func() {
+        store.maintenanceBatchDone = nil
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id = ?", ids[3]).Exec(context.Background()); nil != updateErr {
+            t.Fatalf("kill the row ahead of the cursor: %v", updateErr)
+        }
+    }
+
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    if nil != requeueErr || 5 != requeued || StatusPending != reloadOutboxRow(t, store, ids[3]).Status {
+        t.Fatalf("expected the row that died ahead of the cursor requeued with the four, got %d: %v", requeued, requeueErr)
+    }
+}
+
+func TestStore_RequeueDeadPassFinishesTheBatchInFlightWhenInterrupted(t *testing.T) {
+    store := outboxTestStore(t)
+    runContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    dead := markOutboxRowsDead(t, store, 4)
+    store.maintenanceBatchSelected = cancel
+
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: 2})
+    if 2 != requeued || false == exception.ChainIs(requeueErr, context.Canceled) {
+        t.Fatalf("expected the batch in flight finished and counted, then the cancellation answered, got %d: %v", requeued, requeueErr)
+    }
+
+    if StatusPending != reloadOutboxRow(t, store, dead[1]).Status || StatusDead != reloadOutboxRow(t, store, dead[2]).Status {
+        t.Fatal("expected the first batch requeued and the second left dead")
+    }
+}
+
+func TestStore_RequeueDeadPassEndsAtTheContextWithItsCount(t *testing.T) {
+    store := outboxTestStore(t)
+    runContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    markOutboxRowsDead(t, store, 4)
+    store.maintenanceBatchDone = cancel
+
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: 2})
+    if 2 != requeued || false == exception.ChainIs(requeueErr, context.Canceled) {
+        t.Fatalf("expected the first batch counted and the cancellation answered, got %d: %v", requeued, requeueErr)
+    }
+}
+
+func TestStore_RequeueDeadPassWhoseLastBatchAbsorbedTheCancellationIsComplete(t *testing.T) {
+    for _, scenario := range []struct {
+        name      string
+        rows      int
+        limit     int
+        lastBatch int
+    }{
+        {name: "a short batch", rows: 3, limit: 10, lastBatch: 1},
+        {name: "a full batch reaching the ceiling", rows: 4, limit: 2, lastBatch: 2},
+    } {
+        store := outboxTestStore(t)
+        runContext, cancel := context.WithCancel(context.Background())
+
+        markOutboxRowsDead(t, store, scenario.rows)
+
+        batches := 0
+        store.maintenanceBatchSelected = func() {
+            batches++
+            if scenario.lastBatch == batches {
+                cancel()
+            }
+        }
+
+        requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: scenario.limit})
+        cancel()
+        if nil != requeueErr || scenario.rows != requeued {
+            t.Fatalf("%s: expected every row requeued and the pass complete, got %d: %v", scenario.name, requeued, requeueErr)
+        }
+    }
+}
+
+func TestStore_RequeueDeadPassEndsCompleteAfterAShortBatchBelowTheCeiling(t *testing.T) {
+    store := outboxTestStore(t)
+    runContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    dead := markOutboxRowsDead(t, store, 4)
+
+    store.maintenanceBatchDone = func() {
+        store.maintenanceBatchDone = nil
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusPending).Where("id = ?", dead[3]).Exec(context.Background()); nil != updateErr {
+            t.Fatalf("requeue the highest row elsewhere: %v", updateErr)
+        }
+
+        store.maintenanceBatchSelected = cancel
+    }
+
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: 2})
+    if nil != requeueErr || 3 != requeued {
+        t.Fatalf("expected the short batch to end the pass complete, got %d: %v", requeued, requeueErr)
+    }
+}
+
+func TestStore_AMaintenanceBatchWaitingOnARowLockEndsAtItsTimeoutAfterACancel(t *testing.T) {
+    store := outboxTestStoreWith(t, StoreConfig{MaintenanceBatchTimeout: bound.Of(500 * time.Millisecond)})
+    ctx := context.Background()
+
+    dead := markOutboxRowsDead(t, store, 3)
+
+    holdTx, beginErr := store.database.BeginTx(ctx, nil)
+    if nil != beginErr {
+        t.Fatalf("begin holding tx: %v", beginErr)
+    }
+
+    held := make([]Message, 0)
+    if lockErr := holdTx.NewSelect().Model(&held).ModelTableExpr(aliasedTableExpression, store.table).Where("id IN (?)", bun.In(dead)).For("UPDATE").Scan(ctx); nil != lockErr || 3 != len(held) {
+        t.Fatalf("lock the rows: %v", lockErr)
+    }
+
+    releaseTimer := time.AfterFunc(4*time.Second, func() { _ = holdTx.Rollback() })
+    defer func() {
+        releaseTimer.Stop()
+        _ = holdTx.Rollback()
+    }()
+
+    runContext, cancel := context.WithCancel(ctx)
+    defer cancel()
+    time.AfterFunc(200*time.Millisecond, cancel)
+
+    started := time.Now()
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{})
+    elapsed := time.Since(started)
+
+    if 2*time.Second < elapsed {
+        t.Fatalf("expected the batch ended by its timeout, it ran %s", elapsed)
+    }
+
+    if 0 != requeued || storeMaintenanceBatchTimeoutRule.Name != exception.LogContext(requeueErr, exception.LogContextOptions{})["bound"] {
+        t.Fatalf("expected the batch refused naming its bound, got %d: %v", requeued, requeueErr)
+    }
+}
+
+func TestNewStore_TheMaintenanceBatchTimeoutHasAnUnlimitedDoorAndAMinimum(t *testing.T) {
+    database, _ := recordingDatabase(t, "pg")
+
+    if store := NewStore(database, &stringCodec{}, StoreConfig{}); 30*time.Second != store.maintenanceBatchTimeout.Value || true == store.maintenanceBatchTimeout.Unlimited {
+        t.Fatalf("expected the 30s default, got %+v", store.maintenanceBatchTimeout)
+    }
+
+    if store := NewStore(database, &stringCodec{}, StoreConfig{MaintenanceBatchTimeout: bound.UnlimitedDuration()}); false == store.maintenanceBatchTimeout.Unlimited {
+        t.Fatal("expected unlimited admitted")
+    }
+
+    expectPanicNamingField(t, storeMaintenanceBatchTimeoutRule.Name, func() {
+        NewStore(database, &stringCodec{}, StoreConfig{MaintenanceBatchTimeout: bound.Of(time.Duration(0))})
+    })
 }
 
 func TestStore_EveryRepositoryDoorRefusesANilRuntime(t *testing.T) {
@@ -958,4 +1197,75 @@ func TestNewStore_RefusesADialectOtherThanMysqlAndPostgresqlNamingIt(t *testing.
     }()
 
     NewStore(bun.NewDB(sqldb, foreignDialect{Dialect: pgdialect.New()}), &stringCodec{}, StoreConfig{})
+}
+
+func TestStore_EnsureSchema_ExecutesExactlyTheSchemaStatements(t *testing.T) {
+    for _, dialectName := range []string{"mysql", "pgsql"} {
+        database, connector := recordingDatabase(t, dialectName)
+        store := NewStore(database, &stringCodec{}, StoreConfig{})
+
+        if schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background())); nil != schemaErr {
+            t.Fatalf("%s: ensure schema: %v", dialectName, schemaErr)
+        }
+
+        statements, _ := store.SchemaStatements()
+        if executed := connector.executed(); false == reflect.DeepEqual(statements, executed) {
+            t.Fatalf("%s: expected exactly the schema statements executed\n%v\ngot\n%v", dialectName, statements, executed)
+        }
+    }
+}
+
+func TestStore_EnsureSchema_OnMysqlCreatesTheClaimIndexATableLacks(t *testing.T) {
+    database, connector := recordingDatabase(t, "mysql")
+    connector.claimIndexMissing = true
+    store := NewStore(database, &stringCodec{}, StoreConfig{})
+
+    if schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background())); nil != schemaErr {
+        t.Fatalf("ensure schema: %v", schemaErr)
+    }
+
+    statements, _ := store.SchemaStatements()
+    expected := append(statements, "CREATE INDEX `melody_outbox_claim` ON `melody_outbox` (`transport`, `status`, `available_at`)")
+    if executed := connector.executed(); false == reflect.DeepEqual(expected, executed) {
+        t.Fatalf("expected the statements and the index\n%v\ngot\n%v", expected, executed)
+    }
+}
+
+func TestStore_EnsureSchema_AcceptsAClaimIndexAConcurrentCreationWonOnBothDialects(t *testing.T) {
+    for _, dialectName := range []string{"mysql", "pgsql"} {
+        database, connector := recordingDatabase(t, dialectName)
+        connector.claimIndexMissing = true
+        connector.createIndexFails = true
+        connector.concurrentCreation = true
+        store := NewStore(database, &stringCodec{}, StoreConfig{})
+
+        if schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background())); nil != schemaErr {
+            t.Fatalf("%s: expected the index another instance created read back and accepted, got %v", dialectName, schemaErr)
+        }
+    }
+}
+
+func TestStore_EnsureSchema_RefusesAFailedClaimIndexNoneCreatedOnBothDialects(t *testing.T) {
+    for _, dialectName := range []string{"mysql", "pgsql"} {
+        database, connector := recordingDatabase(t, dialectName)
+        connector.claimIndexMissing = true
+        connector.createIndexFails = true
+        store := NewStore(database, &stringCodec{}, StoreConfig{})
+
+        if schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background())); nil == schemaErr {
+            t.Fatalf("%s: expected a failed index creation with no index in place refused", dialectName)
+        }
+    }
+}
+
+func TestMaintenanceBatchSize_DefaultsZeroAndRefusesOutOfBounds(t *testing.T) {
+    if batchSize, batchSizeErr := maintenanceBatchSize(0); nil != batchSizeErr || DefaultMaintenanceBatchSize != batchSize {
+        t.Fatalf("expected 0 to read as the default batch, got %d: %v", batchSize, batchSizeErr)
+    }
+
+    for _, limit := range []int{-1, maximumBatchSize + 1} {
+        if _, batchSizeErr := maintenanceBatchSize(limit); nil == batchSizeErr {
+            t.Fatalf("expected %d refused", limit)
+        }
+    }
 }

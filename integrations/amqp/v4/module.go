@@ -5,23 +5,26 @@ import (
     "slices"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
-/* ModuleConfig declares what the module registers: the connection service its factory builds and the transport services built by theirs, each run at first resolution, the connection inside Boot when ConnectionBuiltAtBoot asks, so a transport over the shared connection resolves it. The container closes only what was resolved, through each owner's own close; every transport is closed before ServiceConnection, as an optional teardown dependency the container drops when no connection is registered. A connection closed first costs a transport over a dialer one reconnect attempt, which the transport's closing flag stops; a transport over the connection makes none, and its consumer stops with an error record. A ServerSentEventBackplane needs no registration: ServerSentEventHub.Shutdown, reached through the hub's CloseWithContext, closes the backplane it carries. */
+/* ModuleConfig's services are built at first resolution and closed by the container, every transport before ServiceConnection. */
 type ModuleConfig struct {
-    /* Connection is the provider of ServiceConnection, typically provider.Open(resolver.Runtime(), dsn); nil registers none. */
+    /* Connection provides ServiceConnection; nil registers none. */
     Connection func(resolver containercontract.Resolver) (*Connection, error)
 
-    /* ConnectionBuiltAtBoot builds the connection inside Boot, under the boot runtime, so an unreachable broker is known before the first request. */
+    /* ConnectionBuiltAtBoot builds the connection inside Boot, so an unreachable broker is known before the first request. */
     ConnectionBuiltAtBoot bool
 
-    /* ConnectionBootFailure is the boot failure mode of a connection built at boot, the registrar's own: BootFailureWarns when left out, under which a cli process builds the connection at its first use; BootFailureFailsBoot dials in every process, a command included. */
+    /* ConnectionBootFailure is BootFailureWarns when left out, a cli process dialing at first use; BootFailureFailsBoot dials in every process. */
     ConnectionBootFailure containercontract.BootFailureMode
 
-    /* Transports are the providers of the transport services, by service name; a transport over a dialer is a provider that answers it. */
     Transports map[string]func(resolver containercontract.Resolver) (*Transport, error)
+
+    DeadLetterReplayCommand DeadLetterReplayCommandConfig
 }
 
 func NewModule(config ModuleConfig) *Module {
@@ -37,7 +40,7 @@ func (instance *Module) Name() string {
 }
 
 func (instance *Module) Description() string {
-    return "registers the amqp connection and transport services"
+    return "registers the amqp connection and transport services plus the dead-letter replay command"
 }
 
 func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
@@ -69,7 +72,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     }
 }
 
-/* a boot mode handed to a module with no connection factory, or a failure mode for a connection not built at boot, would be ignored silently */
+/* a boot mode the module cannot apply would be ignored silently */
 func refuseABootModeWithoutAConnectionBuiltAtBoot(config ModuleConfig) {
     hasConnection := nil != config.Connection
 
@@ -95,13 +98,24 @@ func refuseABootModeWithoutAConnectionBuiltAtBoot(config ModuleConfig) {
     }
 }
 
-/* the code is declared whatever the dsn, which only the connection provider reads, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment the module is registered in */
+/* declared whatever the dsn, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
     registrar.DeclareBootWarning(PlaintextDsnBootWarningName, applicationcontract.BootWarningConfig{})
 }
 
+func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+    if true == instance.config.DeadLetterReplayCommand.Disabled {
+        return nil
+    }
+
+    return []clicontract.Command{
+        NewDeadLetterReplayCommand(instance.config.DeadLetterReplayCommand),
+    }
+}
+
 var (
     _ applicationcontract.Module            = (*Module)(nil)
+    _ applicationcontract.CliModule         = (*Module)(nil)
     _ applicationcontract.ServiceModule     = (*Module)(nil)
     _ applicationcontract.BootWarningModule = (*Module)(nil)
 )

@@ -13,6 +13,7 @@
 
 integrations/amqp/v4.ModuleConfig.ConnectionBootFailure ~ hardens only: the zero value warns, the other mode fails the boot
 integrations/amqp/v4.ModuleConfig.ConnectionBuiltAtBoot ~ moves the dial into Boot; off dials at first use, nothing guarded
+integrations/amqp/v4.ReplayDeadLettersOptions.DryRun ~ counts what a replay would take and publishes nothing; it guards nothing, an operator's choice per run
 integrations/aws/s3/v4.BucketCheckConfig.BootFailure ~ hardens only: the zero value warns, the other mode fails the boot
 integrations/aws/s3/v4.BucketCheckConfig.Enabled ~ turns an extra boot check on; off checks nothing the default checked
 integrations/bunorm/migrate/v4.RunnerOptions.NoColor ~ colour of the per-query lines, nothing guarded

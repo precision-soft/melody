@@ -12,15 +12,14 @@ import (
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
-/* defaultLockNameSuffix follows the application namespace in the relay's default lock name, <namespace>:outbox:relay, then :<transport> for a named relay */
 const defaultLockNameSuffix = ":outbox:relay"
 
 const outboxMessageIdPrefix = "melody-outbox-"
 
-/* maximumBatchSize bounds one claim on both doors that take a batch size — the relay's BatchSize and the store's ClaimDueMessages limit; far above any sensible drain and far below what a mistyped configuration could ask a slice pre-allocation for. */
+/* bounds both batch-size doors, since a batch size sizes a slice pre-allocation */
 const maximumBatchSize = 100000
 
-/* defaultMaxDeliveryAttemptsFactor multiplies the resolved MaxAttempts to derive the default MaxDeliveryAttempts, leaving generous head-room above the send-failure retry path so only a genuinely stuck (crash-poison) row trips the claim cap. */
+/* head-room above the send-failure retries, so only a crash-poison row trips the cap */
 const defaultMaxDeliveryAttemptsFactor = 2
 
 
@@ -79,6 +78,7 @@ type resolvedRelay struct {
     Transport             messagebuscontract.Transport
     Codec                 MessageCodec
     Locker                lockcontract.Locker
+    LockerFailureOpen     bool
     LockName              string
     TransportName         string
     LockTtl               time.Duration
@@ -96,10 +96,19 @@ func resolveRelayConfig(config RelayConfig) (resolvedRelay, error) {
         return resolvedRelay{}, transportErr
     }
 
+    if true == config.LockerFailureOpen && nil == config.Locker {
+        return resolvedRelay{}, exception.NewError(
+            "the outbox relay is handed a locker failure mode and has no locker",
+            exceptioncontract.Context{"field": "RelayConfig.LockerFailureOpen", "requires": "RelayConfig.Locker"},
+            nil,
+        )
+    }
+
     resolved := resolvedRelay{
-        Locker:        config.Locker,
-        LockName:      config.LockName,
-        TransportName: config.TransportName,
+        Locker:            config.Locker,
+        LockerFailureOpen: config.LockerFailureOpen,
+        LockName:          config.LockName,
+        TransportName:     config.TransportName,
     }
 
     durations := []struct {
@@ -159,10 +168,10 @@ func resolveRelayConfig(config RelayConfig) (resolvedRelay, error) {
     return resolved, nil
 }
 
-/* resolveMaxDeliveryAttempts derives the default from the resolved MaxAttempts, saturating at math.MaxInt, and refuses a present value at or below it: every send-failure retry re-claims the row and so counts toward the cap, so such a value would dead-letter a normally retrying row as poison after its first re-claim. */
+/* every send-failure retry re-claims the row and counts toward the cap, so a cap at or below MaxAttempts would dead-letter a retrying row */
 func resolveMaxDeliveryAttempts(limit bound.Count, maxAttempts int) (int, error) {
     if true == limit.IsAbsent() {
-        /* a MaxAttempts large enough that the product wraps past math.MaxInt would give a negative cap, dead-lettering every row on its first delivery; saturating keeps the cap strictly above MaxAttempts */
+        /* saturated: a wrapped product would be negative and dead-letter every row */
         if maxAttempts > math.MaxInt/defaultMaxDeliveryAttemptsFactor {
             return math.MaxInt, nil
         }

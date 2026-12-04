@@ -86,6 +86,13 @@ var transportCallTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
+/* the Default and the Maximum are the resolved CallTimeout's, set at resolution: the confirmation holds the publish turn a queued send waits for under CallTimeout */
+var transportConfirmationTimeoutRule = bound.Rule[time.Duration]{
+    Name:    "TransportConfig.ConfirmationTimeout",
+    Default: 30 * time.Second,
+    Minimum: bound.TimeoutMinimum,
+}
+
 var transportCloseTimeoutRule = bound.Rule[time.Duration]{
     Name:    "TransportConfig.CloseTimeout",
     Default: closeJoinTimeout,
@@ -144,6 +151,15 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
     callTimeout, callTimeoutErr := bound.Resolve(config.CallTimeout, transportCallTimeoutRule)
     if nil != callTimeoutErr {
         exception.Panic(exception.FromError(callTimeoutErr))
+    }
+
+    confirmationTimeoutRule := transportConfirmationTimeoutRule
+    confirmationTimeoutRule.Default = callTimeout.Value
+    confirmationTimeoutRule.Maximum = callTimeout.Value
+
+    confirmationTimeout, confirmationTimeoutErr := bound.Resolve(config.ConfirmationTimeout, confirmationTimeoutRule)
+    if nil != confirmationTimeoutErr {
+        exception.Panic(exception.FromError(confirmationTimeoutErr))
     }
 
     reconnect, reconnectErr := resolveReconnectOver(parent.reconnect, config.Reconnect)
@@ -210,6 +226,7 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
         reconnect:           reconnect,
         delayBuckets:        delayBuckets,
         callTimeout:         callTimeout.Value,
+        confirmationTimeout: confirmationTimeout.Value,
         headerLimits:        headerLimits,
         headerMaxCount:      configuredHeaderLimit(config.Headers.MaxCount, melodymessagebus.DefaultHeaderMaxCount),
         headerMaxBytes:      configuredHeaderLimit(config.Headers.MaxBytes, melodymessagebus.DefaultHeaderMaxBytes),
@@ -219,7 +236,6 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
     }
 }
 
-/* configuredHeaderLimit reads a limit ResolveHeaderLimits already admitted, which refuses unlimited: absent is the default. */
 func configuredHeaderLimit(limit bound.Count, defaultValue int) int {
     if value, present := limit.Value(); true == present {
         return value
@@ -228,7 +244,6 @@ func configuredHeaderLimit(limit bound.Count, defaultValue int) int {
     return defaultValue
 }
 
-/* resolveExchangeKind answers DefaultExchangeKind when left out and refuses, naming TransportConfig.ExchangeKind, a kind beside no Exchange or outside direct, fanout, topic and headers. */
 func resolveExchangeKind(config TransportConfig) (string, error) {
     if "" == config.ExchangeKind {
         return DefaultExchangeKind, nil
@@ -264,7 +279,7 @@ type QueueSuffixConfig struct {
     Delay string
 }
 
-/* resolveQueueSuffixes fills each suffix left out and refuses, naming the field, a dead-letter queue suffix equal to the delay suffix, which would declare one queue twice with different arguments. */
+/* a dead-letter queue suffix equal to the delay suffix would declare one queue twice with different arguments */
 func resolveQueueSuffixes(config QueueSuffixConfig) (QueueSuffixConfig, error) {
     resolved := QueueSuffixConfig{
         DeadLetterExchange: DefaultDeadLetterExchangeSuffix,
@@ -295,7 +310,6 @@ func resolveQueueSuffixes(config QueueSuffixConfig) (QueueSuffixConfig, error) {
     return resolved, nil
 }
 
-/* TransportConfig declares one transport beside its queue, its registry and its connection source. */
 type TransportConfig struct {
     Exchange   string
     /* ExchangeKind is the kind Exchange is declared with: DefaultExchangeKind, direct, when left out; one of direct, fanout, topic and headers, refused beside no Exchange. */
@@ -310,9 +324,9 @@ type TransportConfig struct {
     Serializer serializercontract.Serializer
     /* DeadLetterDisabled declares the queue without its <queue>.dlx exchange and <queue>.dlq queue, so a poison message is dropped; left out, it is dead-lettered. */
     DeadLetterDisabled bool
-    /* DeadLetterMaxLength caps the messages the <queue>.dlq queue holds, declared as its x-max-length, the broker dropping the oldest past it: unlimited when left out, which declares no argument, at least 1. Setting it on a queue declared without it, or changing it, is a migration of the queue: the broker refuses the declare until the operator deletes the .dlq queue or applies a policy. */
+    /* DeadLetterMaxLength is the .dlq x-max-length: unlimited when left out, at least 1; changing it is a queue migration the broker refuses until the queue is deleted or a policy applied. */
     DeadLetterMaxLength bound.Count
-    /* DeadLetterTtl is how long a message stays in the <queue>.dlq queue, declared as its x-message-ttl in whole milliseconds: unlimited when left out, which declares no argument, 1ms to the 32-bit millisecond limit. A migration of the queue, as DeadLetterMaxLength. */
+    /* DeadLetterTtl is the .dlq x-message-ttl in whole milliseconds: unlimited when left out, 1ms to the 32-bit limit; a queue migration as DeadLetterMaxLength. */
     DeadLetterTtl bound.Duration
     /* Reconnect is the re-dial backoff; a field left out is inherited from the provider. */
     Reconnect ReconnectConfig
@@ -320,8 +334,10 @@ type TransportConfig struct {
     PublishReturnBuffer bound.Count
     /* DelayBuckets are the ascending queue-level-ttl delay tiers, from 1ms to the 32-bit millisecond limit. */
     DelayBuckets []time.Duration
-    /* CallTimeout bounds each of a send's turn wait, write and confirmation, and the publish join of a close; a connection's close is CloseTimeout's. */
+    /* CallTimeout bounds each of a send's turn wait and write, its confirmation when ConfirmationTimeout is left out, and the publish join of a close; a connection's close is CloseTimeout's. */
     CallTimeout bound.Duration
+    /* ConfirmationTimeout bounds the confirmation wait after the write: CallTimeout when left out, at least 1ms and at most CallTimeout; running out fails the send as an infrastructure failure, the broker holding the message or not. */
+    ConfirmationTimeout bound.Duration
     /* CloseTimeout bounds each close stretch that cannot observe its signal, the close of an owned connection and of a dial that lands after the close began included: 30s by default, at least 1ms. */
     CloseTimeout bound.Duration
     /* Headers bounds the envelope headers one publish writes; a refusal is answered before any write and is not an outage. */
@@ -349,6 +365,11 @@ type Transport struct {
     reconnect           bound.ResolvedBackoff
     delayBuckets        []time.Duration
     callTimeout         time.Duration
+    confirmationTimeout time.Duration
+    /* deadLetterReplayed runs after each dead letter a replay republished; nil outside the tests that move a message back meanwhile */
+    deadLetterReplayed  func()
+    /* deadLetterRepublishing runs before each republish of a replay; nil outside the tests that interrupt one */
+    deadLetterRepublishing func()
     headerLimits        melodymessagebus.HeaderLimits
     headerMaxCount      int
     headerMaxBytes      int
@@ -916,7 +937,6 @@ func (instance *Transport) requeueHeaderLimits(envelopeInstance messagebuscontra
     )
 }
 
-/* requeueHeaderNameLength is the longer of the transport's name length and the longest name the delivery arrived with. */
 func (instance *Transport) requeueHeaderNameLength(envelopeInstance messagebuscontract.Envelope) int {
     maxNameLength := instance.headerMaxNameLength
     if 0 == maxNameLength {
@@ -930,7 +950,6 @@ func (instance *Transport) requeueHeaderNameLength(envelopeInstance messagebusco
     return maxNameLength
 }
 
-/* writableHeaders keeps the headers the write rule admits under the name length and answers the names it dropped, sorted. */
 func writableHeaders(headers map[string]string, maxNameLength int) (map[string]string, []string) {
     kept := make(map[string]string, len(headers))
     dropped := []string{}
@@ -1066,7 +1085,7 @@ func (instance *Transport) publishOnce(
             return
         }
 
-        confirmationContext, cancelConfirmation := context.WithTimeout(ctx, budget)
+        confirmationContext, cancelConfirmation := context.WithTimeout(ctx, instance.confirmationTimeout)
         defer cancelConfirmation()
 
         acked, waitErr := confirmation.WaitContext(confirmationContext)
@@ -1077,7 +1096,7 @@ func (instance *Transport) publishOnce(
                 confirmationRetryable = false
             }
 
-            outcome <- publishOutcome{disposition: publishDisposition{channelFaulted: confirmationRetryable, furtherAttemptMayRecover: confirmationRetryable}, err: exception.NewError("amqp publish confirmation wait failed", map[string]any{"queue": instance.queue, "exchange": exchange, "routingKey": routingKey, "callTimeout": budget.String()}, waitErr)}
+            outcome <- publishOutcome{disposition: publishDisposition{channelFaulted: confirmationRetryable, furtherAttemptMayRecover: confirmationRetryable}, err: exception.NewError("amqp publish confirmation wait failed", map[string]any{"queue": instance.queue, "exchange": exchange, "routingKey": routingKey, "confirmationTimeout": instance.confirmationTimeout.String()}, waitErr)}
 
             return
         }
@@ -1419,7 +1438,6 @@ var transportDeadLetterTtlRule = bound.Rule[time.Duration]{
     Maximum:          time.Duration(maxDelayExpirationMilliseconds) * time.Millisecond,
 }
 
-/* resolveDeadLetterQueueArguments answers the .dlq arguments the two caps declare, nil when neither is set, so a transport that sets none declares the queue as before; a cap beside DeadLetterDisabled, which declares no .dlq, and a ttl that is not a whole number of milliseconds are refused naming the field */
 func resolveDeadLetterQueueArguments(config TransportConfig) (amqp091.Table, error) {
     maxLength, maxLengthErr := bound.Resolve(config.DeadLetterMaxLength, transportDeadLetterMaxLengthRule)
     if nil != maxLengthErr {
@@ -1474,7 +1492,7 @@ const maxDelayExpirationMilliseconds = int64(math.MaxUint32)
 
 var defaultDelayBuckets = []time.Duration{5 * time.Second, 1 * time.Minute, 10 * time.Minute, 1 * time.Hour}
 
-/* maxDelayBuckets caps DelayBuckets: each tier is a queue the transport declares and binds on the broker, so a tier list is broker topology a deployment migrates; eight tiers ten times apart span a millisecond to about three hours, past the default four of 5s to 1h. */
+/* each tier is broker topology a deployment migrates; eight tiers ten times apart span 1ms to about three hours */
 const maxDelayBuckets = 8
 
 func resolveDelayBuckets(buckets []time.Duration) []time.Duration {
@@ -1927,7 +1945,7 @@ func (instance *Transport) decode(delivery amqp091.Delivery, generation uint64) 
     return melodymessagebus.NewEnvelope(message, stamps), nil
 }
 
-/* applicationHeadersFromDelivery reads every prefixed string header the write rule admits, so a requeue never meets a header it cannot write; the count and the bytes are never bounded here. */
+/* reads every prefixed string header the write rule admits, so a requeue never meets one it cannot write */
 func applicationHeadersFromDelivery(headers amqp091.Table) map[string]string {
     applicationHeaders := map[string]string{}
 

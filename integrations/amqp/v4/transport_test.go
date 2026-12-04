@@ -2314,6 +2314,7 @@ func newWedgeTestTransport(t *testing.T, connection *amqp091.Connection, dialer 
     }
 
     transport.callTimeout = wedgeCallTimeout
+    transport.confirmationTimeout = wedgeCallTimeout
 
     return transport, runtimeInstance
 }
@@ -5166,3 +5167,113 @@ func TestTransport_RefusesANilRuntimeAtEveryDoor(t *testing.T) {
     expectErrorNamingDoor("amqp.Transport.Ack", transport.Ack(nil, envelopeInstance))
     expectErrorNamingDoor("amqp.Transport.Nack", transport.Nack(nil, envelopeInstance, messagebuscontract.NackOptions{}))
 }
+
+func TestTransport_AnAbsentConfirmationTimeoutIsTheCallTimeout(t *testing.T) {
+    config := newTestTransportConfig()
+    config.CallTimeout = bound.Of(3 * time.Second)
+
+    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config); 3*time.Second != instance.confirmationTimeout {
+        t.Fatalf("expected the call timeout 3s, got %s", instance.confirmationTimeout)
+    }
+
+    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), newTestTransportConfig()); 30*time.Second != instance.confirmationTimeout {
+        t.Fatalf("expected the default call timeout 30s, got %s", instance.confirmationTimeout)
+    }
+
+    config.ConfirmationTimeout = bound.Of(time.Second)
+    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config); time.Second != instance.confirmationTimeout || 3*time.Second != instance.callTimeout {
+        t.Fatalf("expected the given 1s beside the call timeout 3s, got %s / %s", instance.confirmationTimeout, instance.callTimeout)
+    }
+}
+
+func TestNewTransport_RefusesAConfirmationTimeoutBelowItsMinimumByName(t *testing.T) {
+    for _, refused := range []bound.Duration{bound.Of(time.Duration(0)), bound.Of(time.Microsecond), bound.UnlimitedDuration()} {
+        config := newTestTransportConfig()
+        config.ConfirmationTimeout = refused
+
+        expectPanicNamingField(t, "TransportConfig.ConfirmationTimeout", func() {
+            NewTransport("orders", NewMessageRegistry(), refusingSource(), config)
+        })
+    }
+}
+
+func TestNewTransport_RefusesAConfirmationTimeoutAboveTheCallTimeoutByName(t *testing.T) {
+    config := newTestTransportConfig()
+    config.CallTimeout = bound.Of(2 * time.Second)
+    config.ConfirmationTimeout = bound.Of(2*time.Second + time.Millisecond)
+
+    expectPanicNamingField(t, "TransportConfig.ConfirmationTimeout", func() {
+        NewTransport("orders", NewMessageRegistry(), refusingSource(), config)
+    })
+
+    config.ConfirmationTimeout = bound.Of(2 * time.Second)
+    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config); 2*time.Second != instance.confirmationTimeout {
+        t.Fatalf("expected a confirmation timeout equal to the call timeout admitted, got %s", instance.confirmationTimeout)
+    }
+}
+
+func TestTransport_AConfirmationSlowerThanItsOwnTimeoutFailsTheSendWhileTheCallTimeoutIsLonger(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    transport, runtimeInstance := newWedgeTestTransport(t, connection, nil)
+    defer gated.ReleaseReplies()
+
+    transport.callTimeout = time.Hour
+    transport.confirmationTimeout = wedgeCallTimeout
+
+    gated.HoldReplies()
+
+    outcome := make(chan error, 1)
+    go func() {
+        outcome <- transport.Send(runtimeInstance, melodymessagebus.NewEnvelope(testMessage{Id: 2, Name: "slow confirmation"}, nil))
+    }()
+
+    sendErr := awaitOutcome(t, "send whose confirmation outlives its own timeout", outcome, 3*time.Second)
+    if nil == sendErr || false == strings.Contains(sendErr.Error(), "confirmation wait failed") {
+        t.Fatalf("expected the confirmation wait refused within its own timeout, got: %v", sendErr)
+    }
+
+    if wedgeCallTimeout.String() != exception.LogContext(sendErr, exception.LogContextOptions{})["confirmationTimeout"] {
+        t.Fatalf("expected the refusal to carry the confirmation timeout, got %v", exception.LogContext(sendErr, exception.LogContextOptions{}))
+    }
+}
+
+func TestTransport_ATimedOutConfirmationIsMarkedAnInfrastructureFailure(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    transport, runtimeInstance := newWedgeTestTransport(t, connection, nil)
+    defer gated.ReleaseReplies()
+
+    transport.callTimeout = time.Hour
+
+    gated.HoldReplies()
+
+    outcome := make(chan error, 1)
+    go func() {
+        outcome <- transport.Send(runtimeInstance, melodymessagebus.NewEnvelope(testMessage{Id: 2, Name: "unconfirmed"}, nil))
+    }()
+
+    sendErr := awaitOutcome(t, "send whose confirmation never arrives", outcome, 3*time.Second)
+    if nil == sendErr || false == exception.IsInfrastructureFailure(sendErr) {
+        t.Fatalf("expected a timed-out confirmation marked an infrastructure failure, got: %v", sendErr)
+    }
+}
+
+func TestTransport_TheWriteIsStillBoundedByTheCallTimeoutWhenTheConfirmationTimeoutIsLonger(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    transport, runtimeInstance := newWedgeTestTransport(t, connection, nil)
+
+    transport.confirmationTimeout = time.Hour
+
+    gated.Wedge()
+
+    outcome := make(chan error, 1)
+    go func() { outcome <- transport.Send(runtimeInstance, melodymessagebus.NewEnvelope(testMessage{Id: 2, Name: "wedged"}, nil)) }()
+
+    sendErr := awaitOutcome(t, "send on a wedged write under a long confirmation timeout", outcome, 2*time.Second)
+    if false == errors.Is(sendErr, errPublishTimedOut) {
+        t.Fatalf("expected the write bounded by the call timeout, got: %v", sendErr)
+    }
+}
+

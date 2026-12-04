@@ -106,6 +106,8 @@ Every attempt is reported in the journal `ProviderConfig.Logger` names: a warnin
 
 Every door is one Lua round trip on the caller's runtime context, capped at the locker's call timeout; the framework's `RunExclusive` and `LeaderGate` renew under deadlines of their own, a tighter one winning, and release under no deadline of theirs, so the call timeout bounds the release.
 
+A door's error is marked by `exception.MarkInfrastructureFailure` only when the store could not answer: a dial or network failure, the call timeout, and the replies `LOADING`, `CLUSTERDOWN`, `TRYAGAIN`, `READONLY` and `MASTERDOWN`, from a store that cannot serve now. Any other reply the store gave (`WRONGTYPE`, `NOPERM`, `OOM` and the like), a reply the lock cannot read, this process's own closed connection and the caller's own cancellation or deadline are left unmarked. A marked error met inside a request answers 503 with `Retry-After` through the error renderer, and the outbox relay's `LockerFailureOpen` drains without its lease on it; an unmarked one answers 500 and ends a relay run.
+
 An `Acquire` whose reply was lost gives back, detached and best-effort, the lease it may have taken; when that give-back fails as well, the key keeps a token this handle no longer knows, and the same handle is refused like any other until the ttl lapses — the cost of a lost reply is one lost round, bounded by the ttl.
 
 - [`LockerConfig.KeyPrefix`](./lock.go) — opens every lock's key, used verbatim: `<namespace>:lock:` when left out, so applications sharing a store never take each other's locks and no lock lands on a key of another type.
@@ -243,6 +245,8 @@ func main() {
 ## Session storage
 
 [`NewSessionStorage(connection, SessionStorageConfig)`](./session_storage.go) returns a `*SessionStorage` implementing the framework's whole `sessioncontract.Storage` — `Load`, `Save`, `Delete`, `Touch`, `Admit`, `CloseWithContext` — shared by every instance of the namespace: a session signed in on one replica is read, slid, capped and signed out on any other. Every door takes the caller's runtime first and refuses, in the contract's order, a nil runtime, a closed storage, a bad id, ttl, interval, account, limit or retention, then a done context (answered bare, unmarked), before any round trip; each door is one round trip, a Lua script but for `Load`, which makes a second one only to remove a value that does not decode; a door's wait for a lazy dial and its round trips share `CallTimeout`. Every error the store or the dial answers is marked with `exception.MarkInfrastructureFailure`, naming `SessionStorageConfig.CallTimeout` under `bound` when that bound cut it, so the kernel answers `503 session_unavailable` and never signs the user out. `CloseWithContext` refuses every later call and leaves the connection, which the container owns, open.
+
+A door's error is marked by `exception.MarkInfrastructureFailure` by the same rule as the lock's: a dial or network failure, the call timeout and the replies `LOADING`, `CLUSTERDOWN`, `TRYAGAIN`, `READONLY` and `MASTERDOWN` are marked; any other reply (`WRONGTYPE` and the like), a reply the storage cannot read, this process's own closed connection and the caller's cancellation or deadline are not. The framework's session manager marks every storage error it hands on, so a request still answers 503 through the manager; the storage's own mark is what a direct caller reads.
 
 Keys, under the prefix (`{<namespace>:session}:` when `KeyPrefix` is left out):
 

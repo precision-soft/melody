@@ -190,6 +190,13 @@ func (instance *Connection) dialRecovered(dialContext context.Context) (client r
     return instance.dial(dialContext)
 }
 
+func (instance *Connection) isClosed() bool {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return instance.closed
+}
+
 /* Namespace answers the application namespace handed to NewConnection, the stem of every default name of a component built over it. */
 func (instance *Connection) Namespace() string {
     return instance.namespace

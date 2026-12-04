@@ -720,6 +720,10 @@ func (instance *SessionStorage) failure(door string, parentContext context.Conte
         errorContext["bound"] = sessionStorageCallTimeoutRule.Name
     }
 
+    if false == storeCouldNotAnswer(parentContext, instance.connection, cause) {
+        return exception.NewError("redis session storage "+door+" failed", errorContext, cause)
+    }
+
     return exception.NewError("redis session storage "+door+" failed", errorContext, exception.MarkInfrastructureFailure(cause))
 }
 

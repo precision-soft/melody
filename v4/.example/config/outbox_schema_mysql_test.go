@@ -41,7 +41,7 @@ func outboxSchemaTestDatabase(t *testing.T) *bun.DB {
     return database
 }
 
-/* on a table of its own, since EnsureSchema alters no existing table and the example's melody_outbox is the stack's */
+/* on a table of its own, since EnsureSchema adds no column to an existing table and the example's melody_outbox is the stack's */
 func TestOutboxSchema_ACreatedTableHoldsEveryColumnAndAnExistingOneIsNotAlteredOnMySql(t *testing.T) {
     database := outboxSchemaTestDatabase(t)
     ctx := context.Background()

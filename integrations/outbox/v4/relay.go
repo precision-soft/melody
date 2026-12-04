@@ -27,20 +27,20 @@ import (
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
-/* RelayConfig configures the outbox relay — the loop that drains pending rows to the message transport with retry, exponential backoff and a dead-letter terminal state. Every batch is claimed atomically (FOR UPDATE SKIP LOCKED), so two instances do not claim the same row while its VisibilityTimeout holds, even without a Locker; the relay stays at-least-once — a send still running when the timeout lapses, or a crash between the send and MarkSent, lets the row be claimed and published again —, and this requires a backend that supports SELECT … FOR UPDATE SKIP LOCKED (PostgreSQL, or MySQL 8+). A Locker is still useful as an additional optimization: supply one (for example the Redis locker) so only one instance does any work at a time in a multi-instance deployment. */
+/* RelayConfig: the relay is at-least-once and needs SELECT … FOR UPDATE SKIP LOCKED (PostgreSQL, MySQL 8+); a Locker only keeps other instances idle. */
 type RelayConfig struct {
     Locker lockcontract.Locker
 
-    /* TransportName is the destination this relay drains: the rows enqueued with EnqueueOptions.Transport equal to it; left out, the rows that name none. One relay per name, so a row is published by exactly one. */
+    /* TransportName drains the rows enqueued with EnqueueOptions.Transport equal to it; one relay per name. */
     TransportName string
 
-    /* LockName names the single-drainer lock, used verbatim: the application namespace followed by :outbox:relay when empty, then :<TransportName> for a named relay, resolved at each run from the runtime's configuration, melody:outbox:relay under the default namespace. */
+    /* LockName is used verbatim; empty, <namespace>:outbox:relay[:<TransportName>] from the runtime's configuration. */
     LockName string
 
     /* LockTtl is the lease the lock is held and refreshed under: 30s when left out, at least 1s, unlimited refused. */
     LockTtl bound.Duration
 
-    /* VisibilityTimeout is how long a claimed (in-flight) row stays hidden from other claimers before it re-surfaces — the safety net that recovers rows an instance claimed but crashed before resolving. It must comfortably exceed the time to drain one batch: 5m when left out, at least 1s, unlimited refused, since a row hidden for ever is never recovered. */
+    /* VisibilityTimeout hides a claimed row from other claimers and must exceed one batch's drain: 5m when left out, at least 1s, unlimited refused. */
     VisibilityTimeout bound.Duration
 
     /* BatchSize is the rows claimed per RunOnce: 100 when left out, at least 1 and at most 100000, since it sizes a slice pre-allocation, unlimited refused. */
@@ -49,7 +49,7 @@ type RelayConfig struct {
     /* MaxAttempts is the send failures after which a row is dead-lettered: 12 when left out, at least 1, unlimited refused. */
     MaxAttempts bound.Count
 
-    /* MaxDeliveryAttempts caps how many delivery attempts the relay records for a single row (RecordDeliveryAttempt, once per row it reaches after a claim) before it is dead-lettered as poison, regardless of whether its sends ever returned an error. It is the safety net for a row that crashes (or hangs past the visibility timeout) the relay between claim and resolve: such a row's send-failure attempt count never advances, so without this cap it would re-surface forever and never reach MaxAttempts. It must exceed MaxAttempts because every recorded attempt — including a normal retry's — counts toward it: twice MaxAttempts when left out, saturating at math.MaxInt, a value at or below MaxAttempts refused naming both, unlimited refused. */
+    /* MaxDeliveryAttempts dead-letters a row that crashes or hangs the relay before resolve, every recorded attempt counting: twice MaxAttempts when left out, saturating, at or below MaxAttempts refused, unlimited refused. */
     MaxDeliveryAttempts bound.Count
 
     /* Backoff is the retry delay after a send failure: 15s first, doubled after every attempt, capped at 10m, each field taking that default when left out. */
@@ -58,11 +58,14 @@ type RelayConfig struct {
     /* ResolutionTimeout bounds one resolution write — sent, rescheduled or dead — on its own detached context: 5s when left out, at least 1ms, unlimited refused. */
     ResolutionTimeout bound.Duration
 
-    /* UnavailableBackoff is how long a row whose send met an unreachable transport waits, the send failure marked by exception.MarkInfrastructureFailure: no attempt is charged, and the wait grows over the consecutive outage passes: 15s first, doubled after every pass, capped at 1m, each field taking that default when left out. */
+    /* LockerFailureOpen drains without the lease when the Locker cannot answer, journalled once per outage; it requires a Locker. */
+    LockerFailureOpen bool
+
+    /* UnavailableBackoff delays a row whose send met an unreachable transport, uncharged: 15s first, doubled per outage pass, capped at 1m. */
     UnavailableBackoff bound.Backoff
 }
 
-/* NewRelay drains repository's rows, decoded through codec, to transport, which it only sends through and never closes (the container that registered it does); a nil repository, transport or codec panics naming the argument, a limit outside its rule naming the field. */
+/* NewRelay never closes transport; a nil repository, transport or codec panics naming the argument, a limit outside its rule naming the field. */
 func NewRelay(repository Repository, transport messagebuscontract.Transport, codec MessageCodec, config RelayConfig) *Relay {
     if nil == repository {
         exception.Panic(exception.NewError("outbox relay repository is nil", exceptioncontract.Context{"argument": "repository"}, nil))
@@ -90,13 +93,13 @@ func NewRelay(repository Repository, transport messagebuscontract.Transport, cod
 
 type Relay struct {
     config resolvedRelay
-    /* outagePasses counts the consecutive sends that met an unreachable transport; a delivered row resets it */
     outagePasses atomic.Int64
-    /* outageReported is set once the running outage's ERROR record is written, so a first hand-back whose write failed leaves it to the next one */
+    /* set once the outage's ERROR is written, so a failed first write leaves it to the next */
     outageReported atomic.Bool
+    lockerOutage atomic.Bool
 }
 
-/* RunOnce drains one batch of due messages and returns how many were published; when a Locker is configured and another instance holds the lease, it returns 0. The lease is an optimisation: every claimed row carries this run's claim token, so a lease lost mid-batch hands no claimed row to the new holder, and the batch is drained to its end, or to a failed send, with the refresh failure reported after it. A repository failure mid-batch ends the run where it happened, and the claimed rows after the one it stopped at are handed back through Repository.ReleaseClaims, the visibility timeout re-surfacing them when the release fails; the row it stopped at keeps its claim until the visibility timeout, since its write failed and a row whose send succeeded would otherwise publish again on the next pass. A failed send ends the batch too, the unreached rows handed back uncharged and held until the failed row is tried again; the failed row is charged an attempt, unless the transport marked the failure with exception.MarkInfrastructureFailure and the next row failed too, an outage, which charges it nothing, or the run's cancellation cut the send, which hands the row back due at once, uncharged, and is reported as the run's error. */
+/* RunOnce answers the published count, 0 when another instance holds the lease; a failed batch hands its unreached rows back, and a cut send comes back due at once, uncharged, as the run's error. */
 func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, error) {
     release, refresh, acquired, lockErr := instance.acquireLease(runtimeInstance)
     if nil != lockErr {
@@ -109,7 +112,7 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
 
     defer release()
 
-    /* a large batch can outlive the lock ttl, so the lease is refreshed twice per ttl as work progresses. The cadence is anchored at acquisition, before the claim, since the lease's clock started there and a blocked claim consumes its lifetime */
+    /* refreshed twice per ttl, anchored at acquisition: a blocked claim consumes the lease */
     refreshInterval := instance.config.LockTtl / 2
     lastRefresh := time.Now()
 
@@ -121,11 +124,10 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
     published := 0
 
     var refreshErr error
-    /* keepLease runs before every row the batch reaches and before every row a failed send hands back, since either stretch can outlive the lease */
     keepLease := func() {
         if nil == refreshErr && 0 < refreshInterval && time.Since(lastRefresh) >= refreshInterval {
             if failure := refresh(runtimeInstance); nil != failure {
-                /* the batch's rows are fenced by their claim token, so draining them beside a new lease holder publishes nothing twice */
+                /* fenced by the claim token, so draining beside a new lease holder publishes nothing twice */
                 refreshErr = failure
             } else {
                 lastRefresh = time.Now()
@@ -133,7 +135,6 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
         }
     }
 
-    /* endBatch ends the batch on a failure at stoppedIndex, the last row the batch wrote for, handing back only the claimed rows after it */
     endBatch := func(stoppedIndex int, batchErr error) error {
         if stoppedIndex+1 < len(due) {
             instance.releaseClaims(runtimeInstance, due[stoppedIndex+1:])
@@ -146,7 +147,7 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
         pending := due[index]
         keepLease()
 
-        /* the count follows the broker, not the bookkeeping: a message whose send succeeded but whose MarkSent failed was still published, so it is counted before the error is surfaced */
+        /* counted before the error: a message whose MarkSent failed was still published */
         delivered, failure, deliverErr := instance.deliver(runtimeInstance, pending)
         if true == delivered {
             published++
@@ -172,7 +173,7 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
             }
 
             if nil == resolved {
-                /* the next row was delivered, so the failure was the message's and was charged: the batch goes on after the probed row */
+                /* the next row was delivered, so the failure was the message's: the batch goes on after the probed row */
                 index = index + probed
 
                 continue
@@ -200,7 +201,7 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
     return published, nil
 }
 
-/* releaseClaims hands back the unreached rows of a failed batch, detached from the run's cancellation and bounded as a resolution is; a failed release is logged and never replaces the batch's own error, the visibility timeout re-surfacing the rows. */
+/* detached from the run's cancellation; a failed release is logged, the visibility timeout re-surfacing the rows */
 func (instance *Relay) releaseClaims(runtimeInstance containercontract.Runtime, unreached []Pending) {
     ids := make([]int64, 0, len(unreached))
     for _, pending := range unreached {
@@ -229,7 +230,7 @@ func (instance *Relay) releaseClaims(runtimeInstance containercontract.Runtime, 
     })
 }
 
-/* batchFailureOutcome reports the repository failure that ended a batch; when the lease was lost earlier in the batch, the refresh failure travels in the context so neither is dropped, while the repository failure stays the cause — it is the one the command's loop classifies, and a cancellation that explains it has to stay reachable through errors.Is. */
+/* the repository failure stays the cause, the refresh failure travelling in the context, so errors.Is still reaches a cancellation */
 func (instance *Relay) batchFailureOutcome(runtimeInstance containercontract.Runtime, deliverErr error, refreshErr error) error {
     if nil == refreshErr {
         return deliverErr
@@ -245,14 +246,13 @@ func (instance *Relay) batchFailureOutcome(runtimeInstance containercontract.Run
     )
 }
 
-/* runContained runs one step of a delivery, the codec's decode, the transport's send or the logger's record of a contained panic, and hands back the panic it raised as an error, so the row is charged for what its collaborator did instead of the relay dying on it at every claim. A panic value that is not an error is rendered into the message, which last_error and the log record carry. */
+/* a panic is answered as an error, so the row is charged instead of the relay dying on it at every claim */
 func runContained(step func()) (recoveredErr error) {
     recoveredErr, _ = runContainedWithStack(step)
 
     return recoveredErr
 }
 
-/* runContainedWithStack is runContained answering, beside the panic, the stack it was raised on, taken inside the recover where the panicking frames are still on it */
 func runContainedWithStack(step func()) (recoveredErr error, panicStack string) {
     defer func() {
         recovered := recover()
@@ -273,7 +273,7 @@ func runContainedWithStack(step func()) (recoveredErr error, panicStack string) 
     return nil, ""
 }
 
-/* reportContainedPanic writes a contained panic to the runtime's logger with the stack it was raised on, which stays out of last_error, under the same containment, since the logger is one of the collaborators that can panic. The row's last_error carries the same cause, and RunOnce reports nothing for a row it resolved, so this record is the panic's only trace in the process log. */
+/* the only trace of a contained panic in the process log; contained itself, since the logger can panic */
 func (instance *Relay) reportContainedPanic(runtimeInstance containercontract.Runtime, id int64, phase string, panicErr error, panicStack string) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
     if nil == logger {
@@ -297,22 +297,19 @@ func (instance *Relay) reportContainedPanic(runtimeInstance containercontract.Ru
     })
 }
 
-/* failedSend is a send the transport refused: its cause, and when the row is tried again — or would have been, for a row the failure dead-lettered */
 type failedSend struct {
     cause   error
     retryAt time.Time
-    /* unavailable is a send the transport marked as an outage, left unresolved for RunOnce to judge against the next row */
     unavailable *unavailableSend
 }
 
-/* unavailableSend is what a marked failure needs to be resolved later, charged or not */
 type unavailableSend struct {
     pending     Pending
     sendErr     error
     storedError string
 }
 
-/* holdUnreached hands the rows a failed send left unreached back to the pending state with their attempts unchanged, available again when the failed row is tried, each write on a context of its own like a resolution: they were claimed but never tried, so they are charged nothing, and their last_error names the row whose failed send held them. The lease is kept before every write, as before every row the batch reaches. A write that fails, or a cancellation of the run, ends the hold and answers how many unreached rows it wrote for, the failed write's row included, so the batch's end hands back only the rows after them. */
+/* charges the unreached rows nothing and answers how many it wrote for, so the batch's end hands back only the rows after them */
 func (instance *Relay) holdUnreached(runtimeInstance containercontract.Runtime, failedId int64, failure failedSend, unreached []Pending, keepLease func()) (int, error) {
     if 0 == len(unreached) {
         return 0, nil
@@ -321,7 +318,7 @@ func (instance *Relay) holdUnreached(runtimeInstance containercontract.Runtime, 
     heldError := storedLastError("held behind outbox row "+strconv.FormatInt(failedId, 10)+", whose send failed: ", failure.cause)
 
     for heldIndex, held := range unreached {
-        /* a cancelled run stops handing rows back: each write runs detached and bounded, so a signal would otherwise wait out one write per remaining row, and a row left claimed costs no more than the visibility timeout every interrupted batch already pays */
+        /* a cancelled run stops: each write runs detached, so a signal would wait one write per remaining row */
         if cancelErr := runtimeInstance.Context().Err(); nil != cancelErr {
             return heldIndex, exception.NewError(
                 "outbox relay hold interrupted by the run's cancellation - the rows not handed back are released",
@@ -347,7 +344,7 @@ func (instance *Relay) holdUnreached(runtimeInstance containercontract.Runtime, 
     return len(unreached), nil
 }
 
-/* reportFailedSend writes one ERROR naming a row whose send the transport refused, under the same containment as every other record: the row's last_error carries the cause, and RunOnce reports nothing for a row it resolved, so without this record a broker outage leaves no trace in the process log. It is written once the row's resolution is, and the batch ends at the failed send, so a pass writes at most one such record. */
+/* without this record a broker outage leaves no trace in the process log */
 func (instance *Relay) reportFailedSend(runtimeInstance containercontract.Runtime, pending Pending, attempts int, sendErr error, logContext exceptioncontract.Context) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
     if nil == logger {
@@ -364,7 +361,7 @@ func (instance *Relay) reportFailedSend(runtimeInstance containercontract.Runtim
     })
 }
 
-/* deliver publishes one claimed row and resolves it, and answers, beside whether the broker took it, the failed send when the transport refused it, which ends the batch. The codec's decode and the transport's send run contained: a panic in either is charged to the row as the failure the collaborator would have returned — a decode panic dead-letters the row like a decode error and the batch goes on, a send panic takes the retry path like a send error and ends the batch — with the panic in last_error and a record in the process log. The repository's own calls stay uncontained, since a resolution after a repository panic would go to the same repository. */
+/* decode and send run contained; the repository's calls do not, since a resolution after a repository panic would go to the same repository */
 func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pending Pending) (delivered bool, failure *failedSend, err error) {
     ctx := runtimeInstance.Context()
 
@@ -375,7 +372,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     }
 
     if false == claimed {
-        /* the row's claim lapsed (visibility timeout) and another instance owns it now; skip it rather than publish alongside the new owner. */
+        /* the claim lapsed and another instance owns the row */
         return false, nil, nil
     }
 
@@ -401,7 +398,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     }
 
     if nil != decodeErr {
-        /* an undecodable row is poison and can never succeed, so it goes straight to the dead state rather than being retried forever */
+        /* an undecodable row can never succeed, so it is dead-lettered at once */
         storedError := storedLastError("decode: ", decodeErr)
 
         return false, nil, resolutionWriteOutcome(
@@ -464,7 +461,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     return instance.chargeFailedSend(runtimeInstance, pending, sendErr, storedError, nil != sendPanic)
 }
 
-/* chargeFailedSend charges a failed send an attempt: rescheduled under the growing backoff, or dead-lettered at MaxAttempts. A failure the transport answered about the message proves it reachable, so it ends a running outage. */
+/* a failure the transport answered about the message proves it reachable, so it ends an outage */
 func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtime, pending Pending, sendErr error, storedError string, panicked bool) (bool, *failedSend, error) {
     sendPanic := panicked
 
@@ -479,7 +476,7 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
             storedError,
         )
 
-        /* the record follows the resolution, as markDead's own does: a row whose write failed stays claimed, and the record would name a state it never reached; a contained send panic already wrote its own record, with the stack */
+        /* the record follows the resolution: a row whose write failed never reached the state it would name */
         if nil == deadErr && false == sendPanic {
             instance.reportFailedSend(runtimeInstance, pending, attempts, sendErr, exceptioncontract.Context{"deadLettered": true})
         }
@@ -503,7 +500,7 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
     return false, &failedSend{cause: sendErr, retryAt: availableAt}, rescheduleErr
 }
 
-/* handBackCut resolves a send the run's cancellation or deadline cut short, which says nothing about the message or the transport: the row goes back due at once with its attempts unchanged and no outage counted, the recorded delivery attempt kept, so a send that hangs until every run is cut still reaches MaxDeliveryAttempts; the cut is answered as an error, so the run reports it wherever the row stood in the batch. */
+/* a cut send says nothing about the message: back due at once, uncharged, the delivery attempt kept so a send hanging every run still reaches MaxDeliveryAttempts */
 func (instance *Relay) handBackCut(runtimeInstance containercontract.Runtime, pending Pending, storedError string, sendErr error) error {
     ctx := runtimeInstance.Context()
 
@@ -520,7 +517,6 @@ func (instance *Relay) handBackCut(runtimeInstance containercontract.Runtime, pe
     )
 }
 
-/* handBackUncharged resolves a send that met an unreachable transport: the row goes back uncharged, available at availableAt; the first row of an outage whose write succeeds writes one ERROR record, the later ones none. */
 func (instance *Relay) handBackUncharged(runtimeInstance containercontract.Runtime, unavailable unavailableSend, availableAt time.Time, mayReport bool) error {
     handBackErr := resolutionWriteOutcome(
         instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
@@ -536,7 +532,7 @@ func (instance *Relay) handBackUncharged(runtimeInstance containercontract.Runti
     return handBackErr
 }
 
-/* resolveUnavailable judges a send the transport marked unreachable against the next row of the batch, sent once as a probe: delivered, the failure was the message's after all and is charged an attempt, so a message a healthy broker refuses on its channel cannot be retried uncharged for ever, and the batch goes on (nil failure); failed too, or with no next row, the outage is counted once, the failed row goes back uncharged, a probe the transport also marked with it, and the batch stops behind them. probed counts the rows the probe consumed. */
+/* the next row probes the transport: delivered, the failure was the message's and is charged; otherwise an outage, charged nothing */
 func (instance *Relay) resolveUnavailable(runtimeInstance containercontract.Runtime, unavailable unavailableSend, rest []Pending, keepLease func()) (failure *failedSend, probed int, probeDelivered bool, err error) {
     var probeFailure *failedSend
 
@@ -579,19 +575,16 @@ func (instance *Relay) resolveUnavailable(runtimeInstance containercontract.Runt
     return &failedSend{cause: unavailable.sendErr, retryAt: availableAt}, probed, false, handBackErr
 }
 
-/* handBackOutage counts one outage pass and hands the row back uncharged, for a resolution a repository failure cut short */
 func (instance *Relay) handBackOutage(runtimeInstance containercontract.Runtime, unavailable unavailableSend) error {
     passes := instance.outagePasses.Add(1)
 
     return instance.handBackUncharged(runtimeInstance, unavailable, time.Now().Add(instance.outageBackoff(passes)), true)
 }
 
-/* outageBackoff is the UnavailableBackoff delay of the given consecutive outage pass */
 func (instance *Relay) outageBackoff(passes int64) time.Duration {
     return instance.config.UnavailableBackoff.Delay(int(min(passes, int64(math.MaxInt32))))
 }
 
-/* endOutage resets the outage passes on a delivered row and, when an outage was running, writes one INFO record that the transport answers again */
 func (instance *Relay) endOutage(runtimeInstance containercontract.Runtime) {
     passes := instance.outagePasses.Swap(0)
     instance.outageReported.Store(false)
@@ -610,7 +603,7 @@ func (instance *Relay) endOutage(runtimeInstance containercontract.Runtime) {
     })
 }
 
-/* resolve runs a resolution write — sent, rescheduled or dead — on a context the run's cancellation does not reach, bounded by the resolution timeout: a SIGTERM landing between a send and its mark would otherwise fail the mark, and the row the transport already published would come back after the visibility timeout and publish again. */
+/* detached from the run's cancellation, so a SIGTERM between a send and its mark cannot republish the row */
 func (instance *Relay) resolve(runtimeInstance containercontract.Runtime, write func(resolutionRuntime containercontract.Runtime) error) error {
     resolutionContext, cancel := context.WithTimeout(context.WithoutCancel(runtimeInstance.Context()), instance.config.ResolutionTimeout)
     defer cancel()
@@ -618,7 +611,7 @@ func (instance *Relay) resolve(runtimeInstance containercontract.Runtime, write 
     return write(runtime.WithContext(runtimeInstance, resolutionContext))
 }
 
-/* markDead dead-letters a row through resolve and, once it is marked, writes one WARNING naming it with the stored error: the row left the at-least-once path, and last_error is otherwise its only trace. The record runs contained, since the logger is the application's collaborator. */
+/* the WARNING is a dead row's only trace beside last_error */
 func (instance *Relay) markDead(runtimeInstance containercontract.Runtime, pending Pending, attempts int, storedError string) error {
     markErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
         return instance.config.Repository.MarkDead(resolutionRuntime, pending.Id, attempts, storedError, pending.ClaimToken)
@@ -647,10 +640,10 @@ func (instance *Relay) markDead(runtimeInstance containercontract.Runtime, pendi
     return nil
 }
 
-/* maximumStoredErrorLength bounds what goes into the row's last_error column. The narrowest schema the store's own EnsureSchema can produce maps the field to a VARCHAR whose default length is 255, and a resolution write refused for an over-long diagnostic would lose the resolution itself — the row would silently re-surface after the visibility timeout with nothing recorded. */
+/* EnsureSchema's narrowest mapping is a VARCHAR(255), and an over-long last_error would fail the resolution write */
 const maximumStoredErrorLength = 250
 
-/* storedLastError renders a delivery failure for the row's last_error column with its cause chain, since a melody error's string is its message alone and the broker's verdict would be lost. */
+/* with its cause chain, since a melody error's string is its message alone */
 func storedLastError(prefix string, err error) string {
     parts := append([]string{prefix + err.Error()}, exception.BuildCauseChain(errors.Unwrap(err), 8)...)
 
@@ -668,7 +661,6 @@ func storedLastError(prefix string, err error) string {
     return rendered
 }
 
-/* resolutionWriteOutcome reports a failed resolution write together with the delivery failure it was recording, so the operator learns why the publish failed as well as that the UPDATE did. */
 func resolutionWriteOutcome(writeErr error, deliveryError string) error {
     if nil == writeErr {
         return nil
@@ -681,7 +673,6 @@ func resolutionWriteOutcome(writeErr error, deliveryError string) error {
     )
 }
 
-/* lockName answers the declared name verbatim, else the default under the runtime's namespace, <namespace>:outbox:relay[:<transport>]; a runtime with no configuration reads the default namespace */
 func (instance *Relay) lockName(runtimeInstance containercontract.Runtime) string {
     if "" != instance.config.LockName {
         return instance.config.LockName
@@ -696,6 +687,53 @@ func (instance *Relay) lockName(runtimeInstance containercontract.Runtime) strin
     return melodyconfig.NamespaceFromRuntime(runtimeInstance) + suffix
 }
 
+/* only an outage the locker marked through exception.MarkInfrastructureFailure opens the drain; the run's own cancellation and a refusal end the run */
+func (instance *Relay) lockerFailed(runtimeInstance containercontract.Runtime, lockerErr error) (bool, error) {
+    if false == instance.config.LockerFailureOpen || nil != runtimeInstance.Context().Err() || false == exception.IsInfrastructureFailure(lockerErr) {
+        return false, lockerErr
+    }
+
+    if false == instance.lockerOutage.CompareAndSwap(false, true) {
+        return true, nil
+    }
+
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    if nil == logger {
+        return true, nil
+    }
+
+    _ = runContained(func() {
+        logger.Warning(
+            "outbox relay locker failed, draining without the lease",
+            exception.LogContext(
+                lockerErr,
+                exception.LogContextOptions{
+                    Extra: exceptioncontract.Context{
+                        "lock": instance.lockName(runtimeInstance),
+                    },
+                },
+            ),
+        )
+    })
+
+    return true, nil
+}
+
+func (instance *Relay) lockerAnswered(runtimeInstance containercontract.Runtime) {
+    if false == instance.lockerOutage.CompareAndSwap(true, false) {
+        return
+    }
+
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    if nil == logger {
+        return
+    }
+
+    _ = runContained(func() {
+        logger.Info("outbox relay locker answers again", loggingcontract.Context{"lock": instance.lockName(runtimeInstance)})
+    })
+}
+
 func (instance *Relay) acquireLease(runtimeInstance containercontract.Runtime) (func(), func(containercontract.Runtime) error, bool, error) {
     noopRelease := func() {}
     noopRefresh := func(containercontract.Runtime) error { return nil }
@@ -706,13 +744,19 @@ func (instance *Relay) acquireLease(runtimeInstance containercontract.Runtime) (
 
     lock, createErr := melodylock.CreateLock(instance.config.Locker, instance.lockName(runtimeInstance), lockcontract.CreateLockOptions{Ttl: bound.Of(instance.config.LockTtl)})
     if nil != createErr {
-        return noopRelease, noopRefresh, false, createErr
+        drainsOpen, lockerErr := instance.lockerFailed(runtimeInstance, createErr)
+
+        return noopRelease, noopRefresh, drainsOpen, lockerErr
     }
 
     acquired, acquireErr := lock.Acquire(runtimeInstance)
     if nil != acquireErr {
-        return noopRelease, noopRefresh, false, acquireErr
+        drainsOpen, lockerErr := instance.lockerFailed(runtimeInstance, acquireErr)
+
+        return noopRelease, noopRefresh, drainsOpen, lockerErr
     }
+
+    instance.lockerAnswered(runtimeInstance)
 
     if false == acquired {
         return noopRelease, noopRefresh, false, nil
@@ -725,7 +769,7 @@ func (instance *Relay) acquireLease(runtimeInstance containercontract.Runtime) (
         }, true, nil
 }
 
-/* releaseLease drops the lease on a context detached from the run, with no deadline of its own since the locker bounds its release, then reports a failure: a lease left behind is invisible otherwise, and it holds back every other replica until it expires. */
+/* detached, with no deadline of its own since the locker bounds its release; a lease left behind holds back every other replica */
 func (instance *Relay) releaseLease(runtimeInstance containercontract.Runtime, lock lockcontract.Lock) {
     releaseContext := runtimeInstance.Context()
     /* a runtime that answers no context still releases, under one that never ends */
@@ -760,7 +804,7 @@ func (instance *Relay) releaseLease(runtimeInstance containercontract.Runtime, l
     })
 }
 
-/* outboxMessageId is the stable message id of a row: melody-outbox-<id> for the default table, melody-outbox-<table>-<id> for another, since two tables number their rows alike. */
+/* a non-default table joins the id, since two tables number their rows alike */
 func outboxMessageId(table string, id int64) string {
     if "" == table || DefaultTableName == table {
         return outboxMessageIdPrefix + strconv.FormatInt(id, 10)
@@ -769,7 +813,6 @@ func outboxMessageId(table string, id int64) string {
     return outboxMessageIdPrefix + table + "-" + strconv.FormatInt(id, 10)
 }
 
-/* nextBackoff is the delay before the next attempt: the Backoff delay of the attempts already made. */
 func (instance *Relay) nextBackoff(attempts int) time.Duration {
     return instance.config.Backoff.Delay(attempts)
 }

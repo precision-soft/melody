@@ -259,3 +259,45 @@ func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kin
 func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
+
+func TestModule_RegistersTheMaintenanceCommandsBesideAStore(t *testing.T) {
+    storeFactory := func(resolver containercontract.Resolver) (*Store, error) { return nil, nil }
+
+    commands := NewModule(ModuleConfig{Store: storeFactory, Relay: newModuleTestRelayFactory()}).RegisterCliCommands(nil)
+
+    names := []string{}
+    for _, command := range commands {
+        names = append(names, command.Name())
+    }
+
+    if false == reflect.DeepEqual([]string{RelayCommandName, RequeueDeadCommandName, PruneSentCommandName}, names) {
+        t.Fatalf("expected the relay and the two maintenance commands, got %v", names)
+    }
+
+    if commands := NewModule(ModuleConfig{Store: storeFactory}).RegisterCliCommands(nil); 2 != len(commands) {
+        t.Fatalf("expected the two maintenance commands beside a store alone, got %d", len(commands))
+    }
+}
+
+func TestModule_RegistersNoMaintenanceCommandItsConfigDisables(t *testing.T) {
+    storeFactory := func(resolver containercontract.Resolver) (*Store, error) { return nil, nil }
+
+    for _, testCase := range []struct {
+        config   ModuleConfig
+        expected []string
+    }{
+        {ModuleConfig{Store: storeFactory, RequeueDeadCommand: RequeueDeadCommandConfig{Disabled: true}}, []string{PruneSentCommandName}},
+        {ModuleConfig{Store: storeFactory, PruneSentCommand: PruneSentCommandConfig{Disabled: true}}, []string{RequeueDeadCommandName}},
+        {ModuleConfig{Store: storeFactory, RequeueDeadCommand: RequeueDeadCommandConfig{Disabled: true}, PruneSentCommand: PruneSentCommandConfig{Disabled: true}}, []string{}},
+    } {
+        names := []string{}
+        for _, command := range NewModule(testCase.config).RegisterCliCommands(nil) {
+            names = append(names, command.Name())
+        }
+
+        if false == reflect.DeepEqual(testCase.expected, names) {
+            t.Fatalf("expected %v, got %v", testCase.expected, names)
+        }
+    }
+}
+

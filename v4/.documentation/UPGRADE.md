@@ -335,13 +335,21 @@ value is not assignable to the registered service type", the type being the conc
 
 **Remedy.** On a large trail set `RegistryConfig.IndexesUnmanaged` and build the indexes in a migration, under the names `IndexNames` answers, `CREATE INDEX CONCURRENTLY IF NOT EXISTS` on PostgreSQL. Move a MySQL trail to the DYNAMIC row format first. A file reader treats an absent `id` as no id.
 
-### Outbox: the payload is a LONGBLOB on MySQL
+### Outbox: the payload is a LONGBLOB on MySQL, and the claim is indexed
 
-**What changed.** [`Store.EnsureSchema`](../../integrations/outbox/v4/store.go) creates the `payload` column as `LONGBLOB` on MySQL, where bun gave it `BLOB`, which holds at most 64 KiB. A table that already exists keeps its column: altering it rewrites every row, so it is left to a migration.
+**What changed.** [`Store.EnsureSchema`](../../integrations/outbox/v4/store.go) executes [`Store.SchemaStatements()`](../../integrations/outbox/v4/store_schema.go), which create the `payload` column as `LONGBLOB` on MySQL, where bun gave it `BLOB`, which holds at most 64 KiB, and the index `<table>_claim` on `(transport, status, available_at)` the claim reads. A table that already exists keeps its columns, and gains the index at the next `EnsureSchema` when it lacks it, on either dialect: on MySQL when `information_schema.STATISTICS` of the current schema does not name it; replicas running `EnsureSchema` at once accept the index one of them built. On PostgreSQL the index is built without `CONCURRENTLY`, so on an existing table it blocks writes, `Enqueue` included, while it builds. The MySQL payload column is left as it is: altering it rewrites every row, so it is left to a migration.
 
 **Symptom.** None for a new table. On an existing MySQL table, an encoded message over 64 KiB is still refused by the database at enqueue.
 
-**Remedy.** Migrate an existing table once, in a maintenance window: `ALTER TABLE melody_outbox MODIFY COLUMN payload LONGBLOB NOT NULL`, under the table's configured name.
+**Remedy.** `EnsureSchema` adds the claim index. On a large PostgreSQL table build it first, without blocking writes, under the table's configured name: `CREATE INDEX CONCURRENTLY IF NOT EXISTS melody_outbox_claim ON melody_outbox (transport, status, available_at)`; `EnsureSchema` then finds it. Migrate the MySQL payload column once, in a maintenance window: `ALTER TABLE melody_outbox MODIFY COLUMN payload LONGBLOB NOT NULL`, under the table's configured name; a store that does not run `EnsureSchema` adds the index in the same statement, `, ADD INDEX melody_outbox_claim (transport, status, available_at)`. A migration that creates the table runs `SchemaStatements()` rather than a copy of the DDL.
+
+### Outbox: RequeueDead and PruneSent make one pass, and Limit is the batch size
+
+**What changed.** [`Store.RequeueDead`](../../integrations/outbox/v4/store.go) without `Ids` and `Store.PruneSent` make one pass in id order over every matching row, up to the highest matching id at the pass's start, in batches of `Limit` rows, [`DefaultMaintenanceBatchSize`](../../integrations/outbox/v4/repository.go) (1000) when `Limit` is 0, where `Limit` bounded the rows one call touched. With `Ids`, `Limit` still bounds how many may be named, 0 meaning 100000. A cancelled context lets the batch in flight finish and ends the pass before the next one, the count so far answered with the cancellation, unless that batch was shorter than `Limit` or reached the pass's highest id, when the pass answers complete. A batch runs detached from the cancellation and is bounded by [`StoreConfig.MaintenanceBatchTimeout`](../../integrations/outbox/v4/store.go), 30s when left out, `bound.UnlimitedDuration()` admitted: a batch waiting on rows another transaction holds, or on a claim index build, ends at it with "outbox maintenance batch exceeded its timeout", naming the bound.
+
+**Symptom.** Nothing fails to compile. A call that relied on `Limit` to cap the rows it touched requeues or prunes every matching row: `PruneSent(runtimeInstance, PruneSentOptions{SentBefore: cutOff, Limit: 500})` over 50 000 matching rows deletes all 50 000.
+
+**Remedy.** To cap the rows touched, name them through `RequeueDeadOptions.Ids`, or move `PruneSentOptions.SentBefore` back; a loop that called either until it answered fewer than `Limit` makes one call.
 
 ### Boot: four new boot warnings
 
@@ -784,6 +792,14 @@ The `Register…Service` functions of the module and of its cache package, `Serv
 
 **Remedy.** Open in the connection's provider and hand the module its factory: `Connection: func(resolver containercontract.Resolver) (*rueidis.Connection, error) { return provider.Open(resolver.Runtime(), parameters) }`, with `ConnectionBuiltAtBoot: true` and `ConnectionBootFailure: container.BootFailureFailsBoot` for a boot that refuses an unreachable store. Use `connection.ClientWithRuntime(runtimeInstance)` where a client is asked (it answers the client and an error: under `ClientConfig.LazyDial` the first call dials, and a closed connection refuses the call where `Client()` answered the closed client), and `connection.CloseWithContext(closeContext)` for `provider.Close`; registered through the module, the container closes it. `Client: rueidis.ClientConfig{BootPingTimeout: …}` for `TimeoutConfig.ConnectTimeout`; `CommandTimeout` has no successor, since `Ping` runs under the context handed. `Locker: &rueidis.LockerConfig{}` for `AsLocker: true` and `TokenStore:
 &rueidis.TokenStoreConfig{…}` for `AsTokenStore: true`. `rueidiscache.NewModule(rueidiscache.ModuleConfig{Backend: …})` beside the rueidis module, with no client. Build what needs the client, a limiter, a nonce guard, a backplane, in a provider that resolves `rueidis.ServiceConnection`, and reach it from what was built while wiring through each call's runtime.
+
+### Rueidis: a lock or a session storage whose store cannot answer is an infrastructure failure, and only then
+
+**What changed.** The [`rueidis` lock](../../integrations/rueidis/v4/lock.go)'s `Acquire`, `Release` and `Refresh` mark an error through `exception.MarkInfrastructureFailure` when the store could not answer: a dial or network failure, the locker's call timeout, and the replies `LOADING`, `CLUSTERDOWN`, `TRYAGAIN`, `READONLY` and `MASTERDOWN`. Any other reply the store gave, a reply the lock cannot read, the process's own closed connection and the caller's cancellation or deadline stay unmarked. The [`rueidis` session storage](../../integrations/rueidis/v4/session_storage.go) marks by the same rule, where it marked every error.
+
+**Symptom.** A request whose handler meets a lock outage and returns the error answers 503 with `Retry-After` where the third major answered 500, including a `Release` that failed after the work was done; `exception.IsInfrastructureFailure` answers true on that error. The outbox relay with `LockerFailureOpen` drains without its lease on it. A direct caller of the session storage reads a deterministic redis refusal (`WRONGTYPE` and the like) as an unmarked error, answered 500 where it answered 503; a request reaching the storage through the framework's session manager still answers 503, since the manager marks every storage error it hands on.
+
+**Remedy.** Nothing for the intended behaviour. A handler that must not invite a retry, a failed `Release` after completed work among them, handles the lock's error itself rather than returning it.
 
 ### Cron: the in-process runner refuses an entry naming a user
 
@@ -1276,7 +1292,7 @@ The consume command's retry grows exponentially: 1s, 2s, 4s… capped at 1h, whe
 
 ### Outbox: the table records the send time, and the prune judges it
 
-**What changed.** The outbox table gains `sent_at`, the time [`MarkSent`](../../integrations/outbox/v4/store.go) resolves a row as sent, and `PruneSent` deletes the rows sent before `PruneSentOptions.SentBefore`, where it judged the enqueue time `created_at`. A sent row with no send time is never pruned. `EnsureSchema` alters no existing table.
+**What changed.** The outbox table gains `sent_at`, the time [`MarkSent`](../../integrations/outbox/v4/store.go) resolves a row as sent, and `PruneSent` deletes the rows sent before `PruneSentOptions.SentBefore`, where it judged the enqueue time `created_at`. A sent row with no send time is never pruned. `EnsureSchema` adds no column to an existing table.
 
 **Symptom.** On a table managed by migrations and not altered, `Enqueue` fails first, inside the business transaction that calls it, then `ClaimDueMessages`, each with the database's unknown-column error, since the row model names `sent_at` in the insert and the claim's select.
 

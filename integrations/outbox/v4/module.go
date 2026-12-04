@@ -10,27 +10,29 @@ import (
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
-/* ModuleConfig wires the outbox services: Store and Relay are the providers of service.outbox.store and service.outbox.relay, run at first resolution, so a database not available before Boot is resolved when the store is first used. Only the *Store or *Relay a factory returns is registered, so a factory resolves container-owned services rather than opening private connections. A nil Relay registers no relay and no command. The relay never closes its transport, so the composition root registers the transport with the container, through messagebus.RegisterTransports or as a service of its own. */
+/* ModuleConfig: a nil Relay registers no relay and no relay command, a nil Store no store and no maintenance command; the relay never closes its transport. */
 type ModuleConfig struct {
     Store func(resolver containercontract.Resolver) (*Store, error)
 
-    /* StoreBuiltAtBoot builds the store inside Boot, under the boot runtime, so a factory that ensures the schema does it before the first request, its failure following StoreBootFailure. */
+    /* StoreBuiltAtBoot builds the store inside Boot, its failure following StoreBootFailure. */
     StoreBuiltAtBoot bool
 
-    /* StoreBootFailure is the boot failure mode of a store built at boot, the registrar's own: BootFailureWarns when left out, under which a cli process builds the store at its first use; BootFailureFailsBoot builds it in every process, a command included. */
+    /* StoreBootFailure is BootFailureWarns when left out, a cli process building the store at first use; BootFailureFailsBoot builds it in every process. */
     StoreBootFailure containercontract.BootFailureMode
 
     Relay func(resolver containercontract.Resolver) (*Relay, error)
 
-    /* RelayCommand configures the melody:outbox:relay command the module registers beside a Relay. */
     RelayCommand RelayCommandConfig
+
+    RequeueDeadCommand RequeueDeadCommandConfig
+
+    PruneSentCommand PruneSentCommandConfig
 }
 
 func NewModule(config ModuleConfig) *Module {
     return &Module{config: config}
 }
 
-/* ModuleName is the name the outbox module registers under. */
 const ModuleName = "outbox"
 
 type Module struct {
@@ -42,7 +44,7 @@ func (instance *Module) Name() string {
 }
 
 func (instance *Module) Description() string {
-    return "registers the outbox store and relay services plus the relay command"
+    return "registers the outbox store and relay services plus the relay, requeue-dead and prune-sent commands"
 }
 
 func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
@@ -68,7 +70,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     }
 }
 
-/* a boot mode handed to a module with no store factory, or a failure mode for a store not built at boot, would be ignored silently */
+/* a boot mode the module cannot apply would be ignored silently */
 func refuseABootModeWithoutAStoreBuiltAtBoot(config ModuleConfig) {
     hasStore := nil != config.Store
 
@@ -95,13 +97,21 @@ func refuseABootModeWithoutAStoreBuiltAtBoot(config ModuleConfig) {
 }
 
 func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
-    if nil == instance.config.Relay {
-        return nil
+    var commands []clicontract.Command
+
+    if nil != instance.config.Relay {
+        commands = append(commands, NewRelayCommand(instance.config.RelayCommand))
     }
 
-    return []clicontract.Command{
-        NewRelayCommand(instance.config.RelayCommand),
+    if nil != instance.config.Store && false == instance.config.RequeueDeadCommand.Disabled {
+        commands = append(commands, NewRequeueDeadCommand(instance.config.RequeueDeadCommand))
     }
+
+    if nil != instance.config.Store && false == instance.config.PruneSentCommand.Disabled {
+        commands = append(commands, NewPruneSentCommand(instance.config.PruneSentCommand))
+    }
+
+    return commands
 }
 
 var (

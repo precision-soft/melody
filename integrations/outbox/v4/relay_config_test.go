@@ -204,3 +204,15 @@ func TestResolveRelayConfig_TheUnavailableBackoffHasItsOwnFactor(t *testing.T) {
     _, refusedErr := resolveRelayConfig(RelayConfig{UnavailableBackoff: bound.Backoff{Factor: 0.5}})
     expectErrorNamingField(t, refusedErr, "RelayConfig.UnavailableBackoff.Factor")
 }
+
+func TestNewRelay_RefusesLockerFailureOpenWithoutALocker(t *testing.T) {
+    expectPanicNamingField(t, "RelayConfig.LockerFailureOpen", func() {
+        NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{LockerFailureOpen: true})
+    })
+
+    _, resolveErr := resolveRelayConfig(RelayConfig{LockerFailureOpen: true})
+    if "RelayConfig.Locker" != exception.LogContext(resolveErr, exception.LogContextOptions{})["requires"] {
+        t.Fatalf("expected the refusal to name the locker it requires, got %v", resolveErr)
+    }
+}
+

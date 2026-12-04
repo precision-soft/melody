@@ -7,6 +7,7 @@ import (
     "time"
 
     amqp "github.com/precision-soft/melody/integrations/amqp/v4"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
     amqp091 "github.com/rabbitmq/amqp091-go"
@@ -19,7 +20,6 @@ type amqpOrder struct {
 
 const amqpRedeliveryDelay = 2 * time.Second
 
-/* runAmqpCheck drives the v4 amqp transport against a live rabbitmq on a queue of the run's own: two orders published and consumed under the message ids the producer gave them; then a delivery requeued with a delay comes back only after the delay with its redelivery count, and refused without requeue it is the one message of the dead-letter queue, read out of band */
 func runAmqpCheck(dsn string) {
     runtimeInstance := newRuntime()
 
@@ -108,6 +108,44 @@ func runAmqpCheck(dsn string) {
         fail("v4 amqp redelivery: read %d messages in %s.dlq and %d in the main queue out of band, wanted the refused one and none", deadLetterDepth, queueName, mainDepth)
     }
     pass("v4 amqp: refused without requeue, the delivery is the one message of %s.dlq and the main queue is empty, both read out of band", queueName)
+
+    replayAmqpDeadLetter(runtimeInstance, provider, dsn, queueName, registry, teardown)
+}
+
+func replayAmqpDeadLetter(runtimeInstance containercontract.Runtime, provider *amqp.Provider, dsn string, queueName string, registry *amqp.MessageRegistry, teardown func()) {
+    replaying := amqp.NewTransport(queueName, registry, amqp.FromDialer(provider.Dialer(dsn)), amqp.TransportConfig{DelayBuckets: []time.Duration{amqpRedeliveryDelay}})
+    defer replaying.CloseWithContext(context.Background())
+
+    dryRun, dryRunErr := replaying.ReplayDeadLetters(runtimeInstance, amqp.ReplayDeadLettersOptions{DryRun: true})
+    if nil != dryRunErr || (amqp.ReplayDeadLettersResult{Replayed: 1, Remaining: 1}) != dryRun {
+        teardown()
+        fail("v4 amqp replay: the dry run answered %+v (%v), wanted one counted and one remaining", dryRun, dryRunErr)
+    }
+
+    result, replayErr := replaying.ReplayDeadLetters(runtimeInstance, amqp.ReplayDeadLettersOptions{MessageTypes: []string{"amqp.e2e.v4.order"}})
+    if nil != replayErr || (amqp.ReplayDeadLettersResult{Replayed: 1}) != result {
+        teardown()
+        fail("v4 amqp replay: answered %+v (%v), wanted one replayed and none remaining", result, replayErr)
+    }
+
+    subscription, receiveErr := replaying.Receive(runtimeInstance)
+    if nil != receiveErr {
+        teardown()
+        fail("v4 amqp replay: receive: %v", receiveErr)
+    }
+
+    handled := receiveAmqpOrder(subscription, 15*time.Second, "the replayed dead letter", teardown)
+    if messageId, _ := melodymessagebus.MessageId(handled); 0 != melodymessagebus.RedeliveryCount(handled) || "order-3" != messageId {
+        teardown()
+        fail("v4 amqp replay: the replayed delivery carries count %d under id %q, wanted 0 under order-3", melodymessagebus.RedeliveryCount(handled), messageId)
+    }
+
+    if ackErr := replaying.Ack(runtimeInstance, handled); nil != ackErr {
+        teardown()
+        fail("v4 amqp replay: ack: %v", ackErr)
+    }
+
+    pass("v4 amqp: the dead letter of %s.dlq was counted by a dry run, replayed, and handled under order-3 with its redelivery count reset to 0", queueName)
 }
 
 func receiveAmqpOrder(subscription messagebuscontract.Subscription, within time.Duration, what string, teardown func()) messagebuscontract.Envelope {
@@ -127,7 +165,7 @@ func receiveAmqpOrder(subscription messagebuscontract.Subscription, within time.
     return nil
 }
 
-/* amqpQueueDepths reads the dead-letter queue until the refusal lands there, then closes the transport, so a delivery wrongly requeued to its consumer returns to the queue, and reads the main queue: both on a connection of the harness's own */
+/* the transport is closed before the main queue is read, so a delivery wrongly requeued to its consumer is counted */
 func amqpQueueDepths(dsn string, queueName string, transport *amqp.Transport, teardown func()) (int, int) {
     inspection, dialErr := amqp091.Dial(dsn)
     if nil != dialErr {
@@ -168,7 +206,7 @@ func amqpQueueDepths(dsn string, queueName string, transport *amqp.Transport, te
     return deadLetterDepth, mainQueue.Messages
 }
 
-/* amqpProbeTeardown closes the transport, then deletes the queues and exchanges it declared on a connection of its own; fail exits without running deferred functions, so every failure path calls it first, and the once keeps it from running twice */
+/* fail skips deferred functions, so every failure path calls this first; the once keeps it single */
 func amqpProbeTeardown(dsn string, transport *amqp.Transport, queueNameList []string, exchangeNameList []string) func() {
     var once sync.Once
 

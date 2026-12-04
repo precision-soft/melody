@@ -16,6 +16,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    redisclient "github.com/redis/rueidis"
 )
 
 func newLockRuntime() containercontract.Runtime {
@@ -872,4 +873,97 @@ func TestRedisLock_RefusesANilRuntimeAtEveryDoor(t *testing.T) {
     expectRefusalNamingDoor(t, acquireErr, "rueidis.redisLock.Acquire")
     expectRefusalNamingDoor(t, lock.Release(nil), "rueidis.redisLock.Release")
     expectRefusalNamingDoor(t, lock.Refresh(nil, lockcontract.RefreshOptions{}), "rueidis.redisLock.Refresh")
+}
+
+func TestRedisLock_AnUnreachableStoreIsAnInfrastructureFailureAndTheCallersCancellationIsNot(t *testing.T) {
+    provider := NewProvider("melody", ProviderConfig{
+        Client: ClientConfig{LazyDial: true, DialTimeout: bound.Of(100 * time.Millisecond)},
+        Retry:  RetryConfig{MaxAttempts: bound.Of(1)},
+        Logger: &capturingLogger{},
+    })
+
+    connection, openErr := provider.Open(openRuntime(t), ConnectionParameters{Address: "127.0.0.1:1"})
+    if nil != openErr {
+        t.Fatalf("expected the lazy open to answer, got %v", openErr)
+    }
+
+    defer connection.CloseWithContext(context.Background())
+
+    lock := mustCreateLock(NewLocker(connection, LockerConfig{}).CreateLock("unreachable", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Second)}))
+
+    if _, acquireErr := lock.Acquire(openRuntime(t)); nil == acquireErr || false == exception.IsInfrastructureFailure(acquireErr) {
+        t.Fatalf("expected an unreachable store marked an infrastructure failure, got %v", acquireErr)
+    }
+
+    cancelled, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    if _, acquireErr := lock.Acquire(runtimeOver(cancelled)); nil == acquireErr || true == exception.IsInfrastructureFailure(acquireErr) {
+        t.Fatalf("expected the caller's cancellation left unmarked, got %v", acquireErr)
+    }
+}
+
+func TestRedisLock_OnlyAStoreThatCouldNotAnswerIsAnInfrastructureFailure(t *testing.T) {
+    address := os.Getenv("REDIS_ADDRESS")
+    if "" == address {
+        t.Skip("REDIS_ADDRESS not set; skipping redis lock integration test")
+    }
+
+    connection, openErr := NewProvider("melody", ProviderConfig{}).Open(openRuntime(t), ConnectionParameters{Address: address})
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+
+    defer connection.CloseWithContext(context.Background())
+
+    client := connection.client
+    ctx := context.Background()
+    locker := NewLocker(connection, LockerConfig{})
+
+    wrongType := mustCreateLock(locker.CreateLock(lockTestName(t, "wrong-type"), lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)})).(*redisLock)
+    defer client.Do(ctx, client.B().Del().Key(wrongType.key).Build())
+
+    if hashErr := client.Do(ctx, client.B().Hset().Key(wrongType.key).FieldValue().FieldValue("field", "value").Build()).Error(); nil != hashErr {
+        t.Fatalf("write a hash under the lock's key: %v", hashErr)
+    }
+
+    if _, acquireErr := wrongType.Acquire(newLockRuntime()); nil == acquireErr || true == exception.IsInfrastructureFailure(acquireErr) {
+        t.Fatalf("expected a WRONGTYPE reply left unmarked, got %v", acquireErr)
+    }
+
+    _, parseErr := client.Do(ctx, client.B().Hgetall().Key(wrongType.key).Build()).AsInt64()
+    if false == redisclient.IsParseErr(parseErr) || true == exception.IsInfrastructureFailure(wrongType.storeFailure(newLockRuntime(), "redis lock acquire failed", parseErr)) {
+        t.Fatalf("expected a reply the lock cannot read left unmarked, got %v", parseErr)
+    }
+
+    for reply, marked := range map[string]bool{"NOPERM no permission": false, "OOM over maxmemory": false, "BUSY a script is running": false, "LOADING loading the dataset": true, "CLUSTERDOWN the cluster is down": true, "TRYAGAIN multiple keys": true, "READONLY You can't write against a read only replica.": true, "MASTERDOWN Link with MASTER is down": true} {
+        replyErr := client.Do(ctx, client.B().Eval().Script("return redis.error_reply(ARGV[1])").Numkeys(0).Arg(reply).Build()).Error()
+        if _, isRedisErr := redisclient.IsRedisErr(replyErr); false == isRedisErr {
+            t.Fatalf("%s: expected an error reply, got %v", reply, replyErr)
+        }
+
+        if marked != exception.IsInfrastructureFailure(wrongType.storeFailure(newLockRuntime(), "redis lock acquire failed", replyErr)) {
+            t.Fatalf("%s: expected marked %t", reply, marked)
+        }
+    }
+
+    held := mustCreateLock(locker.CreateLock(lockTestName(t, "closed"), lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
+    if acquired, acquireErr := held.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
+        t.Fatalf("acquire: %v %v", acquired, acquireErr)
+    }
+
+    if closeErr := connection.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    _, acquireErr := held.Acquire(newLockRuntime())
+    for door, doorErr := range map[string]error{
+        "Acquire": acquireErr,
+        "Refresh": held.Refresh(newLockRuntime(), lockcontract.RefreshOptions{}),
+        "Release": held.Release(newLockRuntime()),
+    } {
+        if nil == doorErr || true == exception.IsInfrastructureFailure(doorErr) {
+            t.Fatalf("%s: expected this process's own closed connection left unmarked, got %v", door, doorErr)
+        }
+    }
 }
