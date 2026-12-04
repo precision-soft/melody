@@ -12,6 +12,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/session"
 )
 
 func newConfigurationFromValues(values map[string]string) (*Configuration, error) {
@@ -725,5 +726,59 @@ func TestHttpConfiguration_AdmitsTheLocalesTranslationCanonicalises(t *testing.T
         if nil == (&httpConfiguration{defaultLocale: locale}).validateDefaultLocale() {
             t.Fatalf("expected %q refused", locale)
         }
+    }
+}
+
+func TestHttpConfiguration_TheTouchIntervalWithoutSlidingRefusesTheBootNamingBothKeys(t *testing.T) {
+    _, err := newConfigurationFromValues(map[string]string{HttpSessionTouchIntervalKey: "1m"})
+
+    refusal, isRefusal := err.(*exception.Error)
+    if false == isRefusal || HttpSessionTouchIntervalKey != refusal.Context()["environmentKey"] || HttpSessionSlidingExpiryKey != refusal.Context()["requires"] {
+        t.Fatalf("expected the interval refused naming %s and %s, got %v", HttpSessionTouchIntervalKey, HttpSessionSlidingExpiryKey, err)
+    }
+}
+
+func TestHttpConfiguration_SlidingRefusesAnUnlimitedTtlAndAnIntervalNotBelowTheTtl(t *testing.T) {
+    cases := []map[string]string{
+        {HttpSessionSlidingExpiryKey: "true", HttpSessionTtlKey: "unlimited"},
+        {HttpSessionSlidingExpiryKey: "true", HttpSessionTtlKey: "1h", HttpSessionTouchIntervalKey: "2h"},
+        {HttpSessionSlidingExpiryKey: "true", HttpSessionTtlKey: "1h", HttpSessionTouchIntervalKey: "1h"},
+    }
+
+    for _, values := range cases {
+        _, err := newConfigurationFromValues(values)
+
+        refusal, isRefusal := err.(*exception.Error)
+        if false == isRefusal || HttpSessionTtlKey != refusal.Context()["ttlKey"] {
+            t.Fatalf("expected %v refused naming %s, got %v", values, HttpSessionTtlKey, err)
+        }
+    }
+}
+
+func TestHttpConfiguration_SlidingAndTheTouchIntervalAreReadFromTheirKeys(t *testing.T) {
+    httpConfiguration := mustConfigurationFromValues(t, map[string]string{HttpSessionSlidingExpiryKey: "true", HttpSessionTouchIntervalKey: "5m"}).Http()
+
+    if false == httpConfiguration.SessionSlidingExpiry() || bound.Of(5*time.Minute) != httpConfiguration.SessionTouchInterval() {
+        t.Fatalf("expected sliding on every 5m, got %t %v", httpConfiguration.SessionSlidingExpiry(), httpConfiguration.SessionTouchInterval())
+    }
+
+    defaults := mustConfigurationFromValues(t, map[string]string{}).Http()
+    if true == defaults.SessionSlidingExpiry() || false == defaults.SessionTouchInterval().IsAbsent() {
+        t.Fatalf("expected sliding off and no interval by default, got %t %v", defaults.SessionSlidingExpiry(), defaults.SessionTouchInterval())
+    }
+}
+
+func TestHttpConfiguration_TheSessionsPerAccountDefaultToTenAdmitUnlimitedAndRefuseZero(t *testing.T) {
+    if maxPerAccount := mustConfigurationFromValues(t, map[string]string{}).Http().SessionMaxPerAccount(); (bound.Resolved[int]{Value: session.DefaultMaxSessionsPerAccount}) != maxPerAccount {
+        t.Fatalf("expected the default of %d, got %+v", session.DefaultMaxSessionsPerAccount, maxPerAccount)
+    }
+
+    if maxPerAccount := mustConfigurationFromValues(t, map[string]string{HttpSessionMaxPerAccountKey: "unlimited"}).Http().SessionMaxPerAccount(); false == maxPerAccount.Unlimited {
+        t.Fatalf("expected no cap, got %+v", maxPerAccount)
+    }
+
+    _, err := newConfigurationFromValues(map[string]string{HttpSessionMaxPerAccountKey: "0"})
+    if refusal, isRefusal := err.(*exception.Error); false == isRefusal || HttpSessionMaxPerAccountKey != refusal.Context()["environmentKey"] {
+        t.Fatalf("expected zero refused naming %s, got %v", HttpSessionMaxPerAccountKey, err)
     }
 }

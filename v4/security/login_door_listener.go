@@ -319,35 +319,37 @@ func serveLoginDoor(
         }
     }
 
-    result, loginErr := firewall.Login(runtimeInstance, request, securitycontract.LoginInput{Token: token, PreviousSessionId: previousSessionId})
+    result, loginErr := firewall.runLoginHandler(runtimeInstance, request, securitycontract.LoginInput{Token: token, PreviousSessionId: previousSessionId})
     if nil != loginErr {
-        /* a session rotated since the door read it, by the door or by the handler, may carry the identity, and a refused sign-in must not leave it usable */
-        if false == firewall.stateless {
-            if currentSession, currentSessionErr := http.RequestSession(request); nil == currentSessionErr && sessionIdAtDoor != currentSession.Id() {
+        requestEvent.Refuse(refuseFailedSignIn(runtimeInstance, requestEvent, firewall, sessionIdAtDoor, loginErr))
+
+        return
+    }
+
+    /* admitted before security.login.success, so a refused admission never ran its listeners; a pending second factor never reaches here */
+    if false == firewall.stateless {
+        if admitErr := http.AdmitRequestSession(request, SessionAccount(firewall.Name(), result.Token.UserIdentifier())); nil != admitErr {
+            http.CloseDiscardedResponseBody(result.Response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
+
+            /* the handler wrote the identity whether or not the id changed */
+            if currentSession, currentSessionErr := http.RequestSession(request); nil == currentSessionErr {
                 currentSession.Clear()
             }
-        }
 
-        if refusal := refuseConcurrentSessionChange(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, loginErr); nil != refusal {
-            requestEvent.Refuse(refusal)
+            if refusal := refuseConcurrentSessionChange(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, admitErr); nil != refusal {
+                requestEvent.Refuse(refusal)
 
-            return
-        }
+                return
+            }
 
-        /* a handler that rotated the session itself, the door without an authenticator, meets a session outage under its own reason */
-        if true == exception.ChainIs(loginErr, session.ErrSessionUnavailable) {
-            requestEvent.Refuse(refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, loginErr))
+            requestEvent.Refuse(refuseSessionOperationErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, "admit", admitErr))
 
             return
         }
+    }
 
-        if true == exception.AnswersUnavailable(loginErr) {
-            requestEvent.Refuse(refuseUnavailableAtLoginDoor(runtimeInstance, requestEvent, firewall, loginErr))
-
-            return
-        }
-
-        requestEvent.Refuse(loginErr)
+    if dispatchErr := firewall.announceLoginSuccess(runtimeInstance, request, result); nil != dispatchErr {
+        requestEvent.Refuse(refuseFailedSignIn(runtimeInstance, requestEvent, firewall, sessionIdAtDoor, dispatchErr))
 
         return
     }
@@ -362,6 +364,43 @@ func serveLoginDoor(
             return http.JsonResponse(nethttp.StatusOK, map[string]any{"authenticated": true})
         },
     )
+}
+
+/* SessionAccount is the account the login door admits a session under: the firewall's name and the user identifier, so two firewalls never share a cap. */
+func SessionAccount(firewallName string, userIdentifier string) string {
+    return firewallName + "\x00" + userIdentifier
+}
+
+func refuseFailedSignIn(
+    runtimeInstance containercontract.Runtime,
+    requestEvent *http.KernelRequestEvent,
+    firewall *CompiledFirewall,
+    sessionIdAtDoor string,
+    loginErr error,
+) error {
+    request := requestEvent.Request()
+
+    /* a session rotated since the door read it, by the door or by the handler, may carry the identity, and a refused sign-in must not leave it usable */
+    if false == firewall.stateless {
+        if currentSession, currentSessionErr := http.RequestSession(request); nil == currentSessionErr && sessionIdAtDoor != currentSession.Id() {
+            currentSession.Clear()
+        }
+    }
+
+    if refusal := refuseConcurrentSessionChange(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, loginErr); nil != refusal {
+        return refusal
+    }
+
+    /* a handler that rotated the session itself, the door without an authenticator, meets a session outage under its own reason */
+    if true == exception.ChainIs(loginErr, session.ErrSessionUnavailable) {
+        return refuseSessionErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, loginErr)
+    }
+
+    if true == exception.AnswersUnavailable(loginErr) {
+        return refuseUnavailableAtLoginDoor(runtimeInstance, requestEvent, firewall, loginErr)
+    }
+
+    return loginErr
 }
 
 /* authenticateAtLoginDoor reads the credentials through the door's authenticator, on the token source's terms: refused credentials and a refused second factor raise security.login.failure, a second factor not yet presented is a challenge announced to nobody, and an authenticator's error is a failed sign-in only when it answers 401 or 403, a refused credential, an outage or a malformed request being none. An outage, a marked error with no http status around the mark or a token carrying securitycontract.AuthenticationUnavailable, is refused 503 with the firewall's Retry-After. */
@@ -535,6 +574,17 @@ func refuseSessionErrorAtFirewallDoor(
     doorName string,
     sessionErr error,
 ) error {
+    return refuseSessionOperationErrorAtFirewallDoor(runtimeInstance, requestEvent, firewall, doorName, "read or rotate", sessionErr)
+}
+
+func refuseSessionOperationErrorAtFirewallDoor(
+    runtimeInstance containercontract.Runtime,
+    requestEvent *http.KernelRequestEvent,
+    firewall *CompiledFirewall,
+    doorName string,
+    operation string,
+    sessionErr error,
+) error {
     if false == exception.AnswersUnavailable(sessionErr) {
         return sessionErr
     }
@@ -551,9 +601,9 @@ func refuseSessionErrorAtFirewallDoor(
             )
 
             if false == internal.IsNilInterface(runtimeInstance) && true == internal.IsClientHangup(runtimeInstance.Context(), sessionErr) {
-                logger.Warning("security firewall door could not read or rotate the session: the client hung up", logContext)
+                logger.Warning("security firewall door could not "+operation+" the session: the client hung up", logContext)
             } else {
-                logger.Error("security firewall door could not read or rotate the session: its storage is unavailable", logContext)
+                logger.Error("security firewall door could not "+operation+" the session: its storage is unavailable", logContext)
             }
         }
     }

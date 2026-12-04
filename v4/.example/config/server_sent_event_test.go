@@ -172,7 +172,7 @@ func TestEventStreamRevision_ReReadsTheDirectoryAndTheSessionStorage(t *testing.
         t.Fatalf("expected the stored session read live, got %v, %v", live, liveErr)
     }
 
-    if deleteErr := sessionStorage.Delete(runtimeInstance, "session-live"); nil != deleteErr {
+    if deleteErr := sessionStorage.Delete(runtimeInstance, "session-live", melodysessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("deleting the session failed: %v", deleteErr)
     }
 

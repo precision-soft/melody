@@ -17,6 +17,7 @@ import (
     runtime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
+    "fmt"
 )
 
 func assertSessionFieldPanic(t *testing.T, expectedMessage string, expectedField string, callback func()) {
@@ -186,7 +187,7 @@ func (instance *contextBlockingStorage) Save(runtimeInstance containercontract.R
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *contextBlockingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *contextBlockingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     ctx := runtimeInstance.Context()
     instance.record("Delete")
 
@@ -194,7 +195,7 @@ func (instance *contextBlockingStorage) Delete(runtimeInstance containercontract
         return instance.block(ctx, "Delete")
     }
 
-    return instance.inner.Delete(runtimeInstance, sessionId)
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *contextBlockingStorage) CloseWithContext(closeContext context.Context) error {
@@ -241,11 +242,11 @@ func (instance *contextRecordingStorage) Save(runtimeInstance containercontract.
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *contextRecordingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *contextRecordingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     ctx := runtimeInstance.Context()
     instance.record("Delete", ctx)
 
-    return instance.inner.Delete(runtimeInstance, sessionId)
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *contextRecordingStorage) CloseWithContext(closeContext context.Context) error {
@@ -287,7 +288,7 @@ func assertEveryStorageDoorRefusesAnAbsentRuntimeFirst(t *testing.T, factory sto
 
         requireErrorMessage(t, storage.Save(refused, "", map[string]any{}, bound.Duration{}), refusedRuntimeMessage)
 
-        requireErrorMessage(t, storage.Delete(refused, ""), refusedRuntimeMessage)
+        requireErrorMessage(t, storage.Delete(refused, "", sessioncontract.DeleteOptions{}), refusedRuntimeMessage)
     }
 }
 
@@ -308,7 +309,7 @@ func assertStorageAnswersADoneContextBeforeTheStoreIsTouched(t *testing.T, facto
         t.Fatalf("unexpected seed error: %v", seedErr)
     }
 
-    if deleteErr := storage.Delete(sessionRuntimeUnder(cancelledContext()), contractTestSessionId); false == errors.Is(deleteErr, context.Canceled) {
+    if deleteErr := storage.Delete(sessionRuntimeUnder(cancelledContext()), contractTestSessionId, sessioncontract.DeleteOptions{}); false == errors.Is(deleteErr, context.Canceled) {
         t.Fatalf("expected the delete to answer the context error, got %v", deleteErr)
     }
 
@@ -335,7 +336,7 @@ func assertStorageJudgesItsArgumentsBeforeADoneContext(t *testing.T, factory sto
     _, _, closedLoadErr := closed.Load(sessionRuntimeUnder(cancelledContext()), "")
     requireErrorMessage(t, closedLoadErr, "session storage is closed")
     requireErrorMessage(t, closed.Save(sessionRuntimeUnder(cancelledContext()), "", map[string]any{}, bound.Duration{}), "session storage is closed")
-    requireErrorMessage(t, closed.Delete(sessionRuntimeUnder(cancelledContext()), ""), "session storage is closed")
+    requireErrorMessage(t, closed.Delete(sessionRuntimeUnder(cancelledContext()), "", sessioncontract.DeleteOptions{}), "session storage is closed")
 
     storage := factory(t, clock.NewSystemClock())
     defer storage.CloseWithContext(context.Background())
@@ -343,7 +344,7 @@ func assertStorageJudgesItsArgumentsBeforeADoneContext(t *testing.T, factory sto
     _, _, idLoadErr := storage.Load(sessionRuntimeUnder(cancelledContext()), "")
     requireErrorMessage(t, idLoadErr, "session id is required in load session")
     requireErrorMessage(t, storage.Save(sessionRuntimeUnder(cancelledContext()), "", map[string]any{}, bound.Duration{}), "session id is required in save session")
-    requireErrorMessage(t, storage.Delete(sessionRuntimeUnder(cancelledContext()), ""), "session id is required in delete session")
+    requireErrorMessage(t, storage.Delete(sessionRuntimeUnder(cancelledContext()), "", sessioncontract.DeleteOptions{}), "session id is required in delete session")
 
     requireErrorMessage(t, storage.Save(sessionRuntimeUnder(cancelledContext()), contractTestSessionId, map[string]any{}, bound.Duration{}), "the session ttl is required")
 }
@@ -416,4 +417,381 @@ func requirePermission(t *testing.T, path string, expected os.FileMode) {
     if expected != info.Mode().Perm() {
         t.Fatalf("expected %s at %#o, got %#o", path, uint32(expected), uint32(info.Mode().Perm()))
     }
+}
+
+func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *contextBlockingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *contextRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func everyStorageFactory() map[string]storageFactory {
+    factories := fileStorageFactories()
+    factories["in memory"] = inMemoryStorageFactory
+
+    return factories
+}
+
+func runEveryStorage(t *testing.T, assertion func(t *testing.T, factory storageFactory)) {
+    for name, factory := range everyStorageFactory() {
+        t.Run(name, func(t *testing.T) {
+            assertion(t, factory)
+        })
+    }
+}
+
+func conformanceClock() *clock.FrozenClock {
+    return clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+}
+
+func mustStore(t *testing.T, storage sessioncontract.Storage, sessionId string, ttl time.Duration) {
+    t.Helper()
+
+    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"id": sessionId}, bound.Of(ttl)); nil != saveErr {
+        t.Fatalf("unexpected save error for %s: %v", sessionId, saveErr)
+    }
+}
+
+func mustAdmit(t *testing.T, storage sessioncontract.Storage, sessionId string, account string, limit bound.Count) []string {
+    t.Helper()
+
+    evictedIds, admitErr := storage.Admit(sessionRuntime(), sessionId, account, sessioncontract.AdmitOptions{Limit: limit})
+    if nil != admitErr {
+        t.Fatalf("unexpected admit error for %s: %v", sessionId, admitErr)
+    }
+
+    return evictedIds
+}
+
+func requireHeld(t *testing.T, storage sessioncontract.Storage, expected map[string]bool) {
+    t.Helper()
+
+    for sessionId, held := range expected {
+        _, exists, loadErr := storage.Load(sessionRuntime(), sessionId)
+        if nil != loadErr || held != exists {
+            t.Fatalf("expected %s held %t, got %t (%v)", sessionId, held, exists, loadErr)
+        }
+    }
+}
+
+func TestStorage_Admit_PastTheLimitRemovesTheAccountsOldestAndAnswersThem(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        for _, sessionId := range []string{"first", "second", "third"} {
+            mustStore(t, storage, sessionId, time.Hour)
+        }
+
+        mustAdmit(t, storage, "first", "account", bound.Of(2))
+        mustAdmit(t, storage, "second", "account", bound.Of(2))
+
+        evictedIds := mustAdmit(t, storage, "third", "account", bound.Of(2))
+        if 1 != len(evictedIds) || "first" != evictedIds[0] {
+            t.Fatalf("expected the oldest evicted, got %v", evictedIds)
+        }
+
+        requireHeld(t, storage, map[string]bool{"first": false, "second": true, "third": true})
+    })
+}
+
+func TestStorage_Admit_ForgetsLapsedAndDeletedSessionsBeforeCounting(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "lapsing", time.Minute)
+        mustStore(t, storage, "deleted", time.Hour)
+        mustStore(t, storage, "kept", time.Hour)
+
+        for _, sessionId := range []string{"lapsing", "deleted", "kept"} {
+            mustAdmit(t, storage, sessionId, "account", bound.Of(3))
+        }
+
+        if deleteErr := storage.Delete(sessionRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
+            t.Fatalf("unexpected delete error: %v", deleteErr)
+        }
+
+        frozenClock.Advance(2 * time.Minute)
+
+        mustStore(t, storage, "newest", time.Hour)
+
+        if evictedIds := mustAdmit(t, storage, "newest", "account", bound.Of(2)); 0 != len(evictedIds) {
+            t.Fatalf("expected the lapsed and the deleted sessions to hold no place, got %v evicted", evictedIds)
+        }
+
+        requireHeld(t, storage, map[string]bool{"kept": true, "newest": true})
+    })
+}
+
+func TestStorage_Admit_IsIdempotentForAPairAlreadyRecorded(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "first", time.Hour)
+        mustStore(t, storage, "second", time.Hour)
+        mustAdmit(t, storage, "first", "account", bound.Of(2))
+        mustAdmit(t, storage, "second", "account", bound.Of(2))
+
+        if evictedIds := mustAdmit(t, storage, "first", "account", bound.Of(2)); 0 != len(evictedIds) {
+            t.Fatalf("expected a second admission of a recorded pair to evict nothing, got %v", evictedIds)
+        }
+
+        mustStore(t, storage, "third", time.Hour)
+
+        if evictedIds := mustAdmit(t, storage, "third", "account", bound.Of(2)); 1 != len(evictedIds) || "first" != evictedIds[0] {
+            t.Fatalf("expected the second admission to keep the first's place in the order, got %v", evictedIds)
+        }
+    })
+}
+
+func TestStorage_Admit_RefusesAnEmptyAccountAnUnknownIdAndAnAbsentLimit(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "stored", time.Hour)
+
+        if _, admitErr := storage.Admit(sessionRuntime(), "stored", "", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr {
+            t.Fatal("expected an empty account refused")
+        }
+
+        if _, admitErr := storage.Admit(sessionRuntime(), "unknown", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr || "the session admitted is not stored" != admitErr.Error() {
+            t.Fatalf("expected an unknown id refused, got %v", admitErr)
+        }
+
+        if _, admitErr := storage.Admit(sessionRuntime(), "stored", "account", sessioncontract.AdmitOptions{Limit: bound.Count{}}); nil == admitErr {
+            t.Fatal("expected an absent limit refused")
+        }
+
+        if _, admitErr := storage.Admit(sessionRuntime(), "stored", "account", sessioncontract.AdmitOptions{Limit: bound.Of(0)}); nil == admitErr {
+            t.Fatal("expected a limit below one refused")
+        }
+    })
+}
+
+func TestStorage_Admit_UnlimitedRecordsAndEvictsNothing(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        for index := range 5 {
+            sessionId := fmt.Sprintf("held-%d", index)
+            mustStore(t, storage, sessionId, time.Hour)
+
+            if evictedIds := mustAdmit(t, storage, sessionId, "account", bound.UnlimitedCount()); 0 != len(evictedIds) {
+                t.Fatalf("expected no eviction under no limit, got %v", evictedIds)
+            }
+        }
+
+        mustStore(t, storage, "capped", time.Hour)
+
+        if evictedIds := mustAdmit(t, storage, "capped", "account", bound.Of(2)); 4 != len(evictedIds) {
+            t.Fatalf("expected the five recorded under no limit to count, got %v evicted", evictedIds)
+        }
+    })
+}
+
+func TestStorage_Save_KeepsTheAccountAnEntryWasAdmittedUnder(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "first", time.Hour)
+        mustAdmit(t, storage, "first", "account", bound.Of(1))
+        mustStore(t, storage, "first", time.Hour)
+        mustStore(t, storage, "second", time.Hour)
+
+        if evictedIds := mustAdmit(t, storage, "second", "account", bound.Of(1)); 1 != len(evictedIds) || "first" != evictedIds[0] {
+            t.Fatalf("expected the saved-again entry to keep its account, got %v evicted", evictedIds)
+        }
+    })
+}
+
+func TestStorage_Admit_AnotherAccountsSessionsAreNotCounted(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "other", time.Hour)
+        mustStore(t, storage, "mine", time.Hour)
+        mustAdmit(t, storage, "other", "other-account", bound.Of(1))
+
+        if evictedIds := mustAdmit(t, storage, "mine", "account", bound.Of(1)); 0 != len(evictedIds) {
+            t.Fatalf("expected another account's session not counted, got %v", evictedIds)
+        }
+    })
+}
+
+func assertStorageTouchOnAMissingOrLapsedIdAnswersFalseAndCreatesNothing(t *testing.T, factory storageFactory) {
+    frozenClock := conformanceClock()
+    storage := factory(t, frozenClock)
+    defer storage.CloseWithContext(context.Background())
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "missing", bound.Of(time.Hour), time.Minute); nil != touchErr || true == touched {
+        t.Fatalf("expected a missing id answered false, got %t %v", touched, touchErr)
+    }
+
+    mustStore(t, storage, "lapsing", time.Minute)
+    frozenClock.Advance(time.Minute)
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "lapsing", bound.Of(time.Hour), time.Second); nil != touchErr || true == touched {
+        t.Fatalf("expected a lapsed id answered false, got %t %v", touched, touchErr)
+    }
+
+    requireHeld(t, storage, map[string]bool{"missing": false, "lapsing": false})
+}
+
+func assertStorageTouchMovesTheExpiryOnlyPastTheInterval(t *testing.T, factory storageFactory) {
+    frozenClock := conformanceClock()
+    storage := factory(t, frozenClock)
+    defer storage.CloseWithContext(context.Background())
+
+    mustStore(t, storage, "read", time.Hour)
+    frozenClock.Advance(10 * time.Minute)
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || true == touched {
+        t.Fatalf("expected no write within the interval, got %t %v", touched, touchErr)
+    }
+
+    frozenClock.Advance(25 * time.Minute)
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || false == touched {
+        t.Fatalf("expected a write past the interval, got %t %v", touched, touchErr)
+    }
+
+    frozenClock.Advance(50 * time.Minute)
+
+    requireHeld(t, storage, map[string]bool{"read": true})
+
+    frozenClock.Advance(10 * time.Minute)
+
+    requireHeld(t, storage, map[string]bool{"read": false})
+}
+
+func assertStorageTouchHasNothingToMoveUnderAnUnlimitedTtl(t *testing.T, factory storageFactory) {
+    storage := factory(t, conformanceClock())
+    defer storage.CloseWithContext(context.Background())
+
+    mustStore(t, storage, "read", time.Hour)
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.UnlimitedDuration(), 0); nil != touchErr || true == touched {
+        t.Fatalf("expected nothing moved under an unlimited ttl, got %t %v", touched, touchErr)
+    }
+
+    if _, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), -time.Second); nil == touchErr {
+        t.Fatal("expected a negative interval refused")
+    }
+}
+
+func TestStorage_Touch_MovesTheExpiryOnlyPastTheInterval(t *testing.T) {
+    runEveryStorage(t, assertStorageTouchMovesTheExpiryOnlyPastTheInterval)
+}
+
+func TestStorage_Touch_HasNothingToMoveUnderAnUnlimitedTtl(t *testing.T) {
+    runEveryStorage(t, assertStorageTouchHasNothingToMoveUnderAnUnlimitedTtl)
+}
+
+func TestStorage_Touch_AnEntryExactlyTheIntervalOldIsNotWritten(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "read", time.Hour)
+        frozenClock.Advance(30 * time.Minute)
+
+        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || true == touched {
+            t.Fatalf("expected no write at the interval itself, got %t %v", touched, touchErr)
+        }
+
+        frozenClock.Advance(time.Nanosecond)
+
+        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || false == touched {
+            t.Fatalf("expected a write once past the interval, got %t %v", touched, touchErr)
+        }
+    })
+}
+
+func TestStorage_Admit_RefusesALapsedId(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "lapsing", time.Minute)
+        frozenClock.Advance(time.Minute)
+
+        if _, admitErr := storage.Admit(sessionRuntime(), "lapsing", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr || "the session admitted is not stored" != admitErr.Error() {
+            t.Fatalf("expected a lapsed id refused, got %v", admitErr)
+        }
+    })
+}
+
+func TestStorage_Admit_ALapsedEntryNoWriteRemovedHoldsNoPlace(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "lapsing", time.Minute)
+        mustStore(t, storage, "kept", time.Hour)
+        mustStore(t, storage, "newest", time.Hour)
+        mustAdmit(t, storage, "lapsing", "account", bound.Of(3))
+        mustAdmit(t, storage, "kept", "account", bound.Of(3))
+
+        frozenClock.Advance(2 * time.Minute)
+
+        if evictedIds := mustAdmit(t, storage, "newest", "account", bound.Of(2)); 0 != len(evictedIds) {
+            t.Fatalf("expected the lapsed entry to hold no place, got %v evicted", evictedIds)
+        }
+    })
+}
+
+func TestStorage_Admit_KeepsTheOrderOfAdmissionsUnderAClockThatDoesNotMove(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        for _, sessionId := range []string{"c-oldest", "b-middle", "a-newest"} {
+            mustStore(t, storage, sessionId, time.Hour)
+        }
+
+        mustAdmit(t, storage, "c-oldest", "account", bound.Of(2))
+        mustAdmit(t, storage, "b-middle", "account", bound.Of(2))
+
+        if evictedIds := mustAdmit(t, storage, "a-newest", "account", bound.Of(2)); 1 != len(evictedIds) || "c-oldest" != evictedIds[0] {
+            t.Fatalf("expected the first admitted evicted, got %v", evictedIds)
+        }
+    })
+}
+
+func TestStorage_Admit_NeverEvictsTheIdBeingAdmittedPastALoweredLimit(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        for _, sessionId := range []string{"first", "second", "third"} {
+            mustStore(t, storage, sessionId, time.Hour)
+            mustAdmit(t, storage, sessionId, "account", bound.Of(3))
+        }
+
+        if evictedIds := mustAdmit(t, storage, "first", "account", bound.Of(2)); 1 != len(evictedIds) || "second" != evictedIds[0] {
+            t.Fatalf("expected the oldest other than the admitted id evicted, got %v", evictedIds)
+        }
+
+        requireHeld(t, storage, map[string]bool{"first": true, "second": false, "third": true})
+    })
 }

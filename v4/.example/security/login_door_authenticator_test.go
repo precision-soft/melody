@@ -15,7 +15,6 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/.example/entity"
-    "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/presenter"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/route"
@@ -141,7 +140,7 @@ func loginResponseBody(t *testing.T, runtimeInstance melodycontainercontract.Run
     )
     publishSignInSession(t, request)
 
-    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin(), nil)
+    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin())
     if nil != handlerErr {
         t.Fatalf("login handler: %v", handlerErr)
     }
@@ -239,7 +238,7 @@ func TestLoginHandler_ReadsTheJsonCredentialsFromTheBodyAndRefusesAnyOtherBody(t
         request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-form-test", time.Now())})
         publishSignInSession(t, request)
 
-        response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin(), nil)
+        response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin())
         if nil != handlerErr {
             t.Fatalf("login handler: %v", handlerErr)
         }
@@ -370,7 +369,7 @@ func TestLoginHandler_RaisesTheLoginFailureOnRefusedCredentials(t *testing.T) {
     request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-failure-test", time.Now())})
     publishSignInSession(t, request)
 
-    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin(), nil)
+    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin())
     if nil != handlerErr {
         t.Fatalf("login handler: %v", handlerErr)
     }
@@ -494,7 +493,7 @@ func TestLoginHandler_AMissingSessionRefusesTheSignInBeforeTheCredentials(t *tes
     httpRequest := httptest.NewRequest(nethttp.MethodPost, "/login", loginJsonBody(t, "admin", "secret"))
     httpRequest.Header.Set("Content-Type", "application/json")
 
-    response, handlerErr := serveLoginDoor(t, runtimeInstance, melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-no-session-test", time.Now())}), passwordOnlyLogin(), nil)
+    response, handlerErr := serveLoginDoor(t, runtimeInstance, melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-no-session-test", time.Now())}), passwordOnlyLogin())
     if nil != handlerErr {
         t.Fatalf("login handler: %v", handlerErr)
     }
@@ -530,7 +529,7 @@ func postLoginCredentials(t *testing.T, runtimeInstance melodycontainercontract.
     request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-dispatch-test", time.Now())})
     publishSignInSession(t, request)
 
-    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin(), nil)
+    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin())
     if nil != handlerErr {
         t.Fatalf("login handler: %v", handlerErr)
     }
@@ -570,7 +569,7 @@ func (instance *anonymousDoorTokenSource) Resolve(runtimeInstance melodycontaine
     return melodysecurity.NewAnonymousToken(), nil
 }
 
-func serveLoginDoor(t *testing.T, runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, chain security.LoginChain, sessionIndex security.SessionIndexLookup) (melodyhttpcontract.Response, error) {
+func serveLoginDoor(t *testing.T, runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, chain security.LoginChain) (melodyhttpcontract.Response, error) {
     t.Helper()
 
     authenticator := &security.LoginDoorAuthenticator{}
@@ -587,7 +586,6 @@ func serveLoginDoor(t *testing.T, runtimeInstance melodycontainercontract.Runtim
 
                 return account, known, nil
             },
-            sessionIndex,
         ),
         LoginAuthenticator: authenticator,
     })
@@ -682,12 +680,10 @@ type secondFactorLogin struct {
     clock           *melodyclock.FrozenClock
     sessionManager  melodysessioncontract.Manager
     sessionStorage  melodysessioncontract.Storage
-    sessionIndex    repository.UserSessionRepository
 }
 
-func (instance *secondFactorLogin) sessionIndexLookup(runtimeInstance melodycontainercontract.Runtime) (security.SessionIndex, error) {
-    return instance.sessionIndex, nil
-}
+/* exampleSessionCap is the cap the example sets through MELODY_HTTP_SESSION_MAX_PER_ACCOUNT */
+const exampleSessionCap = 5
 
 type secondFactorLoginOptions struct {
     limiter     func(clockInstance melodyclockcontract.Clock) melodyhttpcontract.RateLimiter
@@ -737,7 +733,7 @@ func newSecondFactorLoginWith(t *testing.T, options secondFactorLoginOptions) *s
     }
 
     sessionManagerStorage := melodysession.NewInMemoryStorage(melodysession.InMemoryStorageConfig{})
-    sessionManager := melodysession.NewManager(sessionManagerStorage, melodysession.ManagerConfig{Ttl: bound.Of(time.Hour)})
+    sessionManager := melodysession.NewManager(sessionManagerStorage, melodysession.ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionsPerAccount: bound.Of(exampleSessionCap)})
     melodycontainer.MustRegister[melodysessioncontract.Storage](containerInstance, melodysession.ServiceSessionStorage, func(resolver melodycontainercontract.Resolver) (melodysessioncontract.Storage, error) {
         return sessionManagerStorage, nil
     }, melodycontainer.RegisterOptions{})
@@ -776,11 +772,6 @@ func newSecondFactorLoginWith(t *testing.T, options secondFactorLoginOptions) *s
     )
     if nil != registerClockErr {
         t.Fatalf("register clock: %v", registerClockErr)
-    }
-
-    sessionIndex, sessionIndexErr := repository.NewUserSessionRepository(persistence.NewCatalogStorage(nil), &persistence.CatalogSchema{})
-    if nil != sessionIndexErr {
-        t.Fatalf("new session index: %v", sessionIndexErr)
     }
 
     var limiter melodyhttpcontract.RateLimiter = melodyhttpmiddleware.NewSlidingWindowLimiter("test", secondFactorTestAllowance, 15 * time.Minute, melodyhttpmiddleware.LimiterConfig{Clock: clockInstance})
@@ -828,7 +819,6 @@ func newSecondFactorLoginWith(t *testing.T, options secondFactorLoginOptions) *s
         clock:           clockInstance,
         sessionManager:  sessionManager,
         sessionStorage:  sessionManagerStorage,
-        sessionIndex:    sessionIndex,
     }
 }
 
@@ -844,7 +834,7 @@ func (instance *secondFactorLogin) post(t *testing.T, username string, password 
     request := melodyhttp.NewRequest(httpRequest, instance.runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-second-factor-test", time.Now())})
     _ = melodyhttp.SetRequestSession(request, mustSession(instance.sessionManager.NewSession(exampleTestRuntime())))
 
-    response, handlerErr := serveLoginDoor(t, instance.runtimeInstance, request, instance.authentication, instance.sessionIndexLookup)
+    response, handlerErr := serveLoginDoor(t, instance.runtimeInstance, request, instance.authentication)
     if nil != handlerErr {
         t.Fatalf("login handler: %v", handlerErr)
     }
@@ -1048,8 +1038,8 @@ func TestLoginHandler_TheSignInPastTheCapEndsTheAccountsOldestSession(t *testing
 
     editorSessionId := login.signInAndStore(t, "editor", map[string]string{melodysecurity.DefaultTotpCodeHeaderName: login.currentCode(t)})
 
-    sessionIdList := make([]string, 0, repository.UserSessionCap+1)
-    for range repository.UserSessionCap + 1 {
+    sessionIdList := make([]string, 0, exampleSessionCap+1)
+    for range exampleSessionCap + 1 {
         sessionIdList = append(sessionIdList, login.signInAndStore(t, "user", nil))
     }
 
@@ -1059,7 +1049,7 @@ func TestLoginHandler_TheSignInPastTheCapEndsTheAccountsOldestSession(t *testing
 
     for _, sessionId := range sessionIdList[1:] {
         if nil == mustSession(login.sessionManager.Session(exampleTestRuntime(), sessionId)) {
-            t.Fatalf("expected the account's %d newest sessions kept, %q is gone", repository.UserSessionCap, sessionId)
+            t.Fatalf("expected the account's %d newest sessions kept, %q is gone", exampleSessionCap, sessionId)
         }
     }
 
@@ -1071,8 +1061,8 @@ func TestLoginHandler_TheSignInPastTheCapEndsTheAccountsOldestSession(t *testing
 func TestLogoutHandler_TheSignOutGivesTheSessionsPlaceBack(t *testing.T) {
     login := newSecondFactorLogin(t)
 
-    sessionIdList := make([]string, 0, repository.UserSessionCap)
-    for range repository.UserSessionCap {
+    sessionIdList := make([]string, 0, exampleSessionCap)
+    for range exampleSessionCap {
         sessionIdList = append(sessionIdList, login.signInAndStore(t, "user", nil))
     }
 
@@ -1081,8 +1071,13 @@ func TestLogoutHandler_TheSignOutGivesTheSessionsPlaceBack(t *testing.T) {
     logoutRequest := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/logout/", nil), login.runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("logout-test", time.Now())})
     _ = melodyhttp.SetRequestSession(logoutRequest, mustSession(login.sessionManager.Session(exampleTestRuntime(), signedOutSessionId)))
 
-    if _, logoutErr := security.NewSessionLogoutHandler(login.sessionIndexLookup).Logout(login.runtimeInstance, logoutRequest, melodysecuritycontract.LogoutInput{}); nil != logoutErr {
+    if _, logoutErr := security.NewSessionLogoutHandler().Logout(login.runtimeInstance, logoutRequest, melodysecuritycontract.LogoutInput{}); nil != logoutErr {
         t.Fatalf("logout handler: %v", logoutErr)
+    }
+
+    /* what the sign-out door does once the handler answered */
+    if deleteErr := login.sessionManager.DeleteSession(exampleTestRuntime(), signedOutSessionId); nil != deleteErr {
+        t.Fatalf("delete session: %v", deleteErr)
     }
 
     login.signInAndStore(t, "user", nil)
@@ -1100,14 +1095,14 @@ func TestLoginHandler_SigningInAgainRetiresThePlaceOfTheRotatedSession(t *testin
     otherSessionId := login.signInAndStore(t, "user", nil)
 
     sessionInstance := mustSession(login.sessionManager.NewSession(exampleTestRuntime()))
-    for range repository.UserSessionCap + 1 {
+    for range exampleSessionCap + 1 {
         httpRequest := httptest.NewRequest(nethttp.MethodPost, "/login", bytes.NewBufferString(`{"username":"user","password":"user"}`))
         httpRequest.Header.Set("Content-Type", "application/json")
 
         request := melodyhttp.NewRequest(httpRequest, login.runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-again-test", time.Now())})
         _ = melodyhttp.SetRequestSession(request, sessionInstance)
 
-        response, handlerErr := serveLoginDoor(t, login.runtimeInstance, request, login.authentication, login.sessionIndexLookup)
+        response, handlerErr := serveLoginDoor(t, login.runtimeInstance, request, login.authentication)
         if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
             t.Fatalf("expected the sign-in answered 200, got %v, %v", response, handlerErr)
         }
@@ -1126,16 +1121,14 @@ func TestLoginHandler_SigningInAgainRetiresThePlaceOfTheRotatedSession(t *testin
 func TestLoginHandler_ASessionThatEndedElsewhereGivesItsPlaceBack(t *testing.T) {
     login := newSecondFactorLogin(t)
 
-    sessionIdList := make([]string, 0, repository.UserSessionCap)
-    for range repository.UserSessionCap {
+    sessionIdList := make([]string, 0, exampleSessionCap)
+    for range exampleSessionCap {
         sessionIdList = append(sessionIdList, login.signInAndStore(t, "user", nil))
     }
 
-    if deleteErr := login.sessionStorage.Delete(exampleTestRuntime(), sessionIdList[2]); nil != deleteErr {
+    if deleteErr := login.sessionStorage.Delete(exampleTestRuntime(), sessionIdList[2], melodysessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected error lapsing the session: %v", deleteErr)
     }
-
-    login.clock.Advance(repository.UserSessionAdmissionGrace)
 
     login.signInAndStore(t, "user", nil)
 
@@ -1149,8 +1142,8 @@ func TestLoginHandler_ASessionThatEndedElsewhereGivesItsPlaceBack(t *testing.T) 
 func TestLoginHandler_SignInsNotYetStoredStillMeetTheCap(t *testing.T) {
     login := newSecondFactorLogin(t)
 
-    pendingList := make([]melodysessioncontract.Session, 0, repository.UserSessionCap+2)
-    for range repository.UserSessionCap + 2 {
+    pendingList := make([]melodysessioncontract.Session, 0, exampleSessionCap+2)
+    for range exampleSessionCap + 2 {
         response, sessionInstance := login.post(t, "user", "user", nil)
         requireLoginAnswer(t, response, nethttp.StatusOK)
 
@@ -1164,8 +1157,8 @@ func TestLoginHandler_SignInsNotYetStoredStillMeetTheCap(t *testing.T) {
         }
     }
 
-    if repository.UserSessionCap != storedCount {
-        t.Fatalf("expected %d of the account's sessions stored, got %d", repository.UserSessionCap, storedCount)
+    if exampleSessionCap != storedCount {
+        t.Fatalf("expected %d of the account's sessions stored, got %d", exampleSessionCap, storedCount)
     }
 }
 
@@ -1276,7 +1269,7 @@ func TestLoginHandler_RefusesAFormBodyWithoutAnnouncingAFailedSignIn(t *testing.
     request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-form-refused-test", time.Now())})
     publishSignInSession(t, request)
 
-    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin(), nil)
+    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin())
     if nil != handlerErr {
         t.Fatalf("login handler: %v", handlerErr)
     }
@@ -1306,7 +1299,7 @@ func TestLoginHandler_RotatesTheSessionIdAndRetiresThePreLoginOne(t *testing.T) 
     request := melodyhttp.NewRequest(httpRequest, login.runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-rotation-test", time.Now())})
     _ = melodyhttp.SetRequestSession(request, mustSession(login.sessionManager.Session(exampleTestRuntime(), preLoginId)))
 
-    response, handlerErr := serveLoginDoor(t, login.runtimeInstance, request, login.authentication, login.sessionIndexLookup)
+    response, handlerErr := serveLoginDoor(t, login.runtimeInstance, request, login.authentication)
     if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected the sign-in answered 200, got %v, %v", response, handlerErr)
     }
@@ -1336,7 +1329,7 @@ func TestLoginHandler_AnswersABodyPastTheLimit413(t *testing.T) {
     request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-body-limit-test", time.Now())})
     publishSignInSession(t, request)
 
-    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin(), nil)
+    response, handlerErr := serveLoginDoor(t, runtimeInstance, request, passwordOnlyLogin())
     if nil != handlerErr {
         t.Fatalf("login handler: %v", handlerErr)
     }

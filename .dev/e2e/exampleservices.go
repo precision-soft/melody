@@ -122,6 +122,9 @@ func exampleProcessServiceInventoryOf(major exampleMajor) map[string]processServ
 
         /* the fourth major's collaborators take the connection, which holds the client, so no client is registered */
         delete(inventory, "service.rueidis.client")
+
+        /* the fourth major's framework session storage caps the sessions per account */
+        delete(inventory, "service.example.user_session_repository")
     }
 
     return inventory

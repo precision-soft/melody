@@ -339,6 +339,40 @@ func (instance *CompiledFirewall) Login(
     request httpcontract.Request,
     input securitycontract.LoginInput,
 ) (*securitycontract.LoginResult, error) {
+    result, err := instance.runLoginHandler(runtimeInstance, request, input)
+    if nil != err {
+        return nil, err
+    }
+
+    if dispatchErr := instance.announceLoginSuccess(runtimeInstance, request, result); nil != dispatchErr {
+        return nil, dispatchErr
+    }
+
+    return result, nil
+}
+
+/* announceLoginSuccess dispatches security.login.success and closes the result's response body when the dispatch fails. */
+func (instance *CompiledFirewall) announceLoginSuccess(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+    result *securitycontract.LoginResult,
+) error {
+    dispatchErr := instance.dispatchLoginSuccess(runtimeInstance, request, result.Token)
+    if nil != dispatchErr {
+        http.CloseDiscardedResponseBody(result.Response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
+
+        return dispatchErr
+    }
+
+    return nil
+}
+
+/* runLoginHandler is Login without security.login.success, so the login door admits the session before the event. */
+func (instance *CompiledFirewall) runLoginHandler(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+    input securitycontract.LoginInput,
+) (*securitycontract.LoginResult, error) {
     /* a firewall with no login path holds no handler, and Login is exported, so a typed nil must not reach the call below */
     if true == internal.IsNilInterface(instance.loginHandler) {
         return nil, exception.NewError(
@@ -397,13 +431,6 @@ func (instance *CompiledFirewall) Login(
             },
             nil,
         )
-    }
-
-    dispatchErr := instance.dispatchLoginSuccess(runtimeInstance, request, result.Token)
-    if nil != dispatchErr {
-        http.CloseDiscardedResponseBody(result.Response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
-
-        return nil, dispatchErr
     }
 
     return result, nil

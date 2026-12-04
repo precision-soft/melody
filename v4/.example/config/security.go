@@ -234,7 +234,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
                 Path:          route.LoginDoorPattern,
                 Name:          route.LoginDoorName,
                 Attributes:    melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic),
-                Handler:       security.NewSessionLoginHandler(sessionUserLookup, sessionIndexLookup),
+                Handler:       security.NewSessionLoginHandler(sessionUserLookup),
                 Authenticator: &instance.loginDoorAuthenticator,
                 Limiter:       &instance.loginDoorLimiter,
                 LimiterConfig: melodyhttpmiddleware.RateLimitConfig{
@@ -247,7 +247,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
                 Path:       route.LogoutPattern,
                 Name:       route.LogoutName,
                 Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic),
-                Handler:    security.NewSessionLogoutHandler(sessionIndexLookup),
+                Handler:    security.NewSessionLogoutHandler(),
             },
             /* the default origin mode checks every unsafe request riding the session; the token route serves a client that renders no page */
             Csrf: melodysecurityconfig.FirewallCsrfConfig{
@@ -268,11 +268,6 @@ func sessionUserLookup(runtimeInstance melodycontainercontract.Runtime, userId s
     }
 
     return userRepository.FindById(runtimeInstance.Context(), userId)
-}
-
-/* sessionIndexLookup resolves the index of the sessions each account holds, which the sign-in doors keep under its cap and the sign-out doors release */
-func sessionIndexLookup(runtimeInstance melodycontainercontract.Runtime) (security.SessionIndex, error) {
-    return melodyruntime.FromRuntime[repository.UserSessionRepository](runtimeInstance, repository.ServiceUserSessionRepository)
 }
 
 /* i18nGreetingPublicPattern opens the i18n prefix under each locale the greeting route serves, spelled from the route's own list so the rule and the route cannot drift apart */

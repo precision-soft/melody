@@ -16,16 +16,14 @@ import (
 )
 
 /* NewSessionLoginHandler is what the firewall's sign-in door runs once it authenticated the credentials. It writes the session of the token from the account the lookup reads, not from the token: the session carries the account's roles and the credential version of its password hash, which SessionTokenResolver checks on every later request. */
-func NewSessionLoginHandler(lookupUser SessionUserLookup, sessionIndex SessionIndexLookup) melodysecuritycontract.LoginHandler {
+func NewSessionLoginHandler(lookupUser SessionUserLookup) melodysecuritycontract.LoginHandler {
     return &sessionLoginHandler{
-        lookupUser:   lookupUser,
-        sessionIndex: sessionIndex,
+        lookupUser: lookupUser,
     }
 }
 
 type sessionLoginHandler struct {
-    lookupUser   SessionUserLookup
-    sessionIndex SessionIndexLookup
+    lookupUser SessionUserLookup
 }
 
 func (instance *sessionLoginHandler) Login(
@@ -65,17 +63,12 @@ func (instance *sessionLoginHandler) Login(
         )
     }
 
-    /* the door rotated the id before this handler ran, against session fixation, and hands over the one it retired; the session on the request is the one the response emits */
+    /* the door rotated the id before this handler ran, against session fixation; the session on the request is the one the response emits */
     rotatedSession := sessionInstance
 
     rotatedSession.Set(SessionKeySecurityUserId, userIdentifier)
     rotatedSession.Set(SessionKeySecurityRoles, append([]string{}, user.Roles...))
     rotatedSession.Set(SessionKeySecurityCredentialVersion, SessionCredentialVersion(user.Password))
-
-    /* past the cap the account's oldest session ends here; a refused admission has cleared the rotated session, so the refusal opens nothing */
-    if admitErr := AdmitSession(runtimeInstance, instance.sessionIndex, userIdentifier, input.PreviousSessionId, rotatedSession); nil != admitErr {
-        return nil, admitErr
-    }
 
     redirectUrl, _ := melodyhttp.UrlGeneratorMustFromRuntime(runtimeInstance).GeneratePath(LandingPageName(user.Roles), melodyhttpcontract.PathOptions{})
 

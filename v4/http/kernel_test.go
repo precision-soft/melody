@@ -953,7 +953,7 @@ func (instance *failingSessionStorage) Save(runtimeInstance containercontract.Ru
     return exception.NewError("session backend down", nil, nil)
 }
 
-func (instance *failingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *failingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return exception.NewError("session backend down", nil, nil)
 }
 
@@ -1153,7 +1153,7 @@ func (instance *panicOnceSessionStorage) Save(runtimeInstance containercontract.
     return nil
 }
 
-func (instance *panicOnceSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *panicOnceSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return nil
 }
 
@@ -1486,7 +1486,7 @@ func (instance *loadFailingSessionStorage) Save(runtimeInstance containercontrac
     return nil
 }
 
-func (instance *loadFailingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *loadFailingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return nil
 }
 
@@ -5762,10 +5762,10 @@ func (instance *operationCountingSessionStorage) Save(runtimeInstance containerc
     return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *operationCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *operationCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     atomic.AddInt64(&instance.deletes, 1)
 
-    return instance.Storage.Delete(runtimeInstance, sessionId)
+    return instance.Storage.Delete(runtimeInstance, sessionId, options)
 }
 
 func TestKernel_ARouteThatNeverReadsTheSessionCostsTheStorageNothing(t *testing.T) {
@@ -5858,7 +5858,7 @@ func (instance *outageCountingSessionStorage) Save(runtimeInstance containercont
     return nil
 }
 
-func (instance *outageCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *outageCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     atomic.AddInt64(&instance.deleteCalls, 1)
 
     return nil
@@ -6694,5 +6694,160 @@ func TestKernel_TheSingletonsTheRequestPathBuildsFirstReadKindRequest(t *testing
         if containercontract.KindRequest != recorder.kindOf(serviceName) {
             t.Fatalf("expected %s, first built on the request path, to read kind request, got %s", serviceName, recorder.kindOf(serviceName))
         }
+    }
+}
+
+func (instance *failingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *failingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *panicOnceSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *panicOnceSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *loadFailingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *loadFailingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *operationCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *operationCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *outageCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *outageCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *erroringSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+    return instance.inner.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *erroringSessionManager) SlidingExpiry() bool {
+    return instance.inner.SlidingExpiry()
+}
+
+func (instance *erroringSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    return instance.inner.AdmitSession(runtimeInstance, sessionInstance, account)
+}
+
+func (instance *typedNilReturningSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+    return instance.delegate.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *typedNilReturningSessionManager) SlidingExpiry() bool {
+    return instance.delegate.SlidingExpiry()
+}
+
+func (instance *typedNilReturningSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    return instance.delegate.AdmitSession(runtimeInstance, sessionInstance, account)
+}
+
+func (instance *failingSaveSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+    return instance.inner.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *failingSaveSessionManager) SlidingExpiry() bool {
+    return instance.inner.SlidingExpiry()
+}
+
+func (instance *failingSaveSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    return instance.inner.AdmitSession(runtimeInstance, sessionInstance, account)
+}
+
+type touchCountingSessionStorage struct {
+    sessioncontract.Storage
+    touches  int64
+    touchErr error
+}
+
+func (instance *touchCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    atomic.AddInt64(&instance.touches, 1)
+
+    if nil != instance.touchErr {
+        return false, instance.touchErr
+    }
+
+    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func newTouchCountingSessionManager(t *testing.T, touchErr error) (sessioncontract.Manager, *touchCountingSessionStorage) {
+    t.Helper()
+
+    storage := &touchCountingSessionStorage{Storage: session.NewInMemoryStorage(session.InMemoryStorageConfig{}), touchErr: touchErr}
+    if saveErr := storage.Storage.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{"userId": "u-1"}, bound.Of(time.Minute)); nil != saveErr {
+        t.Fatalf("unexpected error seeding the session: %v", saveErr)
+    }
+
+    return session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute), SlidingExpiry: true, TouchInterval: bound.Of(time.Second)}), storage
+}
+
+func TestKernel_ARequestThatOnlyReadsItsSessionTouchesItOnce(t *testing.T) {
+    sessionManager, storage := newTouchCountingSessionManager(t, nil)
+
+    served := serveOverSessionManager(t, sessionManager, "/page", true)
+
+    if nethttp.StatusOK != served.recorder.Code || 1 != atomic.LoadInt64(&storage.touches) {
+        t.Fatalf("expected one touch and 200, got %d touches and %d", storage.touches, served.recorder.Code)
+    }
+
+    if "" != served.recorder.Header().Get("Set-Cookie") {
+        t.Fatalf("expected the touch to leave the cookie alone, got %q", served.recorder.Header().Get("Set-Cookie"))
+    }
+}
+
+func TestKernel_ARequestThatNeverReadsItsSessionTouchesNothing(t *testing.T) {
+    sessionManager, storage := newTouchCountingSessionManager(t, nil)
+
+    serveOverSessionManager(t, sessionManager, "/quiet", true)
+
+    if 0 != atomic.LoadInt64(&storage.touches) {
+        t.Fatalf("expected no touch, got %d", storage.touches)
+    }
+}
+
+func TestKernel_ARequestWithoutTheCookieTouchesNothing(t *testing.T) {
+    sessionManager, storage := newTouchCountingSessionManager(t, nil)
+
+    serveOverSessionManager(t, sessionManager, "/page", false)
+
+    if 0 != atomic.LoadInt64(&storage.touches) {
+        t.Fatalf("expected no touch for a minted session, got %d", storage.touches)
+    }
+}
+
+func TestKernel_AFailedTouchLeavesTheResponseAndTheCookieAsTheyWere(t *testing.T) {
+    sessionManager, storage := newTouchCountingSessionManager(t, errors.New("session store is down"))
+
+    served := serveOverSessionManager(t, sessionManager, "/page", true)
+
+    if 1 != atomic.LoadInt64(&storage.touches) {
+        t.Fatalf("expected the touch attempted, got %d", storage.touches)
+    }
+
+    if nethttp.StatusOK != served.recorder.Code || "ok" != served.recorder.Body.String() {
+        t.Fatalf("expected the handler's response, got %d %q", served.recorder.Code, served.recorder.Body.String())
+    }
+
+    if "" != served.recorder.Header().Get("Set-Cookie") || 0 != served.errorRecords {
+        t.Fatalf("expected no cookie and no error record, got %q and %d", served.recorder.Header().Get("Set-Cookie"), served.errorRecords)
     }
 }

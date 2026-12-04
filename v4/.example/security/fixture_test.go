@@ -119,41 +119,6 @@ func budgetRequestWithHeader(t *testing.T, password string, headerName string) m
     return request
 }
 
-type sessionAdmission struct {
-    userId            string
-    previousSessionId string
-    sessionId         string
-    createdAt         time.Time
-}
-
-type recordingSessionIndex struct {
-    admitErr     error
-    admittedList     []sessionAdmission
-    releasedList     []string
-    releasedContexts []context.Context
-}
-
-func (instance *recordingSessionIndex) Admit(ctx context.Context, userId string, previousSessionId string, sessionId string, createdAt time.Time, sessionLive func(sessionId string) (bool, error), release func(sessionId string) error) error {
-    if nil != instance.admitErr {
-        return instance.admitErr
-    }
-
-    instance.admittedList = append(instance.admittedList, sessionAdmission{userId: userId, previousSessionId: previousSessionId, sessionId: sessionId, createdAt: createdAt})
-
-    return nil
-}
-
-func (instance *recordingSessionIndex) Release(ctx context.Context, sessionId string) error {
-    instance.releasedList = append(instance.releasedList, sessionId)
-    instance.releasedContexts = append(instance.releasedContexts, ctx)
-
-    return nil
-}
-
-func (instance *recordingSessionIndex) lookup(runtimeInstance melodycontainercontract.Runtime) (SessionIndex, error) {
-    return instance, nil
-}
-
 var sessionAdmissionTestInstant = time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
 
 func registerAdmissionClock(t *testing.T, containerInstance melodycontainercontract.Container) {

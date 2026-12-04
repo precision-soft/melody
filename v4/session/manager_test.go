@@ -3,6 +3,7 @@ package session
 import (
     "context"
     "errors"
+    "fmt"
     "strings"
     "sync"
     "sync/atomic"
@@ -29,7 +30,7 @@ func (instance *nilMapStorage) Save(runtimeInstance containercontract.Runtime, s
     return nil
 }
 
-func (instance *nilMapStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *nilMapStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return nil
 }
 
@@ -51,7 +52,7 @@ func (instance *ttlRecordingStorage) Save(runtimeInstance containercontract.Runt
     return nil
 }
 
-func (instance *ttlRecordingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *ttlRecordingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return nil
 }
 
@@ -71,7 +72,7 @@ func (instance *probeFailingStorage) Save(runtimeInstance containercontract.Runt
     return nil
 }
 
-func (instance *probeFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *probeFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return nil
 }
 
@@ -91,7 +92,7 @@ func (instance *writeFailingStorage) Save(runtimeInstance containercontract.Runt
     return errWriteStorageUnavailable
 }
 
-func (instance *writeFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *writeFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return errWriteStorageUnavailable
 }
 
@@ -173,7 +174,7 @@ func (instance *deleteFailingStorage) Save(runtimeInstance containercontract.Run
     return nil
 }
 
-func (instance *deleteFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *deleteFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return exception.NewError("the probe storage refuses to delete", nil, nil)
 }
 
@@ -838,7 +839,17 @@ func (instance *closeCountingStorage) Save(containercontract.Runtime, string, ma
     return nil
 }
 
-func (instance *closeCountingStorage) Delete(containercontract.Runtime, string) error { return nil }
+func (instance *closeCountingStorage) Delete(containercontract.Runtime, string, sessioncontract.DeleteOptions) error {
+    return nil
+}
+
+func (instance *closeCountingStorage) Touch(containercontract.Runtime, string, bound.Duration, time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *closeCountingStorage) Admit(containercontract.Runtime, string, string, sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
 
 func (instance *closeCountingStorage) CloseWithContext(closeContext context.Context) error {
     instance.closeCount++
@@ -979,8 +990,8 @@ func (instance *blockingSaveStorage) Save(runtimeInstance containercontract.Runt
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *blockingSaveStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
-    return instance.inner.Delete(runtimeInstance, sessionId)
+func (instance *blockingSaveStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *blockingSaveStorage) CloseWithContext(closeContext context.Context) error {
@@ -1052,8 +1063,8 @@ func (instance *heldSaveStorage) Save(runtimeInstance containercontract.Runtime,
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *heldSaveStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
-    return instance.inner.Delete(runtimeInstance, sessionId)
+func (instance *heldSaveStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *heldSaveStorage) CloseWithContext(closeContext context.Context) error {
@@ -1363,8 +1374,8 @@ func (instance *removingFailingStorage) Save(runtimeInstance containercontract.R
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *removingFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
-    _ = instance.inner.Delete(runtimeInstance, sessionId)
+func (instance *removingFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
+    _ = instance.inner.Delete(runtimeInstance, sessionId, options)
 
     return exception.NewError("the probe storage removed the entry and failed to flush", nil, nil)
 }
@@ -1390,7 +1401,7 @@ func (instance *keepingFailingStorage) Save(runtimeInstance containercontract.Ru
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *keepingFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *keepingFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return exception.NewError("the probe storage refuses to delete", nil, nil)
 }
 
@@ -1551,8 +1562,8 @@ func (instance *readCountingStorage) Save(runtimeInstance containercontract.Runt
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *readCountingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
-    return instance.inner.Delete(runtimeInstance, sessionId)
+func (instance *readCountingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *readCountingStorage) CloseWithContext(closeContext context.Context) error {
@@ -1578,7 +1589,7 @@ func TestManager_ALogoutOfAnEntryThatVanishedUnderneathStillBuriesIt(t *testing.
     seeded := seededSessionOf(t, manager)
     inFlight := mustSession(manager.Session(sessionRuntime(), seeded.Id()))
 
-    if deleteErr := storage.Delete(sessionRuntime(), seeded.Id()); nil != deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), seeded.Id(), sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected error evicting the entry: %v", deleteErr)
     }
 
@@ -1610,10 +1621,10 @@ func (instance *deleteCountingStorage) Save(runtimeInstance containercontract.Ru
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *deleteCountingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *deleteCountingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     instance.deletes++
 
-    return instance.inner.Delete(runtimeInstance, sessionId)
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *deleteCountingStorage) CloseWithContext(closeContext context.Context) error {
@@ -1865,7 +1876,7 @@ func (instance *storageCallCountingStorage) Save(runtimeInstance containercontra
     return nil
 }
 
-func (instance *storageCallCountingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *storageCallCountingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     instance.deleteCalls++
 
     return nil
@@ -2329,7 +2340,7 @@ func (instance *burialProbeStorage) Save(runtimeInstance containercontract.Runti
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *burialProbeStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *burialProbeStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     ctx := runtimeInstance.Context()
     instance.deleteEntered <- struct{}{}
 
@@ -2337,7 +2348,7 @@ func (instance *burialProbeStorage) Delete(runtimeInstance containercontract.Run
         return errors.New("the removal failed")
     }
 
-    if removeErr := instance.inner.Delete(sessionRuntime(), sessionId); nil != removeErr {
+    if removeErr := instance.inner.Delete(sessionRuntime(), sessionId, options); nil != removeErr {
         return removeErr
     }
 
@@ -2621,10 +2632,10 @@ func (instance *cancellingProbeStorage) Load(runtimeInstance containercontract.R
     return data, exists, err
 }
 
-func (instance *cancellingProbeStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *cancellingProbeStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     instance.deleteCalls.Add(1)
 
-    return instance.InMemoryStorage.Delete(runtimeInstance, sessionId)
+    return instance.InMemoryStorage.Delete(runtimeInstance, sessionId, options)
 }
 
 func TestManager_RegenerateSessionCutBeforeTheRemovalLeavesTheSessionIntact(t *testing.T) {
@@ -2707,4 +2718,639 @@ func TestContextEndedError_NamesTheSessionReferenceUnderItsOneKey(t *testing.T) 
     if _, named := exception.FromError(contextEndedError(ctx, "Manager.SaveSession", "")).Context()["sessionReference"]; true == named {
         t.Fatal("expected no reference without a session id")
     }
+}
+
+func (instance *nilMapStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *nilMapStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *ttlRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *ttlRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *probeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *probeFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *writeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *writeFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *deleteFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *deleteFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *blockingSaveStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *blockingSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *heldSaveStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *heldSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *removingFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *removingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *keepingFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *keepingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *readCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *readCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *deleteCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *deleteCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *storageCallCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *storageCallCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *burialProbeStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *burialProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *cancellingProbeStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *cancellingProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *declaredBoundManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+    return instance.Manager.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *declaredBoundManager) SlidingExpiry() bool {
+    return instance.Manager.SlidingExpiry()
+}
+
+func (instance *declaredBoundManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    return instance.Manager.AdmitSession(runtimeInstance, sessionInstance, account)
+}
+
+type touchCountingStorage struct {
+    *InMemoryStorage
+    touchCalls  int64
+    touchWrites int64
+}
+
+func (instance *touchCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    atomic.AddInt64(&instance.touchCalls, 1)
+
+    touched, touchErr := instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
+    if true == touched {
+        atomic.AddInt64(&instance.touchWrites, 1)
+    }
+
+    return touched, touchErr
+}
+
+func newSlidingManager(frozenClock *clock.FrozenClock, sliding bool) (*Manager, *touchCountingStorage) {
+    storage := &touchCountingStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})}
+
+    config := ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, SlidingExpiry: sliding}
+    if true == sliding {
+        config.TouchInterval = bound.Of(10 * time.Minute)
+    }
+
+    return NewManager(storage, config), storage
+}
+
+func storedSession(t *testing.T, manager *Manager) sessioncontract.Session {
+    t.Helper()
+
+    minted := mustSession(manager.NewSession(sessionRuntime()))
+    minted.Set("userId", "u-1")
+
+    if saveErr := manager.SaveSession(sessionRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    return mustSession(manager.Session(sessionRuntime(), minted.Id()))
+}
+
+func TestManager_TouchSession_ExtendsAReadOnlySessionPastItsOriginalExpiry(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager, _ := newSlidingManager(frozenClock, true)
+
+    loaded := storedSession(t, manager)
+    frozenClock.Advance(time.Hour - time.Second)
+
+    if touchErr := manager.TouchSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), loaded.Id()))); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    frozenClock.Advance(2 * time.Second)
+
+    if stillThere := mustSession(manager.Session(sessionRuntime(), loaded.Id())); nil == stillThere {
+        t.Fatal("expected the touched session alive past its original expiry")
+    }
+}
+
+func TestManager_TouchSession_WithSlidingOffWritesNothing(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager, storage := newSlidingManager(frozenClock, false)
+
+    loaded := storedSession(t, manager)
+    frozenClock.Advance(50 * time.Minute)
+
+    if touchErr := manager.TouchSession(sessionRuntime(), loaded); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    if 0 != atomic.LoadInt64(&storage.touchCalls) {
+        t.Fatalf("expected no storage call with sliding off, got %d", storage.touchCalls)
+    }
+}
+
+func TestManager_TouchSession_WithinTheTouchIntervalWritesNothing(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager, storage := newSlidingManager(frozenClock, true)
+
+    loaded := storedSession(t, manager)
+    frozenClock.Advance(5 * time.Minute)
+
+    if touchErr := manager.TouchSession(sessionRuntime(), loaded); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    if 0 != atomic.LoadInt64(&storage.touchWrites) {
+        t.Fatalf("expected no write within the interval, got %d", storage.touchWrites)
+    }
+
+    frozenClock.Advance(6 * time.Minute)
+
+    if touchErr := manager.TouchSession(sessionRuntime(), loaded); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    if 1 != atomic.LoadInt64(&storage.touchWrites) {
+        t.Fatalf("expected one write past the interval, got %d", storage.touchWrites)
+    }
+}
+
+func TestManager_TouchSession_SkipsAMintedAModifiedAndAClearedSession(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager, storage := newSlidingManager(frozenClock, true)
+
+    minted := mustSession(manager.NewSession(sessionRuntime()))
+    modified := storedSession(t, manager)
+    modified.Set("cart", 1)
+    cleared := storedSession(t, manager)
+    cleared.Clear()
+
+    for _, sessionInstance := range []sessioncontract.Session{minted, modified, cleared} {
+        if touchErr := manager.TouchSession(sessionRuntime(), sessionInstance); nil != touchErr {
+            t.Fatalf("unexpected touch error: %v", touchErr)
+        }
+    }
+
+    if 0 != atomic.LoadInt64(&storage.touchCalls) {
+        t.Fatalf("expected no storage call, got %d", storage.touchCalls)
+    }
+}
+
+func TestManager_TouchSession_NeverResurrectsADeletedOrRotatedId(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager, storage := newSlidingManager(frozenClock, true)
+
+    deleted := storedSession(t, manager)
+    heldCopy := mustSession(manager.Session(sessionRuntime(), deleted.Id()))
+    if deleteErr := manager.DeleteSession(sessionRuntime(), deleted.Id()); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    rotated := storedSession(t, manager)
+    rotatedCopy := mustSession(manager.Session(sessionRuntime(), rotated.Id()))
+    if _, rotateErr := manager.RegenerateSession(sessionRuntime(), rotated); nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    frozenClock.Advance(time.Minute)
+
+    for _, heldSession := range []sessioncontract.Session{heldCopy, rotatedCopy} {
+        if touchErr := manager.TouchSession(sessionRuntime(), heldSession); nil != touchErr {
+            t.Fatalf("unexpected touch error: %v", touchErr)
+        }
+
+        if _, exists, _ := storage.Load(sessionRuntime(), heldSession.Id()); true == exists {
+            t.Fatalf("expected the touch to bring nothing back for %s", heldSession.Id())
+        }
+    }
+
+    if 0 != atomic.LoadInt64(&storage.touchCalls) {
+        t.Fatalf("expected the buried ids never to reach the storage, got %d", storage.touchCalls)
+    }
+}
+
+func TestNewManager_RefusesATouchIntervalWithSlidingOff(t *testing.T) {
+    assertSessionFieldPanic(t, "the touch interval is set with sliding expiry off", "ManagerConfig.TouchInterval", func() {
+        NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{TouchInterval: bound.Of(time.Minute)})
+    })
+}
+
+func TestNewManager_RefusesSlidingOverAnUnlimitedTtl(t *testing.T) {
+    assertSessionFieldPanic(t, "sliding expiry has nothing to slide under an unlimited ttl", "ManagerConfig.SlidingExpiry", func() {
+        NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.UnlimitedDuration(), SlidingExpiry: true})
+    })
+}
+
+func TestNewManager_RefusesATouchIntervalNotBelowTheTtl(t *testing.T) {
+    for _, touchInterval := range []time.Duration{time.Hour, 2 * time.Hour} {
+        assertSessionFieldPanic(t, "the touch interval is not below the ttl", "ManagerConfig.TouchInterval", func() {
+            NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), SlidingExpiry: true, TouchInterval: bound.Of(touchInterval)})
+        })
+    }
+
+    NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), SlidingExpiry: true, TouchInterval: bound.Of(time.Hour - time.Second)})
+}
+
+func TestNewManager_AnAbsentTouchIntervalIsHalfTheTtl(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), SlidingExpiry: true})
+
+    if 30*time.Minute != manager.touchInterval {
+        t.Fatalf("expected half the ttl, got %s", manager.touchInterval)
+    }
+}
+
+func TestNewManager_MaxSessionsPerAccountDefaultsToTenAndAdmitsUnlimited(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{})
+    if limit, isSet := manager.maxPerAccount.Value(); false == isSet || DefaultMaxSessionsPerAccount != limit {
+        t.Fatalf("expected the default cap, got %s", manager.maxPerAccount)
+    }
+
+    unlimited := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{MaxSessionsPerAccount: bound.UnlimitedCount()})
+    if false == unlimited.maxPerAccount.IsUnlimited() {
+        t.Fatalf("expected no cap, got %s", unlimited.maxPerAccount)
+    }
+
+    assertSessionFieldPanic(t, "the limit is below its minimum", "ManagerConfig.MaxSessionsPerAccount", func() {
+        NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{MaxSessionsPerAccount: bound.Of(0)})
+    })
+}
+
+func signIn(t *testing.T, manager *Manager, account string) sessioncontract.Session {
+    t.Helper()
+
+    signedIn := mustSession(manager.NewSession(sessionRuntime()))
+    signedIn.Set("userId", account)
+
+    if admitErr := manager.AdmitSession(sessionRuntime(), signedIn, account); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    return signedIn
+}
+
+func TestManager_AdmitSession_PastTheCapRemovesTheAccountsOldestAndBuriesIt(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), ManagerConfig{Clock: frozenClock, MaxSessionsPerAccount: bound.Of(2)})
+
+    oldest := signIn(t, manager, "u-1")
+    heldCopy := mustSession(manager.Session(sessionRuntime(), oldest.Id()))
+    signIn(t, manager, "u-1")
+    newest := signIn(t, manager, "u-1")
+
+    if nil != mustSession(manager.Session(sessionRuntime(), oldest.Id())) {
+        t.Fatal("expected the oldest session ended")
+    }
+
+    if nil == mustSession(manager.Session(sessionRuntime(), newest.Id())) {
+        t.Fatal("expected the newest session kept")
+    }
+
+    heldCopy.Set("cart", 1)
+
+    if saveErr := manager.SaveSession(sessionRuntime(), heldCopy); false == errors.Is(saveErr, ErrSessionDeleted) {
+        t.Fatalf("expected the evicted session refused as deleted, got %v", saveErr)
+    }
+}
+
+func TestManager_AdmitSession_StoresTheSessionBeforeTheIndexNamesIt(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{})
+
+    signedIn := signIn(t, manager, "u-1")
+
+    loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+    if nil == loaded || "u-1" != loaded.(*Session).accountOf() || true == loaded.Has(SessionKeyAccount) {
+        t.Fatalf("expected the admitted session stored with its account, outside its values, got %v", loaded)
+    }
+
+    if admitErr := manager.AdmitSession(sessionRuntime(), loaded, ""); nil == admitErr {
+        t.Fatal("expected an empty account refused")
+    }
+}
+
+func TestManager_AdmitSession_TwoConcurrentSignInsOfOneAccountNeverHoldOneMoreThanTheCap(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, clock.NewSystemClock())
+        manager := NewManager(storage, ManagerConfig{MaxSessionsPerAccount: bound.Of(3), OwnsStorage: true})
+        defer manager.CloseWithContext(context.Background())
+
+        signedIn := make([]sessioncontract.Session, 12)
+
+        var waitGroup sync.WaitGroup
+        for index := range signedIn {
+            waitGroup.Add(1)
+
+            go func() {
+                defer waitGroup.Done()
+
+                minted := mustSession(manager.NewSession(sessionRuntime()))
+                minted.Set("userId", "u-1")
+
+                if admitErr := manager.AdmitSession(sessionRuntime(), minted, "u-1"); nil != admitErr {
+                    t.Errorf("unexpected admit error: %v", admitErr)
+                }
+
+                signedIn[index] = minted
+            }()
+        }
+
+        waitGroup.Wait()
+
+        held := 0
+        for _, sessionInstance := range signedIn {
+            if _, exists, _ := storage.Load(sessionRuntime(), sessionInstance.Id()); true == exists {
+                held++
+            }
+        }
+
+        if 3 != held {
+            t.Fatalf("expected the cap of 3 held, got %d", held)
+        }
+
+        for range 3 {
+            signIn(t, manager, "u-1")
+        }
+
+        for _, sessionInstance := range signedIn {
+            if _, exists, _ := storage.Load(sessionRuntime(), sessionInstance.Id()); true == exists {
+                t.Fatalf("expected every session kept by the race admitted, so three later sign-ins end it, %s survived", sessionInstance.Id())
+            }
+        }
+    })
+}
+
+func TestManager_RegenerateSession_CarriesTheAccountToTheNewIdAndCountsItOnce(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), ManagerConfig{Clock: frozenClock, MaxSessionsPerAccount: bound.Of(2)})
+
+    first := signIn(t, manager, "u-1")
+    second := signIn(t, manager, "u-1")
+
+    rotated, rotateErr := manager.RegenerateSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), second.Id())))
+    if nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if nil == mustSession(manager.Session(sessionRuntime(), first.Id())) {
+        t.Fatal("expected the rotation not to take a place: the first session was ended")
+    }
+
+    third := signIn(t, manager, "u-1")
+
+    if nil != mustSession(manager.Session(sessionRuntime(), first.Id())) {
+        t.Fatal("expected the third sign-in to end the oldest")
+    }
+
+    if nil == mustSession(manager.Session(sessionRuntime(), rotated.Id())) || nil == mustSession(manager.Session(sessionRuntime(), third.Id())) {
+        t.Fatal("expected the rotated session counted under its account and kept")
+    }
+}
+
+type admitHookStorage struct {
+    *InMemoryStorage
+    afterAdmit   func(evictedIds []string)
+    failAdmits   int
+    admitOptions []sessioncontract.AdmitOptions
+}
+
+func (instance *admitHookStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    instance.admitOptions = append(instance.admitOptions, options)
+
+    if 0 < instance.failAdmits {
+        instance.failAdmits = instance.failAdmits - 1
+
+        return nil, errors.New("admit failed")
+    }
+
+    evictedIds, admitErr := instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
+
+    if nil != instance.afterAdmit {
+        instance.afterAdmit(evictedIds)
+    }
+
+    return evictedIds, admitErr
+}
+
+func TestManager_AdmitSession_AnEvictedSessionSavedWhileTheAdmissionRanIsRemovedAndRefusedAfter(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := &admitHookStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})}
+    manager := NewManager(storage, ManagerConfig{Clock: frozenClock, MaxSessionsPerAccount: bound.Of(1)})
+
+    oldest := signIn(t, manager, "u-1")
+    inFlight := mustSession(manager.Session(sessionRuntime(), oldest.Id()))
+    inFlight.Set("cart", 1)
+
+    var inFlightSaveErr error
+    storage.afterAdmit = func(evictedIds []string) {
+        if 1 == len(evictedIds) {
+            storage.afterAdmit = nil
+            inFlightSaveErr = manager.SaveSession(sessionRuntime(), inFlight)
+        }
+    }
+
+    newest := signIn(t, manager, "u-1")
+
+    if _, exists, _ := storage.Load(sessionRuntime(), oldest.Id()); true == exists {
+        t.Fatalf("expected the evicted session removed once the admission answered, the in-flight save answered %v", inFlightSaveErr)
+    }
+
+    if nil == mustSession(manager.Session(sessionRuntime(), newest.Id())) {
+        t.Fatal("expected the new sign-in kept")
+    }
+
+    inFlight.Set("cart", 2)
+
+    if saveErr := manager.SaveSession(sessionRuntime(), inFlight); false == errors.Is(saveErr, ErrSessionDeleted) {
+        t.Fatalf("expected a later save of the evicted session refused as deleted, got %v", saveErr)
+    }
+}
+
+func TestManager_AdmitSession_HandsTheStorageTheCapAndTheTombstoneRetention(t *testing.T) {
+    storage := &admitHookStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{})}
+    manager := NewManager(storage, ManagerConfig{MaxSessionsPerAccount: bound.Of(4), TombstoneRetention: bound.Of(7 * time.Minute)})
+
+    signIn(t, manager, "u-1")
+
+    if 1 != len(storage.admitOptions) {
+        t.Fatalf("expected one admission, got %d", len(storage.admitOptions))
+    }
+
+    limit, limitIsSet := storage.admitOptions[0].Limit.Value()
+    retention, retentionIsSet := storage.admitOptions[0].Retention.Value()
+    if false == limitIsSet || 4 != limit || false == retentionIsSet || 7*time.Minute != retention {
+        t.Fatalf("expected the cap and the tombstone retention handed over, got %+v", storage.admitOptions[0])
+    }
+}
+
+func TestManager_SaveSession_RefusesTheReservedAccountValueAndEndsNoSession(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{MaxSessionsPerAccount: bound.Of(1)})
+
+    victim := signIn(t, manager, "victim")
+
+    forged := mustSession(manager.NewSession(sessionRuntime()))
+    forged.Set(SessionKeyAccount, "victim")
+
+    if saveErr := manager.SaveSession(sessionRuntime(), forged); nil == saveErr || "the session value is reserved for the session manager" != saveErr.Error() {
+        t.Fatalf("expected the reserved value refused, got %v", saveErr)
+    }
+
+    if nil == mustSession(manager.Session(sessionRuntime(), victim.Id())) {
+        t.Fatal("expected the victim's session kept")
+    }
+}
+
+func TestManager_RegenerateSession_CarriesTheAccountTheValuesCannotReach(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{MaxSessionsPerAccount: bound.Of(1)})
+
+    signedIn := signIn(t, manager, "u-1")
+
+    loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+    if _, inValues := loaded.All()[SessionKeyAccount]; true == inValues {
+        t.Fatalf("expected the account outside the values, got %v", loaded.All())
+    }
+
+    loaded.Delete(SessionKeyAccount)
+
+    rotated, rotateErr := manager.RegenerateSession(sessionRuntime(), loaded)
+    if nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    signIn(t, manager, "u-1")
+
+    if nil != mustSession(manager.Session(sessionRuntime(), rotated.Id())) {
+        t.Fatal("expected the rotated session counted under its account and ended by the next sign-in past the cap of 1")
+    }
+}
+
+func TestManager_SaveSession_ARotatedSessionWhoseAdmissionFailedIsAdmittedAtTheNextSave(t *testing.T) {
+    storage := &admitHookStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{})}
+    manager := NewManager(storage, ManagerConfig{MaxSessionsPerAccount: bound.Of(1)})
+
+    signedIn := signIn(t, manager, "u-1")
+
+    rotated, rotateErr := manager.RegenerateSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), signedIn.Id())))
+    if nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    storage.failAdmits = 1
+
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil == saveErr {
+        t.Fatal("expected the failed admission answered")
+    }
+
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil != saveErr {
+        t.Fatalf("unexpected save error on the retry: %v", saveErr)
+    }
+
+    if "u-1" != storage.sessions[rotated.Id()].admission.account {
+        t.Fatalf("expected the retry to admit the rotated session, got %+v", storage.sessions[rotated.Id()].admission)
+    }
+}
+
+func TestManager_AdmitSession_AnEvictedIdUnderTheAdmittedIdsStripeIsFencedWithoutWaiting(t *testing.T) {
+    storage := NewInMemoryStorage(InMemoryStorageConfig{})
+    manager := NewManager(storage, ManagerConfig{MaxSessionsPerAccount: bound.Of(1), StorageTimeout: bound.Of(2 * time.Second)})
+
+    oldestId := fmt.Sprintf("%032x", 1)
+    newestId := ""
+    for candidate := 2; "" == newestId; candidate++ {
+        if candidateId := fmt.Sprintf("%032x", candidate); manager.sessionStripeOf(oldestId) == manager.sessionStripeOf(candidateId) {
+            newestId = candidateId
+        }
+    }
+
+    for _, sessionId := range []string{oldestId, newestId} {
+        mustStore(t, storage, sessionId, time.Hour)
+    }
+
+    if admitErr := manager.AdmitSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), oldestId)), "u-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    startedAt := time.Now()
+
+    if admitErr := manager.AdmitSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), newestId)), "u-1"); nil != admitErr || time.Second < time.Since(startedAt) {
+        t.Fatalf("expected the eviction fenced without waiting on the stripe the admission holds, got %v after %s", admitErr, time.Since(startedAt))
+    }
+
+    requireHeld(t, storage, map[string]bool{oldestId: false, newestId: true})
 }

@@ -65,3 +65,50 @@ func RegenerateRequestSession(request httpcontract.Request) (sessioncontract.Ses
 
     return rotatedSession, nil
 }
+
+/* AdmitRequestSession records the request's session under the account and ends the account's oldest sessions past the manager's cap; an application that signs in by hand passes security.SessionAccount of the firewall and the identifier, the account the login door uses. */
+func AdmitRequestSession(request httpcontract.Request, account string) error {
+    if true == internal.IsNilInterface(request) {
+        return exception.NewError("request is nil in admit request session", nil, nil)
+    }
+
+    currentSession, currentSessionErr := RequestSession(request)
+    if nil != currentSessionErr {
+        return currentSessionErr
+    }
+
+    if cause, isUnavailable := session.SessionUnavailableCause(currentSession); true == isUnavailable {
+        if false == exception.AnswersUnavailable(cause) {
+            cause = exception.MarkInfrastructureFailure(cause)
+        }
+
+        if false == exception.ChainIs(cause, session.ErrSessionUnavailable) {
+            cause = markSessionUnavailable(cause)
+        }
+
+        return cause
+    }
+
+    runtimeInstance := request.RuntimeInstance()
+    if nil == runtimeInstance {
+        return exception.NewError("request has no runtime in admit request session", nil, nil)
+    }
+
+    sessionManager, sessionManagerErr := runtime.FromRuntime[sessioncontract.Manager](runtimeInstance, session.ServiceSessionManager)
+    if nil != sessionManagerErr {
+        return sessionManagerErr
+    }
+
+    admissionRuntime, releaseAdmissionRuntime, admissionErr := storageCallRuntime(runtimeInstance, sessionManager, "http.AdmitRequestSession")
+    defer releaseAdmissionRuntime()
+
+    if nil != admissionErr {
+        return admissionErr
+    }
+
+    if admitErr := sessionManager.AdmitSession(admissionRuntime, currentSession, account); nil != admitErr {
+        return markSessionUnavailable(namedStorageBound(runtimeInstance.Context(), admissionRuntime.Context(), admitErr))
+    }
+
+    return nil
+}

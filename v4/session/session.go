@@ -18,6 +18,9 @@ type Session struct {
     cleared  bool
     /* minted marks an id nothing is stored under yet: minted by the manager and never saved, so a rotation of it has no entry to remove and no copy to bury */
     minted bool
+    /* account is the manager's, persisted under SessionKeyAccount and never among the values */
+    account       string
+    admissionOwed bool
 }
 
 func (instance *Session) isMinted() bool {
@@ -30,6 +33,35 @@ func (instance *Session) isMinted() bool {
 func (instance *Session) markStored() {
     instance.mutex.Lock()
     instance.minted = false
+    instance.mutex.Unlock()
+}
+
+func (instance *Session) accountOf() string {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.account
+}
+
+func (instance *Session) owesAdmission() bool {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.admissionOwed
+}
+
+/* recordAccount marks the session modified, so the save that settles the admission persists the account */
+func (instance *Session) recordAccount(account string) {
+    instance.mutex.Lock()
+    instance.account = account
+    instance.admissionOwed = true
+    instance.modified = true
+    instance.mutex.Unlock()
+}
+
+func (instance *Session) settleAdmission() {
+    instance.mutex.Lock()
+    instance.admissionOwed = false
     instance.mutex.Unlock()
 }
 

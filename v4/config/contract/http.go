@@ -40,6 +40,15 @@ type HttpConfiguration interface {
     /* SessionMaxSessions is how many sessions the framework-wired in-memory storage holds at once. */
     SessionMaxSessions() bound.Resolved[int]
 
+    /* SessionSlidingExpiry is whether a request that read its session moves its expiry. */
+    SessionSlidingExpiry() bool
+
+    /* SessionTouchInterval is the least time between two expiry writes of one session; absent is half the ttl. */
+    SessionTouchInterval() bound.Duration
+
+    /* SessionMaxPerAccount is how many sessions one account holds at once; unlimited is no cap. */
+    SessionMaxPerAccount() bound.Resolved[int]
+
     /* ShutdownTimeout is MELODY_HTTP_SHUTDOWN_TIMEOUT as the deployment set it, absent when unset: how long a stopping http server waits for the requests it has admitted. */
     ShutdownTimeout() bound.Duration
 

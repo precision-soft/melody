@@ -13,7 +13,7 @@
 #                        of its .env reaches the dump, and an ordinary parameter still prints in clear
 #   - V4 ROLE GRANT      example:grant:role widens the row through the atomic door, audited under the run's process
 #                        id; a session opened before carries the role, and a password changed behind it closes it
-#   - V4 DATABASE RESET  example:db:reset refuses without --force, and with it restores the nine tables, the trail
+#   - V4 DATABASE RESET  example:db:reset refuses without --force, and with it restores the eight tables, the trail
 #                        as one transaction of the run, the four nomenclatures and the role the grant widened
 #   - V4 TWO-FACTOR      the active and the pending enrollment each cascade with their account, read out of
 #     RELEASE            information_schema on the schema the reset applied
@@ -257,15 +257,15 @@ check_section_start "V4 DATABASE RESET" "${TAG_VALIDATE}" "e2e"
 
 # THIS SECTION DESTROYS LIVE DATA, which is the command's purpose: it gives back what the grant above widened and
 # leaves the database as a fresh volume holds it. What the checks read is the database itself
-V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_user_session', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending')"
+V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending')"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . example:db:reset 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 V4_RESET_REFUSAL_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V4_TABLE_COUNT_AFTER_REFUSAL_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
 if grep -q 'nothing was touched' <<<"${V4_RESET_REFUSAL_STRING}" \
     && grep -q 'melody_example_v4_two_factor' <<<"${V4_RESET_REFUSAL_STRING}" \
-    && [[ "9" = "${V4_TABLE_COUNT_AFTER_REFUSAL_STRING}" ]]; then
-    check_pass "v4 example:db:reset without --force names what it would drop and drops nothing (9 tables still standing)"
+    && [[ "8" = "${V4_TABLE_COUNT_AFTER_REFUSAL_STRING}" ]]; then
+    check_pass "v4 example:db:reset without --force names what it would drop and drops nothing (8 tables still standing)"
 else
     check_fail "the v4 reset refusal did not hold (${V4_RESET_REFUSAL_STRING:-<empty>}, tables ${V4_TABLE_COUNT_AFTER_REFUSAL_STRING:-<no answer>})"
 fi
@@ -281,8 +281,8 @@ fi
 
 V4_BOOKKEEPING_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT COUNT(*) FROM bun_migrations")"
 V4_TABLE_COUNT_AFTER_RESET_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
-if [[ "1" = "${V4_BOOKKEEPING_COUNT_STRING}" ]] && [[ "9" = "${V4_TABLE_COUNT_AFTER_RESET_STRING}" ]]; then
-    check_pass "the v4 reset left one bookkeeping row and all nine tables (read out of band)"
+if [[ "1" = "${V4_BOOKKEEPING_COUNT_STRING}" ]] && [[ "8" = "${V4_TABLE_COUNT_AFTER_RESET_STRING}" ]]; then
+    check_pass "the v4 reset left one bookkeeping row and all eight tables (read out of band)"
 else
     check_fail "the v4 reset left ${V4_BOOKKEEPING_COUNT_STRING:-<no answer>} bookkeeping row(s) and ${V4_TABLE_COUNT_AFTER_RESET_STRING:-<no answer>} table(s)"
 fi
@@ -2224,13 +2224,13 @@ check_section_end "V4 OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
 
 # ---------------------------------------------------------------------------------------------------
-# V4 DATABASE MIGRATIONS — the db:* family and the composition root run one migration over nine tables
+# V4 DATABASE MIGRATIONS — the db:* family and the composition root run one migration over eight tables
 # ---------------------------------------------------------------------------------------------------
 
 check_section_start "V4 DATABASE MIGRATIONS" "${TAG_VALIDATE}" "e2e"
 
-# THIS SECTION EMPTIES LIVE TABLES MID-FLIGHT: the rollback drops all nine tables of the v4 example's own
-# melody_example_v4 database — the four catalogue ones, the session index, the identifier sequence, the journal, and the two-factor enrollment table
+# THIS SECTION EMPTIES LIVE TABLES MID-FLIGHT: the rollback drops all eight tables of the v4 example's own
+# melody_example_v4 database — the four catalogue ones, the identifier sequence, the journal, and the two-factor enrollment table
 # neither frozen major carries. Every later step exists to put the state back — the next boot restores the
 # schema, and the two resolutions after it reseed the catalogue and the user directory — so the section must
 # run to its end whatever the intermediate verdicts, which check_fail already guarantees. The journal is
@@ -2244,11 +2244,11 @@ check_section_start "V4 DATABASE MIGRATIONS" "${TAG_VALIDATE}" "e2e"
 # up-to-date schema, and what the checks below read is the database itself rather than a command's word for
 # it: the count of the example's own tables before and after each step.
 #
-# The nine are named one by one rather than matched on a prefix: the audit registry's own table is called
-# melody_example_v4_audit and would be counted by any LIKE that catches the nine, while it belongs to the
+# The eight are named one by one rather than matched on a prefix: the audit registry's own table is called
+# melody_example_v4_audit and would be counted by any LIKE that catches the eight, while it belongs to the
 # framework module that opens it and correctly survives a rollback of this set. Its survival is the check's
 # quiet half — a set that had claimed it would take it down with the rest.
-V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_user_session', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending')"
+V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending')"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . db:init >/dev/null 2>&1; echo status=\$?"
 if grep -q 'status=0' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
@@ -2337,10 +2337,10 @@ else
 fi
 
 V4_TABLE_COUNT_AFTER_RESTORE_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
-if [[ "9" = "${V4_TABLE_COUNT_AFTER_RESTORE_STRING}" ]]; then
-    check_pass "the operator's set and the application's are one: all nine tables are back (read out of band)"
+if [[ "8" = "${V4_TABLE_COUNT_AFTER_RESTORE_STRING}" ]]; then
+    check_pass "the operator's set and the application's are one: all eight tables are back (read out of band)"
 else
-    check_fail "the restored schema holds ${V4_TABLE_COUNT_AFTER_RESTORE_STRING:-<no answer>} of the nine v4 example tables"
+    check_fail "the restored schema holds ${V4_TABLE_COUNT_AFTER_RESTORE_STRING:-<no answer>} of the eight v4 example tables"
 fi
 
 # the user table has no command of its own; resolving the user repository by name through debug:container

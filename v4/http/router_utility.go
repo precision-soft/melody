@@ -505,6 +505,16 @@ func writeResponse(
                     setSessionCookie(response, sessionCookie(request, forwardedHeadersPolicy, sessionCookiePolicy, sessionInstance.Id()))
                 }
             }
+        } else if true == sessionManager.SlidingExpiry() && true == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) {
+            /* the session is still valid when its expiry could not move, so a failed touch changes neither the response nor the cookie */
+            persistenceRuntime, err := openPersistenceRuntime()
+            if nil == err {
+                err = sessionManager.TouchSession(persistenceRuntime, sessionInstance)
+            }
+
+            if nil != err {
+                logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelWarning, "failed to touch session", err, sessionInstance.Id(), request)
+            }
         }
 
         /* released before the body is written, so the persistence timer does not outlive the persistence */

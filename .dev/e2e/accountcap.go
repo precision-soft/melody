@@ -9,7 +9,7 @@ import (
 
 const accountCapLabel = "account caps"
 
-/* exampleSessionCap and the two stream caps are the example's own (repository.UserSessionCap, event.StreamCapPerUser) */
+/* exampleSessionCap is the third major's repository.UserSessionCap and the fourth major's MELODY_HTTP_SESSION_MAX_PER_ACCOUNT */
 const (
     exampleSessionCap       = 5
     exampleStreamCapPerUser = 4

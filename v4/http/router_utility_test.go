@@ -10,6 +10,7 @@ import (
     "reflect"
     "regexp"
     "strings"
+    "sync/atomic"
     "syscall"
     "testing"
     "time"
@@ -2409,10 +2410,10 @@ func (instance *deleteCountingSessionStorage) Save(runtimeInstance containercont
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *deleteCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *deleteCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options contract.DeleteOptions) error {
     instance.deletes++
 
-    return instance.inner.Delete(runtimeInstance, sessionId)
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *deleteCountingSessionStorage) CloseWithContext(closeContext context.Context) error {
@@ -3250,5 +3251,47 @@ func TestWriteResponse_ARefusedStorageTimeoutIsNotNamedTheBoundUnderAnExpiredReq
 
     if 0 != sessionManager.saveCalled || nethttp.StatusInternalServerError != writer.Result().StatusCode {
         t.Fatalf("expected the refused bound answered 500 with no save, got %d saves and %d", sessionManager.saveCalled, writer.Result().StatusCode)
+    }
+}
+
+func (instance *deleteCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *deleteCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options contract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func (instance *stubSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
+    return nil
+}
+
+func (instance *stubSessionManager) SlidingExpiry() bool {
+    return false
+}
+
+func (instance *stubSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session, account string) error {
+    return nil
+}
+
+type touchCallCountingSessionManager struct {
+    contract.Manager
+    touchCalls int64
+}
+
+func (instance *touchCallCountingSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
+    atomic.AddInt64(&instance.touchCalls, 1)
+
+    return instance.Manager.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func TestKernel_ARequestWithoutTheCookieNeverAsksTheManagerToTouch(t *testing.T) {
+    sessionManager, _ := newTouchCountingSessionManager(t, nil)
+    countingManager := &touchCallCountingSessionManager{Manager: sessionManager}
+
+    serveOverSessionManager(t, countingManager, "/page", false)
+
+    if 0 != atomic.LoadInt64(&countingManager.touchCalls) {
+        t.Fatalf("expected no touch asked for a session no cookie named, got %d", countingManager.touchCalls)
     }
 }

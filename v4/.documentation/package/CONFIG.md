@@ -71,6 +71,9 @@ Keys and parameters are two tables. A key is not a parameter: `Get("MELODY_HTTP_
 | `MELODY_HTTP_SESSION_TOMBSTONE_RETENTION` | `kernel.http.session_tombstone_retention` | `5m`                                               |
 | `MELODY_HTTP_SESSION_STORAGE_TIMEOUT`     | `kernel.http.session_storage_timeout`     | `5s`                                               |
 | `MELODY_HTTP_SESSION_MAX_SESSIONS`        | `kernel.http.session_max_sessions`        | `100000`                                           |
+| `MELODY_HTTP_SESSION_SLIDING_EXPIRY`      | `kernel.http.session_sliding_expiry`      | `false`                                            |
+| `MELODY_HTTP_SESSION_TOUCH_INTERVAL`      | `kernel.http.session_touch_interval`      | `""` (half the session ttl)                        |
+| `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT`     | `kernel.http.session_max_per_account`     | `10`                                               |
 | `MELODY_HTTP_SHUTDOWN_TIMEOUT`            | `kernel.http.shutdown_timeout`            | `""` (the application's, then `5s`)                |
 | `MELODY_TEARDOWN_TIMEOUT`                 | `kernel.teardown_timeout`                 | `""` (the application's, then `10s`)               |
 | `MELODY_SCOPE_TEARDOWN_TIMEOUT`           | `kernel.scope_teardown_timeout`           | `""` (the application's, then `3s`)                |
@@ -240,6 +243,27 @@ How many sessions the framework-wired [`InMemoryStorage`](../../session/in_memor
 | `MELODY_HTTP_SESSION_MAX_SESSIONS` | `kernel.http.session_max_sessions` | `100000` |
 
 The value is a count of at least one, and `unlimited` is admitted. At the count, once the lapsed sessions are swept, a new session id is refused and a stored one is still saved. The default is [`DefaultSessionMaxSessions`](../../config/http.go), 100,000. `unlimited` beside `MELODY_HTTP_SESSION_TTL=unlimited` is refused at the boot of an http process on the default storage, see [Session ttl](#session-ttl).
+
+### Session sliding expiry and touch interval
+
+Whether a request that read its session moves the session's expiry to now plus the ttl, and the least time between two such writes for one session. Read through [`HttpConfiguration.SessionSlidingExpiry()`](../../config/contract/http.go) and [`HttpConfiguration.SessionTouchInterval()`](../../config/contract/http.go) and handed to the framework-wired manager as `ManagerConfig.SlidingExpiry` and `ManagerConfig.TouchInterval` (see [SESSION.md](SESSION.md#sliding-expiry)).
+
+| Environment key                      | Parameter name                       | Default                     |
+|--------------------------------------|--------------------------------------|-----------------------------|
+| `MELODY_HTTP_SESSION_SLIDING_EXPIRY` | `kernel.http.session_sliding_expiry` | `false`                     |
+| `MELODY_HTTP_SESSION_TOUCH_INTERVAL` | `kernel.http.session_touch_interval` | `""` (half the session ttl) |
+
+The sliding key is a boolean. The interval is a Go duration string of at least one second and below the session ttl; `unlimited` is refused. The boot is refused, naming both keys, for a touch interval set with sliding off, for one at the session ttl or past it, which would leave every live session too fresh to touch, and for sliding beside `MELODY_HTTP_SESSION_TTL=unlimited`, which has no expiry to move.
+
+### Session max per account
+
+How many sessions one account holds at once; the sign-in past the cap ends the account's oldest. Read through [`HttpConfiguration.SessionMaxPerAccount()`](../../config/contract/http.go) and handed to the framework-wired manager as `ManagerConfig.MaxSessionsPerAccount` (see [SESSION.md](SESSION.md#sessions-per-account)).
+
+| Environment key                       | Parameter name                        | Default |
+|---------------------------------------|---------------------------------------|---------|
+| `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT` | `kernel.http.session_max_per_account` | `10`    |
+
+The value is a count of at least one, or `unlimited` for no cap; zero fails the boot. The default is [`session.DefaultMaxSessionsPerAccount`](../../session/manager.go), 10, the one constant the configuration and a hand-built manager read.
 
 ### Http shutdown timeout
 

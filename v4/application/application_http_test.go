@@ -1931,7 +1931,7 @@ func (instance *loadFailingApplicationSessionStorage) Save(runtimeInstance conta
     return nil
 }
 
-func (instance *loadFailingApplicationSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *loadFailingApplicationSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return nil
 }
 
@@ -3479,4 +3479,24 @@ func TestApplicationClose_HandedOut_WaitsForAHookWithinTheShutdownTimeout(t *tes
     if false == hookReturned.Load() {
         t.Fatalf("expected the close to wait for the hook within the 5s shutdown timeout")
     }
+}
+
+func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *loadFailingApplicationSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+func (instance *refusedBoundSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+    return instance.Manager.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *refusedBoundSessionManager) SlidingExpiry() bool {
+    return instance.Manager.SlidingExpiry()
+}
+
+func (instance *refusedBoundSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    return instance.Manager.AdmitSession(runtimeInstance, sessionInstance, account)
 }

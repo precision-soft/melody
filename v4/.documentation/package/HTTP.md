@@ -577,6 +577,8 @@ if nil != rotateErr {
 rotated.Set(sessionKeyUserId, user.Id())
 ```
 
+A request that read its session without changing it is touched instead of saved when sliding expiry is on: the response path calls `Manager.TouchSession`, a failed touch a warning record that leaves the response and the cookie as they were (see [SESSION.md](SESSION.md#sliding-expiry)).
+
 Call it **before** writing the authenticated identity, and write that identity to the session it returns. It reports an error rather than panicking when the request carries no session, has no runtime, or the session manager is not registered. [`session.Manager.RegenerateSession`](../../session/manager.go) is the storage-level primitive underneath, for code that holds no request; rotating through it means republishing the result yourself, and the session that went in is latched out of use so that forgetting to logs the client out rather than stranding it on a deleted id. `Session.Clear` is what makes a rotated-away session unresurrectable: clearing latches, so a later write puts a value back and marks the session modified without making it look live again. A `Session` implementation from outside this package is cleared through its own `Clear`, which may or may not latch.
 
 ### Streamed responses
@@ -795,6 +797,7 @@ naming that root in [ `MELODY_STATIC_EXCLUDED_PATHS`](#excluded-path-prefixes) i
 
 - Session:
     - [`RegenerateRequestSession(request httpcontract.Request) (sessioncontract.Session, error)`](../../http/session.go)
+    - [`AdmitRequestSession(request httpcontract.Request, account string) error`](../../http/session.go) — admits the request's session under the account through `Manager.AdmitSession`, under the manager's storage timeout, past the cap ending the account's oldest sessions; the door a firewall's sign-in door uses, and a hand-written sign-in's, which passes `security.SessionAccount(firewallName, userIdentifier)` to share the door's account
     - [`OnSessionPersisted(request httpcontract.Request, callback SessionPersistedCallback) error`](../../http/session_persisted_callback.go) — registers a callback the response path runs once, in registration order, after it persisted the request's session and before it writes the response; a nil request or callback is refused
     - [`type SessionPersistedCallback`](../../http/session_persisted_callback.go) (`func(persistErr error) error`) — handed the storage call's error, nil when it landed or none was made; its error is raised as a handler's error, the session cookie kept, and logged when the response was already committed
 

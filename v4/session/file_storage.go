@@ -184,6 +184,12 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
     storage.logger = logger
     storage.earliestExpiry = storage.earliestExpiryLocked()
 
+    for _, entry := range storage.sessionById {
+        if entry.AdmittedAt > storage.lastAdmittedAt {
+            storage.lastAdmittedAt = entry.AdmittedAt
+        }
+    }
+
     return storage, nil
 }
 
@@ -340,12 +346,15 @@ type FileStorage struct {
     journalSeam            func(point journalPoint)
     modes                  sessionFileModes
 
-    sessionById map[string]fileSessionEntry
+    sessionById    map[string]fileSessionEntry
+    lastAdmittedAt int64
 }
 
 type fileSessionEntry struct {
-    Data      map[string]any `json:"data"`
-    ExpiresAt int64          `json:"expiresAt"`
+    Data       map[string]any `json:"data"`
+    ExpiresAt  int64          `json:"expiresAt"`
+    Account    string         `json:"account,omitempty"`
+    AdmittedAt int64          `json:"admittedAt,omitempty"`
 }
 
 func (instance *FileStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
@@ -422,18 +431,7 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
 
     expiresAt := int64(0)
     if 0 < expiry {
-        /* UnixNano wraps past 2262, so a very large ttl saturates at the maximum instant */
-        expiration := instance.clock.Now().Add(expiry)
-        if true == expiration.After(time.Unix(0, math.MaxInt64)) {
-            expiresAt = math.MaxInt64
-        } else {
-            expiresAt = expiration.UnixNano()
-        }
-    }
-
-    entry := fileSessionEntry{
-        Data:      internal.CopyAnyMap(data),
-        ExpiresAt: expiresAt,
+        expiresAt = saturatedExpiry(instance.clock.Now(), expiry)
     }
 
     if nil != instance.journal {
@@ -443,6 +441,13 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     }
 
     previousEntry, hadPrevious := instance.sessionById[sessionId]
+
+    entry := fileSessionEntry{
+        Data:       internal.CopyAnyMap(data),
+        ExpiresAt:  expiresAt,
+        Account:    previousEntry.Account,
+        AdmittedAt: previousEntry.AdmittedAt,
+    }
 
     if false == hadPrevious {
         if refusedErr := instance.refuseNewSessionAtCeilingLocked(); nil != refusedErr {
@@ -457,12 +462,7 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     }
 
     if nil != instance.journal {
-        appendErr := instance.appendJournalRecordLocked(sessionJournalRecord{
-            Operation: sessionJournalOperationSave,
-            Id:        sessionId,
-            ExpiresAt: expiresAt,
-            Data:      entry.Data,
-        })
+        appendErr := instance.appendJournalRecordLocked(saveJournalRecord(sessionId, entry))
         if nil != appendErr {
             if true == hadPrevious {
                 instance.sessionById[sessionId] = previousEntry
@@ -534,7 +534,7 @@ func (instance *FileStorage) earliestExpiryLocked() int64 {
     return earliestExpiry
 }
 
-func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Delete"); nil != nilErr {
         return nilErr
     }
@@ -598,6 +598,237 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
     }
 
     return nil
+}
+
+/* Touch appends one touch record over a path with the journal on, otherwise it writes the snapshot. */
+func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Touch"); nil != nilErr {
+        return false, nilErr
+    }
+
+    ctx := runtimeInstance.Context()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if true == instance.closed {
+        return false, exception.NewError("session storage is closed", nil, nil)
+    }
+
+    if "" == sessionId {
+        return false, exception.NewError("session id is required in touch session", nil, nil)
+    }
+
+    expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
+    if nil != ttlErr {
+        return false, ttlErr
+    }
+
+    if intervalErr := sessioncontract.ResolveTouchInterval(interval); nil != intervalErr {
+        return false, intervalErr
+    }
+
+    if doneErr := ctx.Err(); nil != doneErr {
+        return false, doneErr
+    }
+
+    now := instance.clock.Now()
+
+    entry, exists := instance.sessionById[sessionId]
+    if false == exists || 0 == entry.ExpiresAt || 0 == expiry || now.UnixNano() >= entry.ExpiresAt {
+        return false, nil
+    }
+
+    if entry.ExpiresAt-now.UnixNano() >= int64(expiry-interval) {
+        return false, nil
+    }
+
+    if nil != instance.journal {
+        if pendingErr := instance.compactPendingLocked(); nil != pendingErr {
+            return false, pendingErr
+        }
+    }
+
+    previousEntry := entry
+    entry.ExpiresAt = saturatedExpiry(now, expiry)
+    instance.sessionById[sessionId] = entry
+
+    if nil != instance.journal {
+        appendErr := instance.appendJournalRecordLocked(sessionJournalRecord{
+            Operation: sessionJournalOperationTouch,
+            Id:        sessionId,
+            ExpiresAt: entry.ExpiresAt,
+        })
+        if nil != appendErr {
+            instance.sessionById[sessionId] = previousEntry
+
+            return false, appendErr
+        }
+
+        instance.purgeLapsedInMemoryLocked()
+        instance.compactPastThresholdLocked()
+
+        return true, nil
+    }
+
+    if flushErr := instance.flushLocked(); nil != flushErr {
+        if false == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
+            instance.sessionById[sessionId] = previousEntry
+
+            return false, flushErr
+        }
+
+        return true, flushErr
+    }
+
+    return true, nil
+}
+
+/* Admit puts back and does not answer a removal whose journal record failed. */
+func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Admit"); nil != nilErr {
+        return nil, nilErr
+    }
+
+    ctx := runtimeInstance.Context()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if true == instance.closed {
+        return nil, exception.NewError("session storage is closed", nil, nil)
+    }
+
+    keep, admissionErr := refuseAdmission(sessionId, account, options.Limit)
+    if nil != admissionErr {
+        return nil, admissionErr
+    }
+
+    if doneErr := ctx.Err(); nil != doneErr {
+        return nil, doneErr
+    }
+
+    now := instance.clock.Now().UnixNano()
+
+    entry, exists := instance.sessionById[sessionId]
+    if false == exists || (0 != entry.ExpiresAt && now >= entry.ExpiresAt) {
+        return nil, errSessionNotStoredForAdmission(sessionId)
+    }
+
+    if nil != instance.journal {
+        if pendingErr := instance.compactPendingLocked(); nil != pendingErr {
+            return nil, pendingErr
+        }
+    }
+
+    previousEntry := entry
+    previousLastAdmittedAt := instance.lastAdmittedAt
+    recorded := account != entry.Account
+
+    if true == recorded {
+        admittedAt := now
+        if admittedAt <= instance.lastAdmittedAt {
+            admittedAt = instance.lastAdmittedAt + 1
+        }
+
+        instance.lastAdmittedAt = admittedAt
+        entry.Account = account
+        entry.AdmittedAt = admittedAt
+        instance.sessionById[sessionId] = entry
+    }
+
+    live := make([]heldAdmission, 0)
+    for heldId, held := range instance.sessionById {
+        if account != held.Account || (0 != held.ExpiresAt && now >= held.ExpiresAt) {
+            continue
+        }
+
+        live = append(live, heldAdmission{sessionId: heldId, admittedAt: held.AdmittedAt})
+    }
+
+    evictedIds := oldestPastLimit(live, sessionId, keep)
+
+    if false == recorded && 0 == len(evictedIds) {
+        return nil, nil
+    }
+
+    evictedEntries := make(map[string]fileSessionEntry, len(evictedIds))
+    for _, evictedId := range evictedIds {
+        evictedEntries[evictedId] = instance.sessionById[evictedId]
+        delete(instance.sessionById, evictedId)
+    }
+
+    if nil != instance.journal {
+        if true == recorded {
+            if appendErr := instance.appendJournalRecordLocked(saveJournalRecord(sessionId, entry)); nil != appendErr {
+                instance.sessionById[sessionId] = previousEntry
+                instance.lastAdmittedAt = previousLastAdmittedAt
+
+                for evictedId, evictedEntry := range evictedEntries {
+                    instance.sessionById[evictedId] = evictedEntry
+                }
+
+                return nil, appendErr
+            }
+        }
+
+        for index, evictedId := range evictedIds {
+            appendErr := instance.appendJournalRecordLocked(sessionJournalRecord{
+                Operation: sessionJournalOperationDelete,
+                Id:        evictedId,
+            })
+            if nil != appendErr {
+                for _, keptId := range evictedIds[index:] {
+                    instance.sessionById[keptId] = evictedEntries[keptId]
+                }
+
+                return evictedIds[:index], appendErr
+            }
+        }
+
+        instance.purgeLapsedInMemoryLocked()
+        instance.compactPastThresholdLocked()
+
+        return evictedIds, nil
+    }
+
+    if flushErr := instance.flushLocked(); nil != flushErr {
+        if true == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
+            return evictedIds, flushErr
+        }
+
+        instance.sessionById[sessionId] = previousEntry
+        instance.lastAdmittedAt = previousLastAdmittedAt
+
+        for evictedId, evictedEntry := range evictedEntries {
+            instance.sessionById[evictedId] = evictedEntry
+        }
+
+        return nil, flushErr
+    }
+
+    return evictedIds, nil
+}
+
+func saveJournalRecord(sessionId string, entry fileSessionEntry) sessionJournalRecord {
+    return sessionJournalRecord{
+        Operation:  sessionJournalOperationSave,
+        Id:         sessionId,
+        ExpiresAt:  entry.ExpiresAt,
+        Data:       entry.Data,
+        Account:    entry.Account,
+        AdmittedAt: entry.AdmittedAt,
+    }
+}
+
+/* UnixNano wraps past 2262, so a very large ttl saturates at the maximum instant */
+func saturatedExpiry(now time.Time, expiry time.Duration) int64 {
+    expiration := now.Add(expiry)
+    if true == expiration.After(time.Unix(0, math.MaxInt64)) {
+        return math.MaxInt64
+    }
+
+    return expiration.UnixNano()
 }
 
 /* CloseWithContext compacts the journal into the snapshot; a failed compaction keeps the journal for the next construction to replay. */

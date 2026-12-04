@@ -145,6 +145,10 @@ type httpServerLimits struct {
     unavailableRetryAfter bound.Duration
     sessionEmptyOnOutage  configcontract.Switch
     sessionCookieSecure   string
+
+    sessionSlidingExpiry bool
+    sessionTouchInterval bound.Duration
+    sessionMaxPerAccount bound.Count
 }
 
 func (instance *httpConfiguration) Address() string {
@@ -237,6 +241,23 @@ func (instance *httpConfiguration) MaxHeaderBytes() bound.Count {
 /* UnavailableRetryAfter is MELODY_HTTP_UNAVAILABLE_RETRY_AFTER as the deployment set it, absent when unset. */
 func (instance *httpConfiguration) UnavailableRetryAfter() bound.Duration {
     return instance.serverLimits.unavailableRetryAfter
+}
+
+/* SessionSlidingExpiry is MELODY_HTTP_SESSION_SLIDING_EXPIRY, off when the key says nothing. */
+func (instance *httpConfiguration) SessionSlidingExpiry() bool {
+    return instance.serverLimits.sessionSlidingExpiry
+}
+
+/* SessionTouchInterval is MELODY_HTTP_SESSION_TOUCH_INTERVAL, absent when the key says nothing so the manager takes half the ttl. */
+func (instance *httpConfiguration) SessionTouchInterval() bound.Duration {
+    return instance.serverLimits.sessionTouchInterval
+}
+
+/* SessionMaxPerAccount is MELODY_HTTP_SESSION_MAX_PER_ACCOUNT, session.DefaultMaxSessionsPerAccount when the key says nothing. */
+func (instance *httpConfiguration) SessionMaxPerAccount() bound.Resolved[int] {
+    resolved, _ := bound.Resolve(instance.serverLimits.sessionMaxPerAccount, SessionMaxPerAccountRule())
+
+    return resolved
 }
 
 /* SessionEmptyOnOutage is MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE as the deployment set it, off or unset when the key says nothing: the key only hardens, true is refused naming the key. */

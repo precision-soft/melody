@@ -331,7 +331,7 @@ func TestFileStorage_Delete_RefusesAnEmptySessionId(t *testing.T) {
     }
     defer storage.CloseWithContext(context.Background())
 
-    deleteErr := storage.Delete(sessionRuntime(), "")
+    deleteErr := storage.Delete(sessionRuntime(), "", sessioncontract.DeleteOptions{})
     if nil == deleteErr {
         t.Fatalf("expected an empty session id to be refused")
     }
@@ -356,7 +356,7 @@ func TestFileStorage_Delete_AfterCloseReturnsError(t *testing.T) {
 
     _ = storage.CloseWithContext(t.Context())
 
-    deleteErr := storage.Delete(sessionRuntime(), "abc")
+    deleteErr := storage.Delete(sessionRuntime(), "abc", sessioncontract.DeleteOptions{})
     if nil == deleteErr {
         t.Fatalf("expected delete after close to error")
     }
@@ -383,7 +383,7 @@ func TestFileStorage_Delete_RemovesTheEntryAndSkipsTheFlushForAnAbsentId(t *test
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
-    if deleteErr := storage.Delete(sessionRuntime(), "deleted"); nil != deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected delete error: %s", deleteErr.Error())
     }
 
@@ -421,7 +421,7 @@ func TestFileStorage_Delete_RemovesTheEntryAndSkipsTheFlushForAnAbsentId(t *test
 
     unwritableStorage := newFileStorageOverAReadOnlyHandle(t, readOnlyPath)
 
-    if deleteErr := unwritableStorage.Delete(sessionRuntime(), "never-stored"); nil != deleteErr {
+    if deleteErr := unwritableStorage.Delete(sessionRuntime(), "never-stored", sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("expected deleting an absent id to answer success without flushing, got %s", deleteErr.Error())
     }
 }
@@ -452,7 +452,7 @@ func TestFileStorage_Delete_RestoresTheEntryWhenTheFlushFails(t *testing.T) {
         t.Fatalf("unexpected error closing the handle: %s", closeErr.Error())
     }
 
-    deleteErr := storage.Delete(sessionRuntime(), "doomed")
+    deleteErr := storage.Delete(sessionRuntime(), "doomed", sessioncontract.DeleteOptions{})
     if nil == deleteErr {
         t.Fatalf("expected the delete to fail when its flush cannot write")
     }
@@ -1227,7 +1227,7 @@ func TestFileStorage_Delete_KeepsTheEntryDeletedWhenTheFlushFailsAfterThePersist
         t.Fatalf("expected the seeding save to fail only past the persist, got %v", saveErr)
     }
 
-    deleteErr := storage.Delete(sessionRuntime(), "gone")
+    deleteErr := storage.Delete(sessionRuntime(), "gone", sessioncontract.DeleteOptions{})
     if nil == deleteErr {
         t.Fatalf("expected the truncation refusal to be reported")
     }
@@ -1396,7 +1396,7 @@ func TestFileStorage_InPlaceWrite_AShrinkingSnapshotLeavesNoTailBehind(t *testin
     for index := 0; index < 12; index++ {
         sessionId := strings.Repeat(strconv.Itoa(index%10), 32)
 
-        if deleteErr := storage.Delete(sessionRuntime(), sessionId); nil != deleteErr {
+        if deleteErr := storage.Delete(sessionRuntime(), sessionId, sessioncontract.DeleteOptions{}); nil != deleteErr {
             t.Fatalf("unexpected delete error: %v", deleteErr)
         }
     }
@@ -1816,7 +1816,7 @@ func TestFileStorage_TheHandleFormCarriesTheCeiling(t *testing.T) {
         t.Fatalf("expected the new id refused, got %v", saveErr)
     }
 
-    if deleteErr := storage.Delete(sessionRuntime(), "first"); nil != deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "first", sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected delete error: %v", deleteErr)
     }
 
@@ -1899,7 +1899,7 @@ func TestFileStorage_SaveAndDeleteReturnOnACyclicChainFromAValue(t *testing.T) {
             t.Error("expected the save to carry the value's failure")
         }
 
-        if deleteErr := storage.Delete(sessionRuntime(), "deleted"); nil == deleteErr {
+        if deleteErr := storage.Delete(sessionRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil == deleteErr {
             t.Error("expected the delete to carry the value's failure")
         }
     })
@@ -2027,7 +2027,7 @@ func TestFileStorage_ADoneContextDeleteOfAnUnknownIdAnswersTheContext(t *testing
         storage := factory(t, clock.NewSystemClock())
         defer storage.CloseWithContext(context.Background())
 
-        if deleteErr := storage.Delete(sessionRuntimeUnder(cancelledContext()), "unknown"); false == errors.Is(deleteErr, context.Canceled) {
+        if deleteErr := storage.Delete(sessionRuntimeUnder(cancelledContext()), "unknown", sessioncontract.DeleteOptions{}); false == errors.Is(deleteErr, context.Canceled) {
             t.Fatalf("expected the context error for an unknown id, got %v", deleteErr)
         }
     })
@@ -2207,5 +2207,122 @@ func TestNewFileStorage_LeavesANeighbouringStoragesTemporaryFiles(t *testing.T) 
         if _, statErr := os.Stat(neighbourPath); nil != statErr {
             t.Fatalf("%s, a temporary file of another name's shape, was swept: %v", filepath.Base(neighbourPath), statErr)
         }
+    }
+}
+
+func TestFileStorage_Touch_OnAMissingOrLapsedIdAnswersFalseAndCreatesNothing(t *testing.T) {
+    runEveryFileStorageForm(t, assertStorageTouchOnAMissingOrLapsedIdAnswersFalseAndCreatesNothing)
+}
+
+func TestFileStorage_TheAccountIndexSurvivesAReopenAndAReplay(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+    frozenClock := conformanceClock()
+
+    journaled := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+    mustStore(t, journaled, "first", time.Hour)
+    mustAdmit(t, journaled, "first", "account", bound.Of(3))
+    mustStore(t, journaled, "second", time.Hour)
+    mustAdmit(t, journaled, "second", "account", bound.Of(3))
+
+    replayed := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+    mustStore(t, replayed, "third", time.Hour)
+
+    if evictedIds := mustAdmit(t, replayed, "third", "account", bound.Of(2)); 1 != len(evictedIds) || "first" != evictedIds[0] {
+        t.Fatalf("expected the replayed index to hold the first admission, got %v", evictedIds)
+    }
+
+    if closeErr := replayed.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    reopened := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+    defer reopened.CloseWithContext(context.Background())
+
+    mustStore(t, reopened, "fourth", time.Hour)
+
+    if evictedIds := mustAdmit(t, reopened, "fourth", "account", bound.Of(2)); 1 != len(evictedIds) || "second" != evictedIds[0] {
+        t.Fatalf("expected the reopened index to keep the order, got %v", evictedIds)
+    }
+}
+
+func TestFileStorage_AV3SnapshotOpensWithNoAccounts(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+    if writeErr := os.WriteFile(path, []byte(`{"legacy":{"data":{"userId":"u-1"},"expiresAt":0}}`), 0o600); nil != writeErr {
+        t.Fatalf("unexpected write error: %v", writeErr)
+    }
+
+    storage := newJournalStorage(t, path, FileStorageConfig{Clock: conformanceClock()})
+    defer storage.CloseWithContext(context.Background())
+
+    if "" != storage.sessionById["legacy"].Account {
+        t.Fatalf("expected no account on a third-major entry, got %q", storage.sessionById["legacy"].Account)
+    }
+
+    mustStore(t, storage, "signed-in", time.Hour)
+
+    if evictedIds := mustAdmit(t, storage, "signed-in", "u-1", bound.Of(1)); 0 != len(evictedIds) {
+        t.Fatalf("expected the third-major session counted under no account, got %v", evictedIds)
+    }
+}
+
+func fileStorageOverAClosedHandleWithAdmittedSessions(t *testing.T) (*FileStorage, *clock.FrozenClock) {
+    t.Helper()
+
+    fileInstance, createErr := os.CreateTemp(t.TempDir(), "melody_session_admission_rollback_*.json")
+    if nil != createErr {
+        t.Fatalf("unexpected create temp error: %v", createErr)
+    }
+
+    frozenClock := conformanceClock()
+
+    storage, storageErr := NewFileStorageOverFile(fileInstance, FileStorageConfig{Clock: frozenClock})
+    if nil != storageErr {
+        t.Fatalf("unexpected storage error: %v", storageErr)
+    }
+
+    for _, sessionId := range []string{"first", "second", "third"} {
+        mustStore(t, storage, sessionId, time.Hour)
+    }
+
+    mustAdmit(t, storage, "first", "account", bound.Of(3))
+    mustAdmit(t, storage, "second", "account", bound.Of(3))
+
+    if closeErr := fileInstance.Close(); nil != closeErr {
+        t.Fatalf("unexpected error closing the handle: %v", closeErr)
+    }
+
+    return storage, frozenClock
+}
+
+func TestFileStorage_Touch_RestoresTheExpiryWhenTheFlushFails(t *testing.T) {
+    storage, frozenClock := fileStorageOverAClosedHandleWithAdmittedSessions(t)
+
+    frozenClock.Advance(40 * time.Minute)
+    previousExpiresAt := storage.sessionById["first"].ExpiresAt
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute); nil == touchErr || true == touched {
+        t.Fatalf("expected the failed flush reported, got %t %v", touched, touchErr)
+    }
+
+    if previousExpiresAt != storage.sessionById["first"].ExpiresAt {
+        t.Fatalf("expected the expiry restored, got %d for %d", storage.sessionById["first"].ExpiresAt, previousExpiresAt)
+    }
+}
+
+func TestFileStorage_Admit_RestoresTheEntryTheOrderAndTheEvictedWhenTheFlushFails(t *testing.T) {
+    storage, _ := fileStorageOverAClosedHandleWithAdmittedSessions(t)
+
+    previousLastAdmittedAt := storage.lastAdmittedAt
+
+    if evictedIds, admitErr := storage.Admit(sessionRuntime(), "third", "account", sessioncontract.AdmitOptions{Limit: bound.Of(2)}); nil == admitErr || 0 != len(evictedIds) {
+        t.Fatalf("expected the failed flush reported with nothing evicted, got %v %v", evictedIds, admitErr)
+    }
+
+    if "" != storage.sessionById["third"].Account || previousLastAdmittedAt != storage.lastAdmittedAt {
+        t.Fatalf("expected the admission rolled back, got %+v and %d", storage.sessionById["third"], storage.lastAdmittedAt)
+    }
+
+    if _, restored := storage.sessionById["first"]; false == restored {
+        t.Fatal("expected the session the failed admission would have evicted restored")
     }
 }

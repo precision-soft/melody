@@ -25,8 +25,6 @@ const (
 /* IdentifierSequenceTableName holds, per entity, the highest identifier suffix ever minted, so a deleted entity's identifier is never handed to the next one: its audit history and anything that still names it would otherwise follow the identifier to the new holder. */
 const IdentifierSequenceTableName = "melody_example_v4_identifier_sequence"
 
-/* UserSessionTableName is the index of the sessions each account holds, which the sign-in door reads to keep an account under its cap; the session storage itself cannot be asked which sessions belong to an account. */
-const UserSessionTableName = "melody_example_v4_user_session"
 
 /* upSchema creates the tables this example owns, every constraint declared with its table, in one step: an example has a single state, and a volume in an older shape is refused by its fingerprint and brought to this one by example:db:reset. The set does not adopt a volume that already holds its tables without recording it (see beginSchemaSet); its statements still tolerate a second run, since the tables are created IF NOT EXISTS. */
 func upSchema(ctx context.Context, database *bun.DB) error {
@@ -111,15 +109,6 @@ const createUserTableSql = "CREATE TABLE IF NOT EXISTS `melody_example_v4_user` 
     "PRIMARY KEY (`id`), " +
     "UNIQUE KEY `" + UserUsernameIndexName + "` (`username_normalized`))"
 
-/* a session row goes with its account, and the index on the account and the instant is the order the sign-in door drops the oldest in */
-const createUserSessionTableSql = "CREATE TABLE IF NOT EXISTS `" + UserSessionTableName + "` (" +
-    "`session_id` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
-    "`user_identifier` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
-    "`created_at` DATETIME(6) NOT NULL, " +
-    "PRIMARY KEY (`session_id`), " +
-    "KEY `melody_example_v4_user_session_account` (`user_identifier`, `created_at`), " +
-    "CONSTRAINT `melody_example_v4_user_session_user` FOREIGN KEY (`user_identifier`) REFERENCES `melody_example_v4_user` (`id`) ON DELETE CASCADE)"
-
 const createIdentifierSequenceTableSql = "CREATE TABLE IF NOT EXISTS `" + IdentifierSequenceTableName + "` (" +
     "`entity` VARCHAR(64) NOT NULL, " +
     "`highest_suffix` BIGINT NOT NULL, " +
@@ -160,7 +149,6 @@ var schemaUpStatementList = []string{
     createCurrencyTableSql,
     createProductTableSql,
     createUserTableSql,
-    createUserSessionTableSql,
     createIdentifierSequenceTableSql,
     createCatalogJournalTableSql,
     createTwoFactorTableSql,
@@ -178,14 +166,18 @@ var schemaTableNameList = []string{
     "melody_example_v4_two_factor",
     "melody_example_v4_catalog_journal",
     IdentifierSequenceTableName,
-    UserSessionTableName,
     "melody_example_v4_user",
     "melody_example_v4_product",
     "melody_example_v4_currency",
     "melody_example_v4_category",
 }
 
-var schemaDownStatementList = dropStatementList(schemaTableNameList)
+/* retiredSchemaTableNameList names tables this schema does not own that a volume built from an earlier shape may hold; the down drops them first, so their foreign keys cannot stop a reset. */
+var retiredSchemaTableNameList = []string{
+    "melody_example_v4_user_session",
+}
+
+var schemaDownStatementList = dropStatementList(append(append([]string{}, retiredSchemaTableNameList...), schemaTableNameList...))
 
 func dropStatementList(tableNameList []string) []string {
     statementList := make([]string, 0, len(tableNameList))

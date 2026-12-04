@@ -12,6 +12,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/session"
 )
 
 const maximumUnavailableRetryAfter = time.Hour
@@ -332,6 +333,55 @@ func SessionMaxSessionsRule() bound.Rule[int] {
         Minimum:           1,
         UnlimitedAdmitted: true,
     }
+}
+
+func SessionMaxPerAccountRule() bound.Rule[int] {
+    return bound.Rule[int]{
+        Name:              "HttpConfiguration.SessionMaxPerAccount",
+        Default:           session.DefaultMaxSessionsPerAccount,
+        Minimum:           1,
+        UnlimitedAdmitted: true,
+    }
+}
+
+/* SessionTouchIntervalRule has no default: the session manager takes half the resolved ttl. */
+func SessionTouchIntervalRule() bound.Rule[time.Duration] {
+    return bound.Rule[time.Duration]{
+        Name:    "HttpConfiguration.SessionTouchInterval",
+        Minimum: bound.TtlMinimum,
+    }
+}
+
+func checkedSessionSliding(slidingExpiry bool, touchInterval bound.Duration, sessionTtl bound.Resolved[time.Duration]) error {
+    if false == slidingExpiry {
+        if false == touchInterval.IsAbsent() {
+            return exception.NewError(
+                "the session touch interval is set with sliding expiry off",
+                exceptioncontract.Context{"environmentKey": HttpSessionTouchIntervalKey, "requires": HttpSessionSlidingExpiryKey},
+                nil,
+            )
+        }
+
+        return nil
+    }
+
+    if true == sessionTtl.Unlimited {
+        return exception.NewError(
+            "sliding session expiry has nothing to slide under an unlimited session ttl",
+            exceptioncontract.Context{"environmentKey": HttpSessionSlidingExpiryKey, "ttlKey": HttpSessionTtlKey},
+            nil,
+        )
+    }
+
+    if touchIntervalValue, isSet := touchInterval.Value(); true == isSet && sessionTtl.Value <= touchIntervalValue {
+        return exception.NewError(
+            "the session touch interval is not below the session ttl",
+            exceptioncontract.Context{"environmentKey": HttpSessionTouchIntervalKey, "ttlKey": HttpSessionTtlKey},
+            nil,
+        )
+    }
+
+    return nil
 }
 
 func ShutdownTimeoutRule() bound.Rule[time.Duration] {

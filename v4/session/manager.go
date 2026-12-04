@@ -16,6 +16,8 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
@@ -37,6 +39,9 @@ type Manager struct {
     clock              clockcontract.Clock
     ttl                bound.Duration
     ownsStorage        bool
+    slidingExpiry      bool
+    touchInterval      time.Duration
+    maxPerAccount      bound.Count
     tombstoneRetention time.Duration
     storageTimeout     bound.Resolved[time.Duration]
     /* one slot per stripe rather than a mutex, so the wait can be cut by the caller's context */
@@ -69,6 +74,33 @@ type ManagerConfig struct {
 
     /* OwnsStorage closes the storage with the manager; off, CloseWithContext leaves it open for whoever built it. */
     OwnsStorage bool
+
+    /* SlidingExpiry moves a stored session's expiry to now plus Ttl on a request that read it without changing it, at most once per TouchInterval; refused over an unlimited Ttl. */
+    SlidingExpiry bool
+
+    /* TouchInterval is half the resolved Ttl by default, at least 1s and below the Ttl; set with SlidingExpiry off is refused. */
+    TouchInterval bound.Duration
+
+    /* MaxSessionsPerAccount is DefaultMaxSessionsPerAccount when left out, bound.UnlimitedCount() for no cap; a sign-in past it ends the account's oldest. */
+    MaxSessionsPerAccount bound.Count
+}
+
+/* DefaultMaxSessionsPerAccount is how many sessions one account holds when ManagerConfig.MaxSessionsPerAccount is left out. */
+const DefaultMaxSessionsPerAccount = 10
+
+/* SessionKeyAccount is the key the manager stores a session's account under beside its values: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+const SessionKeyAccount = "_account"
+
+var managerTouchIntervalRule = bound.Rule[time.Duration]{
+    Name:    "ManagerConfig.TouchInterval",
+    Minimum: bound.TtlMinimum,
+}
+
+var managerMaxSessionsPerAccountRule = bound.Rule[int]{
+    Name:              "ManagerConfig.MaxSessionsPerAccount",
+    Default:           DefaultMaxSessionsPerAccount,
+    Minimum:           1,
+    UnlimitedAdmitted: true,
 }
 
 var managerTtlRule = bound.Rule[time.Duration]{
@@ -123,11 +155,24 @@ func NewManager(storage sessioncontract.Storage, config ManagerConfig) *Manager 
         exception.Panic(exception.FromError(clockErr))
     }
 
+    touchInterval, touchIntervalErr := resolveTouchInterval(config, ttl)
+    if nil != touchIntervalErr {
+        exception.Panic(exception.FromError(touchIntervalErr))
+    }
+
+    maxPerAccount, maxPerAccountErr := bound.Resolve(config.MaxSessionsPerAccount, managerMaxSessionsPerAccountRule)
+    if nil != maxPerAccountErr {
+        exception.Panic(exception.FromError(maxPerAccountErr))
+    }
+
     manager := &Manager{
         storage:            storage,
         clock:              clockInstance,
         ttl:                ttl.Limit(),
         ownsStorage:        config.OwnsStorage,
+        slidingExpiry:      config.SlidingExpiry,
+        touchInterval:      touchInterval,
+        maxPerAccount:      maxPerAccount.Limit(),
         tombstoneRetention: tombstoneRetention.Value,
         storageTimeout:     storageTimeout,
         deletedAtById:      make(map[string]time.Time),
@@ -139,6 +184,48 @@ func NewManager(storage sessioncontract.Storage, config ManagerConfig) *Manager 
     }
 
     return manager
+}
+
+func resolveTouchInterval(config ManagerConfig, ttl bound.Resolved[time.Duration]) (time.Duration, error) {
+    if false == config.SlidingExpiry {
+        if false == config.TouchInterval.IsAbsent() {
+            return 0, exception.NewError(
+                "the touch interval is set with sliding expiry off",
+                exceptioncontract.Context{"field": managerTouchIntervalRule.Name, "requires": "ManagerConfig.SlidingExpiry"},
+                nil,
+            )
+        }
+
+        return 0, nil
+    }
+
+    if true == ttl.Unlimited {
+        return 0, exception.NewError(
+            "sliding expiry has nothing to slide under an unlimited ttl",
+            exceptioncontract.Context{"field": "ManagerConfig.SlidingExpiry", "ttlField": managerTtlRule.Name},
+            nil,
+        )
+    }
+
+    if true == config.TouchInterval.IsAbsent() {
+        return ttl.Value / 2, nil
+    }
+
+    touchInterval, touchIntervalErr := bound.Resolve(config.TouchInterval, managerTouchIntervalRule)
+    if nil != touchIntervalErr {
+        return 0, touchIntervalErr
+    }
+
+    /* at the ttl or past it every live entry is too fresh to touch, so sliding would never write */
+    if ttl.Value <= touchInterval.Value {
+        return 0, exception.NewError(
+            "the touch interval is not below the ttl",
+            exceptioncontract.Context{"field": managerTouchIntervalRule.Name, "ttlField": managerTtlRule.Name},
+            nil,
+        )
+    }
+
+    return touchInterval.Value, nil
 }
 
 /* StorageTimeout answers the bound resolved at construction. */
@@ -194,11 +281,15 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         data = make(map[string]any)
     }
 
+    account, _ := data[SessionKeyAccount].(string)
+    delete(data, SessionKeyAccount)
+
     return &Session{
         id:       sessionId,
         values:   data,
         modified: false,
         cleared:  false,
+        account:  account,
     }, nil
 }
 
@@ -258,6 +349,11 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
 
     values := sessionInstance.All()
 
+    account := ""
+    if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete {
+        account = concreteSession.accountOf()
+    }
+
     /* minted before the previous entry is removed, so a probe outage leaves the session in use intact */
     rotatedId, mintErr := instance.uniqueSessionId(runtimeInstance, "RegenerateSession")
     if nil != mintErr {
@@ -283,12 +379,15 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
     /* latched cleared only once the entry is gone, so a failed delete leaves a usable session */
     sessionInstance.Clear()
 
+    /* the retired id left its account's index at its delete, so the rotated one owes the place it gave up */
     return &Session{
-        id:       rotatedId,
-        values:   values,
-        modified: true,
-        cleared:  false,
-        minted:   true,
+        id:            rotatedId,
+        values:        values,
+        modified:      true,
+        cleared:       false,
+        minted:        true,
+        account:       account,
+        admissionOwed: "" != account,
     }, nil
 }
 
@@ -340,10 +439,41 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         )
     }
 
+    if _, carriesReserved := values[SessionKeyAccount]; true == carriesReserved {
+        return exception.NewError(
+            "the session value is reserved for the session manager",
+            map[string]any{
+                "sessionReference": sessionIdLogReference(sessionId),
+                "key":              SessionKeyAccount,
+            },
+            nil,
+        )
+    }
+
+    concreteSession, isConcrete := sessionInstance.(*Session)
+
+    account := ""
+    if true == isConcrete {
+        account = concreteSession.accountOf()
+    }
+
+    if "" != account {
+        values[SessionKeyAccount] = account
+    }
+
     /* Storage.Save is a blind upsert, so the tombstone check and the write are one critical section */
-    release, stripeErr := instance.acquireSessionStripe(ctx, "SaveSession", sessionId)
+    acquiredRelease, stripeErr := instance.acquireSessionStripe(ctx, "SaveSession", sessionId)
     if nil != stripeErr {
         return stripeErr
+    }
+
+    /* deferred as well, so a storage that panics does not keep the stripe */
+    stripeHeld := true
+    release := func() {
+        if true == stripeHeld {
+            stripeHeld = false
+            acquiredRelease()
+        }
     }
     defer release()
 
@@ -354,9 +484,12 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
     saveErr := instance.storage.Save(runtimeInstance, sessionId, values, instance.ttl)
 
     /* once a save was attempted the id may be stored, so a later rotation removes and buries it */
-    if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete {
+    if true == isConcrete {
         concreteSession.markStored()
     }
+
+    /* released before the admission, which takes the stripes of the ids it ends */
+    release()
 
     if nil != saveErr {
         return exception.NewError(
@@ -368,7 +501,194 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         )
     }
 
+    if true == isConcrete && "" != account && true == concreteSession.owesAdmission() {
+        if admitErr := instance.admitStored(runtimeInstance, sessionId, account); nil != admitErr {
+            return admitErr
+        }
+
+        concreteSession.settleAdmission()
+    }
+
     return nil
+}
+
+func (instance *Manager) SlidingExpiry() bool {
+    return instance.slidingExpiry
+}
+
+func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.Manager.TouchSession"); nil != nilErr {
+        return nilErr
+    }
+
+    if nilErr := refuseScopelessRuntime(runtimeInstance); nil != nilErr {
+        return nilErr
+    }
+
+    if true == internal.IsNilInterface(sessionInstance) {
+        return exception.NewError("session is nil in touch session", nil, nil)
+    }
+
+    if false == instance.slidingExpiry {
+        return nil
+    }
+
+    if _, isUnavailable := SessionUnavailableCause(sessionInstance); true == isUnavailable {
+        return nil
+    }
+
+    _, sessionModified, sessionCleared := Snapshot(sessionInstance)
+    if true == sessionModified || true == sessionCleared {
+        return nil
+    }
+
+    if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete && true == concreteSession.isMinted() {
+        return nil
+    }
+
+    sessionId := sessionInstance.Id()
+    if false == isValidSessionId(sessionId) {
+        return nil
+    }
+
+    /* no stripe: Touch never creates an entry, so it cannot bring back an id a removal took */
+    if tombstoned, _ := instance.tombstoneStateOf(sessionId); true == tombstoned {
+        return nil
+    }
+
+    ctx := runtimeInstance.Context()
+    if nil != ctx.Err() {
+        return contextEndedError(ctx, "TouchSession", sessionId)
+    }
+
+    if _, touchErr := instance.storage.Touch(runtimeInstance, sessionId, instance.ttl, instance.touchInterval); nil != touchErr {
+        return exception.NewError(
+            "could not touch the session",
+            map[string]any{
+                "sessionReference": sessionIdLogReference(sessionId),
+            },
+            exception.MarkInfrastructureFailure(touchErr),
+        )
+    }
+
+    return nil
+}
+
+/* AdmitSession buries each session it ends past MaxSessionsPerAccount. */
+func (instance *Manager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.Manager.AdmitSession"); nil != nilErr {
+        return nilErr
+    }
+
+    if nilErr := refuseScopelessRuntime(runtimeInstance); nil != nilErr {
+        return nilErr
+    }
+
+    if true == internal.IsNilInterface(sessionInstance) {
+        return exception.NewError("session is nil in admit session", nil, nil)
+    }
+
+    if refusalErr := refuseUnavailableSession(sessionInstance, "AdmitSession"); nil != refusalErr {
+        return refusalErr
+    }
+
+    if "" == account {
+        return exception.NewError("the account is empty in admit session", exceptioncontract.Context{"argument": "account"}, nil)
+    }
+
+    concreteSession, isConcrete := sessionInstance.(*Session)
+    if true == isConcrete {
+        /* the save it triggers stores the entry before the index names it, and admits it */
+        concreteSession.recordAccount(account)
+
+        return instance.SaveSession(runtimeInstance, sessionInstance)
+    }
+
+    if saveErr := instance.SaveSession(runtimeInstance, sessionInstance); nil != saveErr {
+        return saveErr
+    }
+
+    return instance.admitStored(runtimeInstance, sessionInstance.Id(), account)
+}
+
+func (instance *Manager) admitStored(runtimeInstance containercontract.Runtime, sessionId string, account string) error {
+    ctx := runtimeInstance.Context()
+    if nil != ctx.Err() {
+        return contextEndedError(ctx, "AdmitSession", sessionId)
+    }
+
+    evictedIds, admitErr := instance.storage.Admit(
+        runtimeInstance,
+        sessionId,
+        account,
+        sessioncontract.AdmitOptions{Limit: instance.maxPerAccount, Retention: bound.Of(instance.tombstoneRetention)},
+    )
+
+    /* an id the storage answered removed is fenced even beside an error, so a request holding it cannot write it back */
+    fenceErr := instance.fenceEvictedSessions(runtimeInstance, evictedIds)
+
+    if nil != admitErr {
+        return exception.NewError(
+            "could not admit the session",
+            map[string]any{
+                "sessionReference": sessionIdLogReference(sessionId),
+                "accountReference": sessionIdLogReference(account),
+            },
+            exception.MarkInfrastructureFailure(admitErr),
+        )
+    }
+
+    if 0 < len(evictedIds) {
+        if logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == loggerErr && false == internal.IsNilInterface(logger) {
+            logger.Info(
+                "the sign-in ended the account's oldest sessions past its cap",
+                loggingcontract.Context{
+                    "accountReference": sessionIdLogReference(account),
+                    "ended":            len(evictedIds),
+                },
+            )
+        }
+    }
+
+    return fenceErr
+}
+
+/* fenceEvictedSessions buries each id, then removes it again under its stripe: a save that passed its tombstone check before the burial has landed by then, and a later one is refused */
+func (instance *Manager) fenceEvictedSessions(runtimeInstance containercontract.Runtime, evictedIds []string) error {
+    if 0 == len(evictedIds) {
+        return nil
+    }
+
+    fenceRuntime, releaseFenceRuntime := instance.burialRuntime(runtimeInstance)
+    defer releaseFenceRuntime()
+
+    fenceErrs := make([]error, 0)
+
+    for _, evictedId := range evictedIds {
+        instance.buryTombstone(evictedId)
+
+        release, stripeErr := instance.acquireSessionStripe(fenceRuntime.Context(), "AdmitSession", evictedId)
+        if nil != stripeErr {
+            fenceErrs = append(fenceErrs, stripeErr)
+
+            continue
+        }
+
+        deleteErr := instance.storage.Delete(fenceRuntime, evictedId, sessioncontract.DeleteOptions{Retention: bound.Of(instance.tombstoneRetention)})
+        release()
+
+        if nil != deleteErr {
+            fenceErrs = append(fenceErrs, exception.NewError(
+                "could not remove an ended session again",
+                map[string]any{
+                    "sessionReference": sessionIdLogReference(evictedId),
+                },
+                exception.MarkInfrastructureFailure(deleteErr),
+            ))
+        }
+    }
+
+    return errors.Join(fenceErrs...)
 }
 
 /* DeleteSession removes the session and buries its id under the id's stripe; after a failed removal one bounded read, past the caller's cancellation, decides the burial. */
@@ -415,7 +735,7 @@ func (instance *Manager) deleteSessionRecordingCause(runtimeInstance containerco
         }
     }
 
-    deleteErr := instance.storage.Delete(runtimeInstance, sessionId)
+    deleteErr := instance.storage.Delete(runtimeInstance, sessionId, sessioncontract.DeleteOptions{Rotated: rotated, Retention: bound.Of(instance.tombstoneRetention)})
 
     /* a burial over a surviving entry would read as a logout on the next save, so a failed removal is buried only when a fresh read says the entry went */
     removed := nil == deleteErr

@@ -491,3 +491,41 @@ func TestRegenerateRequestSession_AClientThatLeftStopsTheRotation(t *testing.T) 
         t.Fatalf("expected the rotation stopped by the client's cancellation, got %v", rotateErr)
     }
 }
+
+type admissionContextRecordingSessionManager struct {
+    sessioncontract.Manager
+    admissionContext context.Context
+    err              error
+}
+
+func (instance *admissionContextRecordingSessionManager) StorageTimeout() bound.Duration {
+    return bound.Of(2 * time.Second)
+}
+
+func (instance *admissionContextRecordingSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    instance.admissionContext = runtimeInstance.Context()
+
+    return instance.err
+}
+
+func TestAdmitRequestSession_AdmitsUnderTheStorageTimeoutAndAnswersAFailureAsASessionOutage(t *testing.T) {
+    manager := &admissionContextRecordingSessionManager{
+        Manager: session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{}),
+        err:     exception.MarkInfrastructureFailure(errors.New("session store is down")),
+    }
+
+    admitErr := AdmitRequestSession(rotationRequest(context.Background(), manager), "account")
+
+    if nil == manager.admissionContext {
+        t.Fatal("expected the admission asked of the manager")
+    }
+
+    deadline, hasDeadline := manager.admissionContext.Deadline()
+    if false == hasDeadline || time.Second > time.Until(deadline) || 2*time.Second < time.Until(deadline) {
+        t.Fatalf("expected the admission bounded by the 2s storage timeout, got %v %v", deadline, hasDeadline)
+    }
+
+    if false == exception.ChainIs(admitErr, session.ErrSessionUnavailable) || false == exception.AnswersUnavailable(admitErr) {
+        t.Fatalf("expected the failed admission answered as a session outage, got %v", admitErr)
+    }
+}

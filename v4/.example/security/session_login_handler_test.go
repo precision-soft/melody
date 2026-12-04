@@ -54,7 +54,7 @@ func TestSessionLoginHandlerWritesTheIdentityOnTheSessionTheRequestCarries(t *te
     arrivedSession.Set("cart", "kept across the login")
     _ = melodyhttp.SetRequestSession(request, arrivedSession)
 
-    result, loginErr := NewSessionLoginHandler(currentAccountLookup, (&recordingSessionIndex{}).lookup).Login(
+    result, loginErr := NewSessionLoginHandler(currentAccountLookup).Login(
         runtimeInstance,
         request,
         melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)},
@@ -82,7 +82,7 @@ func TestSessionLoginHandlerWritesTheIdentityOnTheSessionTheRequestCarries(t *te
 }
 
 func TestSessionLoginHandlerRefusesARequestWithoutASession(t *testing.T) {
-    result, loginErr := NewSessionLoginHandler(currentAccountLookup, nil).Login(
+    result, loginErr := NewSessionLoginHandler(currentAccountLookup).Login(
         nil,
         plainRequest(t),
         melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)},
@@ -129,7 +129,7 @@ func loginRequest(t *testing.T) (melodycontainercontract.Runtime, melodyhttpcont
 func TestSessionLoginHandlerAnswersTheLookupsFailureAsUnavailable(t *testing.T) {
     runtimeInstance, request := loginRequest(t)
 
-    _, loginErr := NewSessionLoginHandler(refusingAccountLookup, nil).Login(
+    _, loginErr := NewSessionLoginHandler(refusingAccountLookup).Login(
         runtimeInstance,
         request,
         melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-2", []string{"ROLE_EDITOR"}, nil)},
@@ -147,7 +147,7 @@ func TestSessionLoginHandlerOpensASessionThePasswordChangeRevokes(t *testing.T) 
         return account, true, nil
     }
 
-    _, loginErr := NewSessionLoginHandler(lookup, (&recordingSessionIndex{}).lookup).Login(
+    _, loginErr := NewSessionLoginHandler(lookup).Login(
         runtimeInstance,
         request,
         melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-2", []string{"ROLE_ADMIN"}, nil)},
@@ -182,7 +182,7 @@ func TestSessionLoginHandlerRefusesATokenThatIsNotAuthenticated(t *testing.T) {
         t.Run(name, func(t *testing.T) {
             runtimeInstance, request := loginRequest(t)
 
-            _, loginErr := NewSessionLoginHandler(currentAccountLookup, nil).Login(runtimeInstance, request, melodysecuritycontract.LoginInput{Token: token})
+            _, loginErr := NewSessionLoginHandler(currentAccountLookup).Login(runtimeInstance, request, melodysecuritycontract.LoginInput{Token: token})
             if nil == loginErr {
                 t.Fatal("expected the login door to refuse a token that is not authenticated")
             }
@@ -216,7 +216,7 @@ func TestSessionLoginHandlerRefusesAnAccountThatIsNotAvailable(t *testing.T) {
         t.Run(name, func(t *testing.T) {
             runtimeInstance, request := loginRequest(t)
 
-            _, loginErr := NewSessionLoginHandler(lookup, nil).Login(
+            _, loginErr := NewSessionLoginHandler(lookup).Login(
                 runtimeInstance,
                 request,
                 melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-2", []string{"ROLE_EDITOR"}, nil)},
@@ -232,47 +232,6 @@ func TestSessionLoginHandlerRefusesAnAccountThatIsNotAvailable(t *testing.T) {
     }
 }
 
-func TestSessionLoginHandlerAdmitsTheRotatedSessionUnderTheAccount(t *testing.T) {
-    runtimeInstance, request := loginRequest(t)
-    arrivedSessionId := sessionOnRequest(request).Id()
-
-    index := &recordingSessionIndex{}
-
-    _, loginErr := NewSessionLoginHandler(currentAccountLookup, index.lookup).Login(
-        runtimeInstance,
-        request,
-        melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil), PreviousSessionId: arrivedSessionId},
-    )
-    if nil != loginErr {
-        t.Fatalf("the login door failed: %v", loginErr)
-    }
-
-    expected := sessionAdmission{userId: "user-1", previousSessionId: arrivedSessionId, sessionId: sessionOnRequest(request).Id(), createdAt: sessionAdmissionTestInstant}
-    if 1 != len(index.admittedList) || expected != index.admittedList[0] {
-        t.Fatalf("expected one admission %+v, got %+v", expected, index.admittedList)
-    }
-}
-
-func TestSessionLoginHandlerRefusedAdmissionOpensNoSession(t *testing.T) {
-    runtimeInstance, request := loginRequest(t)
-
-    admitErr := errors.New("the session index is down")
-    index := &recordingSessionIndex{admitErr: admitErr}
-
-    _, loginErr := NewSessionLoginHandler(currentAccountLookup, index.lookup).Login(
-        runtimeInstance,
-        request,
-        melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)},
-    )
-    if false == errors.Is(loginErr, admitErr) {
-        t.Fatalf("expected the index's refusal, got %v", loginErr)
-    }
-
-    if false == sessionOnRequest(request).IsCleared() {
-        t.Fatal("expected the rotated session cleared, so the response path deletes it rather than saving it")
-    }
-}
-
 func registerLandingUrlGenerator(t *testing.T, containerInstance melodycontainercontract.Container) {
     t.Helper()
 
@@ -281,18 +240,7 @@ func registerLandingUrlGenerator(t *testing.T, containerInstance melodycontainer
     }, melodycontainer.RegisterOptions{})
 }
 
-type runtimeRecordingSessionIndex struct {
-    recordingSessionIndex
-    runtimes []melodycontainercontract.Runtime
-}
-
-func (instance *runtimeRecordingSessionIndex) lookupRecording(runtimeInstance melodycontainercontract.Runtime) (SessionIndex, error) {
-    instance.runtimes = append(instance.runtimes, runtimeInstance)
-
-    return &instance.recordingSessionIndex, nil
-}
-
-func TestSessionLoginHandlerReadsTheAccountAndAdmitsThroughTheRuntimeItWasHanded(t *testing.T) {
+func TestSessionLoginHandlerReadsTheAccountThroughTheRuntimeItWasHanded(t *testing.T) {
     managerStorage := melodysession.NewInMemoryStorage(melodysession.InMemoryStorageConfig{})
     manager := melodysession.NewManager(managerStorage, melodysession.ManagerConfig{Ttl: bound.Of(time.Hour)})
 
@@ -318,9 +266,7 @@ func TestSessionLoginHandlerReadsTheAccountAndAdmitsThroughTheRuntimeItWasHanded
 
         return currentAccountLookup(runtimeInstance, userId)
     }
-    index := &runtimeRecordingSessionIndex{}
-
-    _, loginErr := NewSessionLoginHandler(lookup, index.lookupRecording).Login(
+    _, loginErr := NewSessionLoginHandler(lookup).Login(
         handedRuntime,
         request,
         melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)},
@@ -331,9 +277,5 @@ func TestSessionLoginHandlerReadsTheAccountAndAdmitsThroughTheRuntimeItWasHanded
 
     if 1 != len(lookupRuntimes) || handedRuntime != lookupRuntimes[0] {
         t.Fatalf("expected the account read through the handed runtime, got %v", lookupRuntimes)
-    }
-
-    if 1 != len(index.runtimes) || handedRuntime != index.runtimes[0] {
-        t.Fatalf("expected the session admitted through the handed runtime, got %v", index.runtimes)
     }
 }

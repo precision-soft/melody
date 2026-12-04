@@ -28,14 +28,13 @@ func TestUpSchemaCreatesEveryTableTolerantly(t *testing.T) {
     }
 
     assertQueryOrder(t, recorder.recordedQueries(), []string{
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('melody_example_v4_schema_fingerprint', 'melody_example_v4_two_factor_pending', 'melody_example_v4_two_factor', 'melody_example_v4_catalog_journal', 'melody_example_v4_identifier_sequence', 'melody_example_v4_user_session', 'melody_example_v4_user', 'melody_example_v4_product', 'melody_example_v4_currency', 'melody_example_v4_category')",
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('melody_example_v4_schema_fingerprint', 'melody_example_v4_two_factor_pending', 'melody_example_v4_two_factor', 'melody_example_v4_catalog_journal', 'melody_example_v4_identifier_sequence', 'melody_example_v4_user', 'melody_example_v4_product', 'melody_example_v4_currency', 'melody_example_v4_category')",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_schema_fingerprint`",
         "INSERT INTO `melody_example_v4_schema_fingerprint` (`set_name`, `fingerprint`, `state`) VALUES ('catalogue', '" + catalogueSchemaFingerprint + "', 'building')",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_category`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_currency`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_product`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_user`",
-        "CREATE TABLE IF NOT EXISTS `melody_example_v4_user_session`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_identifier_sequence`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_catalog_journal`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_two_factor`",
@@ -66,12 +65,6 @@ func TestUpSchemaHoldsTheFoldedUsernameUnique(t *testing.T) {
     }
 }
 
-func TestUpSchemaTiesASessionRowToItsAccount(t *testing.T) {
-    if false == strings.Contains(createUserSessionTableSql, "FOREIGN KEY (`user_identifier`) REFERENCES `melody_example_v4_user` (`id`) ON DELETE CASCADE") {
-        t.Fatalf("expected the session index to cascade with the account, got %s", createUserSessionTableSql)
-    }
-}
-
 func TestUpSchemaTiesATwoFactorRowToItsAccount(t *testing.T) {
     if false == strings.Contains(createTwoFactorTableSql, "FOREIGN KEY (`user_identifier`) REFERENCES `melody_example_v4_user` (`id`) ON DELETE CASCADE") {
         t.Fatalf("expected the two-factor table to cascade its rows with the account, got %s", createTwoFactorTableSql)
@@ -91,7 +84,7 @@ func TestUpSchemaTiesATwoFactorRowToItsAccount(t *testing.T) {
     }
 }
 
-func TestDownSchemaDropsTheTablesInReverse(t *testing.T) {
+func TestDownSchemaDropsTheRetiredTablesThenTheOwnedOnesInReverse(t *testing.T) {
     database, recorder := newFakeBunDatabase()
 
     if downErr := downSchema(context.Background(), database); nil != downErr {
@@ -99,12 +92,12 @@ func TestDownSchemaDropsTheTablesInReverse(t *testing.T) {
     }
 
     assertQueryOrder(t, recorder.recordedQueries(), []string{
+        "DROP TABLE IF EXISTS `melody_example_v4_user_session`",
         "DROP TABLE IF EXISTS `melody_example_v4_schema_fingerprint`",
         "DROP TABLE IF EXISTS `melody_example_v4_two_factor_pending`",
         "DROP TABLE IF EXISTS `melody_example_v4_two_factor`",
         "DROP TABLE IF EXISTS `melody_example_v4_catalog_journal`",
         "DROP TABLE IF EXISTS `melody_example_v4_identifier_sequence`",
-        "DROP TABLE IF EXISTS `melody_example_v4_user_session`",
         "DROP TABLE IF EXISTS `melody_example_v4_user`",
         "DROP TABLE IF EXISTS `melody_example_v4_product`",
         "DROP TABLE IF EXISTS `melody_example_v4_currency`",
@@ -131,7 +124,7 @@ func TestUpSchemaComparesEveryIdentifierColumnByteForByte(t *testing.T) {
         }
     }
 
-    if 9 != collated {
-        t.Errorf("%d identifier columns are compared under utf8mb4_bin, wanted 9", collated)
+    if 8 != collated {
+        t.Errorf("%d identifier columns are compared under utf8mb4_bin, wanted 8", collated)
     }
 }

@@ -17,6 +17,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 type journalLogRecord struct {
@@ -188,7 +189,7 @@ func TestFileStorage_Journal_EveryRecordIsSyncedBeforeTheWriteAnswers(t *testing
 
     mustSave(t, storage, "a", map[string]any{"k": "v"})
 
-    if deleteErr := storage.Delete(sessionRuntime(), "a"); nil != deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "a", sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected delete error: %v", deleteErr)
     }
 
@@ -338,7 +339,7 @@ func TestFileStorage_Journal_ACrashBetweenTheSnapshotRenameAndTheJournalCutRepla
     mustSave(t, storage, "a", map[string]any{"k": "a"})
     mustSave(t, storage, "b", map[string]any{"k": "b"})
 
-    if deleteErr := storage.Delete(sessionRuntime(), "a"); nil != deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "a", sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected delete error: %v", deleteErr)
     }
 
@@ -513,7 +514,7 @@ func TestFileStorage_Journal_AFailedAppendRollsBackAndAFailedCutCompactsBeforeTh
         t.Fatalf("expected the refused append reported")
     }
 
-    if deleteErr := storage.Delete(sessionRuntime(), "kept"); nil == deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "kept", sessioncontract.DeleteOptions{}); nil == deleteErr {
         t.Fatalf("expected the refused append of the delete reported")
     }
 
@@ -675,7 +676,7 @@ func TestFileStorage_Journal_AWriteRefusedByAPendingCompactionLeavesTheDiskAsThe
         t.Fatalf("expected the pending compaction's refusal reported")
     }
 
-    if deleteErr := storage.Delete(sessionRuntime(), "kept"); nil == deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "kept", sessioncontract.DeleteOptions{}); nil == deleteErr {
         t.Fatalf("expected the pending compaction's refusal reported on the delete")
     }
 
@@ -793,7 +794,7 @@ func TestFileStorage_Journal_ADeleteAlsoPurgesTheLapsedAndCompactsPastTheThresho
     frozenClock.Advance(2 * time.Minute)
     storage.journalMaxBytes.Value = 1
 
-    if deleteErr := storage.Delete(sessionRuntime(), "deleted"); nil != deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected delete error: %v", deleteErr)
     }
 
@@ -938,7 +939,7 @@ func TestFileStorage_Journal_AWriteAfterAFailedResetLandsUnderTheNewSnapshotsHea
 
         if "save" == operation {
             mustSave(t, storage, "target", map[string]any{"k": "new"})
-        } else if deleteErr := storage.Delete(sessionRuntime(), "target"); nil != deleteErr {
+        } else if deleteErr := storage.Delete(sessionRuntime(), "target", sessioncontract.DeleteOptions{}); nil != deleteErr {
             t.Fatalf("unexpected delete error: %v", deleteErr)
         }
 
@@ -951,5 +952,140 @@ func TestFileStorage_Journal_AWriteAfterAFailedResetLandsUnderTheNewSnapshotsHea
         if ("save" == operation && (false == exists || "new" != data["k"])) || ("delete" == operation && true == exists) {
             t.Fatalf("%s: expected the acknowledged write to survive the reopen, got %v %v", operation, exists, data)
         }
+    }
+}
+
+func TestFileStorage_Touch_AppendsOneJournalRecordAndTheReplayKeepsTheLaterExpiry(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+    frozenClock := conformanceClock()
+
+    storage := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+    mustStore(t, storage, "read", time.Hour)
+
+    recordsBefore := journalRecordCount(t, path)
+    frozenClock.Advance(40 * time.Minute)
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || false == touched {
+        t.Fatalf("expected the touch to write, got %t %v", touched, touchErr)
+    }
+
+    if recordsBefore+1 != journalRecordCount(t, path) || false == strings.Contains(mustReadJournal(t, path), `"operation":"touch"`) {
+        t.Fatalf("expected one touch record appended, got %s", mustReadJournal(t, path))
+    }
+
+    frozenClock.Advance(30 * time.Minute)
+
+    replayed := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+    defer replayed.CloseWithContext(context.Background())
+
+    requireHeld(t, replayed, map[string]bool{"read": true})
+}
+
+func TestFileStorage_Touch_ForAnIdTheSnapshotDoesNotHoldIsDroppedAtReplay(t *testing.T) {
+    sessionById := map[string]fileSessionEntry{}
+
+    if false == applySessionJournalRecord(sessionJournalRecord{Operation: sessionJournalOperationTouch, Id: "gone", ExpiresAt: 1}, sessionById) {
+        t.Fatal("expected a touch record read as a whole record")
+    }
+
+    if 0 != len(sessionById) {
+        t.Fatalf("expected the touch to create nothing, got %v", sessionById)
+    }
+}
+
+func TestFileStorage_Journal_AnAdmissionPastTheLimitWritesTheEvictionsAndTheReplayKeepsThem(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+    frozenClock := conformanceClock()
+
+    storage := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+    mustStore(t, storage, "first", time.Hour)
+    mustAdmit(t, storage, "first", "account", bound.Of(1))
+    mustStore(t, storage, "second", time.Hour)
+    mustAdmit(t, storage, "second", "account", bound.Of(1))
+
+    replayed := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+    defer replayed.CloseWithContext(context.Background())
+
+    requireHeld(t, replayed, map[string]bool{"first": false, "second": true})
+
+    if "account" != replayed.sessionById["second"].Account {
+        t.Fatalf("expected the replay to keep the account, got %q", replayed.sessionById["second"].Account)
+    }
+}
+
+func journalStorageWithAdmittedSessions(t *testing.T) (*FileStorage, *clock.FrozenClock, func()) {
+    t.Helper()
+
+    path := filepath.Join(t.TempDir(), "sessions.json")
+    frozenClock := conformanceClock()
+    storage := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+
+    for _, sessionId := range []string{"first", "second", "third"} {
+        mustSave(t, storage, sessionId, map[string]any{"id": sessionId})
+    }
+
+    mustAdmit(t, storage, "first", "account", bound.Of(3))
+    mustAdmit(t, storage, "second", "account", bound.Of(3))
+
+    readOnly, openErr := os.Open(sessionJournalPath(path))
+    if nil != openErr {
+        t.Fatalf("unexpected open error: %v", openErr)
+    }
+
+    writable := storage.journal
+    storage.journal = readOnly
+
+    return storage, frozenClock, func() {
+        _ = readOnly.Close()
+        storage.journal = writable
+        _ = storage.CloseWithContext(context.Background())
+    }
+}
+
+func TestFileStorage_Journal_AFailedTouchAppendRestoresTheExpiry(t *testing.T) {
+    storage, frozenClock, release := journalStorageWithAdmittedSessions(t)
+    defer release()
+
+    frozenClock.Advance(40 * time.Minute)
+    previousExpiresAt := storage.sessionById["first"].ExpiresAt
+
+    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute); nil == touchErr || true == touched {
+        t.Fatalf("expected the refused append reported, got %t %v", touched, touchErr)
+    }
+
+    if previousExpiresAt != storage.sessionById["first"].ExpiresAt {
+        t.Fatalf("expected the expiry restored, got %d for %d", storage.sessionById["first"].ExpiresAt, previousExpiresAt)
+    }
+}
+
+func TestFileStorage_Journal_AFailedAdmissionSaveRecordRestoresTheEntryTheOrderAndTheEvicted(t *testing.T) {
+    storage, _, release := journalStorageWithAdmittedSessions(t)
+    defer release()
+
+    previousLastAdmittedAt := storage.lastAdmittedAt
+
+    if evictedIds, admitErr := storage.Admit(sessionRuntime(), "third", "account", sessioncontract.AdmitOptions{Limit: bound.Of(2)}); nil == admitErr || 0 != len(evictedIds) {
+        t.Fatalf("expected the refused append reported with nothing evicted, got %v %v", evictedIds, admitErr)
+    }
+
+    if "" != storage.sessionById["third"].Account || previousLastAdmittedAt != storage.lastAdmittedAt {
+        t.Fatalf("expected the admission rolled back, got %+v and %d", storage.sessionById["third"], storage.lastAdmittedAt)
+    }
+
+    if _, restored := storage.sessionById["first"]; false == restored {
+        t.Fatal("expected the session the failed admission would have evicted restored")
+    }
+}
+
+func TestFileStorage_Journal_AFailedDeleteRecordRestoresTheSessionsNotEvicted(t *testing.T) {
+    storage, _, release := journalStorageWithAdmittedSessions(t)
+    defer release()
+
+    if evictedIds, admitErr := storage.Admit(sessionRuntime(), "second", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr || 0 != len(evictedIds) {
+        t.Fatalf("expected the refused delete record reported with nothing evicted, got %v %v", evictedIds, admitErr)
+    }
+
+    if _, restored := storage.sessionById["first"]; false == restored {
+        t.Fatal("expected the session whose delete record failed restored")
     }
 }

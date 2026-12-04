@@ -633,7 +633,7 @@ func (instance *contextBlockingSessionStorage) Save(runtimeInstance containercon
     return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *contextBlockingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *contextBlockingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     ctx := runtimeInstance.Context()
     instance.deletes.Add(1)
 
@@ -641,7 +641,7 @@ func (instance *contextBlockingSessionStorage) Delete(runtimeInstance containerc
         return instance.block(ctx, "Delete")
     }
 
-    return instance.inner.Delete(runtimeInstance, sessionId)
+    return instance.inner.Delete(runtimeInstance, sessionId, options)
 }
 
 func (instance *contextBlockingSessionStorage) CloseWithContext(closeContext context.Context) error {
@@ -805,4 +805,12 @@ func captureEmergencyLogger(t *testing.T, action func()) string {
     }
 
     return string(written)
+}
+
+func (instance *contextBlockingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *contextBlockingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }

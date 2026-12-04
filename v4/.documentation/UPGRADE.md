@@ -34,6 +34,14 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Session: the storage and the manager touch and admit, and an account holds ten sessions by default
+
+**What changed.** [`sessioncontract.Storage`](../session/contract/storage.go) declares `Touch(runtime, id, ttl, interval) (bool, error)` and `Admit(runtime, id, account, AdmitOptions{Limit, Retention}) ([]string, error)`, and `Delete` takes a third argument, `DeleteOptions{Rotated, Retention}`; [`sessioncontract.Manager`](../session/contract/manager.go) declares `TouchSession`, `SlidingExpiry` and `AdmitSession`; [`configcontract.HttpConfiguration`](../config/contract/http.go) declares `SessionSlidingExpiry`, `SessionTouchInterval` and `SessionMaxPerAccount`. A stateful firewall's sign-in door admits the rotated session under `security.SessionAccount(firewallName, userIdentifier)` before `security.login.success`, and past `ManagerConfig.MaxSessionsPerAccount` (`MELODY_HTTP_SESSION_MAX_PER_ACCOUNT`, 10 by default) the account's oldest sessions end. Sliding expiry is opt-in (`MELODY_HTTP_SESSION_SLIDING_EXPIRY`).
+
+**Symptom.** A storage, a manager or a configuration of your own no longer compiles until it declares the new methods; a call to `Delete` with two arguments does not compile. A save whose session values carry `_account` is refused. `MELODY_HTTP_SESSION_TOUCH_INTERVAL` equal to the session ttl fails the boot. An eleventh sign-in of one account signs its oldest session out. A storage whose `Admit` fails answers every sign-in on a stateful firewall `503`.
+
+**Remedy.** Implement `Touch` and `Admit` (the in-memory and file storages are the reference, and the shared conformance table in `session/fixture_test.go` the behaviour), pass `sessioncontract.DeleteOptions{}` where nothing rotates, and keep the interval below the ttl, rename an application value stored under `_account`, set `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT` to the count the application wants, or `unlimited` to keep every session as before. An application that capped sessions itself drops its own index.
+
 ### Config: `Parameter.String()` is removed, `Parameter.Text()` answers an error
 
 **What changed.** [`configcontract.Parameter`](../config/contract/parameter.go) loses `String()`, which answered `""` for a value of another type, and gains `Text() (string, error)`, which answers the string or an error naming the parameter and the type it found, as `Bool`, `Int`, `Float` and `Duration` do; `MustString` panics with that error. The generated wiring reads a string argument through `Text`.
@@ -1560,7 +1568,6 @@ The six `service.<module>` names of a module's principal service, `service.cache
 | `service.example.seeder.product` | `service.example.seeder_product` |
 | `service.example.seeder.user` | `service.example.seeder_user` |
 | `service.example.user.repository` | `service.example.user_repository` |
-| `service.example.user.session.repository` | `service.example.user_session_repository` |
 
 ### Amqp: the transport's round-trip bound is `CallTimeout`
 
@@ -3997,11 +4004,11 @@ debug.NewMiddlewareCommand(
 
 ### Example: the schema migration is amended, and an earlier volume is rebuilt
 
-**What changed.** The example's one schema migration is amended: the currency code is unique, a product's currency and category are foreign keys `ON DELETE RESTRICT`, the username is folded in Go into a `username_normalized` column with its unique key (in place of `LOWER(username)`), and it adds an identifier sequence and a per-account session index.
+**What changed.** The example's one schema migration is amended: the currency code is unique, a product's currency and category are foreign keys `ON DELETE RESTRICT`, the username is folded in Go into a `username_normalized` column with its unique key (in place of `LOWER(username)`), and it adds an identifier sequence.
 
 **Symptom.** A database volume built by an earlier checkout is refused by the migration's fingerprint at the first use that goes through the example's migration funnel — the first resolution of a repository, or the two-factor store's first request — not at boot: a process serving only `/health` does not notice it, and a `db:migrate` with no pending migration answers success without reading the fingerprint.
 
-**Remedy.** The example's data is demonstration data: rebuild it with `example:db:reset --force`, which drops it and recreates the schema. Data worth keeping is backed up first and carried over by a migration of your own.
+**Remedy.** The example's data is demonstration data: rebuild it with `example:db:reset --force`, which drops it, the retired session index table included, and recreates the schema. Data worth keeping is backed up first and carried over by a migration of your own.
 
 ### Example: the catalogue refuses a taken currency code and a dangling reference
 
@@ -4045,11 +4052,11 @@ debug.NewMiddlewareCommand(
 
 ### Example: an account holds at most five live sessions
 
-**What changed.** An account holds at most five live sessions: a sign-in past the cap ends the oldest, at the sign-in door and at the firewall's login handler, through the session index the schema migration holds. A sign-out frees its place, and a session that ended elsewhere stops counting at the next sign-in.
+**What changed.** An account holds at most five live sessions (`MELODY_HTTP_SESSION_MAX_PER_ACCOUNT=5`): the framework's sign-in door admits each session under its account and the sign-in past the cap ends the oldest. A sign-out frees its place, and a session that ended elsewhere holds none. The example's own session index, its table and `UserSessionRepository` are gone.
 
 **Symptom.** A sixth sign-in signs out the account's oldest live session, on whatever client holds it.
 
-**Remedy.** A client handles being signed out by signing in again; one that opens sessions it does not use signs out of them. Without a database the index restarts from zero with the process.
+**Remedy.** A client handles being signed out by signing in again; one that opens sessions it does not use signs out of them.
 
 ### Example: event streams are capped per account and per process
 

@@ -56,6 +56,10 @@ v4/security.CompiledFirewallConfig.EntryPointSource ~ the diagnostic of where a 
 v4/security.CompiledFirewallConfig.RoleHierarchySource ~ the diagnostic of where a compiled firewall's role hierarchy came from
 v4/security/config.FirewallOverride.MergeStrategy ~ orders the access rules the deployment writes itself, global and local; every rule it keeps is the deployment's own
 v4/session.ManagerConfig.OwnsStorage ~ ownership of a close: who closes the storage, nothing guarded
+v4/session/contract.DeleteOptions.Rotated ~ what the manager tells the storage of a delete: a rotation or an end, nothing guarded
+v4/session/contract.DeleteOptions.Retention ~ the manager's tombstone retention handed to the storage, whose door is ManagerConfig.TombstoneRetention
+v4/session/contract.AdmitOptions.Limit ~ the manager's cap per account handed to the storage, whose door is ManagerConfig.MaxSessionsPerAccount
+v4/session/contract.AdmitOptions.Retention ~ the manager's tombstone retention handed to the storage, whose door is ManagerConfig.TombstoneRetention
 env:MELODY_BUNORM_MIGRATE_LOCKS_TABLE ~ names the table bun keeps its migration lock in; a plain identifier, refused otherwise, and the lock is taken the same in any table
 env:MELODY_BUNORM_MIGRATE_MIGRATIONS_TABLE ~ names the table bun records applied migrations in; a plain identifier, refused otherwise, guarding nothing
 env:MELODY_CLI_DESCRIPTION ~ the text the console prints under its name

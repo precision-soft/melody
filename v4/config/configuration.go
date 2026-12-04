@@ -836,6 +836,25 @@ func (instance *Configuration) buildHttpConfiguration() error {
         return serverLimitErr
     }
 
+    slidingExpirySwitch, slidingExpiryErr := checkedParameterSwitch(instance.MustGet(KernelHttpSessionSlidingExpiry), HttpSessionSlidingExpiryKey)
+    if nil != slidingExpiryErr {
+        return slidingExpiryErr
+    }
+
+    serverLimits.sessionSlidingExpiry = slidingExpirySwitch.Value
+
+    if serverLimits.sessionTouchInterval, serverLimitErr = checkedParameterLimit(instance.MustGet(KernelHttpSessionTouchInterval), HttpSessionTouchIntervalKey, SessionTouchIntervalRule()); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
+    if serverLimitErr = checkedSessionSliding(serverLimits.sessionSlidingExpiry, serverLimits.sessionTouchInterval, sessionTtl); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
+    if serverLimits.sessionMaxPerAccount, serverLimitErr = checkedParameterLimit(instance.MustGet(KernelHttpSessionMaxPerAccount), HttpSessionMaxPerAccountKey, SessionMaxPerAccountRule()); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
     normalizedFieldPublicUrl, fieldPublicUrlRefusal := internal.NormalizePublicUrl(instance.httpPublicUrl)
     if "" != fieldPublicUrlRefusal {
         return exception.NewError(

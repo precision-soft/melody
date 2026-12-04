@@ -21,6 +21,15 @@ type Manager interface {
 
     DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error
 
+    /* TouchSession writes nothing with sliding off, for a minted, modified, cleared or unavailable session, and for an id deleted or rotated away. */
+    TouchSession(runtimeInstance containercontract.Runtime, session Session) error
+
+    /* SlidingExpiry answers whether TouchSession can write. */
+    SlidingExpiry() bool
+
+    /* AdmitSession stores the session if it is minted or modified, records it under the account, and ends the account's oldest sessions past the manager's cap. */
+    AdmitSession(runtimeInstance containercontract.Runtime, session Session, account string) error
+
     /* RegenerateSession answers the values under a fresh id, marked modified, and removes the previous entry. */
     RegenerateSession(runtimeInstance containercontract.Runtime, session Session) (Session, error)
 

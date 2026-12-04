@@ -24,7 +24,6 @@ func TestCatalogueConstructors_SendNoStatement(t *testing.T) {
         "category":        func() (any, error) { return NewCategoryRepository(storage, catalogSchema) },
         "currency":        func() (any, error) { return NewCurrencyRepository(storage, catalogSchema) },
         "catalog journal": func() (any, error) { return NewCatalogJournalRepository(storage, catalogSchema) },
-        "user session":    func() (any, error) { return NewUserSessionRepository(storage, catalogSchema) },
     } {
         repositoryInstance, constructErr := construct()
         if nil != constructErr || nil == repositoryInstance {
@@ -39,7 +38,7 @@ func TestCatalogueConstructors_SendNoStatement(t *testing.T) {
 
 func TestCatalogueConstructors_HoldNoBackgroundContext(t *testing.T) {
     constructor := regexp.MustCompile(`(?s)\nfunc New\w+Repository\([^)]*\) \([^)]*\) \{\n(.*?)\n\}\n`)
-    for _, name := range []string{"user", "product", "category", "currency", "catalog_journal", "user_session"} {
+    for _, name := range []string{"user", "product", "category", "currency", "catalog_journal"} {
         source, readErr := os.ReadFile(name + "_repository.go")
         if nil != readErr {
             t.Fatalf("read %s: %v", name, readErr)

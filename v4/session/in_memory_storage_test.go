@@ -339,7 +339,7 @@ func TestInMemoryStorage_RefusesEveryOperationAfterClose(t *testing.T) {
         t.Fatalf("expected Save to refuse a closed storage")
     }
 
-    if err := storage.Delete(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); nil == err {
+    if err := storage.Delete(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", sessioncontract.DeleteOptions{}); nil == err {
         t.Fatalf("expected Delete to refuse a closed storage")
     }
 
@@ -368,7 +368,7 @@ func TestInMemoryStorage_RefusesAnEmptySessionIdOnEveryOperation(t *testing.T) {
         t.Fatalf("expected Save to refuse an empty id, got %v", saveErr)
     }
 
-    deleteErr := storage.Delete(sessionRuntime(), "")
+    deleteErr := storage.Delete(sessionRuntime(), "", sessioncontract.DeleteOptions{})
     if nil == deleteErr || "session id is required in delete session" != deleteErr.Error() {
         t.Fatalf("expected Delete to refuse an empty id, got %v", deleteErr)
     }
@@ -865,7 +865,7 @@ func TestInMemoryStorage_ADeletedSessionFreesItsSlotAndAClearEmptiesTheTable(t *
         t.Fatalf("expected the id refused beside a session that never lapses")
     }
 
-    if deleteErr := storage.Delete(sessionRuntime(), "first"); nil != deleteErr {
+    if deleteErr := storage.Delete(sessionRuntime(), "first", sessioncontract.DeleteOptions{}); nil != deleteErr {
         t.Fatalf("unexpected delete error: %v", deleteErr)
     }
 
@@ -983,4 +983,51 @@ func TestInMemoryStorage_ClearJudgesItsRuntimeAsTheContractDoorsDo(t *testing.T)
 
     closed := closedStorage(t, inMemoryStorageFactory).(*InMemoryStorage)
     requireErrorMessage(t, closed.Clear(sessionRuntimeUnder(cancelledContext())), "session storage is closed")
+}
+
+func TestInMemoryStorage_Touch_OnAMissingOrLapsedIdAnswersFalseAndCreatesNothing(t *testing.T) {
+    assertStorageTouchOnAMissingOrLapsedIdAnswersFalseAndCreatesNothing(t, inMemoryStorageFactory)
+}
+
+func TestInMemoryStorage_TheAccountIndexForgetsARemovedIdAndEmptiesOnClear(t *testing.T) {
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: conformanceClock()})
+    defer storage.CloseWithContext(context.Background())
+
+    mustStore(t, storage, "deleted", time.Hour)
+    mustStore(t, storage, "cleared", time.Hour)
+    mustAdmit(t, storage, "deleted", "account", bound.Of(2))
+    mustAdmit(t, storage, "cleared", "other-account", bound.Of(2))
+
+    if deleteErr := storage.Delete(sessionRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    if _, indexed := storage.accountIndex.idsByAccount["account"]; true == indexed {
+        t.Fatalf("expected the deleted id forgotten by the index, got %v", storage.accountIndex.idsByAccount)
+    }
+
+    if clearErr := storage.Clear(sessionRuntime()); nil != clearErr {
+        t.Fatalf("unexpected clear error: %v", clearErr)
+    }
+
+    if 0 != len(storage.accountIndex.idsByAccount) {
+        t.Fatalf("expected the index emptied by the clear, got %v", storage.accountIndex.idsByAccount)
+    }
+}
+
+func TestInMemoryStorage_AnAdmissionDropsAnIndexedIdTheTableNoLongerHolds(t *testing.T) {
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: conformanceClock()})
+    defer storage.CloseWithContext(context.Background())
+
+    mustStore(t, storage, "stale", time.Hour)
+    mustStore(t, storage, "admitted", time.Hour)
+    mustAdmit(t, storage, "stale", "account", bound.Of(2))
+
+    delete(storage.sessions, "stale")
+
+    mustAdmit(t, storage, "admitted", "account", bound.Of(2))
+
+    if _, indexed := storage.accountIndex.idsByAccount["account"]["stale"]; true == indexed {
+        t.Fatalf("expected the stale id dropped from the index, got %v", storage.accountIndex.idsByAccount)
+    }
 }

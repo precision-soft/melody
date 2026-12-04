@@ -26,6 +26,7 @@ const (
     sessionJournalOperationHeader = "header"
     sessionJournalOperationSave   = "save"
     sessionJournalOperationDelete = "delete"
+    sessionJournalOperationTouch  = "touch"
 
     sessionJournalVersion = 1
 )
@@ -48,10 +49,12 @@ const (
 
 /* a record carries the whole value, so a replay is idempotent */
 type sessionJournalRecord struct {
-    Operation string         `json:"operation"`
-    Id        string         `json:"id,omitempty"`
-    ExpiresAt int64          `json:"expiresAt,omitempty"`
-    Data      map[string]any `json:"data,omitempty"`
+    Operation  string         `json:"operation"`
+    Id         string         `json:"id,omitempty"`
+    ExpiresAt  int64          `json:"expiresAt,omitempty"`
+    Data       map[string]any `json:"data,omitempty"`
+    Account    string         `json:"account,omitempty"`
+    AdmittedAt int64          `json:"admittedAt,omitempty"`
 }
 
 /* the header names the snapshot the journal extends, so a journal left behind a snapshot another build rewrote is not replayed over it */
@@ -237,8 +240,18 @@ func applySessionJournalRecord(record sessionJournalRecord, sessionById map[stri
         }
 
         sessionById[record.Id] = fileSessionEntry{
-            Data:      data,
-            ExpiresAt: record.ExpiresAt,
+            Data:       data,
+            ExpiresAt:  record.ExpiresAt,
+            Account:    record.Account,
+            AdmittedAt: record.AdmittedAt,
+        }
+
+        return true
+    case sessionJournalOperationTouch:
+        /* a touch never creates an entry */
+        if entry, exists := sessionById[record.Id]; true == exists {
+            entry.ExpiresAt = record.ExpiresAt
+            sessionById[record.Id] = entry
         }
 
         return true

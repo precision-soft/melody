@@ -8,6 +8,7 @@ import (
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/precision-soft/melody/v4/session"
 )
 
 /* no rule: the views judge the framework's keys */
@@ -36,6 +37,10 @@ func frameworkEnvironmentKeys() []configcontract.EnvironmentKey {
         frameworkEnvironmentKey(HttpSessionTombstoneRetentionKey, KernelHttpSessionTombstoneRetention, DefaultSessionTombstoneRetention.String()),
         frameworkEnvironmentKey(HttpSessionStorageTimeoutKey, KernelHttpSessionStorageTimeout, DefaultSessionStorageTimeout.String()),
         frameworkEnvironmentKey(HttpSessionMaxSessionsKey, KernelHttpSessionMaxSessions, strconv.Itoa(DefaultSessionMaxSessions)),
+        frameworkEnvironmentKey(HttpSessionMaxPerAccountKey, KernelHttpSessionMaxPerAccount, strconv.Itoa(session.DefaultMaxSessionsPerAccount)),
+        frameworkEnvironmentKey(HttpSessionSlidingExpiryKey, KernelHttpSessionSlidingExpiry, "false"),
+        /* empty so the manager takes half the ttl */
+        frameworkEnvironmentKey(HttpSessionTouchIntervalKey, KernelHttpSessionTouchInterval, ""),
         /* empty so ApplicationConfig and then the framework default fill them */
         frameworkEnvironmentKey(HttpShutdownTimeoutKey, KernelHttpShutdownTimeout, ""),
         frameworkEnvironmentKey(TeardownTimeoutKey, KernelTeardownTimeout, ""),

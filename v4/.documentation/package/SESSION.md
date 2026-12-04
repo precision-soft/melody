@@ -116,6 +116,16 @@ rotated.Set(sessionKeyUserId, user.Id())
 
 The returned session is a **new object marked modified**, and the one passed in is latched out of use. Publishing the new object on the request — which the helper does for you — is what makes the response path save it and emit its cookie. `Manager.RegenerateSession` stays the storage-level primitive underneath, for code that holds no request.
 
+## Sliding expiry
+
+`ManagerConfig.SlidingExpiry` (`MELODY_HTTP_SESSION_SLIDING_EXPIRY=true`) moves a stored session's expiry to now plus the ttl on a request that read its session without changing it: the http kernel calls [`Manager.TouchSession`](../../session/manager.go) after the handler, when the manager's `SlidingExpiry()` answers true, where it would have saved a modified session. A request that never read its session touches nothing, and neither does one whose session was minted, modified, cleared, rotated away or deleted, so a touch never brings back an ended session. The storage writes the expiry only once `ManagerConfig.TouchInterval` (`MELODY_HTTP_SESSION_TOUCH_INTERVAL`) has passed since the last write: half the ttl by default, at least 1s and below the ttl, so a busy session costs one write per interval, not one per request; the file storage journals a touch as a `touch` record. An interval at the ttl or past it would leave every live session too fresh to touch, so sliding would never write; it refuses the boot like the other two misconfigurations: sliding over an unlimited ttl and a touch interval set with sliding off, each naming both keys. Off by default: a session then expires its ttl after its last write. A failed touch is a warning record only; the response and its cookie stay as the handler left them.
+
+Sliding has no absolute lifetime: a session read at least once per ttl lives as long as it is used, a stolen one too, until a sign-out, a rotation or the cap per account ends it. A session stored with no expiry, under an unlimited ttl before sliding was turned on, is never given one by a touch: it keeps no expiry until its next save writes the current ttl.
+
+## Sessions per account
+
+The storage keeps an index of the sessions each account holds, so it can answer [`Storage.Admit`](../../session/contract/storage.go): it records a session under an account and, past the limit, removes the account's oldest sessions and answers their ids. A firewall's [sign-in door](SECURITY.md#sign-in-and-sign-out-doors) admits the rotated session once the login handler answered and before `security.login.success`, under [`security.SessionAccount`](../../security/login_door_listener.go) of the firewall's name and the token's user identifier, so two firewalls never share a cap, through [`http.AdmitRequestSession`](../../http/session.go), the door for a hand-written sign-in too; a refused admission clears the session and answers the session outage `503`, or `409` when the session was rotated or ended meanwhile. `ManagerConfig.MaxSessionsPerAccount` (`MELODY_HTTP_SESSION_MAX_PER_ACCOUNT`) is the cap: 10 by default, at least 1, `bound.UnlimitedCount()` or `unlimited` for no cap, an unlimited cap still indexing the sessions. The sign-in past the cap ends the account's oldest session, which the manager remembers as deleted like a sign-out, and the manager writes one `Info` record naming how many it ended. An expired or deleted session holds no place. The account is the manager's, not one of the session's values: the manager stores it beside them under `session.SessionKeyAccount` (`_account`) and takes it out when it loads the session, so `All`, `Get`, `Set` and `Delete` never reach it, and a save whose values carry that key is refused. A rotation carries the account to the new id, so the new id is counted once and the old one not at all; the new id owes its admission until one succeeds, so a save whose admission failed admits it at the next save. A session holds one account: a sign-in under another account, on another firewall in the same browser session, moves it there. An evicted session is removed again under its own lock once the manager buried it, so a request that held it and saved it while the sign-in ran cannot keep it alive outside the cap. The file storage keeps the account and the admission instant on each entry and on the journal's save record, so the index survives a restart; a third-major snapshot opens with no session admitted.
+
 ## Footguns & caveats
 
 - `Manager.SaveSession` only persists when `Session.IsModified()` is true; a read-only session is not written.
@@ -159,20 +169,30 @@ The returned session is a **new object marked modified**, and the one passed in 
     - `SaveSession(runtimeInstance containercontract.Runtime, session Session) error`
     - `DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error`
     - `RegenerateSession(runtimeInstance containercontract.Runtime, session Session) (Session, error)`
+    - `TouchSession(runtimeInstance containercontract.Runtime, session Session) error`
+    - `SlidingExpiry() bool`
+    - `AdmitSession(runtimeInstance containercontract.Runtime, session Session, account string) error`
     - `StorageTimeout() bound.Duration`
     - `CloseWithContext(closeContext context.Context) error`
 - [`type Storage`](../../session/contract/storage.go)
     - `Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error)`
     - `Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error`
-    - `Delete(runtimeInstance containercontract.Runtime, sessionId string) error`
+    - `Delete(runtimeInstance containercontract.Runtime, sessionId string, options DeleteOptions) error`
+    - `Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error)`
+    - `Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options AdmitOptions) ([]string, error)`
     - `CloseWithContext(closeContext context.Context) error`
+- [`type DeleteOptions`](../../session/contract/storage.go) — `Rotated`, whether the delete is a rotation, and `Retention`, the manager's tombstone retention
+- [`type AdmitOptions`](../../session/contract/storage.go) — `Limit`, the sessions the account keeps, and `Retention`, the manager's tombstone retention, for a storage that fences the ids it evicts across instances
 - [`type Session`](../../session/contract/session.go)
     - `Snapshot() (values map[string]any, modified bool, cleared bool)`
 
 #### Functions and variables
 
-- [`var TtlRule()`](../../session/contract/ttl.go) — the reading every storage gives the ttl of a `Save`: at least 1s, unlimited admitted, no default
+- [`func TtlRule() bound.Rule[time.Duration]`](../../session/contract/ttl.go) — the reading every storage gives the ttl of a `Save`: at least 1s, unlimited admitted, no default
 - [`func ResolveTtl(ttl bound.Duration) (time.Duration, error)`](../../session/contract/ttl.go) — the expiry a storage applies, 0 for unlimited, an absent ttl and one below the minimum refused naming the ttl
+- [`func AdmissionLimitRule() bound.Rule[int]`](../../session/contract/admission.go) — the reading every storage gives the limit of an `Admit`: at least 1, unlimited admitted, no default
+- [`func ResolveAdmissionLimit(limit bound.Count) (int, error)`](../../session/contract/admission.go) — the sessions an account keeps, 0 for unlimited, an absent limit refused
+- [`func ResolveTouchInterval(interval time.Duration) error`](../../session/contract/admission.go) — refuses a negative touch interval
 
 ### Types
 
@@ -185,13 +205,15 @@ The returned session is a **new object marked modified**, and the one passed in 
 - [`type InMemoryStorage`](../../session/in_memory_storage.go)
     - [`Clear(runtimeInstance containercontract.Runtime) error`](../../session/in_memory_storage.go) — drops every stored session, refusing an absent runtime, a closed storage and a done context
 - [`type FileStorage`](../../session/file_storage.go) — the storage the [durability](#file-storage-durability) section is about, recommended for development only
-- **session.ManagerConfig** ([`session/manager.go`](../../session/manager.go)) — `Ttl`, `TombstoneRetention`, `StorageTimeout`, `Clock` and `OwnsStorage`, the zero value the default
+- **session.ManagerConfig** ([`session/manager.go`](../../session/manager.go)) — `Ttl`, `TombstoneRetention`, `StorageTimeout`, `SlidingExpiry`, `TouchInterval`, `MaxSessionsPerAccount`, `Clock` and `OwnsStorage`, the zero value the default
 - **session.InMemoryStorageConfig** ([`session/in_memory_storage.go`](../../session/in_memory_storage.go)) — `CleanupInterval`, 1m by default, at least 1ms, unlimited refused, since a sweep that never runs keeps every lapsed session in memory until it is read again or the table reaches its ceiling, `MaxSessions`, 100,000 by default, at least 1, unlimited admitted, and `Clock`
 - **session.FileStorageConfig** ([`session/file_storage.go`](../../session/file_storage.go)) — `SupportedFormatVersions`, the application's `Kernel().SupportedFormatVersions()`, nil the current version and `FormatVersion3`, a version without a translator or listed twice refused naming the field, `JournalDisabled`, the door back to the whole snapshot per write, `JournalMaxBytes`, 8 MiB by default, at least 64 KiB, unlimited refused, `Logger`, the emergency logger when left out and a typed nil refused, `MaxSessions`, 100,000 by default, at least 1, unlimited admitted, `FileMode`, `0600` by default, `DirectoryMode`, `0700` by default, each refused at construction naming the field and the octal value when it grants others any bit, since the file holds every session's data, the group's bits left to the operator, and `Clock`
 
 ### Constants
 
 - [`DefaultStorageTimeout`](../../session/manager.go) — 5s, the bound of every storage call when `ManagerConfig.StorageTimeout` is left out or a manager answers an absent one
+- [`DefaultMaxSessionsPerAccount`](../../session/manager.go) — 10, the sessions one account holds when `ManagerConfig.MaxSessionsPerAccount` is left out
+- [`SessionKeyAccount`](../../session/manager.go) — `_account`, the key the manager stores a session's account under beside its values; a save whose values carry it is refused
 - [`DefaultMaxSessions`](../../session/in_memory_storage.go) — 100,000, the sessions a storage holds when its `MaxSessions` is left out
 - [`DefaultJournalMaxBytes`](../../session/file_storage_journal.go) — 8 MiB, the journal size past which a write compacts it into the snapshot when `JournalMaxBytes` is left out
 - [`DefaultSessionCookieName`](../../session/const.go) — `MELODYSESSID`, the name of the browser cookie every passage below calls "the session cookie" when [`SessionCookiePolicy.Name`](../../http/contract/kernel.go) is left out; two applications on one host, or under one cookie `Domain`, take two names, since a cookie ignores the port

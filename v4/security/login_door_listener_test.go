@@ -2208,3 +2208,157 @@ func TestDoors_AConcurrentSessionChangeAnswers409UnderItsReasonAndWritesNothing(
         }
     }
 }
+
+func (instance *shortBoundSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+    return nil
+}
+
+func (instance *shortBoundSessionManager) SlidingExpiry() bool {
+    return false
+}
+
+func (instance *shortBoundSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    return nil
+}
+
+type admissionRecordingSessionManager struct {
+    sessioncontract.Manager
+    account   string
+    sessionId string
+    err       error
+}
+
+func (instance *admissionRecordingSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, account string) error {
+    instance.account = account
+    instance.sessionId = sessionInstance.Id()
+
+    if nil != instance.err {
+        return instance.err
+    }
+
+    return instance.Manager.AdmitSession(runtimeInstance, sessionInstance, account)
+}
+
+func serveLoginOverAdmissionRecorder(t *testing.T, admitErr error) (*admissionRecordingSessionManager, *httptest.ResponseRecorder, *doorFixture) {
+    t.Helper()
+
+    return serveLoginDoorOverAdmissionRecorder(t, admitErr, func(config *CompiledFirewallConfig) {
+        config.LoginAuthenticator = &doorAuthenticator{token: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}
+    })
+}
+
+func serveLoginDoorOverAdmissionRecorder(t *testing.T, admitErr error, mutate func(*CompiledFirewallConfig)) (*admissionRecordingSessionManager, *httptest.ResponseRecorder, *doorFixture) {
+    t.Helper()
+
+    fixture := newDoorFixture(t, mutate)
+
+    serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
+    manager := &admissionRecordingSessionManager{Manager: session.SessionMustFromResolver(t.Context(), serviceContainer), err: admitErr}
+    serviceContainer.MustOverrideProtectedInstance(session.ServiceSessionManager, manager, container.OverrideOptions{})
+
+    request := httptest.NewRequest(nethttp.MethodPost, doorLoginPath, nil)
+    request.Header.Set("Accept", "application/json")
+
+    recorder := httptest.NewRecorder()
+    fixture.kernel.httpKernel.ServeHttp(serviceContainer).ServeHTTP(recorder, request)
+
+    return manager, recorder, fixture
+}
+
+func TestSignIn_AdmitsTheRotatedSessionUnderTheTokensUserIdentifier(t *testing.T) {
+    manager, recorder, fixture := serveLoginOverAdmissionRecorder(t, nil)
+
+    if nethttp.StatusOK != recorder.Code {
+        t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
+    }
+
+    cookie := doorSessionCookie(recorder)
+    if SessionAccount("main", "u1") != manager.account || nil == cookie || cookie.Value != manager.sessionId || fixture.login.sessionWrittenTo != manager.sessionId {
+        t.Fatalf("expected the rotated session admitted under u1, got %q on %q (cookie %+v)", manager.account, manager.sessionId, cookie)
+    }
+}
+
+func TestSignIn_ARefusedAdmissionIsAnsweredAsASessionOutage(t *testing.T) {
+    _, recorder, _ := serveLoginOverAdmissionRecorder(t, exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil)))
+
+    if nethttp.StatusServiceUnavailable != recorder.Code || "" == recorder.Header().Get("Retry-After") {
+        t.Fatalf("expected 503 with Retry-After, got %d: %s", recorder.Code, recorder.Body.String())
+    }
+
+    if cookie := doorSessionCookie(recorder); nil != cookie && "" != cookie.Value && 0 <= cookie.MaxAge {
+        t.Fatalf("expected no signed-in cookie, got %+v", cookie)
+    }
+}
+
+func TestSignIn_APendingSecondFactorAdmitsNothing(t *testing.T) {
+    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+        config.LoginAuthenticator = &doorAuthenticator{token: NewTwoFactorPendingToken(NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil))}
+    })
+
+    serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
+    manager := &admissionRecordingSessionManager{Manager: session.SessionMustFromResolver(t.Context(), serviceContainer)}
+    serviceContainer.MustOverrideProtectedInstance(session.ServiceSessionManager, manager, container.OverrideOptions{})
+
+    request := httptest.NewRequest(nethttp.MethodPost, doorLoginPath, nil)
+    request.Header.Set("Accept", "application/json")
+
+    recorder := httptest.NewRecorder()
+    fixture.kernel.httpKernel.ServeHttp(serviceContainer).ServeHTTP(recorder, request)
+
+    if nethttp.StatusUnauthorized != recorder.Code || "" != manager.account {
+        t.Fatalf("expected 401 and no admission, got %d and %q", recorder.Code, manager.account)
+    }
+}
+
+func TestSignIn_ARefusedAdmissionRunsNoLoginSuccessListenerAndNamesTheAdmission(t *testing.T) {
+    _, recorder, fixture := serveLoginOverAdmissionRecorder(t, exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil)))
+
+    if nethttp.StatusServiceUnavailable != recorder.Code || 0 != *fixture.successes {
+        t.Fatalf("expected 503 and no login success listener run, got %d and %d", recorder.Code, *fixture.successes)
+    }
+
+    named := false
+    for _, record := range fixture.logger.records {
+        if "security firewall door could not admit the session: its storage is unavailable" == record.message {
+            named = true
+        }
+    }
+
+    if false == named {
+        t.Fatalf("expected the refusal recorded as an admission, got %+v", fixture.logger.records)
+    }
+}
+
+func TestSignIn_AnAdmittedSignInRunsTheLoginSuccessListenerOnce(t *testing.T) {
+    _, recorder, fixture := serveLoginOverAdmissionRecorder(t, nil)
+
+    if nethttp.StatusOK != recorder.Code || 1 != *fixture.successes {
+        t.Fatalf("expected 200 and one login success, got %d and %d", recorder.Code, *fixture.successes)
+    }
+}
+
+func TestSignIn_ARefusedAdmissionClearsTheIdentityAHandlerWroteWithoutRotating(t *testing.T) {
+    manager, recorder, _ := serveLoginDoorOverAdmissionRecorder(t, exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil)), nil)
+
+    if nethttp.StatusServiceUnavailable != recorder.Code || "" == manager.sessionId {
+        t.Fatalf("expected 503 after an admission was asked, got %d: %s", recorder.Code, recorder.Body.String())
+    }
+
+    if cookie := doorSessionCookie(recorder); nil != cookie && "" != cookie.Value && 0 <= cookie.MaxAge {
+        t.Fatalf("expected the session carrying the identity not kept, got %+v", cookie)
+    }
+}
+
+func TestSignIn_AnAdmissionOfASessionEndedConcurrentlyIsAnsweredAsAConflict(t *testing.T) {
+    _, recorder, _ := serveLoginOverAdmissionRecorder(t, exception.NewError("session was deleted and cannot be saved again", nil, session.ErrSessionDeleted))
+
+    if nethttp.StatusConflict != recorder.Code {
+        t.Fatalf("expected 409, got %d: %s", recorder.Code, recorder.Body.String())
+    }
+}
+
+func TestSessionAccount_TwoFirewallsNeverShareAnAccount(t *testing.T) {
+    if SessionAccount("admin", "7") == SessionAccount("shop", "7") || "shop\x007" != SessionAccount("shop", "7") {
+        t.Fatal("expected the firewall name to separate the accounts")
+    }
+}

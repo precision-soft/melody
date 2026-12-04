@@ -578,10 +578,13 @@ func (instance *Application) registerHttpSession() {
                 return session.NewManager(
                     storage,
                     session.ManagerConfig{
-                        Ttl:                resolvedConfiguration.Http().SessionTtl().Limit(),
-                        TombstoneRetention: resolvedConfiguration.Http().SessionTombstoneRetention().Limit(),
-                        StorageTimeout:     resolvedConfiguration.Http().SessionStorageTimeout().Limit(),
-                        Clock:              clockInstance,
+                        Ttl:                   resolvedConfiguration.Http().SessionTtl().Limit(),
+                        TombstoneRetention:    resolvedConfiguration.Http().SessionTombstoneRetention().Limit(),
+                        StorageTimeout:        resolvedConfiguration.Http().SessionStorageTimeout().Limit(),
+                        Clock:                 clockInstance,
+                        SlidingExpiry:         resolvedConfiguration.Http().SessionSlidingExpiry(),
+                        TouchInterval:         resolvedConfiguration.Http().SessionTouchInterval(),
+                        MaxSessionsPerAccount: resolvedConfiguration.Http().SessionMaxPerAccount().Limit(),
                     },
                 ), nil
             },

@@ -285,7 +285,7 @@ func (instance *ttlRecordingSessionStorage) Save(runtimeInstance containercontra
     return nil
 }
 
-func (instance *ttlRecordingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *ttlRecordingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     return nil
 }
 
@@ -1784,5 +1784,77 @@ func TestApplicationFrameworkProviders_AClockThatRefusesIsTheirErrorNotAPanic(t 
         if false == errors.Is(resolveErr, refusal) || true == strings.Contains(resolveErr.Error(), "panicked") {
             t.Fatalf("%s: expected the clock's refusal answered as the provider's error, without a panic, got %v", serviceName, resolveErr)
         }
+    }
+}
+
+func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *ttlRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    return nil, nil
+}
+
+type slidingRecordingSessionStorage struct {
+    *session.InMemoryStorage
+    touchIntervals []time.Duration
+    admitOptions   []sessioncontract.AdmitOptions
+}
+
+func (instance *slidingRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    instance.touchIntervals = append(instance.touchIntervals, interval)
+
+    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *slidingRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    instance.admitOptions = append(instance.admitOptions, options)
+
+    return instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func TestApplication_WiresSlidingExpiryAndTheCapPerAccountFromTheEnvironment(t *testing.T) {
+    applicationInstance := newSessionTestApplicationFromValues(t, map[string]string{
+        config.HttpSessionSlidingExpiryKey: "true",
+        config.HttpSessionTouchIntervalKey: "7m",
+        config.HttpSessionMaxPerAccountKey: "1",
+    })
+
+    storage := &slidingRecordingSessionStorage{InMemoryStorage: session.NewInMemoryStorage(session.InMemoryStorageConfig{})}
+    applicationInstance.RegisterService(
+        session.ServiceSessionStorage,
+        func(resolver containercontract.Resolver) (sessioncontract.Storage, error) {
+            return storage, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    registerSessionCollaborators(applicationInstance)
+    applicationInstance.registerHttpSession()
+
+    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    if false == manager.SlidingExpiry() {
+        t.Fatal("expected sliding expiry on")
+    }
+
+    signedIn := mustSession(manager.NewSession(sessionRuntime()))
+    if admitErr := manager.AdmitSession(sessionRuntime(), signedIn, "account"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    if touchErr := manager.TouchSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), signedIn.Id()))); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    if 1 != len(storage.touchIntervals) || 7*time.Minute != storage.touchIntervals[0] {
+        t.Fatalf("expected the configured touch interval handed to the storage, got %v", storage.touchIntervals)
+    }
+
+    if 1 != len(storage.admitOptions) {
+        t.Fatalf("expected one admission, got %+v", storage.admitOptions)
+    }
+
+    if limit, isSet := storage.admitOptions[0].Limit.Value(); false == isSet || 1 != limit {
+        t.Fatalf("expected the configured cap handed to the storage, got %+v", storage.admitOptions[0])
     }
 }

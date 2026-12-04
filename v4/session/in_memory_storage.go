@@ -64,6 +64,7 @@ func NewInMemoryStorage(config InMemoryStorageConfig) *InMemoryStorage {
 
     storage := &InMemoryStorage{
         sessions:        make(map[string]inMemorySessionEntry),
+        accountIndex:    newAccountIndex(),
         cleanupInterval: cleanupInterval.Value,
         maxSessions:     maxSessions,
         cleanupDone:     make(chan struct{}),
@@ -82,6 +83,7 @@ type InMemoryStorage struct {
     earliestExpiry time.Time
     mutex           sync.RWMutex
     sessions        map[string]inMemorySessionEntry
+    accountIndex    *accountIndex
     closed          bool
     cleanupInterval time.Duration
     cleanupDone     chan struct{}
@@ -92,6 +94,7 @@ type InMemoryStorage struct {
 type inMemorySessionEntry struct {
     data      map[string]any
     expiresAt *time.Time
+    admission accountAdmission
 }
 
 func (instance *InMemoryStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
@@ -135,7 +138,7 @@ func (instance *InMemoryStorage) Load(runtimeInstance containercontract.Runtime,
 
         instance.mutex.Lock()
         if current, stillExists := instance.sessions[sessionId]; true == stillExists && nil != current.expiresAt && true == isLapsed(current.expiresAt, now) {
-            delete(instance.sessions, sessionId)
+            instance.removeLocked(sessionId)
         }
         instance.mutex.Unlock()
 
@@ -192,6 +195,7 @@ func (instance *InMemoryStorage) Save(runtimeInstance containercontract.Runtime,
     instance.sessions[sessionId] = inMemorySessionEntry{
         data:      copyValue,
         expiresAt: expiresAt,
+        admission: instance.sessions[sessionId].admission,
     }
 
     if nil != expiresAt && (true == instance.earliestExpiry.IsZero() || true == expiresAt.Before(instance.earliestExpiry)) {
@@ -201,7 +205,7 @@ func (instance *InMemoryStorage) Save(runtimeInstance containercontract.Runtime,
     return nil
 }
 
-func (instance *InMemoryStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string) error {
+func (instance *InMemoryStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Delete"); nil != nilErr {
         return nilErr
     }
@@ -223,9 +227,115 @@ func (instance *InMemoryStorage) Delete(runtimeInstance containercontract.Runtim
         return doneErr
     }
 
-    delete(instance.sessions, sessionId)
+    instance.removeLocked(sessionId)
 
     return nil
+}
+
+func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Touch"); nil != nilErr {
+        return false, nilErr
+    }
+
+    ctx := runtimeInstance.Context()
+    now := instance.clock.Now()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if true == instance.closed {
+        return false, exception.NewError("session storage is closed", nil, nil)
+    }
+
+    if "" == sessionId {
+        return false, exception.NewError("session id is required in touch session", nil, nil)
+    }
+
+    expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
+    if nil != ttlErr {
+        return false, ttlErr
+    }
+
+    if intervalErr := sessioncontract.ResolveTouchInterval(interval); nil != intervalErr {
+        return false, intervalErr
+    }
+
+    if doneErr := ctx.Err(); nil != doneErr {
+        return false, doneErr
+    }
+
+    entry, exists := instance.sessions[sessionId]
+    if false == exists || nil == entry.expiresAt || 0 == expiry || true == isLapsed(entry.expiresAt, now) {
+        return false, nil
+    }
+
+    if entry.expiresAt.Sub(now) >= expiry-interval {
+        return false, nil
+    }
+
+    expiration := now.Add(expiry)
+    entry.expiresAt = &expiration
+    instance.sessions[sessionId] = entry
+
+    return true, nil
+}
+
+func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Admit"); nil != nilErr {
+        return nil, nilErr
+    }
+
+    ctx := runtimeInstance.Context()
+    now := instance.clock.Now()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if true == instance.closed {
+        return nil, exception.NewError("session storage is closed", nil, nil)
+    }
+
+    keep, admissionErr := refuseAdmission(sessionId, account, options.Limit)
+    if nil != admissionErr {
+        return nil, admissionErr
+    }
+
+    if doneErr := ctx.Err(); nil != doneErr {
+        return nil, doneErr
+    }
+
+    entry, exists := instance.sessions[sessionId]
+    if false == exists || (nil != entry.expiresAt && true == isLapsed(entry.expiresAt, now)) {
+        return nil, errSessionNotStoredForAdmission(sessionId)
+    }
+
+    if account != entry.admission.account {
+        entry.admission = instance.accountIndex.record(sessionId, account, entry.admission, now.UnixNano())
+        instance.sessions[sessionId] = entry
+    }
+
+    evictedIds := instance.accountIndex.pastLimit(account, sessionId, keep, func(heldId string) (accountAdmission, bool) {
+        held, stillHeld := instance.sessions[heldId]
+        if false == stillHeld || (nil != held.expiresAt && true == isLapsed(held.expiresAt, now)) {
+            return accountAdmission{}, false
+        }
+
+        return held.admission, true
+    })
+
+    for _, evictedId := range evictedIds {
+        instance.removeLocked(evictedId)
+    }
+
+    return evictedIds, nil
+}
+
+func (instance *InMemoryStorage) removeLocked(sessionId string) {
+    if entry, exists := instance.sessions[sessionId]; true == exists {
+        instance.accountIndex.forget(sessionId, entry.admission.account)
+    }
+
+    delete(instance.sessions, sessionId)
 }
 
 /* Clear removes every session, judging the context as the contract doors do. */
@@ -248,6 +358,7 @@ func (instance *InMemoryStorage) Clear(runtimeInstance containercontract.Runtime
     }
 
     instance.sessions = make(map[string]inMemorySessionEntry)
+    instance.accountIndex = newAccountIndex()
 
     return nil
 }
@@ -345,7 +456,7 @@ func (instance *InMemoryStorage) refuseNewSessionAtCeilingLocked(sessionId strin
             }
 
             if true == isLapsed(entry.expiresAt, now) {
-                delete(instance.sessions, storedSessionId)
+                instance.removeLocked(storedSessionId)
 
                 continue
             }
@@ -382,7 +493,7 @@ func (instance *InMemoryStorage) deleteLapsedLocked(sessionId string, now time.T
     }
 
     if true == isLapsed(entry.expiresAt, now) {
-        delete(instance.sessions, sessionId)
+        instance.removeLocked(sessionId)
     }
 }
 
