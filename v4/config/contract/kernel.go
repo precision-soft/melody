@@ -31,6 +31,18 @@ type KernelConfiguration interface {
     /* LogDirectoryMode is MELODY_LOG_DIRECTORY_MODE, the permission the logs directory and every missing directory of MELODY_LOG_PATH are created with: 0750 by default. */
     LogDirectoryMode() os.FileMode
 
+    /* LogRotateMaxBytes is MELODY_LOG_ROTATE_MAX_BYTES, the size the journal rotates at: 100 MiB by default, unlimited turning the size rotation off. */
+    LogRotateMaxBytes() bound.Count
+
+    /* LogRotateMaxAge is MELODY_LOG_ROTATE_MAX_AGE, the age the journal rotates at: unlimited by default, no rotation by age. */
+    LogRotateMaxAge() bound.Duration
+
+    /* LogRotateMaxGenerations is MELODY_LOG_ROTATE_MAX_GENERATIONS, how many rotated generations of the journal are kept: 5 by default, unlimited keeping every one. */
+    LogRotateMaxGenerations() bound.Count
+
+    /* LogRotateCompress is MELODY_LOG_ROTATE_COMPRESS, whether the rotated generations from the second up are gzipped: false by default. */
+    LogRotateCompress() bool
+
     /* CacheDirectoryMode is MELODY_CACHE_DIRECTORY_MODE, the permission the cache directory the boot creates is created with: 0750 by default. */
     CacheDirectoryMode() os.FileMode
 

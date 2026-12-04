@@ -96,6 +96,10 @@ acquire_validation_lock
 
 e2e_require_dev_service
 
+# the harness reads the v4 example's journal across its checks
+e2e_hold_v4_journal_rotation
+trap e2e_release_v4_journal_rotation EXIT
+
 section_start "MELODY LIVE E2E HARNESS" "${TAG_VALIDATE}" "e2e"
 
 if ! run_in_dev "${E2E_HARNESS_DIRECTORY_STRING}" "go run ."; then

@@ -13,6 +13,7 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -182,7 +183,8 @@ func TestReopenableFileWriter_ASighupReopensTheJournalWhileArmed(t *testing.T) {
     logPath := filepath.Join(directory, "application.log")
     rotatedPath := filepath.Join(directory, "application.log.1")
 
-    writer, newErr := NewReopenableFileWriter(logPath, ReopenableFileWriterConfig{})
+    /* the rotation off: a rotating writer follows a renamed path at its own write, which would answer the reopen without the signal */
+    writer, newErr := NewReopenableFileWriter(logPath, ReopenableFileWriterConfig{Rotation: RotationConfig{MaxBytes: bound.UnlimitedCount()}})
     if nil != newErr {
         t.Fatalf("unexpected constructor error: %v", newErr)
     }

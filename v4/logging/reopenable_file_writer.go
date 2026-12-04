@@ -4,10 +4,12 @@ import (
     "context"
     "errors"
     "fmt"
+    "io"
     "os"
     "os/signal"
     "path/filepath"
     "sync"
+    "time"
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -30,9 +32,11 @@ type ReopenableFileWriterConfig struct {
     FileMode os.FileMode
     /* DirectoryMode is the permission every missing directory of the path is created with, on the first open and on every reopen: DefaultLogDirectoryMode when left out; permission bits only, the owner's read, write and search required. */
     DirectoryMode os.FileMode
+    /* Rotation is the size, age and generation policy the writer rotates the file by: on by default, at DefaultRotationMaxBytes and DefaultRotationMaxGenerations. */
+    Rotation RotationConfig
 }
 
-/* NewReopenableFileWriter creates the missing directories of the path, opens the file for appending and answers a writer that can reopen it under the same path, which rename-based rotation needs. Every write, the reopen and the close serialize on one lock, so a record is never torn across the swap nor written to a closed descriptor. */
+/* NewReopenableFileWriter creates the missing directories of the path, opens the file for appending and answers a writer that can reopen it under the same path, which rename-based rotation needs, and that rotates it by its RotationConfig. Every write, the reopen and the close serialize on one lock, so a record is never torn across the swap nor written to a closed descriptor. */
 func NewReopenableFileWriter(path string, config ReopenableFileWriterConfig) (*ReopenableFileWriter, error) {
     fileMode, fileModeErr := internal.ResolveCreationMode(config.FileMode, DefaultLogFileMode, internal.JournalFileModeFloor, internal.JournalFileModeRefusal, "ReopenableFileWriterConfig.FileMode")
     if nil != fileModeErr {
@@ -44,17 +48,57 @@ func NewReopenableFileWriter(path string, config ReopenableFileWriterConfig) (*R
         return nil, directoryModeErr
     }
 
+    policy, policyErr := resolveRotationPolicy(config.Rotation)
+    if nil != policyErr {
+        return nil, policyErr
+    }
+
+    return newReopenableFileWriterWithPolicy(path, fileMode, directoryMode, policy)
+}
+
+func newReopenableFileWriterWithPolicy(path string, fileMode os.FileMode, directoryMode os.FileMode, policy rotationPolicy) (*ReopenableFileWriter, error) {
     file, openErr := openReopenableFile(path, fileMode, directoryMode)
     if nil != openErr {
         return nil, openErr
     }
 
-    return &ReopenableFileWriter{
-        path:          path,
-        fileMode:      fileMode,
-        directoryMode: directoryMode,
-        file:          file,
-    }, nil
+    writer := &ReopenableFileWriter{
+        path:           path,
+        fileMode:       fileMode,
+        directoryMode:  directoryMode,
+        file:           file,
+        policy:         policy,
+        errorOutput:    os.Stderr,
+        rename:         os.Rename,
+        writeOrigin:    writeGenerationOrigin,
+        compressSettle: rotationCompressSettle,
+    }
+
+    if false == policy.enabled() {
+        return writer, nil
+    }
+
+    now := policy.clock.Now()
+
+    generationStartedAt, lockErr := ensureRotationLock(path, fileMode, now)
+    if nil != lockErr {
+        _ = file.Close()
+
+        return nil, lockErr
+    }
+
+    fileInfo, statErr := file.Stat()
+    if nil != statErr {
+        _ = file.Close()
+
+        return nil, exception.NewError("failed to read the size of the log file", map[string]any{"path": path}, statErr)
+    }
+
+    writer.size = fileInfo.Size()
+    /* lastFollowCheck stays zero: the first write follows the path, since a generation may have been rotated and compressed since the open */
+    writer.generationStartedAt = generationStartedAt
+
+    return writer, nil
 }
 
 type ReopenableFileWriter struct {
@@ -64,6 +108,23 @@ type ReopenableFileWriter struct {
     directoryMode os.FileMode
     file          *os.File
     closed        bool
+
+    policy              rotationPolicy
+    size                int64
+    generationStartedAt time.Time
+    lastFollowCheck     time.Time
+    followFailing       bool
+    rotationFailing     bool
+    originFailing       bool
+    lockHeldFailing     bool
+    lockBusySince       time.Time
+    nextRotationAttempt time.Time
+    errorOutput         io.Writer
+    rename              func(string, string) error
+    writeOrigin         func(*os.File, time.Time) error
+    compressSettle      time.Duration
+    beforeCompress      func()
+    compressions        sync.WaitGroup
 
     watcherArmed  bool
     signalChannel chan os.Signal
@@ -86,7 +147,14 @@ func (instance *ReopenableFileWriter) Write(payload []byte) (int, error) {
         )
     }
 
-    return instance.file.Write(payload)
+    if true == instance.policy.enabled() {
+        instance.applyRotationPolicy(len(payload))
+    }
+
+    written, writeErr := instance.file.Write(payload)
+    instance.size += int64(written)
+
+    return written, writeErr
 }
 
 /* Reopen opens the path fresh, recreating a missing directory and file at the configured modes, swaps the descriptor and closes the one it replaces. A path that cannot be opened keeps the current descriptor and reports the failure, meaning no rotation; a replaced descriptor that refuses to close after the swap reports ErrRotatedDescriptorNotClosed, meaning the rotation happened. */
@@ -111,6 +179,14 @@ func (instance *ReopenableFileWriter) Reopen() error {
 
     previousFile := instance.file
     instance.file = freshFile
+
+    if true == instance.policy.enabled() {
+        instance.size = 0
+        if freshInfo, freshStatErr := freshFile.Stat(); nil == freshStatErr {
+            instance.size = freshInfo.Size()
+        }
+        instance.lastFollowCheck = time.Time{}
+    }
 
     closeErr := previousFile.Close()
     if nil != closeErr {
@@ -250,7 +326,11 @@ func (instance *ReopenableFileWriter) disarmThenSurrender() error {
         instance.disarmReopenWatcher()
     }
 
-    return file.Close()
+    closeErr := file.Close()
+
+    instance.compressions.Wait()
+
+    return closeErr
 }
 
 func (instance *ReopenableFileWriter) disarmReopenWatcher() {

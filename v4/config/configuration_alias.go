@@ -25,6 +25,10 @@ func frameworkEnvironmentKeys() []configcontract.EnvironmentKey {
         frameworkEnvironmentKey(LogLevelKey, KernelLogLevel, string(loggingcontract.LevelDebug)),
         frameworkEnvironmentKey(LogFileModeKey, KernelLogFileMode, fmt.Sprintf("%#o", uint32(logging.DefaultLogFileMode))),
         frameworkEnvironmentKey(LogDirectoryModeKey, KernelLogDirectoryMode, fmt.Sprintf("%#o", uint32(logging.DefaultLogDirectoryMode))),
+        frameworkEnvironmentKey(LogRotateMaxBytesKey, KernelLogRotateMaxBytes, defaultLogRotateMaxBytes()),
+        frameworkEnvironmentKey(LogRotateMaxAgeKey, KernelLogRotateMaxAge, "unlimited"),
+        frameworkEnvironmentKey(LogRotateMaxGenerationsKey, KernelLogRotateMaxGenerations, strconv.Itoa(logging.DefaultRotationMaxGenerations)),
+        frameworkEnvironmentKey(LogRotateCompressKey, KernelLogRotateCompress, "false"),
         frameworkEnvironmentKey(CacheDirectoryModeKey, KernelCacheDirectoryMode, fmt.Sprintf("%#o", uint32(DefaultCacheDirectoryMode))),
         frameworkEnvironmentKey(DefaultLocaleKey, KernelDefaultLocale, "en"),
         frameworkEnvironmentKey(PublicDirectoryKey, KernelPublicDirectory, "public"),
@@ -82,4 +86,13 @@ func indexFrameworkEnvironmentKeys() map[string]configcontract.EnvironmentKey {
 
 func environmentPlaceholder(environmentKey string) string {
     return "%env(" + environmentKey + ")%"
+}
+
+/* defaultLogRotateMaxBytes is unlimited outside unix, where the journal does not rotate itself */
+func defaultLogRotateMaxBytes() string {
+    if false == logging.RotationSupported {
+        return "unlimited"
+    }
+
+    return strconv.Itoa(logging.DefaultRotationMaxBytes)
 }

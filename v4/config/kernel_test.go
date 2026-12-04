@@ -6,6 +6,7 @@ import (
     "os"
     "strings"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
@@ -371,6 +372,51 @@ func TestConfigurationBootWarningsIgnoredRefusesWhatSilencesNothing(t *testing.T
     for _, code := range []string{"aws.s3.plaintextEndpoint", internal.BootWarningNameSessionUnboundedTtlOnBoundedDefaultStorage} {
         if _, err := newConfigurationFromValues(map[string]string{BootWarningsIgnoredKey: code}); nil != err {
             t.Fatalf("expected %q admitted when the configuration is built, got %v", code, err)
+        }
+    }
+}
+
+func TestKernelConfiguration_TheRotationKeysDefaultTo100MebibytesFiveGenerationsNoAgeAndPlain(t *testing.T) {
+    kernel := mustConfigurationFromValues(t, map[string]string{}).Kernel()
+
+    if bound.Of(100*1024*1024) != kernel.LogRotateMaxBytes() || bound.UnlimitedDuration() != kernel.LogRotateMaxAge() || bound.Of(5) != kernel.LogRotateMaxGenerations() || true == kernel.LogRotateCompress() {
+        t.Fatalf("unexpected rotation defaults: %v, %v, %v, %v", kernel.LogRotateMaxBytes(), kernel.LogRotateMaxAge(), kernel.LogRotateMaxGenerations(), kernel.LogRotateCompress())
+    }
+}
+
+func TestKernelConfiguration_TheRotationKeysAreReadAndUnlimitedIsTheDoor(t *testing.T) {
+    kernel := mustConfigurationFromValues(t, map[string]string{
+        LogRotateMaxBytesKey:       "unlimited",
+        LogRotateMaxAgeKey:         "24h",
+        LogRotateMaxGenerationsKey: "unlimited",
+        LogRotateCompressKey:       "true",
+    }).Kernel()
+
+    if bound.UnlimitedCount() != kernel.LogRotateMaxBytes() || bound.Of(24*time.Hour) != kernel.LogRotateMaxAge() || bound.UnlimitedCount() != kernel.LogRotateMaxGenerations() || false == kernel.LogRotateCompress() {
+        t.Fatalf("unexpected rotation values: %v, %v, %v, %v", kernel.LogRotateMaxBytes(), kernel.LogRotateMaxAge(), kernel.LogRotateMaxGenerations(), kernel.LogRotateCompress())
+    }
+}
+
+func TestKernelConfiguration_AMalformedRotationKeyRefusesTheBootNamingTheKey(t *testing.T) {
+    for _, testCase := range []struct {
+        key   string
+        value string
+    }{
+        {key: LogRotateMaxBytesKey, value: "100MiB"},
+        {key: LogRotateMaxBytesKey, value: "1024"},
+        {key: LogRotateMaxAgeKey, value: "a week"},
+        {key: LogRotateMaxAgeKey, value: "30s"},
+        {key: LogRotateMaxGenerationsKey, value: "0"},
+        {key: LogRotateMaxGenerationsKey, value: "five"},
+        {key: LogRotateCompressKey, value: "gzip"},
+    } {
+        _, configurationErr := newConfigurationFromValues(map[string]string{testCase.key: testCase.value})
+        if nil == configurationErr {
+            t.Fatalf("%s=%q: expected the boot refused", testCase.key, testCase.value)
+        }
+
+        if testCase.key != exception.LogContext(configurationErr, exception.LogContextOptions{})["environmentKey"] {
+            t.Fatalf("%s=%q: expected the refusal to name the key, got %v", testCase.key, testCase.value, exception.LogContext(configurationErr, exception.LogContextOptions{}))
         }
     }
 }

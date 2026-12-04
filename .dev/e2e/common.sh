@@ -136,6 +136,34 @@ e2e_hold_journal_rotation() {
         sh -c "mkdir -p '${EXAMPLE_DIRECTORY_V3_STRING}/var/log' && touch '${EXAMPLE_DIRECTORY_V3_STRING}/var/log/.rotation-hold'" </dev/null
 }
 
+# the fourth major's writers rotate the example's journal themselves under its lock file and postpone a rotation while
+# another holds that lock, so a run reading that journal holds it from its start to its end: one holder process in the
+# dev service, its pid beside the journal, released by the run's EXIT trap and bounded by its own sleep should the run
+# be killed. A missing lock file is left to the application, which creates it at its own modes, and a lock not taken
+# within 5s fails the run.
+e2e_hold_v4_journal_rotation() {
+    local LOG_DIRECTORY_STRING="${EXAMPLE_DIRECTORY_V4_STRING}/var/log"
+
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" sh -c "
+        cd '${LOG_DIRECTORY_STRING}' 2>/dev/null || exit 0
+        [ -f .rotation-hold.pid ] && kill \$(cat .rotation-hold.pid) 2>/dev/null
+        rm -f .rotation-hold.pid
+        [ -f dev.log.lock ] || exit 0
+        nohup sh -c 'exec 9<>dev.log.lock && flock 9 && echo \$\$ > .rotation-hold.pid && exec sleep 7200' >/dev/null 2>&1 &
+        for _ in \$(seq 1 50); do
+            [ -s .rotation-hold.pid ] && exit 0
+            sleep 0.1
+        done
+        exit 1" </dev/null || fail "the v4 journal rotation lock (${LOG_DIRECTORY_STRING}/dev.log.lock) was not taken within 5s"
+}
+
+e2e_release_v4_journal_rotation() {
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" sh -c "
+        cd '${EXAMPLE_DIRECTORY_V4_STRING}/var/log' 2>/dev/null || exit 0
+        [ -f .rotation-hold.pid ] && kill \$(cat .rotation-hold.pid) 2>/dev/null
+        rm -f .rotation-hold.pid" </dev/null
+}
+
 e2e_require_dev_service() {
     require_docker
     require_docker_daemon

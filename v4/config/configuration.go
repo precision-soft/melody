@@ -757,6 +757,30 @@ func (instance *Configuration) buildKernelConfiguration() error {
         return cacheDirectoryModeErr
     }
 
+    logRotateMaxBytes, logRotateMaxBytesErr := checkedParameterLimit(instance.MustGet(KernelLogRotateMaxBytes), LogRotateMaxBytesKey, logging.RotationMaxBytesRule())
+    if nil != logRotateMaxBytesErr {
+        return logRotateMaxBytesErr
+    }
+
+    logRotateMaxAge, logRotateMaxAgeErr := checkedParameterLimit(instance.MustGet(KernelLogRotateMaxAge), LogRotateMaxAgeKey, logging.RotationMaxAgeRule())
+    if nil != logRotateMaxAgeErr {
+        return logRotateMaxAgeErr
+    }
+
+    logRotateMaxGenerations, logRotateMaxGenerationsErr := checkedParameterLimit(instance.MustGet(KernelLogRotateMaxGenerations), LogRotateMaxGenerationsKey, logging.RotationMaxGenerationsRule())
+    if nil != logRotateMaxGenerationsErr {
+        return logRotateMaxGenerationsErr
+    }
+
+    logRotateCompress, logRotateCompressErr := checkedParameterSwitch(instance.MustGet(KernelLogRotateCompress), LogRotateCompressKey)
+    if nil != logRotateCompressErr {
+        return logRotateCompressErr
+    }
+
+    kernelConfigurationInstance.logRotateMaxBytes = logRotateMaxBytes
+    kernelConfigurationInstance.logRotateMaxAge = logRotateMaxAge
+    kernelConfigurationInstance.logRotateMaxGenerations = logRotateMaxGenerations
+    kernelConfigurationInstance.logRotateCompress = logRotateCompress.Value
     kernelConfigurationInstance.logFileMode = logFileMode
     kernelConfigurationInstance.logDirectoryMode = logDirectoryMode
     kernelConfigurationInstance.cacheDirectoryMode = cacheDirectoryMode

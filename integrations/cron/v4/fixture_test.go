@@ -321,6 +321,22 @@ func (instance *stubKernelConfiguration) LogDirectoryMode() os.FileMode {
     return 0o750
 }
 
+func (instance *stubKernelConfiguration) LogRotateMaxBytes() bound.Count {
+    return bound.Count{}
+}
+
+func (instance *stubKernelConfiguration) LogRotateMaxAge() bound.Duration {
+    return bound.Duration{}
+}
+
+func (instance *stubKernelConfiguration) LogRotateMaxGenerations() bound.Count {
+    return bound.Count{}
+}
+
+func (instance *stubKernelConfiguration) LogRotateCompress() bool {
+    return false
+}
+
 func (instance *stubKernelConfiguration) CacheDirectoryMode() os.FileMode {
     return 0o750
 }

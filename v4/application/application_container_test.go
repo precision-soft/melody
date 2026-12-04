@@ -1640,6 +1640,50 @@ func TestNewContainerLogger_HandsTheWriterTheKernelModes(t *testing.T) {
     }
 }
 
+func TestNewContainerLogger_HandsTheFourKeysToTheWriter(t *testing.T) {
+    logPath := filepath.Join(t.TempDir(), "log", "application.log")
+
+    applicationInstance := newEnvironmentRefusalApplication(
+        t,
+        config.ModeCli,
+        map[string]string{
+            config.EnvironmentNameKey:         "dev",
+            config.LogPathKey:                 logPath,
+            config.LogRotateMaxBytesKey:       "1048576",
+            config.LogRotateMaxAgeKey:         "1h",
+            config.LogRotateMaxGenerationsKey: "1",
+            config.LogRotateCompressKey:       "true",
+        },
+    )
+
+    rotation := kernelLogFileConfig(applicationInstance.configuration.Kernel()).Rotation
+    if bound.Of(1048576) != rotation.MaxBytes || bound.Of(time.Hour) != rotation.MaxAge || bound.Of(1) != rotation.MaxGenerations || false == rotation.Compress {
+        t.Fatalf("expected the four keys in the writer's rotation, got %+v", rotation)
+    }
+
+    openBootRuntime(t, applicationInstance)
+    applicationInstance.bootContainer()
+
+    logger, resolveErr := logging.LoggerFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    if nil != resolveErr {
+        t.Fatalf("unexpected resolve error: %v", resolveErr)
+    }
+    defer func() { _ = applicationInstance.kernel.ServiceContainer().CloseWithContext(context.Background()) }()
+
+    filler := strings.Repeat("r", 64*1024)
+    for index := 0; 40 > index; index++ {
+        logger.Emergency(filler, nil)
+    }
+
+    if _, statErr := os.Stat(logPath + ".1"); nil != statErr {
+        t.Fatalf("expected the journal rotated past 1 MiB: %v", statErr)
+    }
+
+    if _, statErr := os.Stat(logPath + ".2"); nil == statErr {
+        t.Fatalf("expected one generation kept")
+    }
+}
+
 func TestExitFileLogger_HandsTheWriterTheKernelModes(t *testing.T) {
     previousUmask := syscall.Umask(0)
     defer syscall.Umask(previousUmask)

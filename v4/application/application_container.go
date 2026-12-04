@@ -406,6 +406,12 @@ func kernelLogFileConfig(kernelView configcontract.KernelConfiguration) logging.
     return logging.ReopenableFileWriterConfig{
         FileMode:      kernelView.LogFileMode(),
         DirectoryMode: kernelView.LogDirectoryMode(),
+        Rotation: logging.RotationConfig{
+            MaxBytes:       kernelView.LogRotateMaxBytes(),
+            MaxAge:         kernelView.LogRotateMaxAge(),
+            MaxGenerations: kernelView.LogRotateMaxGenerations(),
+            Compress:       kernelView.LogRotateCompress(),
+        },
     }
 }
 

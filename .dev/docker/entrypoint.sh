@@ -47,8 +47,9 @@ cd "${EXAMPLE_DIR}"
 # MELODY_DEV_LOG_ROTATE_BYTES the file is renamed to <file>.1 (one generation, replaced at the next rotation) and the
 # serving process is sent SIGHUP, which the framework's file journal answers by reopening its path. Only a major whose
 # serving process arms that reopen can be rotated this way: a process that does not would take SIGHUP's terminating
-# disposition, so the value is 0 (off) unless the service sets it. The target is the child of the supervisor's own run
-# command started in this directory, never a cli process the e2e harness runs beside it. A hold file next to the
+# disposition, so the value is 0 (off) unless the service sets it; the fourth major's journal rotates itself and its
+# service leaves it off. The target is the child of the supervisor's own run command started in this directory, never
+# a cli process the e2e harness runs beside it. A hold file next to the
 # journal, touched by the harness when a run starts, pauses the rotation for two hours, because the harness counts
 # and reads journal lines across its sections and a rotation in the middle would move them out of the file it reads.
 LOG_ROTATE_BYTES="${MELODY_DEV_LOG_ROTATE_BYTES:-0}"

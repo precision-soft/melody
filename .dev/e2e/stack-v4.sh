@@ -52,10 +52,15 @@ e2e_require_dev_service
 
 # the number of checks a complete run executes, asserted by finish_checks at the end: deleting a check block
 # otherwise still ends green, with the run doing less
-EXPECTED_CHECK_COUNT_INTEGER=204
+EXPECTED_CHECK_COUNT_INTEGER=206
 readonly EXPECTED_CHECK_COUNT_INTEGER
 
 V4_EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 4)"
+
+# the sections count and read journal lines across the run; a rotation between two reads would move them into a
+# generation, so the run postpones every rotation of the example's journal until it ends
+e2e_hold_v4_journal_rotation
+trap e2e_release_v4_journal_rotation EXIT
 V4_EXAMPLE_ENV_LOCAL_PATH_STRING="${V4_EXAMPLE_DIRECTORY_STRING}/.env.local"
 
 info "stack checks drive the v4 example application: ${V4_EXAMPLE_DIRECTORY_STRING}, served at ${EXAMPLE_V4_BASE_URL}"
@@ -760,7 +765,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     if grep -q '^melody: exiting with code 1 after unrecovered error: the catalogue database' /tmp/example-v4-boot.log; then echo missing_database_certified=1; else echo missing_database_certified=0; fi
     if grep -q 'goroutine 1 \[running\]' /tmp/example-v4-boot.log; then echo missing_database_dumped=1; else echo missing_database_dumped=0; fi
     rm -f .env.local
-    printf 'PGSQL_DATABASE=nope\nAPP_HTTP_ADDRESS=:18095\nAPP_SESSION_STORAGE=file\n' > .env.local
+    printf 'PGSQL_DATABASE=nope\nAPP_HTTP_ADDRESS=:18095\nAPP_SESSION_STORAGE=file\nMELODY_LOG_ROTATE_MAX_BYTES=unlimited\nMELODY_LOG_ROTATE_MAX_AGE=unlimited\n' > .env.local
     rm -rf var/log
     ./example-boot --mode=http >/tmp/example-v4-boot-http.log 2>&1 &
     APP_PID=\$!
@@ -1159,7 +1164,7 @@ restore_example_env_local() {
     docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" rm -f "${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null || true
 }
 
-trap restore_example_env_local EXIT
+trap 'restore_example_env_local; e2e_release_v4_journal_rotation' EXIT
 
 # a prior run killed before its EXIT trap ran (SIGKILL, host/terminal death, or a docker failure the trap
 # swallows with || true) can leave MELODY_PROCESS_ROLE=web behind in .env.local on the repo bind mount, which
@@ -1204,7 +1209,7 @@ else
 fi
 
 restore_example_env_local
-trap - EXIT
+trap e2e_release_v4_journal_rotation EXIT
 
 # this check exists to prove the runtime FAILS CLOSED on an unsupported role, so BOTH halves are asserted:
 # the process must exit non-zero (a fail-open that merely logged the diagnostic and booted with the widest
@@ -2165,7 +2170,7 @@ check_section_end "V4 OPENAPI GENERATE" "${TAG_VALIDATE}" "e2e"
 
 check_section_start "V4 OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
-trap restore_example_env_local EXIT
+trap 'restore_example_env_local; e2e_release_v4_journal_rotation' EXIT
 restore_example_env_local
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
@@ -2218,7 +2223,7 @@ else
 fi
 
 restore_example_env_local
-trap - EXIT
+trap e2e_release_v4_journal_rotation EXIT
 
 check_section_end "V4 OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
@@ -2883,7 +2888,7 @@ fi
 # behind that poisons every later section.
 restore_example_env_local
 
-trap restore_example_env_local EXIT
+trap 'restore_example_env_local; e2e_release_v4_journal_rotation' EXIT
 
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
     bash -c "printf 'RATES_BASE_URL=http://rates.melody.localhost.precision-soft.com/unavailable/\n' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
@@ -3713,5 +3718,87 @@ fi
 check_section_end "V4 UPGRADE FROM V3 SESSION" "${TAG_VALIDATE}" "e2e"
 
 # ---------------------------------------------------------------------------------------------------
+# V4 JOURNAL ROTATION — eight console processes sharing one journal rotate it past a 1 MiB cap and lose no record
+# ---------------------------------------------------------------------------------------------------
+
+check_section_start "V4 JOURNAL ROTATION" "${TAG_VALIDATE}" "e2e"
+
+# one binary in its own directory beside a copy of the example's .env, so the supervised journal is never touched. Eight
+# loops run app:info at once against one journal capped at 1 MiB, every generation kept and the ones from the second up
+# gzipped, until a second generation exists. Every run writes one "starting cli application" record, so the journal and
+# its generations hold the runs the loops count, each exactly once; a line that is not one whole record is a record
+# split across two generations, and a missing record a lost generation.
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-v4-rotation-e2e
+    rm -rf \"\${WORK_DIRECTORY}\"
+    mkdir -p \"\${WORK_DIRECTORY}\"
+    if ! go build -o \"\${WORK_DIRECTORY}/example-rotation\" . >/tmp/example-v4-rotation-build.log 2>&1; then
+        echo build_failed=1
+        cat /tmp/example-v4-rotation-build.log
+        exit 0
+    fi
+    cp .env \"\${WORK_DIRECTORY}/.env\"
+    cp -r public \"\${WORK_DIRECTORY}/public\"
+    cd \"\${WORK_DIRECTORY}\" || exit 1
+    printf 'MELODY_LOG_ROTATE_MAX_BYTES=1048576\nMELODY_LOG_ROTATE_MAX_AGE=unlimited\nMELODY_LOG_ROTATE_MAX_GENERATIONS=unlimited\nMELODY_LOG_ROTATE_COMPRESS=true\n' > .env.local
+    run_loop() {
+        RUNS=0
+        while [ \"\${RUNS}\" -lt 600 ] && [ ! -e var/log/dev.log.2 ] && [ ! -e var/log/dev.log.2.gz ]; do
+            ./example-rotation app:info >/dev/null 2>&1 || echo \"run_failed=\$?\"
+            RUNS=\$((RUNS + 1))
+        done
+        echo \"\${RUNS}\" > \"runs.\$1\"
+    }
+    for LOOP in 1 2 3 4 5 6 7 8; do
+        run_loop \"\${LOOP}\" &
+    done
+    wait
+    generation() {
+        if [ 0 -eq \"\$1\" ]; then
+            cat var/log/dev.log
+        elif [ -f \"var/log/dev.log.\$1\" ]; then
+            cat \"var/log/dev.log.\$1\"
+        else
+            gzip -dc \"var/log/dev.log.\$1.gz\"
+        fi
+    }
+    GENERATIONS=0
+    while [ -f \"var/log/dev.log.\$((GENERATIONS + 1))\" ] || [ -f \"var/log/dev.log.\$((GENERATIONS + 1)).gz\" ]; do
+        GENERATIONS=\$((GENERATIONS + 1))
+    done
+    echo \"generations=\${GENERATIONS}\"
+    if [ -e \"var/log/dev.log.\$((GENERATIONS + 2))\" ] || [ -e \"var/log/dev.log.\$((GENERATIONS + 2)).gz\" ]; then echo generation_gap=1; else echo generation_gap=0; fi
+    if [ -f var/log/dev.log.1 ]; then echo first_plain=1; else echo first_plain=0; fi
+    echo \"compressed=\$(ls var/log/dev.log.*.gz 2>/dev/null | wc -l)\"
+    SPLIT=0
+    STARTS=0
+    for N in \$(seq 0 \"\${GENERATIONS}\"); do
+        SPLIT=\$((SPLIT + \$(generation \"\${N}\" | grep -cv '^{.*}\$')))
+        STARTS=\$((STARTS + \$(generation \"\${N}\" | grep -c '\"message\":\"starting cli application\"')))
+    done
+    echo \"split_lines=\${SPLIT}\"
+    echo \"start_records=\${STARTS}\"
+    echo \"runs=\$(cat runs.* | awk '{ total += \$1 } END { print total }')\""
+ROTATION_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+
+ROTATION_RUNS_STRING="$(grep -o '^runs=[0-9]*' <<<"${ROTATION_OUTPUT_STRING}" | cut -d= -f2)"
+ROTATION_GENERATIONS_STRING="$(grep -o '^generations=[0-9]*' <<<"${ROTATION_OUTPUT_STRING}" | cut -d= -f2)"
+
+if grep -qx 'generation_gap=0' <<<"${ROTATION_OUTPUT_STRING}" && grep -qx 'split_lines=0' <<<"${ROTATION_OUTPUT_STRING}" && grep -qx 'first_plain=1' <<<"${ROTATION_OUTPUT_STRING}" && [[ 2 -le "${ROTATION_GENERATIONS_STRING:-0}" ]] && ! grep -qx 'compressed=0' <<<"${ROTATION_OUTPUT_STRING}"; then
+    check_pass "eight processes sharing one journal capped at 1 MiB rotate it into ${ROTATION_GENERATIONS_STRING} numbered generations, every line one whole record, the first plain and the older gzipped"
+else
+    check_fail "the shared journal did not rotate into whole, numbered generations ($(printf '%s' "${ROTATION_OUTPUT_STRING}" | grep -o 'build_failed=1\|generations=[0-9]*\|generation_gap=[0-9]*\|first_plain=[0-9]*\|compressed=[0-9]*\|split_lines=[0-9]*' | tr '\n' ' '))"
+fi
+
+if [[ "" != "${ROTATION_RUNS_STRING}" ]] && grep -qx "start_records=${ROTATION_RUNS_STRING}" <<<"${ROTATION_OUTPUT_STRING}" && ! grep -q '^run_failed=' <<<"${ROTATION_OUTPUT_STRING}"; then
+    check_pass "each of the ${ROTATION_RUNS_STRING} runs left its start record in exactly one generation"
+else
+    check_fail "the generations do not hold one start record per run ($(printf '%s' "${ROTATION_OUTPUT_STRING}" | grep -o 'runs=[0-9]*\|start_records=[0-9]*\|run_failed=[0-9]*' | sort | uniq -c | tr '\n' ' '))"
+fi
+
+check_section_end "V4 JOURNAL ROTATION" "${TAG_VALIDATE}" "e2e"
+
+# ---------------------------------------------------------------------------------------------------
+
+e2e_release_v4_journal_rotation
 
 finish_checks "stack v4" "${EXPECTED_CHECK_COUNT_INTEGER}"

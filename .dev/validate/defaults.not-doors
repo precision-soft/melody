@@ -47,6 +47,7 @@ v4/http/static.Config.WeakEtag ~ the form of the validator, weak or strong
 v4/internal/plaintext.Options.LabelKeys ~ the spelling of the keys of a rendered body
 v4/logging.JsonLoggerConfig.MinLevel ~ the lowest level written; redaction applies at every level
 v4/logging.RecoverOptions.PanicAgain ~ what the deferred recovery does with a panic it logged, chosen per call: nothing is guarded either way
+v4/logging.RotationConfig.Compress ~ gzips the rotated generations from the second up; the size, the age and the count bound the journal either way
 v4/mailer.SmtpConfig.ImplicitTls ~ selects TLS from the first byte in place of STARTTLS; neither form is plaintext, AllowPlaintext is the door
 v4/mailer.SmtpConfig.RequireAuthentication ~ hardens only: on refuses a send without a username, off is the default
 v4/messagebus/contract.NackOptions.Requeue ~ the outcome of one negative acknowledgement, chosen per call
@@ -82,6 +83,7 @@ env:MELODY_HTTP_ADDRESS ~ the address the server listens on
 env:MELODY_HTTP_PUBLIC_URL ~ the base an absolute url is generated behind, validated as an http or https url with a host and no user info
 env:MELODY_LOG_LEVEL ~ the least level the journal writes; a redaction applies at every level
 env:MELODY_LOG_PATH ~ where the journal is written; its file mode is the logging rows' own
+env:MELODY_LOG_ROTATE_COMPRESS ~ gzips the rotated generations from the second up; the size, the age and the count bound the journal either way
 env:MELODY_NAMESPACE ~ the application's namespace, prefixing its queues, keys and exchanges, validated by config.ValidateNamespace
 env:MELODY_PROCESS_ROLE ~ selects which of the serving process's parts this process runs
 env:MELODY_PUBLIC_DIRECTORY ~ the directory static files are served from; the static guards, dot-prefixed elements and symlinks out of it, hold wherever it is

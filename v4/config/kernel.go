@@ -77,6 +77,10 @@ type kernelConfiguration struct {
     supportedFormatVersions     []serializercontract.FormatVersion
     logFileMode                 os.FileMode
     logDirectoryMode            os.FileMode
+    logRotateMaxBytes           bound.Count
+    logRotateMaxAge             bound.Duration
+    logRotateMaxGenerations     bound.Count
+    logRotateCompress           bool
     cacheDirectoryMode          os.FileMode
     bootWarningsIgnored         []string
 }
@@ -117,6 +121,26 @@ func (instance *kernelConfiguration) LogFileMode() os.FileMode {
 /* LogDirectoryMode is MELODY_LOG_DIRECTORY_MODE, logging.DefaultLogDirectoryMode when the key is unset. */
 func (instance *kernelConfiguration) LogDirectoryMode() os.FileMode {
     return instance.logDirectoryMode
+}
+
+/* LogRotateMaxBytes is MELODY_LOG_ROTATE_MAX_BYTES, logging.DefaultRotationMaxBytes when the key is unset, unlimited outside unix. */
+func (instance *kernelConfiguration) LogRotateMaxBytes() bound.Count {
+    return instance.logRotateMaxBytes
+}
+
+/* LogRotateMaxAge is MELODY_LOG_ROTATE_MAX_AGE, unlimited when the key is unset. */
+func (instance *kernelConfiguration) LogRotateMaxAge() bound.Duration {
+    return instance.logRotateMaxAge
+}
+
+/* LogRotateMaxGenerations is MELODY_LOG_ROTATE_MAX_GENERATIONS, logging.DefaultRotationMaxGenerations when the key is unset. */
+func (instance *kernelConfiguration) LogRotateMaxGenerations() bound.Count {
+    return instance.logRotateMaxGenerations
+}
+
+/* LogRotateCompress is MELODY_LOG_ROTATE_COMPRESS, false when the key is unset. */
+func (instance *kernelConfiguration) LogRotateCompress() bool {
+    return instance.logRotateCompress
 }
 
 func (instance *kernelConfiguration) CacheDirectory() string {
