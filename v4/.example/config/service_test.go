@@ -15,11 +15,15 @@ import (
     "time"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/generated"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/reporting"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/subscriber"
+    melodybound "github.com/precision-soft/melody/v4/bound"
+    melodycache "github.com/precision-soft/melody/v4/cache"
+    melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     melodyclockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -574,5 +578,45 @@ func TestRedisSessionStorageConfig_IsTheModulesRoleOnlyWhenRedisIsNamed(t *testi
 
     if nil == redisModule.redisSessionStorageConfig() {
         t.Fatal("expected the redis session role when redis is named")
+    }
+}
+
+func TestRegisterNamespacedCaches_EachServiceWritesUnderItsOwnNamespaceOfTheSharedBackend(t *testing.T) {
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    backend := melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{Clock: melodyclock.NewSystemClock()})
+    t.Cleanup(func() {
+        _ = backend.CloseWithContext(context.Background())
+    })
+
+    containerInstance.MustRegister(
+        melodycache.ServiceCacheBackend,
+        func(resolver melodycontainercontract.Resolver) (melodycachecontract.Backend, error) {
+            return backend, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    containerInstance.MustRegister(
+        melodycache.ServiceCacheSerializer,
+        func(resolver melodycontainercontract.Resolver) (melodycachecontract.Serializer, error) {
+            return melodycache.NewJsonSerializer(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    registerNamespacedCaches(containerRegistrar{Container: containerInstance})
+
+    runtimeInstance := configTestRuntime()
+    catalogue := melodycontainer.MustFromResolver[examplecache.CatalogueCache](t.Context(), containerInstance, examplecache.ServiceCatalogueCache)
+    currency := melodycontainer.MustFromResolver[examplecache.CurrencyCache](t.Context(), containerInstance, examplecache.ServiceCurrencyCache)
+
+    for storedKey, cacheInstance := range map[string]melodycachecontract.Cache{"catalogue:catalogue-entry": catalogue, "currency:currency-entry": currency} {
+        key := strings.TrimPrefix(strings.TrimPrefix(storedKey, "catalogue:"), "currency:")
+        if setErr := cacheInstance.Set(runtimeInstance, key, "value", melodybound.Of(time.Minute), melodycachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("%s: set: %v", storedKey, setErr)
+        }
+
+        if exists, hasErr := backend.Has(runtimeInstance, storedKey); nil != hasErr || false == exists {
+            t.Fatalf("expected the entry stored as %s, got %v, %v", storedKey, exists, hasErr)
+        }
     }
 }

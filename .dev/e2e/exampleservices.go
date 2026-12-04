@@ -102,7 +102,7 @@ type exampleContainerDescription struct {
     TypeName string `json:"typeName"`
 }
 
-/* exampleProcessServiceInventoryOf answers the inventory one major's example is held to: the rows name their module path, and the fourth major adds the cipher of its integration module, the internal-auth signer, whose judged key id is kept under its lock, the catalogue schema it builds at boot, the prometheus registry the metrics module tears down and its four redis limiters and nonce guards */
+/* exampleProcessServiceInventoryOf answers the inventory one major's example is held to: the rows name their module path, and the fourth major adds the cipher of its integration module, the internal-auth signer, whose judged key id is kept under its lock, the catalogue schema it builds at boot, the prometheus registry the metrics module tears down, its four redis limiters and nonce guards and the catalogue's and the currencies' cache namespaces */
 func exampleProcessServiceInventoryOf(major exampleMajor) map[string]processServiceClassification {
     inventory := make(map[string]processServiceClassification, len(exampleProcessServiceInventory)+1)
     for serviceName, classification := range exampleProcessServiceInventory {
@@ -120,6 +120,8 @@ func exampleProcessServiceInventoryOf(major exampleMajor) map[string]processServ
         inventory["service.example.redis.internal_nonce_guard"] = processServiceClassification{typeName: "*rueidis.NonceGuard", category: processServiceStore}
         inventory["service.amqp.connection"] = processServiceClassification{typeName: "*amqp.Connection", category: processServiceConnection}
         inventory["service.session.storage"] = processServiceClassification{typeName: "*rueidis.SessionStorage", category: processServiceStore}
+        inventory["service.example.cache.catalogue"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
+        inventory["service.example.cache.currency"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
 
         /* the fourth major's collaborators take the connection, which holds the client, so no client is registered */
         delete(inventory, "service.rueidis.client")

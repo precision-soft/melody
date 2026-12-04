@@ -214,6 +214,7 @@ func notificationUnderTest(t *testing.T) notificationFixture {
         },
         melodycontainer.RegisterOptions{},
     )
+    registerNamespacedCaches(containerInstance, cacheInstance, cacheInstance)
     melodycontainer.MustRegister(
         containerInstance,
         ServiceCatalogNotificationHub,
@@ -270,4 +271,85 @@ func receivedNotification(t *testing.T, page *melodyhttp.ServerSentEventSubscrib
     }
 
     return catalogNotification{}
+}
+
+func registerNamespacedCaches(containerInstance melodycontainercontract.Container, catalogue melodycachecontract.Cache, currency melodycachecontract.Cache) {
+    melodycontainer.MustRegister(
+        containerInstance,
+        examplecache.ServiceCatalogueCache,
+        func(resolver melodycontainercontract.Resolver) (examplecache.CatalogueCache, error) {
+            return catalogue, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    melodycontainer.MustRegister(
+        containerInstance,
+        examplecache.ServiceCurrencyCache,
+        func(resolver melodycontainercontract.Resolver) (examplecache.CurrencyCache, error) {
+            return currency, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+}
+
+type namespacedFixture struct {
+    application     melodycachecontract.Cache
+    catalogue       melodycachecontract.Cache
+    currency        melodycachecontract.Cache
+    runtimeInstance melodycontainercontract.Runtime
+}
+
+func namespacedUnderTest(t *testing.T) namespacedFixture {
+    t.Helper()
+
+    backend := melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{MaxItems: melodybound.Of(128), CleanupInterval: melodybound.Of(time.Minute), Clock: melodyclock.NewSystemClock()})
+    application := melodycache.NewManager(backend, examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
+
+    catalogue, catalogueErr := examplecache.NewNamespacedCache(backend, examplecache.NewGobSerializer(), examplecache.NamespaceCatalogue)
+    if nil != catalogueErr {
+        t.Fatalf("catalogue namespace: %v", catalogueErr)
+    }
+
+    currency, currencyErr := examplecache.NewNamespacedCache(backend, examplecache.NewGobSerializer(), examplecache.NamespaceCurrency)
+    if nil != currencyErr {
+        t.Fatalf("currency namespace: %v", currencyErr)
+    }
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodycache.ServiceCache,
+        func(resolver melodycontainercontract.Resolver) (melodycachecontract.Cache, error) {
+            return application, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    registerNamespacedCaches(containerInstance, catalogue, currency)
+
+    return namespacedFixture{
+        application:     application,
+        catalogue:       catalogue,
+        currency:        currency,
+        runtimeInstance: melodyruntime.NewRun(context.Background(), containerInstance.NewScope()),
+    }
+}
+
+func (instance namespacedFixture) plant(t *testing.T, key string) {
+    t.Helper()
+
+    for _, cacheInstance := range []melodycachecontract.Cache{instance.application, instance.catalogue, instance.currency} {
+        if setErr := cacheInstance.Set(exampleTestRuntime(), key, "planted", melodybound.Of(time.Hour), melodycachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("planting %s: %v", key, setErr)
+        }
+    }
+}
+
+func (instance namespacedFixture) heldBy(key string) map[string]bool {
+    held := map[string]bool{}
+    for name, cacheInstance := range map[string]melodycachecontract.Cache{"application": instance.application, "catalogue": instance.catalogue, "currency": instance.currency} {
+        held[name], _ = cacheInstance.Has(exampleTestRuntime(), key)
+    }
+
+    return held
 }

@@ -18,6 +18,7 @@ The [`cache`](../../cache) package provides Melody’s cache abstraction: contra
 - Offer [`cache.Manager`](../../cache/manager.go), which composes a backend and a serializer to store arbitrary values.
 - Provide [`cache.InMemoryBackend`](../../cache/in_memory.go) as the default backend (LRU + TTL + cleanup loop).
 - Provide [`cache.Remember`](../../cache/remember.go) as a cache-aside helper with optional stampede protection.
+- Provide [`cache.NamespacedBackend`](../../cache/namespaced_backend.go), a key space of its own over a shared backend, cleared without its neighbours ([Namespaces](#namespaces)).
 
 ## Configuration
 
@@ -278,6 +279,48 @@ func(flightRuntime containercontract.Runtime, item *cache.RememberItem) (report,
 Under the stampede protection the callers of one key coalesce under a leader, and the computation belongs to the flight, not to any of them. The callback receives the flight's runtime, never a caller's: a run of its own, `KindRun` whatever the leader's kind, over the flight's context, in a scope the flight opens behind the leader's and closes once it completed. A callback resolves its services through it whichever request ends first, and a service it builds in that scope is closed with the flight; a name reserved for the request phase is refused inside a callback for every caller alike. A leader whose runtime opens no child run, the boot runtime, a provider's runtime or a scope of another implementation, lends its own scope over the flight's context: the computation runs on, and a resolution through that scope is refused once the boot finished or the provider returned. A leader whose scope is closed, a view kept past its request, is answered the closed scope's error, nothing computed
 or stored. With no flight, the stampede protection disabled or a cache the flight cannot tell apart by its pointer, the callback runs under the caller's runtime. Opening and closing the flight's scope costs about 27 allocations per led miss, not per caller; the read before the flight and every store run under a runtime derived without the cancellation of the caller's context, one allocation on every `Remember`.
 
+## Namespaces
+
+A namespace gives one part of an application its own key space over a backend it shares with the rest: `cache.NewNamespacedBackend(backend, namespace, cache.NamespacedBackendConfig{})` answers a `Backend` that stores the key `product` of the namespace `catalogue` as `catalogue:product` (`cache.NamespaceSeparator` is `:`), on the inner backend's own prefix when it has one. Every operation is the inner backend's, the key handed in and answered without the namespace: `Many` answers the caller's keys, `Increment`, `Decrement` and a counter read through a manager over the namespace count the namespace's own key, so two namespaces never read, count or delete each other's entries, and `a` and `ab` never collide, the separator closing each.
+
+`Clear` is the one operation whose meaning changes: inside a namespace it deletes the namespace's keys and no other, through the inner backend's `ClearByPrefix(runtimeInstance, "<namespace>:")`. On the in-memory backend that is one walk of every entry under its write lock, held for the whole walk: every reader and writer of the shared backend waits for it, about 0.6ms at the default `MaxItems` of 10,000 and in the order of 150ms at 1,000,000, so a raised `MaxItems` makes each namespace `Clear` a stall of the whole backend; on the `rueidis` backend it is a `SCAN` of the backend's prefix followed by batched `UNLINK`s, the cost of a scan whatever share of the keyspace the namespace holds (see the [rueidis README](../../../integrations/rueidis/v4/README.md)). `ClearByPrefix` refuses the empty prefix as the empty key: `Clear` is the door for every key. A `Clear` of the undecorated backend still deletes everything under the backend's prefix, every namespace included.
+
+The construction refuses, each by an error naming the argument: a nil backend, typed nil included (`cache backend is nil`), an empty namespace (`cache namespace is empty`: the undecorated backend is the "no namespace" form), one holding the separator (`cache namespace holds the namespace separator`, which would let `a:b` reach into `a`), whitespace or a control character, one that is not valid UTF-8, and one too long to leave a byte for a key (`cache namespace is too long`, naming `namespaceLength` and `maxKeyLength`): the namespace and its separator count against the inner backend's key limit, read through the inner backend's `MaxKeyLength()`; an inner backend answering a `MaxKeyLength()` below 1 breaks the contract and is refused as `cache backend max key length is not positive`, naming `argument` `backend` and its `maxKeyLength`. The namespace judges the caller's key itself, by the contract's grammar and against the room it leaves (`MaxKeyLength()` of the namespace, the inner limit less
+the namespace and its separator), so a key refusal (`cache key is empty`, `cache key contains spaces`, `cache key contains newlines`, `cache key is too long`) names the caller's key, its length and that room. Any other refusal is the inner backend's and names the stored key, `catalogue:counter` for a counter of the namespace that does not hold an integer.
+
+`CloseWithContext` closes the namespace, every later operation refused with `cache backend is closed`, which a namespace also answers, before the key or the ttl is judged, once its inner backend is closed by whoever owns it, read through the inner backend's `Closed()`. `CloseWithContext` leaves the inner backend open unless `NamespacedBackendConfig.OwnsBackend` is set: a backend registered as a service is closed by the container. There is no namespace hook: the framework's own cache stays undecorated under the application's namespace, and a module that wants a pool of its own registers a manager over a namespace of the application's backend under a service name of its own:
+
+```go
+type CatalogueCache interface {
+    cachecontract.Cache
+}
+
+registrar.RegisterService(
+    "service.catalogue.cache",
+    func(resolver containercontract.Resolver) (CatalogueCache, error) {
+        backend, backendErr := container.FromResolver[cachecontract.Backend](resolver.Runtime().Context(), resolver, cache.ServiceCacheBackend)
+        if nil != backendErr {
+            return nil, backendErr
+        }
+
+        serializer, serializerErr := container.FromResolver[cachecontract.Serializer](resolver.Runtime().Context(), resolver, cache.ServiceCacheSerializer)
+        if nil != serializerErr {
+            return nil, serializerErr
+        }
+
+        namespaced, namespaceErr := cache.NewNamespacedBackend(backend, "catalogue", cache.NamespacedBackendConfig{})
+        if nil != namespaceErr {
+            return nil, namespaceErr
+        }
+
+        return cache.NewManager(namespaced, serializer, cache.ManagerConfig{OwnsBackend: true}), nil
+    },
+    container.RegisterOptions{},
+)
+```
+
+The manager owns the namespace and the namespace does not own the backend, so closing the module's cache closes its namespace alone. The provider answers a type of the module's own, `CatalogueCache`, because the container keys each type once and the framework's `service.cache` already holds `cachecontract.Cache`: a second provider answering `cachecontract.Cache` is refused at registration (`service type already registered`) and fails the boot. The same type is what a constructor the wiring generator injects by type takes; the example application registers its catalogue and currency namespaces that way (`v4/.example/cache/namespace.go`).
+
 ## Footguns & caveats
 
 - A read names its type through its target, a non-nil pointer, or through `cache.Get[T]`: a hit of `Get` overwrites the target whole, and a miss, a failure or a payload that does not decode leaves it as it was; `Many` replaces the map with the entries that decoded once the store answered. A target that is nil or no pointer is refused before the store is read, by an error that is no `DeserializationError`. One key holds one type. Which types refuse each other is the serializer's: JSON refuses a mismatch of kind only, so a string read as a struct is a `DeserializationError`, a miss to `Remember` that recomputes and overwrites it, while an object written as one struct reads as another struct with the fields they do not share at zero, a hit; give each type its own key. The JSON serializer reads a field the payload lacks as its zero value and ignores a key the type lacks, so a cached shape that changes between releases carries a version inside the value or moves the key.
@@ -286,7 +329,7 @@ or stored. With no flight, the stampede protection disabled or a cache the fligh
 - Values round-trip through the serializer, and under `Remember[any]` or `cache.Get[any]` the default `NewJsonSerializer` decodes every JSON number into a `float64`: an integer beyond 2^53 comes back a **different integer**, with no decoding error to notice — the same hazard [`SESSION.md`](SESSION.md) records for its file storage. `Remember` runs the round-trip on its own computing call too, so the miss answers the same shape every hit does, which means the loss is uniform rather than only on the second call: a callback that returns `int64(1<<60)` reads back changed on the cold path as well. The `int64(42)` above is safe because it is under 2^53; a snowflake id, a `bigint` key, a minor-unit amount or a `UnixNano()` is not. Carry a version or a string inside the value, or key such a value so it never decodes through JSON. A read typed as an `int64` keeps the integer whole. The round-trip runs BEFORE the store: a value the serializer encodes but cannot decode — the JSON serializer has no
   nesting ceiling on the way in and one of ten thousand on the way out — is refused without being written, so the key stays empty and the caller gets the refusal once per call; stored first, it was read back as a typed miss on every later call, recomputed, rewritten and refused again, a loop no ttl ended.
 - `NewManager` builds a manager that does **not** own its backend: `CloseWithContext` leaves the backend open, which is what the container path needs — both are registered services and the container closes each one itself. `ManagerConfig{OwnsBackend: true}` keeps the cascade for the caller that builds both by hand.
-- A closed `InMemoryBackend` refuses every operation with `cache backend is closed`; `CloseWithContext` stays idempotent, and past its deadline answers the deadline's error while the cleanup loop leaves on its own. The key grammar is part of the [`Backend`](../../cache/contract/backend.go) contract: a key is non-empty, carries no spaces or newlines, and is at most 1024 bytes, and a malformed key is refused on every operation by both this backend and the `rueidis` backend, with the same message and in the same order, at the same limit unless `InMemoryBackendConfig.MaxKeyLength` or the `rueidis` backend's `BackendConfig.MaxKeyLength` moves its own (at least 1, unlimited refused on both), and both echo the key cut to 128 bytes: the refusal names the key, not its payload, and carries the whole length beside it, so the cut is fixed.
+- A closed `InMemoryBackend` refuses every operation with `cache backend is closed`; `CloseWithContext` stays idempotent, and past its deadline answers the deadline's error while the cleanup loop leaves on its own. The key grammar is part of the [`Backend`](../../cache/contract/backend.go) contract: a key is non-empty, carries no spaces or newlines, and is at most the backend's `MaxKeyLength()` bytes, `cachecontract.MaxKeyLength` (1024) by default, and a malformed key is refused on every operation by both this backend and the `rueidis` backend, with the same message and in the same order, at the same limit unless `InMemoryBackendConfig.MaxKeyLength` or the `rueidis` backend's `BackendConfig.MaxKeyLength` moves its own (at least 1, unlimited refused on both), and both echo the key cut to 128 bytes: the refusal names the key, not its payload, and carries the whole length beside it, so the cut is fixed.
 - `Remember` coalesces concurrent callers per **cache instance, key, value type and cancelability** — the instance is told apart by its pointer. Two managers over one backend are two coalescing units, and a value-kind `Cache` implementation gets no coalescing at all (every caller runs its own callback); implement `Cache` on a pointer receiver to coalesce.
 - Every caller of one flight owns its answer: the first takes the value the flight produced and every later one a copy made through the cache's `RoundTrip`, a `Manager`'s serializer round trip, so no two callers share a map or a slice, whatever decorator embeds the cache. A stored value the leader cannot copy is read again from the store by every caller after the first, as a hit outside a flight reads it, and a caller that finds the entry gone by then, or no longer decoding, computes and stores as a miss outside a flight does; a computed value it cannot copy is refused. A `Cache` of your own that holds values rather than payloads answers in `RoundTrip` a copy as deep as its reads are; one that assigns hands the callers of one flight one value by its own declaration.
 - The zero `RememberOptions` but for its required `Ttl` is the default: stampede protection on, a 30s wait, a **cancelable** flight. A `WaitTimeout` of `bound.Of(time.Duration(0))` means "no waiting": a result already memoized by the in-flight call is returned, anything still computing answers with the timeout error; `bound.UnlimitedDuration()` waits on the flight and the context alone.
@@ -337,7 +380,8 @@ type Cache interface {
 }
 ```
 
-- **Backend** ([`cache/contract/backend.go`](../../cache/contract/backend.go)) — `Set(runtimeInstance, key, payload, ttl, options)` and `SetMultiple(runtimeInstance, items, ttl, options)` take the `SetOptions` the cache takes
+- **MaxKeyLength** ([`cache/contract/backend.go`](../../cache/contract/backend.go)) — 1024, the default of both shipped backends' `MaxKeyLength`
+- **Backend** ([`cache/contract/backend.go`](../../cache/contract/backend.go)) — `Set(runtimeInstance, key, payload, ttl, options)` and `SetMultiple(runtimeInstance, items, ttl, options)` take the `SetOptions` the cache takes; `ClearByPrefix(runtimeInstance, prefix)` deletes the backend's keys that begin with the prefix, judged as a key, so the empty prefix is refused; `MaxKeyLength() int` answers the longest key the backend admits and `Closed() bool` whether it refuses with `cache backend is closed`, read by a decorator such as `cache.NamespacedBackend` that judges ahead of it
 - **SetOptions** ([`cache/contract/cache.go`](../../cache/contract/cache.go)) — what one write declares beside its required ttl, at the cache and at the backend alike, empty on purpose so a per-call value can be added after the tag as a field; a wrapper hands it on
 - **TtlRule()** and **ResolveTtl** ([`cache/contract/ttl.go`](../../cache/contract/ttl.go)) — the reading every backend gives the ttl of a write: absent refused, at least 1s, unlimited answered as 0, no expiry
 - **Serializer** ([`cache/contract/serializer.go`](../../cache/contract/serializer.go)) — `Serialize(value) ([]byte, error)` and `Deserialize(payload, target) error`, decoding into the target, the signature of [`serializer/contract.Serializer`](../../serializer/contract/serializer.go), so `serializer.NewJsonSerializer()` serves as a cache serializer
@@ -349,6 +393,9 @@ type Cache interface {
     - [`RoundTrip(value, target any) error`](../../cache/manager.go) — what a value stored through this manager reads back as, written into the target: one serializer round trip, run locally with no backend involved. `Remember` gives through it every caller of one flight a value of its own, the computing call the shape every hit answers, and refuses once a value the serializer writes but cannot read back
 - **cache.InMemoryBackend** ([`cache/in_memory.go`](../../cache/in_memory.go))
 - **cache.JsonSerializer** ([`cache/json_serializer.go`](../../cache/json_serializer.go))
+- **cache.NamespacedBackend** ([`cache/namespaced_backend.go`](../../cache/namespaced_backend.go)) — a `Backend` over another under `<namespace>:`, `Clear` deleting the namespace alone, `Namespace()` answering its name, `MaxKeyLength()` the room left for a key and `Closed()` its own or its inner backend's close; see [Namespaces](#namespaces)
+- **cache.NamespacedBackendConfig** ([`cache/namespaced_backend.go`](../../cache/namespaced_backend.go)) — `OwnsBackend`, off by default
+- **cache.NamespaceSeparator** ([`cache/namespaced_backend.go`](../../cache/namespaced_backend.go)) — `:`, refused inside a namespace
 - **cache.InMemoryBackendConfig** ([`cache/in_memory.go`](../../cache/in_memory.go)) — `MaxItems`, `CleanupInterval`, `MaxKeyLength` and `Clock`, the zero value the default
 - **cache.ManagerConfig** ([`cache/manager.go`](../../cache/manager.go)) — `OwnsBackend`, off by default
 - **cache.RememberOptions** ([`cache/remember.go`](../../cache/remember.go)) — `Ttl` required, `StampedeProtectionDisabled`, `WaitTimeout` (30s, 0 no wait, unlimited) and `Detached`
@@ -363,6 +410,7 @@ type Cache interface {
 - `cache.MustFromRuntime(runtimeInstance) cache.Bound` ([`cache/bound.go`](../../cache/bound.go)) — the same, panicking where the cache is missing
 - `cache.NewManager(backend, serializer, config) *cache.Manager` ([`cache/manager.go`](../../cache/manager.go)) — the zero config does not own the backend, which the container path wants; `OwnsBackend` cascades Close into the backend, for the caller that builds both by hand.
 - `cache.NewInMemoryBackend(config) *cache.InMemoryBackend` ([`cache/in_memory.go`](../../cache/in_memory.go))
+- `cache.NewNamespacedBackend(backend, namespace, config) (*cache.NamespacedBackend, error)` ([`cache/namespaced_backend.go`](../../cache/namespaced_backend.go)) — a nil backend, an empty namespace and one holding the separator, whitespace, a control character or invalid UTF-8, or leaving no byte for a key under the inner backend's limit refused
 - `cache.NewDeserializationError(keys, causeErr) *cache.DeserializationError` ([`cache/deserialization_error.go`](../../cache/deserialization_error.go))
 - `cache.NewJsonSerializer() cachecontract.Serializer` ([`cache/json_serializer.go`](../../cache/json_serializer.go))
 - `cache.NewItem(key string, payload []byte, config cache.ItemConfig) *cache.Item` ([`cache/item.go`](../../cache/item.go)) — `CreatedAt` and `ExpiresAt`, nil for an item that does not expire, for a `Backend` of the application's own

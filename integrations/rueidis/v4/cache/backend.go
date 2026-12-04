@@ -50,7 +50,7 @@ type BackendConfig struct {
     /* ScanCount is the COUNT hint of the SCAN walk: 1000 by default, at least 1. */
     ScanCount bound.Count
 
-    /* DeleteBatch bounds the keys one DEL carries: 500 by default, at least 1. */
+    /* DeleteBatch bounds the keys one UNLINK batch of Clear and ClearByPrefix carries: 500 by default, at least 1. */
     DeleteBatch bound.Count
 
     /* MaxKeyLength bounds the key before the prefix: 1024 by default, at least 1. */
@@ -74,7 +74,7 @@ var backendDeleteBatchRule = bound.Rule[int]{
 
 var backendMaxKeyLengthRule = bound.Rule[int]{
     Name:    "BackendConfig.MaxKeyLength",
-    Default: 1024,
+    Default: cachecontract.MaxKeyLength,
     Minimum: 1,
 }
 
@@ -450,7 +450,7 @@ func (instance *Backend) deleteMatching(client rueidis.Client, roundTrip roundTr
     return deleter.flush()
 }
 
-/* ClearByPrefix refuses the empty prefix; Clear is the door for the whole namespace. */
+/* ClearByPrefix matches prefix literally, whatever glob characters it holds. */
 func (instance *Backend) ClearByPrefix(runtimeInstance containercontract.Runtime, prefix string) error {
     if refusalErr := instance.refuseBeforeArguments(runtimeInstance, "cache.Backend.ClearByPrefix"); nil != refusalErr {
         return refusalErr
@@ -761,6 +761,15 @@ func (instance *Backend) Decrement(runtimeInstance containercontract.Runtime, ke
     return instance.addToCounter(runtimeInstance, "Decrement", key, normalizedKey, -delta, options)
 }
 
+/* MaxKeyLength bounds the key before the prefix. */
+func (instance *Backend) MaxKeyLength() int {
+    return instance.maxKeyLength
+}
+
+func (instance *Backend) Closed() bool {
+    return instance.closed.Load()
+}
+
 /* CloseWithContext refuses every later operation; the shared client is not closed here. */
 func (instance *Backend) CloseWithContext(closeContext context.Context) error {
     instance.closed.Store(true)
@@ -949,7 +958,49 @@ func (instance *Backend) deleteKeysInBatches(client rueidis.Client, roundTrip ro
     return deleter.flush()
 }
 
-/* batchDeleter deletes keys DeleteBatch at a time as they are added, counting what it deleted so a failure after a batch names the extent */
+/* unlinkKeys sends one UNLINK per hash slot on a cluster, which refuses a command whose keys span slots */
+func unlinkKeys(client rueidis.Client, ctx context.Context, keys []string) map[string]error {
+    keyGroups := [][]string{keys}
+    if rueidis.ClientModeCluster == client.Mode() {
+        keyGroups = keysByHashSlot(client, keys)
+    }
+
+    commands := make(rueidis.Commands, 0, len(keyGroups))
+    for _, keyGroup := range keyGroups {
+        commands = append(commands, client.B().Unlink().Key(keyGroup...).Build())
+    }
+
+    unlinkErrors := make(map[string]error, len(keys))
+    for index, response := range client.DoMulti(ctx, commands...) {
+        for _, key := range keyGroups[index] {
+            unlinkErrors[key] = response.Error()
+        }
+    }
+
+    return unlinkErrors
+}
+
+func keysByHashSlot(client rueidis.Client, keys []string) [][]string {
+    groupIndexBySlot := make(map[uint16]int)
+    keyGroups := make([][]string, 0, 1)
+    for _, key := range keys {
+        probe := client.B().Unlink().Key(key).Build()
+        slot := probe.Slot()
+
+        groupIndex, known := groupIndexBySlot[slot]
+        if false == known {
+            groupIndex = len(keyGroups)
+            groupIndexBySlot[slot] = groupIndex
+            keyGroups = append(keyGroups, nil)
+        }
+
+        keyGroups[groupIndex] = append(keyGroups[groupIndex], key)
+    }
+
+    return keyGroups
+}
+
+/* batchDeleter unlinks keys DeleteBatch at a time as they are added, counting what it deleted so a failure after a batch names the extent */
 type batchDeleter struct {
     backend   *Backend
     client    rueidis.Client
@@ -978,7 +1029,7 @@ func (instance *batchDeleter) flush() error {
     }
 
     ctx, cancel, name := instance.roundTrip()
-    batchErr := instance.backend.firstDeleteFailure(namedEachError(name, rueidis.MDel(instance.client, ctx, instance.pending)))
+    batchErr := instance.backend.firstDeleteFailure(namedEachError(name, unlinkKeys(instance.client, ctx, instance.pending)))
     cancel()
 
     if nil != batchErr {

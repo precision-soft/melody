@@ -55,7 +55,7 @@ type InMemoryBackendConfig struct {
 
 var inMemoryBackendMaxKeyLengthRule = bound.Rule[int]{
     Name:    "InMemoryBackendConfig.MaxKeyLength",
-    Default: 1024,
+    Default: cachecontract.MaxKeyLength,
     Minimum: 1,
 }
 
@@ -381,6 +381,35 @@ func (instance *InMemoryBackend) Clear(runtimeInstance containercontract.Runtime
     return nil
 }
 
+func (instance *InMemoryBackend) ClearByPrefix(runtimeInstance containercontract.Runtime, prefix string) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "cache.InMemoryBackend.ClearByPrefix"); nil != nilErr {
+        return nilErr
+    }
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if true == instance.closed {
+        return closedBackendError()
+    }
+
+    if prefixErr := validateKey(prefix, instance.maxKeyLength); nil != prefixErr {
+        return prefixErr
+    }
+
+    if doneErr := runtimeInstance.Context().Err(); nil != doneErr {
+        return doneErr
+    }
+
+    for key := range instance.entries {
+        if true == strings.HasPrefix(key, prefix) {
+            instance.deleteLocked(key)
+        }
+    }
+
+    return nil
+}
+
 func (instance *InMemoryBackend) Many(runtimeInstance containercontract.Runtime, keys []string) (map[string][]byte, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "cache.InMemoryBackend.Many"); nil != nilErr {
         return nil, nilErr
@@ -571,6 +600,17 @@ func (instance *InMemoryBackend) refuseClosedOrInvalidKey(key string) error {
     }
 
     return validateKey(key, instance.maxKeyLength)
+}
+
+func (instance *InMemoryBackend) MaxKeyLength() int {
+    return instance.maxKeyLength
+}
+
+func (instance *InMemoryBackend) Closed() bool {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.closed
 }
 
 /* CloseWithContext refuses later calls and waits for the cleanup loop up to the deadline. */

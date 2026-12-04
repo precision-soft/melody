@@ -29,6 +29,7 @@ integrations/rueidis/v4.ModuleConfig.ConnectionBuiltAtBoot ~ moves the dial into
 integrations/websocket/v4.StreamHandlerConfig.BinaryWrites ~ the frame type of a write, text or binary
 v4/application.ApplicationConfig.ContainerTeardownSequential ~ the order of the teardown, waves or one by one; every service is closed either way
 v4/cache.ManagerConfig.OwnsBackend ~ ownership of a close: who closes the backend, nothing guarded
+v4/cache.NamespacedBackendConfig.OwnsBackend ~ ownership of a close: who closes the inner backend, nothing guarded
 v4/cache/contract.CounterOptions.RefreshTtl ~ the expiry policy of a counter the caller asks for, fixed or sliding
 v4/cli/output.Options.Format ~ the rendering of a command's output, chosen per run
 v4/cli/output.Options.NoColor ~ colour of the output, nothing guarded

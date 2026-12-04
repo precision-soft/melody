@@ -81,9 +81,52 @@ func runCacheCheck(address string) {
 
     assertCacheKeyGrammarIsOneContract(runtimeInstance, backend)
 
+    assertClearingOneNamespaceLeavesTheOther(runtimeInstance, backend)
+
     if clearErr := backend.Clear(runtimeInstance); nil != clearErr {
         fail("v4 cache: clear the run's keys: %v", clearErr)
     }
+}
+
+/* assertClearingOneNamespaceLeavesTheOther clears one of two namespaces over one redis backend holding the same key names; the other namespace and the backend's own key are kept */
+func assertClearingOneNamespaceLeavesTheOther(runtimeInstance containercontract.Runtime, backend *rueidiscache.Backend) {
+    catalogue, catalogueErr := melodycache.NewNamespacedBackend(backend, "catalogue", melodycache.NamespacedBackendConfig{})
+    currency, currencyErr := melodycache.NewNamespacedBackend(backend, "currency", melodycache.NamespacedBackendConfig{})
+    if nil != catalogueErr || nil != currencyErr {
+        fail("v4 cache namespaces: new namespaced backend: %v, %v", catalogueErr, currencyErr)
+    }
+
+    counterOptions := cachecontract.CounterOptions{Ttl: bound.Of(time.Minute)}
+    for _, target := range []cachecontract.Backend{catalogue, currency, backend} {
+        if setErr := target.Set(runtimeInstance, "list", []byte("held"), bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+            fail("v4 cache namespaces: set: %v", setErr)
+        }
+    }
+
+    for _, target := range []cachecontract.Backend{catalogue, currency} {
+        if _, incrementErr := target.Increment(runtimeInstance, "views", 2, counterOptions); nil != incrementErr {
+            fail("v4 cache namespaces: increment: %v", incrementErr)
+        }
+    }
+
+    if clearErr := catalogue.Clear(runtimeInstance); nil != clearErr {
+        fail("v4 cache namespaces: clear the catalogue: %v", clearErr)
+    }
+
+    if cleared, manyErr := catalogue.Many(runtimeInstance, []string{"list", "views"}); nil != manyErr || 0 != len(cleared) {
+        fail("v4 cache namespaces: the cleared namespace still answered %v (%v)", cleared, manyErr)
+    }
+
+    kept, keptErr := currency.Many(runtimeInstance, []string{"list", "views"})
+    if nil != keptErr || 2 != len(kept) || "held" != string(kept["list"]) || "2" != string(kept["views"]) {
+        fail("v4 cache namespaces: the other namespace answered %v (%v), wanted list and views kept under their own names", kept, keptErr)
+    }
+
+    if _, bareHeld, bareErr := backend.Get(runtimeInstance, "list"); nil != bareErr || false == bareHeld {
+        fail("v4 cache namespaces: the backend's own key was cleared with the namespace (held=%v err=%v)", bareHeld, bareErr)
+    }
+
+    pass("v4 cache namespaces over live redis: clearing one left the other namespace and the backend's own key")
 }
 
 /* openRedisConnection opens the v4 provider's connection under the harness's own namespace */

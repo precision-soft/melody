@@ -52,7 +52,7 @@ e2e_require_dev_service
 
 # the number of checks a complete run executes, asserted by finish_checks at the end: deleting a check block
 # otherwise still ends green, with the run doing less
-EXPECTED_CHECK_COUNT_INTEGER=203
+EXPECTED_CHECK_COUNT_INTEGER=204
 readonly EXPECTED_CHECK_COUNT_INTEGER
 
 V4_EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 4)"
@@ -2503,11 +2503,44 @@ check_section_end "V4 SCHEMA DRIFT" "${TAG_VALIDATE}" "e2e"
 
 check_section_start "V4 CACHE CLEAR" "${TAG_VALIDATE}" "e2e"
 
+# a probe is planted beside every product list found, one per layout token, so the current token's is among them
+V4_CACHE_NAMESPACE_PLANT_COMMAND_STRING='L="melody-example-v4:cache:*:catalogue:product-list"; for K in $(printf "*2\r\n\$4\r\nKEYS\r\n\$${#L}\r\n${L}\r\n" | nc -w 2 redis 6379 | tr -d "\r" | grep -v "^[*$]"); do Q="${K%catalogue:product-list}currency:zz-e2e-namespace-probe"; printf "*5\r\n\$3\r\nSET\r\n\$${#Q}\r\n${Q}\r\n\$5\r\nprobe\r\n\$2\r\nEX\r\n\$3\r\n600\r\n" | nc -w 2 redis 6379 >/dev/null; done'
+V4_CACHE_NAMESPACE_COUNT_COMMAND_STRING='L="melody-example-v4:cache:*:catalogue:product-list"; Q="melody-example-v4:cache:*:currency:zz-e2e-namespace-probe"; printf "lists=%s probes=%s\n" "$(printf "*2\r\n\$4\r\nKEYS\r\n\$${#L}\r\n${L}\r\n" | nc -w 2 redis 6379 | head -1 | tr -d "\r*")" "$(printf "*2\r\n\$4\r\nKEYS\r\n\$${#Q}\r\n${Q}\r\n" | nc -w 2 redis 6379 | head -1 | tr -d "\r*")"'
+V4_CACHE_NAMESPACE_UNLINK_COMMAND_STRING='Q="melody-example-v4:cache:*:currency:zz-e2e-namespace-probe"; for K in $(printf "*2\r\n\$4\r\nKEYS\r\n\$${#Q}\r\n${Q}\r\n" | nc -w 2 redis 6379 | tr -d "\r" | grep -v "^[*$]"); do printf "*2\r\n\$6\r\nUNLINK\r\n\$${#K}\r\n${K}\r\n" | nc -w 2 redis 6379 >/dev/null; done'
+v4_cache_namespace_count() {
+    printf '%s' "${2}" | grep -o "${1}=[0-9]*" | tail -1 | cut -d= -f2 || true
+}
+
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . product:list >/dev/null 2>&1; ${V4_CACHE_NAMESPACE_PLANT_COMMAND_STRING}; ${V4_CACHE_NAMESPACE_COUNT_COMMAND_STRING}"
+V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING="$(v4_cache_namespace_count lists "${RUN_IN_DEV_OUTPUT_STRING}")"
+V4_CACHE_NAMESPACE_PROBES_BEFORE_STRING="$(v4_cache_namespace_count probes "${RUN_IN_DEV_OUTPUT_STRING}")"
+
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . example:cache:clear --namespace currency 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; ${V4_CACHE_NAMESPACE_COUNT_COMMAND_STRING}"
+V4_CACHE_NAMESPACE_CURRENCY_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+V4_CACHE_NAMESPACE_LISTS_KEPT_STRING="$(v4_cache_namespace_count lists "${RUN_IN_DEV_OUTPUT_STRING}")"
+V4_CACHE_NAMESPACE_PROBES_CLEARED_STRING="$(v4_cache_namespace_count probes "${RUN_IN_DEV_OUTPUT_STRING}")"
+
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . example:cache:clear --namespace catalogue >/dev/null 2>&1; ${V4_CACHE_NAMESPACE_COUNT_COMMAND_STRING}; ${V4_CACHE_NAMESPACE_UNLINK_COMMAND_STRING}"
+V4_CACHE_NAMESPACE_LISTS_CLEARED_STRING="$(v4_cache_namespace_count lists "${RUN_IN_DEV_OUTPUT_STRING}")"
+V4_CACHE_NAMESPACE_PROBES_KEPT_STRING="$(v4_cache_namespace_count probes "${RUN_IN_DEV_OUTPUT_STRING}")"
+
+if grep -q 'cache cleared: the currency namespace alone of the shared cache' <<<"${V4_CACHE_NAMESPACE_CURRENCY_OUTPUT_STRING}" \
+    && [[ "${V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING}" =~ ^[0-9]+$ ]] && [[ "${V4_CACHE_NAMESPACE_PROBES_BEFORE_STRING}" =~ ^[0-9]+$ ]] \
+    && [[ 0 -lt ${V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING} ]] && [[ "${V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING}" == "${V4_CACHE_NAMESPACE_PROBES_BEFORE_STRING}" ]] \
+    && [[ "${V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING}" == "${V4_CACHE_NAMESPACE_LISTS_KEPT_STRING}" ]] \
+    && [[ "$((V4_CACHE_NAMESPACE_PROBES_BEFORE_STRING - 1))" == "${V4_CACHE_NAMESPACE_PROBES_CLEARED_STRING}" ]] \
+    && [[ "$((V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING - 1))" == "${V4_CACHE_NAMESPACE_LISTS_CLEARED_STRING}" ]] \
+    && [[ "${V4_CACHE_NAMESPACE_PROBES_CLEARED_STRING}" == "${V4_CACHE_NAMESPACE_PROBES_KEPT_STRING}" ]]; then
+    check_pass "v4 example:cache:clear --namespace empties one namespace and leaves the other (lists ${V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING} -> ${V4_CACHE_NAMESPACE_LISTS_KEPT_STRING} -> ${V4_CACHE_NAMESPACE_LISTS_CLEARED_STRING}, currency probes ${V4_CACHE_NAMESPACE_PROBES_BEFORE_STRING} -> ${V4_CACHE_NAMESPACE_PROBES_CLEARED_STRING} -> ${V4_CACHE_NAMESPACE_PROBES_KEPT_STRING})"
+else
+    check_fail "v4 example:cache:clear --namespace did not keep the other namespace (lists ${V4_CACHE_NAMESPACE_LISTS_BEFORE_STRING:-?} -> ${V4_CACHE_NAMESPACE_LISTS_KEPT_STRING:-?} -> ${V4_CACHE_NAMESPACE_LISTS_CLEARED_STRING:-?}, probes ${V4_CACHE_NAMESPACE_PROBES_BEFORE_STRING:-?} -> ${V4_CACHE_NAMESPACE_PROBES_CLEARED_STRING:-?} -> ${V4_CACHE_NAMESPACE_PROBES_KEPT_STRING:-?}: ${V4_CACHE_NAMESPACE_CURRENCY_OUTPUT_STRING:-<empty>})"
+fi
+
 # the count is read out of redis over RESP by the dev container's nc, so the check does not trust the line the
 # command prints about itself. The pattern ends on the product list's own key and matches it under EVERY layout
 # token, so an entry an older build left orphaned is counted before and after alike: what the check owns is that
 # the entry THIS build cached is gone, which is "after is smaller than before", not a number
-V4_CACHE_PRODUCT_LIST_COUNT_COMMAND_STRING='P="melody-example-v4:cache:*example-product-list"; printf "*2\r\n\$4\r\nKEYS\r\n\$${#P}\r\n${P}\r\n" | nc -w 2 redis 6379 | head -1 | tr -d "\r*"'
+V4_CACHE_PRODUCT_LIST_COUNT_COMMAND_STRING='P="melody-example-v4:cache:*:catalogue:product-list"; printf "*2\r\n\$4\r\nKEYS\r\n\$${#P}\r\n${P}\r\n" | nc -w 2 redis 6379 | head -1 | tr -d "\r*"'
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . product:list >/dev/null 2>&1; ${V4_CACHE_PRODUCT_LIST_COUNT_COMMAND_STRING}"
 V4_CACHE_COUNT_BEFORE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -2533,7 +2566,7 @@ fi
 # beside the one key the race left in redis. With the stampede protection switched off the same race runs the select
 # four to seven times, which is what makes the single execution the coalescing's doing and not the requests' pacing
 V4_CACHE_LIST_DIGEST_STATEMENT_STRING="SELECT COALESCE(SUM(COUNT_STAR),0) FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME='melody_example_v4' AND DIGEST_TEXT LIKE 'SELECT%FROM \`melody_example_v4_product\` AS \`product\` ORDER BY%'"
-V4_CACHE_PRODUCT_LIST_KEYS_COMMAND_STRING='P="melody-example-v4:cache:*example-product-list"; printf "*2\r\n\$4\r\nKEYS\r\n\$${#P}\r\n${P}\r\n" | nc -w 2 redis 6379 | tr -d "\r" | grep -v "^[*$]" | sort'
+V4_CACHE_PRODUCT_LIST_KEYS_COMMAND_STRING='P="melody-example-v4:cache:*:catalogue:product-list"; printf "*2\r\n\$4\r\nKEYS\r\n\$${#P}\r\n${P}\r\n" | nc -w 2 redis 6379 | tr -d "\r" | grep -v "^[*$]" | sort'
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . example:cache:clear >/dev/null 2>&1; ${V4_CACHE_PRODUCT_LIST_KEYS_COMMAND_STRING}"
 V4_CACHE_KEYS_AFTER_CLEAR_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -2546,10 +2579,10 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     wait
 ${EXAMPLE_SIGN_OUT_SNIPPET}
     ${V4_CACHE_PRODUCT_LIST_KEYS_COMMAND_STRING}"
-V4_CACHE_KEYS_AFTER_RACE_STRING="$(printf '%s\n' "${RUN_IN_DEV_OUTPUT_STRING}" | grep 'example-product-list' || true)"
+V4_CACHE_KEYS_AFTER_RACE_STRING="$(printf '%s\n' "${RUN_IN_DEV_OUTPUT_STRING}" | grep 'catalogue:product-list' || true)"
 V4_CACHE_DIGEST_AFTER_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_CACHE_LIST_DIGEST_STATEMENT_STRING}")"
-V4_CACHE_FRESH_KEY_STRING="$(comm -13 <(printf '%s\n' "${V4_CACHE_KEYS_AFTER_CLEAR_STRING}" | grep 'example-product-list' | sort) <(printf '%s\n' "${V4_CACHE_KEYS_AFTER_RACE_STRING}" | sort) || true)"
-V4_CACHE_FRESH_KEY_COUNT_INTEGER="$(printf '%s' "${V4_CACHE_FRESH_KEY_STRING}" | grep -c 'example-product-list' || true)"
+V4_CACHE_FRESH_KEY_STRING="$(comm -13 <(printf '%s\n' "${V4_CACHE_KEYS_AFTER_CLEAR_STRING}" | grep 'catalogue:product-list' | sort) <(printf '%s\n' "${V4_CACHE_KEYS_AFTER_RACE_STRING}" | sort) || true)"
+V4_CACHE_FRESH_KEY_COUNT_INTEGER="$(printf '%s' "${V4_CACHE_FRESH_KEY_STRING}" | grep -c 'catalogue:product-list' || true)"
 
 if [[ "${V4_CACHE_DIGEST_BEFORE_STRING}" =~ ^[0-9]+$ ]] && [[ "${V4_CACHE_DIGEST_AFTER_STRING}" =~ ^[0-9]+$ ]] \
     && [[ 1 -eq $((V4_CACHE_DIGEST_AFTER_STRING - V4_CACHE_DIGEST_BEFORE_STRING)) ]] && [[ 1 -eq ${V4_CACHE_FRESH_KEY_COUNT_INTEGER} ]]; then
@@ -2590,10 +2623,10 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     done
     wget -q -O /dev/null --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/products/api/read/zz-e2e-absent-product/\" 2>/dev/null
 ${EXAMPLE_SIGN_OUT_SNIPPET}
-    P='melody-example-v4:cache:*example-product-views-prod-1'
+    P='melody-example-v4:cache:*:catalogue:product-views-prod-1'
     K=\$(printf \"*2\r\n\\\$4\r\nKEYS\r\n\\\$\${#P}\r\n\${P}\r\n\" | nc -w 2 redis 6379 | tr -d '\r' | grep -v '^[*\$]' | head -1)
     printf \"*2\r\n\\\$3\r\nGET\r\n\\\$\${#K}\r\n\${K}\r\n\" | nc -w 2 redis 6379 | tr -d '\r' | grep -v '^\\\$' | head -1 | sed 's/^/stored=/'
-    A='melody-example-v4:cache:*example-product-views-zz-e2e-absent-product'
+    A='melody-example-v4:cache:*:catalogue:product-views-zz-e2e-absent-product'
     printf \"*2\r\n\\\$4\r\nKEYS\r\n\\\$\${#A}\r\n\${A}\r\n\" | nc -w 2 redis 6379 | head -1 | tr -d '\r*' | sed 's/^/absent_keys=/'"
 V4_PRODUCT_VIEWS_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 v4_product_views_value() {

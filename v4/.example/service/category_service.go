@@ -4,6 +4,7 @@ import (
     "context"
     "strings"
 
+    examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/event"
     "github.com/precision-soft/melody/v4/.example/repository"
@@ -23,7 +24,7 @@ const (
 func NewCategoryService(
     categoryRepository repository.CategoryRepository,
     productRepository repository.ProductRepository,
-    cacheInstance melodycachecontract.Cache,
+    cacheInstance examplecache.CatalogueCache,
     eventDispatcher melodyeventcontract.EventDispatcher,
 ) *CategoryService {
     return &CategoryService{

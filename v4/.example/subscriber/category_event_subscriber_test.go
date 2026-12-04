@@ -109,3 +109,15 @@ func TestCategoryEventSubscriber_UpdatedDropsTheListAndNotifiesTheCatalogueTopic
 func TestCategoryEventSubscriber_DeletedDropsTheListAndNotifiesTheCatalogueTopic(t *testing.T) {
     assertCategoryChangeHandled(t, event.EventCategoryDeleted, event.NewCategoryDeletedEvent("category-7"), repository.CatalogJournalActionDeleted)
 }
+
+func TestCategoryEventSubscriber_DropsItsEntriesFromTheCatalogueNamespaceAlone(t *testing.T) {
+    fixture := namespacedUnderTest(t)
+    fixture.plant(t, service.CacheKeyCategoryList)
+
+    listener := NewCategoryEventSubscriber().SubscribedEvents()[event.EventCategoryDeleted][0].Listener()
+    _ = listener(fixture.runtimeInstance, melodyevent.NewEvent(event.EventCategoryDeleted, event.NewCategoryDeletedEvent("category-7"), melodyclock.NewSystemClock().Now()))
+
+    if held := fixture.heldBy(service.CacheKeyCategoryList); true == held["catalogue"] || false == held["currency"] || false == held["application"] {
+        t.Fatalf("expected the category list dropped from the catalogue namespace alone, held: %v", held)
+    }
+}

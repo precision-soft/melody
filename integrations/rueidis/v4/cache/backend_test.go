@@ -6,6 +6,7 @@ import (
     "fmt"
     "math"
     "reflect"
+    "sort"
     "strconv"
     "strings"
     "sync"
@@ -456,6 +457,137 @@ func TestClearByPrefix_MatchesAGlobMetacharacterLiterally(t *testing.T) {
 
     if 1 != len(values) || "two" != string(values["axb:first"]) {
         t.Fatalf("the metacharacter must match itself, not any character, got %v", values)
+    }
+}
+
+func TestBackend_ClearByPrefix_EscapesGlobCharactersInThePrefix(t *testing.T) {
+    backend, _ := liveBackend(t)
+
+    if setErr := backend.SetMultiple(testRuntime(), map[string][]byte{
+        "a*":       []byte("star"),
+        "ab":       []byte("neighbour"),
+        "a?c":      []byte("question"),
+        "abc":      []byte("neighbour"),
+        "a[b]":     []byte("class"),
+        "ab]":      []byte("neighbour"),
+        "a\\b":   []byte("backslash"),
+        "ab-other": []byte("neighbour"),
+    }, bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("SetMultiple: %v", setErr)
+    }
+
+    for _, prefix := range []string{"a*", "a?", "a[b]", "a\\"} {
+        if clearErr := backend.ClearByPrefix(testRuntime(), prefix); nil != clearErr {
+            t.Fatalf("ClearByPrefix(%q): %v", prefix, clearErr)
+        }
+    }
+
+    values, manyErr := backend.Many(testRuntime(), []string{"a*", "ab", "a?c", "abc", "a[b]", "ab]", "a\\b", "ab-other"})
+    if nil != manyErr {
+        t.Fatalf("Many: %v", manyErr)
+    }
+
+    if 4 != len(values) || nil == values["ab"] || nil == values["abc"] || nil == values["ab]"] || nil == values["ab-other"] {
+        t.Fatalf("expected each glob character matched literally and every neighbour kept, got %v", values)
+    }
+}
+
+func TestBackend_ClearByPrefix_StaysInsideTheBackendsOwnPrefix(t *testing.T) {
+    _, client := liveBackend(t)
+
+    root := "melody:test:" + t.Name() + ":"
+    own, ownErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: root + "a*:"})
+    if nil != ownErr {
+        t.Fatalf("NewBackend: %v", ownErr)
+    }
+
+    sibling, siblingErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: root + "ab:"})
+    if nil != siblingErr {
+        t.Fatalf("NewBackend: %v", siblingErr)
+    }
+
+    t.Cleanup(func() {
+        _ = sibling.Clear(testRuntime())
+        _ = own.Clear(testRuntime())
+    })
+
+    for _, backend := range []*Backend{own, sibling} {
+        if setErr := backend.Set(testRuntime(), "session:first", []byte("one"), bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("Set: %v", setErr)
+        }
+    }
+
+    bareKey := root + "session:first"
+    if bareErr := client.Do(context.Background(), client.B().Set().Key(bareKey).Value("bare").Ex(time.Minute).Build()).Error(); nil != bareErr {
+        t.Fatalf("could not write the control key: %v", bareErr)
+    }
+    defer client.Do(context.Background(), client.B().Del().Key(bareKey).Build())
+
+    if clearErr := own.ClearByPrefix(testRuntime(), "session:"); nil != clearErr {
+        t.Fatalf("ClearByPrefix: %v", clearErr)
+    }
+
+    if exists, hasErr := own.Has(testRuntime(), "session:first"); nil != hasErr || true == exists {
+        t.Fatalf("expected the backend's own key cleared, got %v, %v", exists, hasErr)
+    }
+
+    if exists, hasErr := sibling.Has(testRuntime(), "session:first"); nil != hasErr || false == exists {
+        t.Fatalf("expected the sibling prefix kept, got %v, %v", exists, hasErr)
+    }
+
+    kept, keptErr := client.Do(context.Background(), client.B().Exists().Key(bareKey).Build()).AsInt64()
+    if nil != keptErr || 1 != kept {
+        t.Fatalf("expected the key outside every backend prefix kept, got %d, %v", kept, keptErr)
+    }
+}
+
+func TestNamespacedBackend_ClearRemovesItsOwnKeysAndLeavesItsNeighbours(t *testing.T) {
+    backend, _ := liveBackend(t)
+
+    catalogue, catalogueErr := melodycache.NewNamespacedBackend(backend, "catalogue", melodycache.NamespacedBackendConfig{})
+    if nil != catalogueErr {
+        t.Fatalf("NewNamespacedBackend: %v", catalogueErr)
+    }
+
+    catalogueTwin, twinErr := melodycache.NewNamespacedBackend(backend, "catalogue2", melodycache.NamespacedBackendConfig{})
+    if nil != twinErr {
+        t.Fatalf("NewNamespacedBackend: %v", twinErr)
+    }
+
+    currency, currencyErr := melodycache.NewNamespacedBackend(backend, "currency", melodycache.NamespacedBackendConfig{})
+    if nil != currencyErr {
+        t.Fatalf("NewNamespacedBackend: %v", currencyErr)
+    }
+
+    for _, target := range []cachecontract.Backend{catalogue, catalogueTwin, currency, backend} {
+        if setErr := target.SetMultiple(testRuntime(), map[string][]byte{"rate": []byte("1"), "list": []byte("2")}, bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("SetMultiple: %v", setErr)
+        }
+    }
+
+    if _, incrementErr := catalogue.Increment(testRuntime(), "hits", 3, cachecontract.CounterOptions{Ttl: bound.Of(time.Minute)}); nil != incrementErr {
+        t.Fatalf("Increment: %v", incrementErr)
+    }
+
+    if clearErr := catalogue.Clear(testRuntime()); nil != clearErr {
+        t.Fatalf("Clear: %v", clearErr)
+    }
+
+    cleared, clearedErr := catalogue.Many(testRuntime(), []string{"rate", "list", "hits"})
+    if nil != clearedErr || 0 != len(cleared) {
+        t.Fatalf("expected the namespace cleared, got %v, %v", cleared, clearedErr)
+    }
+
+    for name, target := range map[string]cachecontract.Backend{"catalogue2": catalogueTwin, "currency": currency, "the bare backend": backend} {
+        values, manyErr := target.Many(testRuntime(), []string{"rate", "list"})
+        if nil != manyErr || 2 != len(values) || "1" != string(values["rate"]) || "2" != string(values["list"]) {
+            t.Fatalf("%s: expected its keys kept under the caller's names, got %v, %v", name, values, manyErr)
+        }
+    }
+
+    counted, countErr := currency.Increment(testRuntime(), "hits", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Minute)})
+    if nil != countErr || 1 != counted {
+        t.Fatalf("expected another namespace's counter to start at its own zero, got %d, %v", counted, countErr)
     }
 }
 
@@ -1972,5 +2104,175 @@ func TestBackend_ClearDeletesEachScannedPageBeforeTheScanEnds(t *testing.T) {
 
     if 5 != exception.LogContext(clearErr, exception.LogContextOptions{})["deletedBeforeFailure"] || 295 != remaining() {
         t.Fatalf("expected one batch deleted before the scan ended, the scan holding no more than a batch, got %v with %d keys left", exception.LogContext(clearErr, exception.LogContextOptions{}), remaining())
+    }
+}
+
+type unlinkRecordingClient struct {
+    rueidis.Client
+    mode     rueidis.ClientMode
+    mutex    sync.Mutex
+    commands [][]string
+}
+
+func (instance *unlinkRecordingClient) Mode() rueidis.ClientMode {
+    return instance.mode
+}
+
+func (instance *unlinkRecordingClient) DoMulti(ctx context.Context, multi ...rueidis.Completed) []rueidis.RedisResult {
+    instance.mutex.Lock()
+    for _, command := range multi {
+        instance.commands = append(instance.commands, append([]string(nil), command.Commands()...))
+    }
+    instance.mutex.Unlock()
+
+    return instance.Client.DoMulti(ctx, multi...)
+}
+
+func (instance *unlinkRecordingClient) deleteCommands(t *testing.T) [][]string {
+    t.Helper()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    deleteCommands := make([][]string, 0)
+    for _, command := range instance.commands {
+        if "DEL" == command[0] {
+            t.Fatalf("expected the clear to delete through UNLINK, got %v", command)
+        }
+
+        if "UNLINK" == command[0] {
+            deleteCommands = append(deleteCommands, command[1:])
+        }
+    }
+
+    return deleteCommands
+}
+
+func recordingBackend(t *testing.T, mode rueidis.ClientMode, deleteBatch int) (*Backend, *unlinkRecordingClient) {
+    t.Helper()
+
+    _, client := liveBackend(t)
+    recording := &unlinkRecordingClient{Client: client, mode: mode}
+
+    backend, backendErr := NewBackend(newTestConnection(recording), BackendConfig{Prefix: "melody:test:" + t.Name() + ":", DeleteBatch: bound.Of(deleteBatch)})
+    if nil != backendErr {
+        t.Fatalf("could not build the recording backend: %v", backendErr)
+    }
+
+    return backend, recording
+}
+
+func TestBackend_ClearByPrefixOnAStandaloneClientSendsOneUnlinkPerBatch(t *testing.T) {
+    backend, recording := recordingBackend(t, rueidis.ClientModeStandalone, 4)
+
+    items := map[string][]byte{"neighbour": []byte("kept")}
+    for index := 0; index < 11; index++ {
+        items["matched:"+strconv.Itoa(index)] = []byte("1")
+    }
+
+    if setErr := backend.SetMultiple(testRuntime(), items, bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("SetMultiple: %v", setErr)
+    }
+
+    if clearErr := backend.ClearByPrefix(testRuntime(), "matched:"); nil != clearErr {
+        t.Fatalf("ClearByPrefix: %v", clearErr)
+    }
+
+    deleteCommands := recording.deleteCommands(t)
+    batchSizes := make([]int, 0, len(deleteCommands))
+    unlinked := map[string]bool{}
+    for _, keys := range deleteCommands {
+        batchSizes = append(batchSizes, len(keys))
+        for _, key := range keys {
+            if true == unlinked[key] {
+                t.Fatalf("expected each key unlinked once, %s was sent again in %v", key, deleteCommands)
+            }
+
+            unlinked[key] = true
+        }
+    }
+
+    if false == reflect.DeepEqual([]int{4, 4, 3}, batchSizes) {
+        t.Fatalf("expected one UNLINK per batch of 4, got batches of %v", batchSizes)
+    }
+
+    if exists, hasErr := backend.Has(testRuntime(), "neighbour"); nil != hasErr || false == exists {
+        t.Fatalf("expected the neighbour kept, got %v, %v", exists, hasErr)
+    }
+}
+
+func TestBackend_ClearByPrefixOnAClusterClientSendsOneUnlinkPerHashSlot(t *testing.T) {
+    backend, recording := recordingBackend(t, rueidis.ClientModeCluster, 500)
+
+    if setErr := backend.SetMultiple(testRuntime(), map[string][]byte{
+        "matched:{first}:1":  []byte("1"),
+        "matched:{first}:2":  []byte("1"),
+        "matched:{second}:1": []byte("1"),
+    }, bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("SetMultiple: %v", setErr)
+    }
+
+    if clearErr := backend.ClearByPrefix(testRuntime(), "matched:"); nil != clearErr {
+        t.Fatalf("ClearByPrefix: %v", clearErr)
+    }
+
+    groups := map[string]bool{}
+    for _, keys := range recording.deleteCommands(t) {
+        stripped := make([]string, 0, len(keys))
+        for _, key := range keys {
+            stripped = append(stripped, backend.stripPrefix(key))
+        }
+
+        sort.Strings(stripped)
+        groups[strings.Join(stripped, " ")] = true
+    }
+
+    expected := map[string]bool{"matched:{first}:1 matched:{first}:2": true, "matched:{second}:1": true}
+    if false == reflect.DeepEqual(expected, groups) {
+        t.Fatalf("expected one UNLINK per hash slot, got %v", groups)
+    }
+}
+
+func TestUnlinkKeys_AFailedUnlinkIsAnsweredForEveryKeyOfItsCommand(t *testing.T) {
+    _, client := liveBackend(t)
+
+    canceledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    for _, mode := range []rueidis.ClientMode{rueidis.ClientModeStandalone, rueidis.ClientModeCluster} {
+        keys := []string{"{first}:1", "{first}:2", "{second}:1"}
+        unlinkErrors := unlinkKeys(&unlinkRecordingClient{Client: client, mode: mode}, canceledContext, keys)
+
+        for _, key := range keys {
+            if false == errors.Is(unlinkErrors[key], context.Canceled) {
+                t.Fatalf("%s: expected the failure answered for %s, got %v", mode, key, unlinkErrors)
+            }
+        }
+    }
+}
+
+func TestBackend_AnswersItsKeyLimitAndWhetherItIsClosed(t *testing.T) {
+    _, client := liveBackend(t)
+
+    service, serviceErr := NewBackendService(newTestConnection(client), BackendConfig{Prefix: "melody:test:" + t.Name() + ":", MaxKeyLength: bound.Of(32)})
+    if nil != serviceErr {
+        t.Fatalf("NewBackendService: %v", serviceErr)
+    }
+
+    if 32 != service.MaxKeyLength() || 32 != service.Backend().MaxKeyLength() || true == service.Closed() {
+        t.Fatalf("expected the configured limit and an open backend, got %d, %v", service.MaxKeyLength(), service.Closed())
+    }
+
+    namespaced, namespacedErr := melodycache.NewNamespacedBackend(service, strings.Repeat("n", 31), melodycache.NamespacedBackendConfig{})
+    if nil != namespaced || nil == namespacedErr || "cache namespace is too long" != namespacedErr.Error() {
+        t.Fatalf("expected a namespace that leaves no room under the backend's limit refused, got %v", namespacedErr)
+    }
+
+    if closeErr := service.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    if false == service.Closed() || false == service.Backend().Closed() {
+        t.Fatalf("expected the closed backend to answer closed")
     }
 }

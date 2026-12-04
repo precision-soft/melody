@@ -42,11 +42,11 @@ func TestCacheKeysSeparateValuesThatDifferOnlyInWhitespace(t *testing.T) {
 }
 
 func TestCacheKeysLeaveAnOrdinaryIdentifierAlone(t *testing.T) {
-    if "example-user-by-id-user-3" != CacheKeyUserById("user-3") {
+    if "user-by-id-user-3" != CacheKeyUserById("user-3") {
         t.Fatalf("expected an ordinary identifier to be spliced as it reads, got %q", CacheKeyUserById("user-3"))
     }
 
-    if "example-user-by-username-admin" != CacheKeyUserByUsername("  ADMIN  ") {
+    if "user-by-username-admin" != CacheKeyUserByUsername("  ADMIN  ") {
         t.Fatalf("expected the username to be folded and spliced as it reads, got %q", CacheKeyUserByUsername("  ADMIN  "))
     }
 }

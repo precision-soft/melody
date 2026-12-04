@@ -427,6 +427,18 @@ func (instance *cacheTestTypedNilErrorBackend) Clear(runtimeInstance containerco
     return instance.typedNilError()
 }
 
+func (instance *cacheTestTypedNilErrorBackend) ClearByPrefix(runtimeInstance containercontract.Runtime, prefix string) error {
+    return instance.typedNilError()
+}
+
+func (instance *cacheTestTypedNilErrorBackend) MaxKeyLength() int {
+    return 1024
+}
+
+func (instance *cacheTestTypedNilErrorBackend) Closed() bool {
+    return false
+}
+
 func (instance *cacheTestTypedNilErrorBackend) Many(runtimeInstance containercontract.Runtime, keys []string) (map[string][]byte, error) {
     result, _ := instance.inner.Many(runtimeInstance, keys)
     return result, instance.typedNilError()

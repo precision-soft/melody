@@ -89,3 +89,15 @@ func TestProductEventSubscriber_BroadcastsOnTheCatalogueTopic(t *testing.T) {
 
     assertNoNotification(t, fixture.userDirectoryPage, "on the user directory topic")
 }
+
+func TestProductEventSubscriber_DropsItsEntriesFromTheCatalogueNamespaceAlone(t *testing.T) {
+    fixture := namespacedUnderTest(t)
+    fixture.plant(t, service.CacheKeyProductList)
+
+    listener := NewProductEventSubscriber().SubscribedEvents()[event.EventProductDeleted][0].Listener()
+    _ = listener(fixture.runtimeInstance, melodyevent.NewEvent(event.EventProductDeleted, event.NewProductDeletedEvent("prod-7"), melodyclock.NewSystemClock().Now()))
+
+    if held := fixture.heldBy(service.CacheKeyProductList); true == held["catalogue"] || false == held["currency"] || false == held["application"] {
+        t.Fatalf("expected the product list dropped from the catalogue namespace alone, held: %v", held)
+    }
+}

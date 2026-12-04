@@ -7,18 +7,18 @@ import (
 )
 
 const (
-    CacheKeyProductList  = "example-product-list"
-    CacheKeyCategoryList = "example-category-list"
-    CacheKeyCurrencyList = "example-currency-list"
-    CacheKeyUserList     = "example-user-list"
+    CacheKeyProductList  = "product-list"
+    CacheKeyCategoryList = "category-list"
+    CacheKeyCurrencyList = "currency-list"
+    CacheKeyUserList     = "user-list"
 
-    cacheKeyProductByIdPrefix       = "example-product-by-id"
-    cacheKeyProductViewsPrefix      = "example-product-views"
-    cacheKeyProductDailyViewsPrefix = "example-product-daily-views"
-    cacheKeyCategoryByIdPrefix      = "example-category-by-id"
-    cacheKeyCurrencyByIdPrefix      = "example-currency-by-id"
-    cacheKeyUserByIdPrefix          = "example-user-by-id"
-    cacheKeyUserByUsernamePrefix    = "example-user-by-username"
+    cacheKeyProductByIdPrefix       = "product-by-id"
+    cacheKeyProductViewsPrefix      = "product-views"
+    cacheKeyProductDailyViewsPrefix = "product-daily-views"
+    cacheKeyCategoryByIdPrefix      = "category-by-id"
+    cacheKeyCurrencyByIdPrefix      = "currency-by-id"
+    cacheKeyUserByIdPrefix          = "user-by-id"
+    cacheKeyUserByUsernamePrefix    = "user-by-username"
 )
 
 /* cacheSafeIdentifierMaximumBytes keeps a composed key under the backends' 1024-byte ceiling with room for every prefix and for the escape, which can triple a byte; the widest column an identifier is stored in holds 255 bytes, so a longer one names no row. */

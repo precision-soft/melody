@@ -88,6 +88,8 @@ func (instance *Module) RegisterServices(registrar melodyapplicationcontract.Ser
         melodycontainer.RegisterOptions{},
     )
 
+    registerNamespacedCaches(registrar)
+
     instance.registerMessageBusServices(registrar)
 
     melodymessagebus.RegisterTransports(
@@ -349,4 +351,47 @@ func registerCatalogJournalSourceService(registrar melodycontainercontract.Regis
         },
         melodycontainer.RegisterOptions{},
     )
+}
+
+/* the backend is resolved through the container so it is closed after both namespaces */
+func registerNamespacedCaches(registrar melodyapplicationcontract.ServiceRegistrar) {
+    registrar.RegisterService(
+        cache.ServiceCatalogueCache,
+        func(resolver melodycontainercontract.Resolver) (cache.CatalogueCache, error) {
+            cacheInstance, cacheErr := namespacedCacheFromResolver(resolver, cache.NamespaceCatalogue)
+            if nil != cacheErr {
+                return nil, cacheErr
+            }
+
+            return cacheInstance, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    registrar.RegisterService(
+        cache.ServiceCurrencyCache,
+        func(resolver melodycontainercontract.Resolver) (cache.CurrencyCache, error) {
+            cacheInstance, cacheErr := namespacedCacheFromResolver(resolver, cache.NamespaceCurrency)
+            if nil != cacheErr {
+                return nil, cacheErr
+            }
+
+            return cacheInstance, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+}
+
+func namespacedCacheFromResolver(resolver melodycontainercontract.Resolver, namespace string) (*melodycache.Manager, error) {
+    backend, backendErr := melodycontainer.FromResolver[melodycachecontract.Backend](resolver.Runtime().Context(), resolver, melodycache.ServiceCacheBackend)
+    if nil != backendErr {
+        return nil, backendErr
+    }
+
+    serializer, serializerErr := melodycontainer.FromResolver[melodycachecontract.Serializer](resolver.Runtime().Context(), resolver, melodycache.ServiceCacheSerializer)
+    if nil != serializerErr {
+        return nil, serializerErr
+    }
+
+    return cache.NewNamespacedCache(backend, serializer, namespace)
 }

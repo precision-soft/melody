@@ -4,10 +4,10 @@ import (
     "context"
     "time"
 
+    examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/event"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/service"
-    melodycache "github.com/precision-soft/melody/v4/cache"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyevent "github.com/precision-soft/melody/v4/event"
@@ -47,7 +47,7 @@ func (instance *ProductEventSubscriber) onProductCreated() melodyeventcontract.E
             return nil
         }
 
-        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := examplecache.CatalogueFromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
         if nil != bindErr {
             return bindErr
         }
@@ -86,7 +86,7 @@ func (instance *ProductEventSubscriber) onProductUpdated() melodyeventcontract.E
         }
 
         logger := melodylogging.LoggerMustFromRuntime(runtimeInstance)
-        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := examplecache.CatalogueFromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
         if nil != bindErr {
             return bindErr
         }
@@ -138,7 +138,7 @@ func (instance *ProductEventSubscriber) onProductDeleted() melodyeventcontract.E
             return nil
         }
 
-        detachedCache, bindErr := melodycache.FromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        detachedCache, bindErr := examplecache.CatalogueFromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
         if nil != bindErr {
             return bindErr
         }

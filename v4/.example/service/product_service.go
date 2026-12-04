@@ -4,6 +4,7 @@ import (
     "context"
     "time"
 
+    examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/event"
     "github.com/precision-soft/melody/v4/.example/repository"
@@ -25,7 +26,7 @@ func NewProductService(
     productRepository repository.ProductRepository,
     categoryService *CategoryService,
     currencyService *CurrencyService,
-    cacheInstance melodycachecontract.Cache,
+    cacheInstance examplecache.CatalogueCache,
     eventDispatcher melodyeventcontract.EventDispatcher,
     clockInstance melodyclockcontract.Clock,
     productViewsWindow time.Duration,

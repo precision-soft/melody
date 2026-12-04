@@ -1858,3 +1858,68 @@ func TestApplication_WiresSlidingExpiryAndTheCapPerAccountFromTheEnvironment(t *
         t.Fatalf("expected the configured cap handed to the storage, got %+v", storage.admitOptions[0])
     }
 }
+
+type CatalogueCache interface {
+    cachecontract.Cache
+}
+
+func TestApplicationRegisterService_TheDocumentedCacheNamespaceRegistersBesideTheApplicationsCache(t *testing.T) {
+    applicationInstance := newSessionTtlTestApplication(t, "30m")
+
+    applicationInstance.RegisterService(
+        clock.ServiceClock,
+        func(resolver containercontract.Resolver) (clockcontract.Clock, error) {
+            return clock.NewSystemClock(), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    applicationInstance.registerCache()
+
+    registrar := applicationInstance
+
+    registrar.RegisterService(
+        "service.catalogue.cache",
+        func(resolver containercontract.Resolver) (CatalogueCache, error) {
+            backend, backendErr := container.FromResolver[cachecontract.Backend](resolver.Runtime().Context(), resolver, cache.ServiceCacheBackend)
+            if nil != backendErr {
+                return nil, backendErr
+            }
+
+            serializer, serializerErr := container.FromResolver[cachecontract.Serializer](resolver.Runtime().Context(), resolver, cache.ServiceCacheSerializer)
+            if nil != serializerErr {
+                return nil, serializerErr
+            }
+
+            namespaced, namespaceErr := cache.NewNamespacedBackend(backend, "catalogue", cache.NamespacedBackendConfig{})
+            if nil != namespaceErr {
+                return nil, namespaceErr
+            }
+
+            return cache.NewManager(namespaced, serializer, cache.ManagerConfig{OwnsBackend: true}), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    if 0 != len(applicationInstance.bootCollisions) {
+        t.Fatalf("expected the documented namespace registered beside the application's cache, got %+v", applicationInstance.bootCollisions)
+    }
+
+    serviceContainer := applicationInstance.kernel.ServiceContainer()
+    backend := container.MustFromResolver[cachecontract.Backend](t.Context(), serviceContainer, cache.ServiceCacheBackend)
+    defer func() { _ = backend.CloseWithContext(context.Background()) }()
+
+    catalogue := container.MustFromResolver[CatalogueCache](t.Context(), serviceContainer, "service.catalogue.cache")
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+    if setErr := catalogue.Set(runtimeInstance, "product", "value", bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("set error: %v", setErr)
+    }
+
+    if exists, hasErr := backend.Has(runtimeInstance, "catalogue:product"); nil != hasErr || false == exists {
+        t.Fatalf("expected the entry under the catalogue namespace of the application's backend, got %v, %v", exists, hasErr)
+    }
+
+    if exists, hasErr := container.MustFromResolver[cachecontract.Cache](t.Context(), serviceContainer, cache.ServiceCache).Has(runtimeInstance, "product"); nil != hasErr || true == exists {
+        t.Fatalf("expected the application's cache not to see the namespace's entry, got %v, %v", exists, hasErr)
+    }
+}

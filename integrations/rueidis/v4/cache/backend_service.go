@@ -76,6 +76,14 @@ func (instance *BackendService) Decrement(runtimeInstance containercontract.Runt
     return instance.backend.Decrement(runtimeInstance, key, delta, options)
 }
 
+func (instance *BackendService) MaxKeyLength() int {
+    return instance.backend.MaxKeyLength()
+}
+
+func (instance *BackendService) Closed() bool {
+    return instance.backend.Closed()
+}
+
 func (instance *BackendService) CloseWithContext(closeContext context.Context) error {
     return instance.backend.CloseWithContext(closeContext)
 }

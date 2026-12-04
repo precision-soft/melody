@@ -405,6 +405,34 @@ func newResetRuntimeWithArchive(
         melodycontainer.RegisterOptions{},
     )
 
+    catalogue, catalogueErr := examplecache.NewNamespacedCache(backend, melodycache.NewJsonSerializer(), examplecache.NamespaceCatalogue)
+    if nil != catalogueErr {
+        t.Fatalf("catalogue namespace: %v", catalogueErr)
+    }
+
+    currency, currencyErr := examplecache.NewNamespacedCache(backend, melodycache.NewJsonSerializer(), examplecache.NamespaceCurrency)
+    if nil != currencyErr {
+        t.Fatalf("currency namespace: %v", currencyErr)
+    }
+
+    melodycontainer.MustRegister(
+        serviceContainer,
+        examplecache.ServiceCatalogueCache,
+        func(resolver melodycontainercontract.Resolver) (examplecache.CatalogueCache, error) {
+            return catalogue, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    melodycontainer.MustRegister(
+        serviceContainer,
+        examplecache.ServiceCurrencyCache,
+        func(resolver melodycontainercontract.Resolver) (examplecache.CurrencyCache, error) {
+            return currency, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
     return melodyruntime.NewRun(context.Background(), serviceContainer.NewScope()), cacheInstance
 }
 

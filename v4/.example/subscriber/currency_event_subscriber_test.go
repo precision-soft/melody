@@ -46,3 +46,15 @@ func TestCurrencyEventSubscriber_EveryListenerDropsItsEntriesUnderACanceledEvent
         }
     }
 }
+
+func TestCurrencyEventSubscriber_DropsItsEntriesFromTheCurrencyNamespaceAlone(t *testing.T) {
+    fixture := namespacedUnderTest(t)
+    fixture.plant(t, service.CacheKeyCurrencyList)
+
+    listener := NewCurrencyEventSubscriber().SubscribedEvents()[event.EventCurrencyDeleted][0].Listener()
+    _ = listener(fixture.runtimeInstance, melodyevent.NewEvent(event.EventCurrencyDeleted, event.NewCurrencyDeletedEvent("currency-7"), melodyclock.NewSystemClock().Now()))
+
+    if held := fixture.heldBy(service.CacheKeyCurrencyList); true == held["currency"] || false == held["catalogue"] || false == held["application"] {
+        t.Fatalf("expected the currency list dropped from the currency namespace alone, held: %v", held)
+    }
+}

@@ -1432,6 +1432,7 @@ func TestInMemoryBackend_CloseRefusesEveryLaterDoor(t *testing.T) {
         "Set":    func() error { return backend.Set(testRuntime(), "key", []byte("value"), bound.Of(time.Minute), cachecontract.SetOptions{}) },
         "Delete": func() error { return backend.Delete(testRuntime(), "key") },
         "Clear":  func() error { return backend.Clear(testRuntime()) },
+        "ClearByPrefix": func() error { return backend.ClearByPrefix(testRuntime(), "key") },
         "Many":   func() error { _, err := backend.Many(testRuntime(), []string{"key"}); return err },
         "SetMultiple": func() error {
             return backend.SetMultiple(testRuntime(), map[string][]byte{"key": []byte("value")}, bound.Of(time.Minute), cachecontract.SetOptions{})
@@ -1592,6 +1593,9 @@ func inMemoryContextOperations(backend *InMemoryBackend) map[string]func(runtime
         },
         "Clear": func(runtimeInstance containercontract.Runtime, key string) error {
             return backend.Clear(runtimeInstance)
+        },
+        "ClearByPrefix": func(runtimeInstance containercontract.Runtime, key string) error {
+            return backend.ClearByPrefix(runtimeInstance, key)
         },
         "Many": func(runtimeInstance containercontract.Runtime, key string) error {
             _, err := backend.Many(runtimeInstance, []string{key})
@@ -1904,5 +1908,51 @@ func TestInMemoryBackend_MaxKeyLengthDefaultsRaisesAndIsRefusedOutsideItsRule(t 
 
             NewInMemoryBackend(InMemoryBackendConfig{MaxKeyLength: configured})
         })
+    }
+}
+
+func TestInMemoryBackend_ClearByPrefix_RefusesAnEmptyPrefix(t *testing.T) {
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
+    defer backend.CloseWithContext(context.Background())
+
+    if setErr := backend.Set(testRuntime(), "held", []byte("7"), bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("planting: %v", setErr)
+    }
+
+    clearErr := backend.ClearByPrefix(testRuntime(), "")
+    if nil == clearErr || "cache key is empty" != clearErr.Error() {
+        t.Fatalf("expected the empty prefix refused as the empty key, got %v", clearErr)
+    }
+
+    if exists, hasErr := backend.Has(testRuntime(), "held"); nil != hasErr || false == exists {
+        t.Fatalf("expected the refused clear to delete nothing, got %v, %v", exists, hasErr)
+    }
+}
+
+func TestInMemoryBackend_ClearByPrefix_DeletesThePrefixedKeysAndNoOther(t *testing.T) {
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
+    defer backend.CloseWithContext(context.Background())
+
+    for _, key := range []string{"a:one", "a:two", "ab:one", "b:a:one", "a"} {
+        if setErr := backend.Set(testRuntime(), key, []byte(key), bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("planting %s: %v", key, setErr)
+        }
+    }
+
+    if clearErr := backend.ClearByPrefix(testRuntime(), "a:"); nil != clearErr {
+        t.Fatalf("ClearByPrefix: %v", clearErr)
+    }
+
+    payloads, manyErr := backend.Many(testRuntime(), []string{"a:one", "a:two", "ab:one", "b:a:one", "a"})
+    if nil != manyErr {
+        t.Fatalf("Many: %v", manyErr)
+    }
+
+    if 3 != len(payloads) || nil == payloads["ab:one"] || nil == payloads["b:a:one"] || nil == payloads["a"] {
+        t.Fatalf("expected only the keys under a: deleted, got %v", payloads)
+    }
+
+    if 3 != backend.lruList.Len() {
+        t.Fatalf("expected the recency list to drop the deleted keys, got %d", backend.lruList.Len())
     }
 }
