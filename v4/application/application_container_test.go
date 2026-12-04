@@ -1791,8 +1791,8 @@ func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontr
     return false, nil
 }
 
-func (instance *ttlRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *ttlRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 type slidingRecordingSessionStorage struct {
@@ -1807,7 +1807,7 @@ func (instance *slidingRecordingSessionStorage) Touch(runtimeInstance containerc
     return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *slidingRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *slidingRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     instance.admitOptions = append(instance.admitOptions, options)
 
     return instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)

@@ -119,6 +119,7 @@ func exampleProcessServiceInventoryOf(major exampleMajor) map[string]processServ
         inventory["service.example.redis.second_factor_replay_guard"] = processServiceClassification{typeName: "*rueidis.NonceGuard", category: processServiceStore}
         inventory["service.example.redis.internal_nonce_guard"] = processServiceClassification{typeName: "*rueidis.NonceGuard", category: processServiceStore}
         inventory["service.amqp.connection"] = processServiceClassification{typeName: "*amqp.Connection", category: processServiceConnection}
+        inventory["service.session.storage"] = processServiceClassification{typeName: "*rueidis.SessionStorage", category: processServiceStore}
 
         /* the fourth major's collaborators take the connection, which holds the client, so no client is registered */
         delete(inventory, "service.rueidis.client")

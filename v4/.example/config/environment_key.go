@@ -52,6 +52,7 @@ const (
 
     parameterRedisAddress      = "app.redis.address"
     parameterSessionFile       = "app.session.file"
+    parameterSessionStorage    = "app.session.storage"
     parameterMetricsToken      = "app.metrics.token"
     parameterEncryptKeys       = "app.encrypt.keys"
     parameterEncryptCurrentKey = "app.encrypt.current_key"
@@ -133,6 +134,7 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
 
         exampleKey(environmentKeyRedisAddress, parameterRedisAddress, "", false, nil),
         exampleKey(environmentKeySessionFile, parameterSessionFile, "", false, nil),
+        exampleKey(environmentKeySessionStorage, parameterSessionStorage, sessionStorageMemory, false, melodyconfig.ChoiceKeyRule([]string{sessionStorageMemory, sessionStorageFile, sessionStorageRedis})),
         exampleKey(environmentKeyMetricsToken, parameterMetricsToken, "", true, nil),
         exampleKey(environmentKeyEncryptKeys, parameterEncryptKeys, "", true, nil),
         exampleKey(environmentKeyEncryptCurrentKey, parameterEncryptCurrentKey, "", false, nil),

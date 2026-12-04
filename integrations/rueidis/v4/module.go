@@ -8,9 +8,10 @@ import (
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
-/* ModuleConfig declares what the module registers: the connection service its factory builds, and the locker and token store services built over it, each set by a pointer to its configuration. */
+/* ModuleConfig declares what the module registers: the connection service its factory builds, and the locker, token store and session storage services built over it, each set by a pointer to its configuration. */
 type ModuleConfig struct {
     /* Connection is the provider of ServiceConnection, typically provider.Open(resolver.Runtime(), parameters); nil registers nothing. Every service this module registers resolves the connection, so the container's ordered teardown closes it after them. */
     Connection func(resolver containercontract.Resolver) (*Connection, error)
@@ -26,6 +27,9 @@ type ModuleConfig struct {
 
     /* TokenStore registers the revocable token store built from it; nil registers none, &TokenStoreConfig{} the default store. */
     TokenStore *TokenStoreConfig
+
+    /* Session registers the session storage under session.ServiceSessionStorage; nil registers none. The container owns the storage, so a manager built by hand over it keeps session.ManagerConfig.OwnsStorage false. */
+    Session *SessionStorageConfig
 }
 
 /* NewModule copies the role configurations it is handed, so a later edit of the caller's value is not observed. */
@@ -40,6 +44,12 @@ func NewModule(config ModuleConfig) *Module {
         config.TokenStore = &tokenStore
     }
 
+    if nil != config.Session {
+        sessionStorage := *config.Session
+        sessionStorage.SupportedFormatVersions = append([]serializercontract.FormatVersion(nil), config.Session.SupportedFormatVersions...)
+        config.Session = &sessionStorage
+    }
+
     return &Module{config: config}
 }
 
@@ -52,7 +62,7 @@ func (instance *Module) Name() string {
 }
 
 func (instance *Module) Description() string {
-    return "registers the redis connection and optionally the locker and the revocable token store services over it"
+    return "registers the redis connection and optionally the locker, the revocable token store and the session storage services over it"
 }
 
 /* clientIsNil reads a typed nil as nil, which a bare comparison on the interface takes for a live client. */
@@ -76,6 +86,7 @@ func refuseWhatTheModuleCannotServe(config ModuleConfig) {
     }{
         {"ModuleConfig.Locker", nil != config.Locker},
         {"ModuleConfig.TokenStore", nil != config.TokenStore},
+        {"ModuleConfig.Session", nil != config.Session},
     } {
         if true == role.set && false == hasConnection {
             exception.Panic(exception.NewError(
@@ -131,11 +142,16 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     if nil != instance.config.TokenStore {
         registerTokenStoreService(registrar, *instance.config.TokenStore)
     }
+
+    if nil != instance.config.Session {
+        registerSessionStorageService(registrar, *instance.config.Session)
+    }
 }
 
-/* the code is declared whatever the address, which only the connection provider reads, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment the module is registered in */
+/* the codes are declared whatever the address and the roles, which only the connection provider and the session role read, so MELODY_BOOT_WARNINGS_IGNORED may name them in every environment the module is registered in */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
     registrar.DeclareBootWarning(PlaintextAddressBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(SessionUnboundedTtlBootWarningName, applicationcontract.BootWarningConfig{})
 }
 
 var (

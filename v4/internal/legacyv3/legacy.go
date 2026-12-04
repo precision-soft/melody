@@ -25,6 +25,7 @@ const (
     PayloadKindSessionSnapshot      PayloadKind = "session.snapshot"
     PayloadKindSessionJournalHeader PayloadKind = "session.journalHeader"
     PayloadKindSessionJournalRecord PayloadKind = "session.journalRecord"
+    PayloadKindSessionValues        PayloadKind = "session.values"
     PayloadKindStorageMetadata      PayloadKind = "storage.metadata"
     PayloadKindServerSentEvent      PayloadKind = "http.serverSentEvent"
 )

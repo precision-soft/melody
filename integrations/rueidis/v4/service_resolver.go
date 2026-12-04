@@ -12,7 +12,11 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     melodylock "github.com/precision-soft/melody/v4/lock"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    "github.com/precision-soft/melody/v4/session"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
     "github.com/redis/rueidis"
 )
 
@@ -112,6 +116,41 @@ func registerTokenStoreService(registrar serviceRegistrar, config TokenStoreConf
             }
 
             return newTokenStoreFromResolved(connection, storeConfig), nil
+        },
+        container.RegisterOptions{},
+    )
+}
+
+/* the configuration is resolved here so a refused one fails the boot, not the first resolve; the container's logger reaches a storage whose config names none */
+func registerSessionStorageService(registrar serviceRegistrar, config SessionStorageConfig) {
+    resolved, resolveErr := resolveSessionStorageConfig(config)
+    if nil != resolveErr {
+        exception.Panic(exception.FromError(resolveErr))
+    }
+
+    registrar.RegisterService(
+        session.ServiceSessionStorage,
+        func(resolver containercontract.Resolver) (sessioncontract.Storage, error) {
+            connection, connectionErr := resolveConnection(resolver)
+            if nil != connectionErr {
+                return nil, connectionErr
+            }
+
+            storageConfig := resolved
+            if nil == storageConfig.logger {
+                logger, loggerErr := container.FromResolver[loggingcontract.Logger](resolver.Runtime().Context(), resolver, logging.ServiceLogger)
+                if nil != loggerErr && false == errors.Is(loggerErr, container.ErrServiceNotRegistered) {
+                    return nil, loggerErr
+                }
+
+                if nil == loggerErr {
+                    storageConfig.logger = logger
+                }
+            }
+
+            warnOfUnboundedSessionTtl(resolver, storageConfig.logger)
+
+            return newSessionStorageFromResolved(connection, storageConfig), nil
         },
         container.RegisterOptions{},
     )

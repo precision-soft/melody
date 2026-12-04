@@ -192,10 +192,24 @@ func (instance *InMemoryStorage) Save(runtimeInstance containercontract.Runtime,
         expiresAt = &expiration
     }
 
+    /* a lapsed entry saved again comes back as a new one, the newest of the account its values carry */
+    previous, held := instance.sessions[sessionId]
+    admission := previous.admission
+    if true == held && nil != previous.expiresAt && true == isLapsed(previous.expiresAt, now) {
+        instance.accountIndex.forget(sessionId, admission.account)
+        admission = accountAdmission{}
+    }
+
+    if "" == admission.account {
+        if account := SavedAccount(data); "" != account {
+            admission = instance.accountIndex.record(sessionId, account, admission, now.UnixNano())
+        }
+    }
+
     instance.sessions[sessionId] = inMemorySessionEntry{
         data:      copyValue,
         expiresAt: expiresAt,
-        admission: instance.sessions[sessionId].admission,
+        admission: admission,
     }
 
     if nil != expiresAt && (true == instance.earliestExpiry.IsZero() || true == expiresAt.Before(instance.earliestExpiry)) {
@@ -280,9 +294,9 @@ func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime
     return true, nil
 }
 
-func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Admit"); nil != nilErr {
-        return nil, nilErr
+        return sessioncontract.AdmitResult{}, nilErr
     }
 
     ctx := runtimeInstance.Context()
@@ -292,21 +306,21 @@ func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return nil, exception.NewError("session storage is closed", nil, nil)
+        return sessioncontract.AdmitResult{}, exception.NewError("session storage is closed", nil, nil)
     }
 
     keep, admissionErr := refuseAdmission(sessionId, account, options.Limit)
     if nil != admissionErr {
-        return nil, admissionErr
+        return sessioncontract.AdmitResult{}, admissionErr
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
-        return nil, doneErr
+        return sessioncontract.AdmitResult{}, doneErr
     }
 
     entry, exists := instance.sessions[sessionId]
     if false == exists || (nil != entry.expiresAt && true == isLapsed(entry.expiresAt, now)) {
-        return nil, errSessionNotStoredForAdmission(sessionId)
+        return sessioncontract.AdmitResult{}, errSessionNotStoredForAdmission(sessionId)
     }
 
     if account != entry.admission.account {
@@ -327,7 +341,7 @@ func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime
         instance.removeLocked(evictedId)
     }
 
-    return evictedIds, nil
+    return evictedResult(evictedIds), nil
 }
 
 func (instance *InMemoryStorage) removeLocked(sessionId string) {

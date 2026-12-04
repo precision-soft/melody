@@ -146,6 +146,7 @@ const (
 
     environmentKeyRedisAddress      = "REDIS_ADDRESS"
     environmentKeySessionFile       = "APP_SESSION_FILE"
+    environmentKeySessionStorage    = "APP_SESSION_STORAGE"
     environmentKeyMetricsToken      = "APP_METRICS_TOKEN"
     environmentKeyEncryptKeys       = "APP_ENCRYPT_KEYS"
     environmentKeyEncryptCurrentKey = "APP_ENCRYPT_CURRENT_KEY"

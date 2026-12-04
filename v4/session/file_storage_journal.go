@@ -52,7 +52,7 @@ type sessionJournalRecord struct {
     Operation  string         `json:"operation"`
     Id         string         `json:"id,omitempty"`
     ExpiresAt  int64          `json:"expiresAt,omitempty"`
-    Data       map[string]any `json:"data,omitempty"`
+    Data       storedValues   `json:"data,omitempty"`
     Account    string         `json:"account,omitempty"`
     AdmittedAt int64          `json:"admittedAt,omitempty"`
 }

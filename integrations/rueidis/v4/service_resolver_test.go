@@ -11,9 +11,12 @@ import (
 
     "github.com/redis/rueidis"
 
+    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/bound"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -21,7 +24,11 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     melodylock "github.com/precision-soft/melody/v4/lock"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    "github.com/precision-soft/melody/v4/session"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 type recordingRegistrar struct {
@@ -366,5 +373,76 @@ func TestConnectionMustFromResolver_AnswersTheRegisteredConnection(t *testing.T)
 
     if connection != ConnectionMustFromRuntime(runtime.NewRun(t.Context(), serviceContainer.NewScope())) {
         t.Fatal("expected the registered connection through the runtime's scope")
+    }
+}
+
+func resolveSessionRoleStorage(t *testing.T, values map[string]string, sessionConfig SessionStorageConfig) (*SessionStorage, *capturingLogger) {
+    t.Helper()
+
+    logger := &capturingLogger{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[loggingcontract.Logger](serviceContainer, logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logger, nil
+    }, container.RegisterOptions{})
+
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &plaintextAddressEnvironmentSource{values: values})
+    if nil != environmentErr {
+        t.Fatalf("environment: %v", environmentErr)
+    }
+
+    configuration, configurationErr := melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
+    if nil != configurationErr {
+        t.Fatalf("configuration: %v", configurationErr)
+    }
+
+    container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+        return configuration, nil
+    }, container.RegisterOptions{})
+
+    NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: &sessionConfig}).RegisterServices(&containerRegistrar{target: serviceContainer})
+
+    return container.MustFromResolver[sessioncontract.Storage](t.Context(), serviceContainer, session.ServiceSessionStorage).(*SessionStorage), logger
+}
+
+func TestRegisterSessionStorageService_TheContainerLoggerFillsOnlyAnAbsentConfigLogger(t *testing.T) {
+    filled, containerLogger := resolveSessionRoleStorage(t, map[string]string{}, SessionStorageConfig{})
+    if containerLogger != filled.logger {
+        t.Fatalf("expected the container's logger handed to the storage, got %v", filled.logger)
+    }
+
+    ownLogger := &capturingLogger{}
+    kept, _ := resolveSessionRoleStorage(t, map[string]string{}, SessionStorageConfig{Logger: ownLogger})
+    if ownLogger != kept.logger {
+        t.Fatalf("expected the config's own logger kept, got %v", kept.logger)
+    }
+}
+
+func TestRegisterSessionStorageService_WarnsOfAnUnboundedSessionTtlUnlessIgnored(t *testing.T) {
+    cases := []struct {
+        values   map[string]string
+        warnings int
+    }{
+        {values: map[string]string{melodyconfig.HttpSessionTtlKey: "unlimited"}, warnings: 1},
+        {values: map[string]string{}, warnings: 0},
+        {values: map[string]string{melodyconfig.HttpSessionTtlKey: "unlimited", melodyconfig.BootWarningsIgnoredKey: SessionUnboundedTtlBootWarningName}, warnings: 0},
+    }
+
+    for _, testCase := range cases {
+        _, logger := resolveSessionRoleStorage(t, testCase.values, SessionStorageConfig{})
+
+        warnings := 0
+        for _, record := range logger.records {
+            if SessionUnboundedTtlBootWarningName == record.context[applicationcontract.BootWarningContextKey] {
+                warnings++
+
+                if loggingcontract.LevelWarning != record.level || melodyconfig.HttpSessionTtlKey != record.context["configurationKey"] {
+                    t.Fatalf("expected a warning naming the ttl key, got %+v", record)
+                }
+            }
+        }
+
+        if testCase.warnings != warnings {
+            t.Fatalf("expected %d warnings for %v, got %d", testCase.warnings, testCase.values, warnings)
+        }
     }
 }

@@ -17,6 +17,8 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
@@ -847,8 +849,8 @@ func (instance *closeCountingStorage) Touch(containercontract.Runtime, string, b
     return false, nil
 }
 
-func (instance *closeCountingStorage) Admit(containercontract.Runtime, string, string, sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *closeCountingStorage) Admit(containercontract.Runtime, string, string, sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *closeCountingStorage) CloseWithContext(closeContext context.Context) error {
@@ -2724,47 +2726,47 @@ func (instance *nilMapStorage) Touch(runtimeInstance containercontract.Runtime, 
     return false, nil
 }
 
-func (instance *nilMapStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *nilMapStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *ttlRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
     return false, nil
 }
 
-func (instance *ttlRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *ttlRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *probeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
     return false, nil
 }
 
-func (instance *probeFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *probeFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *writeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
     return false, nil
 }
 
-func (instance *writeFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *writeFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *deleteFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
     return false, nil
 }
 
-func (instance *deleteFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *deleteFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *blockingSaveStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *blockingSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *blockingSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -2772,7 +2774,7 @@ func (instance *heldSaveStorage) Touch(runtimeInstance containercontract.Runtime
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *heldSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *heldSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -2780,7 +2782,7 @@ func (instance *removingFailingStorage) Touch(runtimeInstance containercontract.
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *removingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *removingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -2788,7 +2790,7 @@ func (instance *keepingFailingStorage) Touch(runtimeInstance containercontract.R
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *keepingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *keepingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -2796,7 +2798,7 @@ func (instance *readCountingStorage) Touch(runtimeInstance containercontract.Run
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *readCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *readCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -2804,7 +2806,7 @@ func (instance *deleteCountingStorage) Touch(runtimeInstance containercontract.R
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *deleteCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *deleteCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -2812,15 +2814,15 @@ func (instance *storageCallCountingStorage) Touch(runtimeInstance containercontr
     return false, nil
 }
 
-func (instance *storageCallCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *storageCallCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *burialProbeStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *burialProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *burialProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -2828,7 +2830,7 @@ func (instance *cancellingProbeStorage) Touch(runtimeInstance containercontract.
     return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *cancellingProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *cancellingProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -3186,22 +3188,22 @@ type admitHookStorage struct {
     admitOptions []sessioncontract.AdmitOptions
 }
 
-func (instance *admitHookStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *admitHookStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     instance.admitOptions = append(instance.admitOptions, options)
 
     if 0 < instance.failAdmits {
         instance.failAdmits = instance.failAdmits - 1
 
-        return nil, errors.New("admit failed")
+        return sessioncontract.AdmitResult{}, errors.New("admit failed")
     }
 
-    evictedIds, admitErr := instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
+    admission, admitErr := instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
 
     if nil != instance.afterAdmit {
-        instance.afterAdmit(evictedIds)
+        instance.afterAdmit(admission.EvictedIds)
     }
 
-    return evictedIds, admitErr
+    return admission, admitErr
 }
 
 func TestManager_AdmitSession_AnEvictedSessionSavedWhileTheAdmissionRanIsRemovedAndRefusedAfter(t *testing.T) {
@@ -3353,4 +3355,191 @@ func TestManager_AdmitSession_AnEvictedIdUnderTheAdmittedIdsStripeIsFencedWithou
     }
 
     requireHeld(t, storage, map[string]bool{oldestId: false, newestId: true})
+}
+
+func TestManager_SaveSession_RefusesTheReservedAdmissionMarker(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{})
+
+    forged := mustSession(manager.NewSession(sessionRuntime()))
+    forged.Set(SessionKeyAdmissionPending, true)
+
+    if saveErr := manager.SaveSession(sessionRuntime(), forged); nil == saveErr || "the session value is reserved for the session manager" != saveErr.Error() {
+        t.Fatalf("expected the reserved marker refused, got %v", saveErr)
+    }
+}
+
+func TestManager_AdmitSession_MarksTheSaveBeforeTheAdmissionAndTheLoadTakesTheMarkOut(t *testing.T) {
+    storage := &admitHookStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{})}
+    manager := NewManager(storage, ManagerConfig{})
+
+    pendingAtAdmission := any(nil)
+
+    signedIn := mustSession(manager.NewSession(sessionRuntime()))
+    signedIn.Set("userId", "u-1")
+
+    storage.afterAdmit = func(evictedIds []string) {
+        storage.afterAdmit = nil
+        stored, _, _ := storage.InMemoryStorage.Load(sessionRuntime(), signedIn.Id())
+        pendingAtAdmission = stored[SessionKeyAdmissionPending]
+    }
+
+    if admitErr := manager.AdmitSession(sessionRuntime(), signedIn, "u-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    if true != pendingAtAdmission {
+        t.Fatalf("expected the save before the admission marked pending, got %v", pendingAtAdmission)
+    }
+
+    loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+    if _, carried := loaded.All()[SessionKeyAdmissionPending]; true == carried {
+        t.Fatalf("expected the marker out of the values, got %v", loaded.All())
+    }
+
+    loaded.Set("cart", 1)
+    if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    stored, _, _ := storage.InMemoryStorage.Load(sessionRuntime(), signedIn.Id())
+    if _, carried := stored[SessionKeyAdmissionPending]; true == carried {
+        t.Fatalf("expected a save after the admission unmarked, got %v", stored)
+    }
+}
+
+func TestManager_Session_AnEntrySavedAndNeverAdmittedIsAdmittedAtTheNextSave(t *testing.T) {
+    storage := &admitHookStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{})}
+    manager := NewManager(storage, ManagerConfig{MaxSessionsPerAccount: bound.Of(1)})
+
+    admitted := mustSession(manager.NewSession(sessionRuntime()))
+    admitted.Set("userId", "u-1")
+    if admitErr := manager.AdmitSession(sessionRuntime(), admitted, "u-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    crashed := mustSession(manager.NewSession(sessionRuntime()))
+    if saveErr := storage.Save(sessionRuntime(), crashed.Id(), map[string]any{"userId": "u-1", SessionKeyAccount: "u-1", SessionKeyAdmissionPending: true}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    loaded := mustSession(manager.Session(sessionRuntime(), crashed.Id()))
+    if _, carried := loaded.All()[SessionKeyAdmissionPending]; true == carried {
+        t.Fatalf("expected the marker out of the values, got %v", loaded.All())
+    }
+
+    loaded.Set("cart", 1)
+    if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if _, held, _ := storage.Load(sessionRuntime(), admitted.Id()); true == held {
+        t.Fatal("expected the admission the next save ran to end the account's older session under a cap of 1")
+    }
+
+    stored, held, _ := storage.Load(sessionRuntime(), crashed.Id())
+    if false == held {
+        t.Fatal("expected the admitted session held")
+    }
+
+    if _, carried := stored[SessionKeyAdmissionPending]; true == carried {
+        t.Fatalf("expected the save after the admission unmarked, got %v", stored)
+    }
+
+    loaded.Set("cart", 2)
+    if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if 2 != len(storage.admitOptions) {
+        t.Fatalf("expected the sign-in and the recovered admission only, got %d admissions", len(storage.admitOptions))
+    }
+}
+
+type fencingSaveStorage struct {
+    *InMemoryStorage
+    refusal error
+}
+
+func (instance *fencingSaveStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+    return instance.refusal
+}
+
+func TestManager_SaveSession_AStorageFenceRefusalIsNoInfrastructureFailure(t *testing.T) {
+    refusals := map[string]error{
+        "deleted": exception.NewError("session was deleted and cannot be saved again", nil, ErrSessionDeleted),
+        "rotated": exception.NewError("session was rotated away and cannot be saved again", nil, errors.Join(ErrSessionDeleted, ErrSessionRotated)),
+    }
+
+    for name, refusal := range refusals {
+        t.Run(name, func(t *testing.T) {
+            storage := &fencingSaveStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{}), refusal: refusal}
+            defer storage.CloseWithContext(context.Background())
+
+            manager := NewManager(storage, ManagerConfig{})
+
+            minted := mustSession(manager.NewSession(sessionRuntime()))
+            minted.Set("cart", 1)
+
+            saveErr := manager.SaveSession(sessionRuntime(), minted)
+            if false == exception.ChainIs(saveErr, ErrSessionDeleted) || true == exception.IsInfrastructureFailure(saveErr) || true == exception.AnswersUnavailable(saveErr) {
+                t.Fatalf("expected the fence answered as a deletion and no outage, got %v", saveErr)
+            }
+
+            if "rotated" == name && false == exception.ChainIs(saveErr, ErrSessionRotated) {
+                t.Fatalf("expected the rotation kept in the chain, got %v", saveErr)
+            }
+        })
+    }
+}
+
+type idlessAdmissionStorage struct {
+    *InMemoryStorage
+}
+
+func (instance *idlessAdmissionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    admission, admitErr := instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
+
+    return sessioncontract.AdmitResult{EvictedCount: admission.EvictedCount}, admitErr
+}
+
+func TestManager_AdmitSession_JournalsTheCountAStorageNamingNoIdRemoved(t *testing.T) {
+    logger := &recordingJournalLogger{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    registerErr := serviceContainer.Register(
+        logging.ServiceLogger,
+        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+            return logger, nil
+        },
+        container.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected logger register error: %v", registerErr)
+    }
+
+    loggedRuntime := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    storage := &idlessAdmissionStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{})}
+    defer storage.CloseWithContext(context.Background())
+
+    manager := NewManager(storage, ManagerConfig{MaxSessionsPerAccount: bound.Of(1)})
+
+    for range 3 {
+        minted := mustSession(manager.NewSession(loggedRuntime))
+        minted.Set("userId", "u-1")
+
+        if admitErr := manager.AdmitSession(loggedRuntime, minted, "u-1"); nil != admitErr {
+            t.Fatalf("unexpected admit error: %v", admitErr)
+        }
+    }
+
+    ended := []any{}
+    for _, record := range logger.records {
+        if "the sign-in ended the account's oldest sessions past its cap" == record.message {
+            ended = append(ended, record.context["ended"])
+        }
+    }
+
+    if 2 != len(ended) || 1 != ended[0] || 1 != ended[1] {
+        t.Fatalf("expected each of the two later sign-ins journalled ending one session, got %v", ended)
+    }
 }

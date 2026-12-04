@@ -16,59 +16,8 @@ import (
     "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
-    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
-
-type journalLogRecord struct {
-    level   string
-    message string
-    context loggingcontract.Context
-}
-
-type recordingJournalLogger struct {
-    mutex   sync.Mutex
-    records []journalLogRecord
-}
-
-func (instance *recordingJournalLogger) record(level string, message string, context loggingcontract.Context) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.records = append(instance.records, journalLogRecord{level: level, message: message, context: context})
-}
-
-func (instance *recordingJournalLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-    instance.record(string(level), message, context)
-}
-
-func (instance *recordingJournalLogger) Debug(message string, context loggingcontract.Context) {
-    instance.record("debug", message, context)
-}
-
-func (instance *recordingJournalLogger) Info(message string, context loggingcontract.Context) {
-    instance.record("info", message, context)
-}
-
-func (instance *recordingJournalLogger) Warning(message string, context loggingcontract.Context) {
-    instance.record("warning", message, context)
-}
-
-func (instance *recordingJournalLogger) Error(message string, context loggingcontract.Context) {
-    instance.record("error", message, context)
-}
-
-func (instance *recordingJournalLogger) Emergency(message string, context loggingcontract.Context) {
-    instance.record("emergency", message, context)
-}
-
-func (instance *recordingJournalLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *recordingJournalLogger) CauseChainDepth() int {
-    return 8
-}
 
 type simulatedJournalCrash struct {
     point journalPoint
@@ -1064,8 +1013,8 @@ func TestFileStorage_Journal_AFailedAdmissionSaveRecordRestoresTheEntryTheOrderA
 
     previousLastAdmittedAt := storage.lastAdmittedAt
 
-    if evictedIds, admitErr := storage.Admit(sessionRuntime(), "third", "account", sessioncontract.AdmitOptions{Limit: bound.Of(2)}); nil == admitErr || 0 != len(evictedIds) {
-        t.Fatalf("expected the refused append reported with nothing evicted, got %v %v", evictedIds, admitErr)
+    if admission, admitErr := storage.Admit(sessionRuntime(), "third", "account", sessioncontract.AdmitOptions{Limit: bound.Of(2)}); nil == admitErr || 0 != admission.EvictedCount || 0 != len(admission.EvictedIds) {
+        t.Fatalf("expected the refused append reported with nothing evicted, got %v %v", admission, admitErr)
     }
 
     if "" != storage.sessionById["third"].Account || previousLastAdmittedAt != storage.lastAdmittedAt {
@@ -1081,8 +1030,8 @@ func TestFileStorage_Journal_AFailedDeleteRecordRestoresTheSessionsNotEvicted(t 
     storage, _, release := journalStorageWithAdmittedSessions(t)
     defer release()
 
-    if evictedIds, admitErr := storage.Admit(sessionRuntime(), "second", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr || 0 != len(evictedIds) {
-        t.Fatalf("expected the refused delete record reported with nothing evicted, got %v %v", evictedIds, admitErr)
+    if admission, admitErr := storage.Admit(sessionRuntime(), "second", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr || 0 != admission.EvictedCount || 0 != len(admission.EvictedIds) {
+        t.Fatalf("expected the refused delete record reported with nothing evicted, got %v %v", admission, admitErr)
     }
 
     if _, restored := storage.sessionById["first"]; false == restored {

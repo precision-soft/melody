@@ -18,6 +18,7 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyexception "github.com/precision-soft/melody/v4/exception"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodymailer "github.com/precision-soft/melody/v4/mailer"
     melodymailercontract "github.com/precision-soft/melody/v4/mailer/contract"
@@ -170,12 +171,54 @@ func (instance *Module) registerMessageBusServices(registrar melodyapplicationco
     )
 }
 
-/* registerSessionStorage swaps the framework's in-memory default for the file-backed storage when the environment names a file, so a signed-in session survives a restart — the development supervisor restarts the example on every saved change — and the storage drops a session once MELODY_HTTP_SESSION_TTL has passed without a request. An empty value keeps the in-memory default. */
+const (
+    sessionStorageMemory = "memory"
+    sessionStorageFile   = "file"
+    sessionStorageRedis  = "redis"
+)
+
+/* sessionStorageKind refuses the file storage without APP_SESSION_FILE and the redis storage without REDIS_ADDRESS */
+func (instance *Module) sessionStorageKind() string {
+    kind := instance.parameterValue(parameterSessionStorage)
+
+    requires := ""
+    switch kind {
+    case sessionStorageFile:
+        if "" == instance.parameterValue(parameterSessionFile) {
+            requires = environmentKeySessionFile
+        }
+    case sessionStorageRedis:
+        if false == instance.redisConfigured() {
+            requires = environmentKeyRedisAddress
+        }
+    }
+
+    if "" != requires {
+        melodyexception.Panic(melodyexception.NewError(
+            "the session storage has nothing to run on",
+            map[string]any{"key": environmentKeySessionStorage, "value": kind, "requires": requires},
+            nil,
+        ))
+    }
+
+    return kind
+}
+
+func (instance *Module) redisSessionStorageConfig() *melodyrueidis.SessionStorageConfig {
+    if sessionStorageRedis != instance.sessionStorageKind() {
+        return nil
+    }
+
+    return &melodyrueidis.SessionStorageConfig{SupportedFormatVersions: instance.configuration.Kernel().SupportedFormatVersions()}
+}
+
+/* the redis storage is registered by the rueidis module's session role, not here */
 func (instance *Module) registerSessionStorage(registrar melodyapplicationcontract.ServiceRegistrar) {
-    sessionFilePath := resolvedSessionFilePath(instance.parameterValue(parameterSessionFile), instance.configuration.Kernel().ProjectDirectory())
-    if "" == sessionFilePath {
+    if sessionStorageFile != instance.sessionStorageKind() {
         return
     }
+
+    sessionFilePath := resolvedSessionFilePath(instance.parameterValue(parameterSessionFile), instance.configuration.Kernel().ProjectDirectory())
 
     registrar.RegisterService(
         melodysession.ServiceSessionStorage,
@@ -191,7 +234,7 @@ func (instance *Module) registerSessionStorage(registrar melodyapplicationcontra
     )
 }
 
-/* resolvedSessionFilePath keeps the empty value empty, the switch that says "in-memory", and anchors a relative path to the project directory, so the file does not move with the directory the serving process starts in; the file is that process's alone, since the storage rewrites what it holds on each save. */
+/* a relative path is anchored to the project directory, so the file does not move with the directory the process starts in */
 func resolvedSessionFilePath(sessionFilePath string, projectDirectory string) string {
     if "" == sessionFilePath {
         return ""

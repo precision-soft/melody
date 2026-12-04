@@ -207,7 +207,7 @@ func TestDecode_AnUnmarkedPayloadIsRefusedWhenTheThirdMajorIsNotSupported(t *tes
 }
 
 func TestDecode_AnUnmarkedPayloadOfAKindTheThirdMajorNeverWroteIsRefused(t *testing.T) {
-    for _, kind := range []PayloadKind{PayloadKindTokenClaims, PayloadKindSessionJournalHeader, PayloadKindSessionJournalRecord, PayloadKindStorageMetadata} {
+    for _, kind := range []PayloadKind{PayloadKindTokenClaims, PayloadKindSessionJournalHeader, PayloadKindSessionJournalRecord, PayloadKindSessionValues, PayloadKindStorageMetadata} {
         var target map[string]any
         decodeErr := Decode(kind, []byte(`{"userIdentifier":"u"}`), &target, nil, nil)
         if false == errors.Is(decodeErr, serializercontract.ErrFormatVersionRefused) {

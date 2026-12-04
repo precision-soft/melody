@@ -351,7 +351,7 @@ type FileStorage struct {
 }
 
 type fileSessionEntry struct {
-    Data       map[string]any `json:"data"`
+    Data       storedValues   `json:"data"`
     ExpiresAt  int64          `json:"expiresAt"`
     Account    string         `json:"account,omitempty"`
     AdmittedAt int64          `json:"admittedAt,omitempty"`
@@ -441,12 +441,25 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     }
 
     previousEntry, hadPrevious := instance.sessionById[sessionId]
+    previousLastAdmittedAt := instance.lastAdmittedAt
+    now := instance.clock.Now().UnixNano()
 
     entry := fileSessionEntry{
-        Data:       internal.CopyAnyMap(data),
-        ExpiresAt:  expiresAt,
-        Account:    previousEntry.Account,
-        AdmittedAt: previousEntry.AdmittedAt,
+        Data:      internal.CopyAnyMap(data),
+        ExpiresAt: expiresAt,
+    }
+
+    /* a lapsed entry saved again comes back as a new one, the newest of the account its values carry */
+    if 0 == previousEntry.ExpiresAt || now < previousEntry.ExpiresAt {
+        entry.Account = previousEntry.Account
+        entry.AdmittedAt = previousEntry.AdmittedAt
+    }
+
+    if "" == entry.Account {
+        if account := SavedAccount(data); "" != account {
+            entry.Account = account
+            entry.AdmittedAt = instance.nextAdmittedAtLocked(now)
+        }
     }
 
     if false == hadPrevious {
@@ -464,6 +477,8 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     if nil != instance.journal {
         appendErr := instance.appendJournalRecordLocked(saveJournalRecord(sessionId, entry))
         if nil != appendErr {
+            instance.lastAdmittedAt = previousLastAdmittedAt
+
             if true == hadPrevious {
                 instance.sessionById[sessionId] = previousEntry
             } else {
@@ -483,6 +498,8 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     if nil != flushErr {
         /* rolled back on a flush failure, unless it struck after the new document was written */
         if false == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
+            instance.lastAdmittedAt = previousLastAdmittedAt
+
             if true == hadPrevious {
                 instance.sessionById[sessionId] = previousEntry
             } else {
@@ -685,9 +702,9 @@ func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, se
 }
 
 /* Admit puts back and does not answer a removal whose journal record failed. */
-func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Admit"); nil != nilErr {
-        return nil, nilErr
+        return sessioncontract.AdmitResult{}, nilErr
     }
 
     ctx := runtimeInstance.Context()
@@ -696,28 +713,28 @@ func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, se
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return nil, exception.NewError("session storage is closed", nil, nil)
+        return sessioncontract.AdmitResult{}, exception.NewError("session storage is closed", nil, nil)
     }
 
     keep, admissionErr := refuseAdmission(sessionId, account, options.Limit)
     if nil != admissionErr {
-        return nil, admissionErr
+        return sessioncontract.AdmitResult{}, admissionErr
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
-        return nil, doneErr
+        return sessioncontract.AdmitResult{}, doneErr
     }
 
     now := instance.clock.Now().UnixNano()
 
     entry, exists := instance.sessionById[sessionId]
     if false == exists || (0 != entry.ExpiresAt && now >= entry.ExpiresAt) {
-        return nil, errSessionNotStoredForAdmission(sessionId)
+        return sessioncontract.AdmitResult{}, errSessionNotStoredForAdmission(sessionId)
     }
 
     if nil != instance.journal {
         if pendingErr := instance.compactPendingLocked(); nil != pendingErr {
-            return nil, pendingErr
+            return sessioncontract.AdmitResult{}, pendingErr
         }
     }
 
@@ -726,14 +743,8 @@ func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, se
     recorded := account != entry.Account
 
     if true == recorded {
-        admittedAt := now
-        if admittedAt <= instance.lastAdmittedAt {
-            admittedAt = instance.lastAdmittedAt + 1
-        }
-
-        instance.lastAdmittedAt = admittedAt
         entry.Account = account
-        entry.AdmittedAt = admittedAt
+        entry.AdmittedAt = instance.nextAdmittedAtLocked(now)
         instance.sessionById[sessionId] = entry
     }
 
@@ -749,7 +760,7 @@ func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, se
     evictedIds := oldestPastLimit(live, sessionId, keep)
 
     if false == recorded && 0 == len(evictedIds) {
-        return nil, nil
+        return sessioncontract.AdmitResult{}, nil
     }
 
     evictedEntries := make(map[string]fileSessionEntry, len(evictedIds))
@@ -768,7 +779,7 @@ func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, se
                     instance.sessionById[evictedId] = evictedEntry
                 }
 
-                return nil, appendErr
+                return sessioncontract.AdmitResult{}, appendErr
             }
         }
 
@@ -782,19 +793,19 @@ func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, se
                     instance.sessionById[keptId] = evictedEntries[keptId]
                 }
 
-                return evictedIds[:index], appendErr
+                return evictedResult(evictedIds[:index]), appendErr
             }
         }
 
         instance.purgeLapsedInMemoryLocked()
         instance.compactPastThresholdLocked()
 
-        return evictedIds, nil
+        return evictedResult(evictedIds), nil
     }
 
     if flushErr := instance.flushLocked(); nil != flushErr {
         if true == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
-            return evictedIds, flushErr
+            return evictedResult(evictedIds), flushErr
         }
 
         instance.sessionById[sessionId] = previousEntry
@@ -804,10 +815,22 @@ func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, se
             instance.sessionById[evictedId] = evictedEntry
         }
 
-        return nil, flushErr
+        return sessioncontract.AdmitResult{}, flushErr
     }
 
-    return evictedIds, nil
+    return evictedResult(evictedIds), nil
+}
+
+/* nextAdmittedAtLocked answers a later instant than any earlier admission, so the order survives a clock that does not move */
+func (instance *FileStorage) nextAdmittedAtLocked(now int64) int64 {
+    admittedAt := now
+    if admittedAt <= instance.lastAdmittedAt {
+        admittedAt = instance.lastAdmittedAt + 1
+    }
+
+    instance.lastAdmittedAt = admittedAt
+
+    return admittedAt
 }
 
 func saveJournalRecord(sessionId string, entry fileSessionEntry) sessionJournalRecord {

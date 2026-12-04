@@ -12,6 +12,9 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     melodylock "github.com/precision-soft/melody/v4/lock"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
+    "github.com/precision-soft/melody/v4/session"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 type fakeClient struct {
@@ -198,6 +201,48 @@ func TestModule_ARefusedLockerOrTokenStoreConfigFailsRegistration(t *testing.T) 
 
     expectPanicNamingField(t, "TokenStoreConfig.ScanCount", func() {
         NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), TokenStore: &TokenStoreConfig{ScanCount: bound.Of(0)}}).RegisterServices(&spyServiceRegistrar{})
+    })
+}
+
+func TestModule_TheSessionRoleWithoutAConnectionRefusesTheBoot(t *testing.T) {
+    expectPanicNamingField(t, "ModuleConfig.Session", func() {
+        NewModule(ModuleConfig{Session: &SessionStorageConfig{}}).RegisterServices(&spyServiceRegistrar{})
+    })
+}
+
+func TestModule_TheSessionRoleRegistersUnderTheFrameworksStorageName(t *testing.T) {
+    sessionConfig := &SessionStorageConfig{KeyPrefix: "app:session:", SupportedFormatVersions: []serializercontract.FormatVersion{serializercontract.FormatVersionCurrent}}
+
+    module := NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: sessionConfig})
+
+    sessionConfig.KeyPrefix = "edited:"
+    sessionConfig.SupportedFormatVersions[0] = serializercontract.FormatVersion3
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    module.RegisterServices(&containerRegistrar{target: serviceContainer})
+
+    storage, isRedis := container.MustFromResolver[sessioncontract.Storage](t.Context(), serviceContainer, session.ServiceSessionStorage).(*SessionStorage)
+    if false == isRedis {
+        t.Fatal("expected the redis session storage under the framework's storage name")
+    }
+
+    if "app:session:" != storage.keyPrefix {
+        t.Fatalf("expected the session config of the construction, got %q", storage.keyPrefix)
+    }
+
+    if 1 != len(storage.supportedFormatVersions) || serializercontract.FormatVersionCurrent != storage.supportedFormatVersions[0] {
+        t.Fatalf("expected the supported versions of the construction, got %v", storage.supportedFormatVersions)
+    }
+
+    connection := container.MustFromResolver[*Connection](t.Context(), serviceContainer, ServiceConnection)
+    if connection != storage.connection {
+        t.Fatal("expected the storage to run on the module's connection")
+    }
+}
+
+func TestModule_ARefusedSessionConfigFailsRegistration(t *testing.T) {
+    expectPanicNamingField(t, "SessionStorageConfig.MaxValueBytes", func() {
+        NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: &SessionStorageConfig{MaxValueBytes: bound.Of(1023)}}).RegisterServices(&spyServiceRegistrar{})
     })
 }
 

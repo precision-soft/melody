@@ -3,6 +3,7 @@ package session
 import (
     "context"
     "errors"
+    "fmt"
     "os"
     "sync"
     "syscall"
@@ -16,8 +17,8 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     runtime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
-    "fmt"
 )
 
 func assertSessionFieldPanic(t *testing.T, expectedMessage string, expectedField string, callback func()) {
@@ -423,7 +424,7 @@ func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *contextBlockingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *contextBlockingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -431,7 +432,7 @@ func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *contextRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
+func (instance *contextRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
@@ -465,12 +466,16 @@ func mustStore(t *testing.T, storage sessioncontract.Storage, sessionId string, 
 func mustAdmit(t *testing.T, storage sessioncontract.Storage, sessionId string, account string, limit bound.Count) []string {
     t.Helper()
 
-    evictedIds, admitErr := storage.Admit(sessionRuntime(), sessionId, account, sessioncontract.AdmitOptions{Limit: limit})
+    admission, admitErr := storage.Admit(sessionRuntime(), sessionId, account, sessioncontract.AdmitOptions{Limit: limit})
     if nil != admitErr {
         t.Fatalf("unexpected admit error for %s: %v", sessionId, admitErr)
     }
 
-    return evictedIds
+    if len(admission.EvictedIds) != admission.EvictedCount {
+        t.Fatalf("expected a storage holding clear ids to name every entry it removed, got %d removed and %v named", admission.EvictedCount, admission.EvictedIds)
+    }
+
+    return admission.EvictedIds
 }
 
 func requireHeld(t *testing.T, storage sessioncontract.Storage, expected map[string]bool) {
@@ -616,6 +621,93 @@ func TestStorage_Save_KeepsTheAccountAnEntryWasAdmittedUnder(t *testing.T) {
 
         if evictedIds := mustAdmit(t, storage, "second", "account", bound.Of(1)); 1 != len(evictedIds) || "first" != evictedIds[0] {
             t.Fatalf("expected the saved-again entry to keep its account, got %v evicted", evictedIds)
+        }
+    })
+}
+
+func sweepLapsedEntries(storage sessioncontract.Storage) {
+    switch typed := storage.(type) {
+    case *InMemoryStorage:
+        typed.cleanupExpired()
+    case *FileStorage:
+        typed.mutex.Lock()
+        typed.purgeExpiredLocked()
+        typed.mutex.Unlock()
+    }
+}
+
+func TestStorage_Save_ALapsedEntrySavedAgainIsCountedUnderTheAccountItsValuesCarry(t *testing.T) {
+    for _, swept := range []bool{false, true} {
+        t.Run(fmt.Sprintf("swept %t", swept), func(t *testing.T) {
+            runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+                frozenClock := conformanceClock()
+                storage := factory(t, frozenClock)
+                defer storage.CloseWithContext(context.Background())
+
+                mustStore(t, storage, "first", time.Minute)
+                mustAdmit(t, storage, "first", "account", bound.Of(1))
+
+                frozenClock.Advance(2 * time.Minute)
+                if true == swept {
+                    sweepLapsedEntries(storage)
+                }
+
+                if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{SessionKeyAccount: "account"}, bound.Of(time.Hour)); nil != saveErr {
+                    t.Fatalf("unexpected save error: %v", saveErr)
+                }
+
+                mustStore(t, storage, "second", time.Hour)
+
+                if evictedIds := mustAdmit(t, storage, "second", "account", bound.Of(1)); 1 != len(evictedIds) || "first" != evictedIds[0] {
+                    t.Fatalf("expected the entry saved again after its lapse counted under its account, got %v evicted", evictedIds)
+                }
+            })
+        })
+    }
+}
+
+func TestStorage_Save_ALapsedEntrySavedAgainIsTheNewestOfItsAccount(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "lapsing", time.Minute)
+        mustStore(t, storage, "kept", time.Hour)
+        mustAdmit(t, storage, "lapsing", "account", bound.Of(3))
+        mustAdmit(t, storage, "kept", "account", bound.Of(3))
+
+        frozenClock.Advance(2 * time.Minute)
+
+        if saveErr := storage.Save(sessionRuntime(), "lapsing", map[string]any{SessionKeyAccount: "account"}, bound.Of(time.Hour)); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        mustStore(t, storage, "newest", time.Hour)
+
+        if evictedIds := mustAdmit(t, storage, "newest", "account", bound.Of(2)); 1 != len(evictedIds) || "kept" != evictedIds[0] {
+            t.Fatalf("expected the entry saved again after its lapse ordered after the older live one, got %v evicted", evictedIds)
+        }
+    })
+}
+
+func TestStorage_Save_TheSaveBeforeAnAdmissionLeavesTheEntryOutOfTheIndex(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        storage := factory(t, conformanceClock())
+        defer storage.CloseWithContext(context.Background())
+
+        if saveErr := storage.Save(sessionRuntime(), "pending", map[string]any{SessionKeyAccount: "account", SessionKeyAdmissionPending: true}, bound.Of(time.Hour)); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        mustStore(t, storage, "admitted", time.Hour)
+
+        if evictedIds := mustAdmit(t, storage, "admitted", "account", bound.Of(1)); 0 != len(evictedIds) {
+            t.Fatalf("expected an entry whose admission is pending to hold no place, got %v evicted", evictedIds)
+        }
+
+        if evictedIds := mustAdmit(t, storage, "pending", "account", bound.Of(1)); 1 != len(evictedIds) || "admitted" != evictedIds[0] {
+            t.Fatalf("expected the pending entry's own admission to count it, got %v evicted", evictedIds)
         }
     })
 }
@@ -794,4 +886,54 @@ func TestStorage_Admit_NeverEvictsTheIdBeingAdmittedPastALoweredLimit(t *testing
 
         requireHeld(t, storage, map[string]bool{"first": true, "second": false, "third": true})
     })
+}
+
+type journalLogRecord struct {
+    level   string
+    message string
+    context loggingcontract.Context
+}
+
+type recordingJournalLogger struct {
+    mutex   sync.Mutex
+    records []journalLogRecord
+}
+
+func (instance *recordingJournalLogger) record(level string, message string, context loggingcontract.Context) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.records = append(instance.records, journalLogRecord{level: level, message: message, context: context})
+}
+
+func (instance *recordingJournalLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+    instance.record(string(level), message, context)
+}
+
+func (instance *recordingJournalLogger) Debug(message string, context loggingcontract.Context) {
+    instance.record("debug", message, context)
+}
+
+func (instance *recordingJournalLogger) Info(message string, context loggingcontract.Context) {
+    instance.record("info", message, context)
+}
+
+func (instance *recordingJournalLogger) Warning(message string, context loggingcontract.Context) {
+    instance.record("warning", message, context)
+}
+
+func (instance *recordingJournalLogger) Error(message string, context loggingcontract.Context) {
+    instance.record("error", message, context)
+}
+
+func (instance *recordingJournalLogger) Emergency(message string, context loggingcontract.Context) {
+    instance.record("emergency", message, context)
+}
+
+func (instance *recordingJournalLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance *recordingJournalLogger) CauseChainDepth() int {
+    return 8
 }

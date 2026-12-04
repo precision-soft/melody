@@ -151,3 +151,7 @@ func errSessionNotStoredForAdmission(sessionId string) error {
         nil,
     )
 }
+
+func evictedResult(evictedIds []string) sessioncontract.AdmitResult {
+    return sessioncontract.AdmitResult{EvictedCount: len(evictedIds), EvictedIds: evictedIds}
+}

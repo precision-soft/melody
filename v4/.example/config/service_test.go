@@ -25,6 +25,7 @@ import (
     melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
@@ -534,5 +535,44 @@ func TestRegisterServerSentEventHubService_DeclaresNoRedisEdgeWithoutRedis(t *te
         if "service:"+melodyrueidis.ServiceConnection == dependency {
             t.Fatalf("expected no edge to a redis connection that is not wired, got %v", dependency)
         }
+    }
+}
+
+func TestSessionStorageKind_IsMemoryWhenLeftOut(t *testing.T) {
+    if sessionStorageMemory != moduleWithEnvironment(t, map[string]string{}).sessionStorageKind() {
+        t.Fatal("expected the in-memory storage when APP_SESSION_STORAGE is left out")
+    }
+}
+
+func TestSessionStorageKind_RefusesAStorageWithNothingToRunOn(t *testing.T) {
+    for _, testCase := range []struct {
+        kind     string
+        requires string
+    }{
+        {kind: sessionStorageFile, requires: environmentKeySessionFile},
+        {kind: sessionStorageRedis, requires: environmentKeyRedisAddress},
+    } {
+        module := moduleWithEnvironment(t, map[string]string{environmentKeySessionStorage: testCase.kind})
+
+        refusal := recoveredRefusal(t, func() { module.sessionStorageKind() })
+        if nil == refusal || testCase.requires != melodyexception.LogContext(refusal, melodyexception.LogContextOptions{})["requires"] {
+            t.Fatalf("expected %s refused naming %s, got %v", testCase.kind, testCase.requires, refusal)
+        }
+    }
+}
+
+func TestRedisSessionStorageConfig_IsTheModulesRoleOnlyWhenRedisIsNamed(t *testing.T) {
+    fileModule := moduleWithEnvironment(t, map[string]string{environmentKeySessionStorage: sessionStorageFile, environmentKeySessionFile: "var/session/session.json"})
+    fileModule.redisProvider = melodyrueidis.NewProvider("melody-example-v4", melodyrueidis.ProviderConfig{})
+
+    if nil != fileModule.redisSessionStorageConfig() {
+        t.Fatal("expected no redis session role when the file storage is named")
+    }
+
+    redisModule := moduleWithEnvironment(t, map[string]string{environmentKeySessionStorage: sessionStorageRedis})
+    redisModule.redisProvider = melodyrueidis.NewProvider("melody-example-v4", melodyrueidis.ProviderConfig{})
+
+    if nil == redisModule.redisSessionStorageConfig() {
+        t.Fatal("expected the redis session role when redis is named")
     }
 }

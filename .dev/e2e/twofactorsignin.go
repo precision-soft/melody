@@ -43,7 +43,7 @@ func assertTwoFactorSignIn(target supervisedExample, redisAddress string, enroll
     signedIn := accepted.client.call(twoFactorLabel, liveExampleRequest{method: "POST", path: twoFactorVerifyRoute})
     requireLiveExampleStatus(twoFactorLabel, twoFactorVerifyRoute+" with no factor on the session the code opened", signedIn, http.StatusBadRequest)
 
-    assertTwoFactorSessionNames(target, accepted.client, enrollment.UserIdentifier)
+    assertTwoFactorSessionNames(target, redisAddress, accepted.client, enrollment.UserIdentifier)
     pass("a fresh code opened a session the firewall reads as signed in, stored under its cookie as %q", enrollment.UserIdentifier)
 
     replay := twoFactorSignIn(target, map[string]string{twoFactorCodeHeader: code})
@@ -270,8 +270,8 @@ func assertTwoFactorBudget(target supervisedExample, redisAddress string, enroll
     pass("after %d wrong codes the editor's right code was refused 429 before it was read; the budget is held in redis under %s", twoFactorBudgetAllowance, budgetKey)
 }
 
-/* assertTwoFactorSessionNames reads the session the client's cookie names out of the example's session file: the sign-in wrote the enrolled account's identity under the id the response emitted. The file is saved as the response completes, so it is polled briefly. */
-func assertTwoFactorSessionNames(target supervisedExample, client *liveExampleClient, userIdentifier string) {
+/* assertTwoFactorSessionNames polls briefly, since the session is saved as the response completes */
+func assertTwoFactorSessionNames(target supervisedExample, redisAddress string, client *liveExampleClient, userIdentifier string) {
     baseUrl, parseErr := url.Parse(client.baseUrl)
     if nil != parseErr {
         fail("%s: parse the base url: %v", twoFactorLabel, parseErr)
@@ -290,7 +290,14 @@ func assertTwoFactorSessionNames(target supervisedExample, client *liveExampleCl
     deadline := time.Now().Add(5 * time.Second)
 
     for {
-        sessions := readSupervisedSessions(target)
+        sessions := map[string]supervisedStoredSession{}
+        if true == target.sessionsInRedis {
+            if stored, held := readRedisSession(target, redisAddress, sessionId); true == held {
+                sessions[sessionId] = stored
+            }
+        } else {
+            sessions = readSupervisedSessions(target)
+        }
 
         if stored, exists := sessions[sessionId]; true == exists {
             if userIdentifier != stored.Data["security.userId"] {
@@ -301,11 +308,31 @@ func assertTwoFactorSessionNames(target supervisedExample, client *liveExampleCl
         }
 
         if time.Now().After(deadline) {
-            fail("%s: the example's session file holds no session %s", twoFactorLabel, sessionId)
+            fail("%s: the example's session storage holds no session %s", twoFactorLabel, sessionId)
         }
 
         time.Sleep(250 * time.Millisecond)
     }
+}
+
+func readRedisSession(target supervisedExample, redisAddress string, sessionId string) (supervisedStoredSession, bool) {
+    client := openRedis(redisAddress)
+    defer client.Close()
+
+    encoded, getErr := client.Do(context.Background(), client.B().Hget().Key(target.redisSessionKey(sessionId)).Field("values").Build()).ToString()
+    if nil != getErr {
+        return supervisedStoredSession{}, false
+    }
+
+    document := struct {
+        Marker int            `json:"_melody"`
+        Values map[string]any `json:"values"`
+    }{}
+    if decodeErr := json.Unmarshal([]byte(encoded), &document); nil != decodeErr || target.formatVersion != document.Marker {
+        fail("%s: the session %s in redis is not a marked values document: %s", twoFactorLabel, sessionId, encoded)
+    }
+
+    return supervisedStoredSession{Data: document.Values}, true
 }
 
 /* supervisedStoredSession is one session's entry in the example's file storage */

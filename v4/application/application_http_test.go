@@ -3485,8 +3485,8 @@ func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance cont
     return false, nil
 }
 
-func (instance *loadFailingApplicationSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) ([]string, error) {
-    return nil, nil
+func (instance *loadFailingApplicationSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *refusedBoundSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {

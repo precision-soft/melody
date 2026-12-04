@@ -21,6 +21,8 @@ type Session struct {
     /* account is the manager's, persisted under SessionKeyAccount and never among the values */
     account       string
     admissionOwed bool
+    /* admissionRecovered marks a session loaded with SessionKeyAdmissionPending: an admission it owes runs before the write, so an id ended meanwhile is never counted again */
+    admissionRecovered bool
 }
 
 func (instance *Session) isMinted() bool {
@@ -48,6 +50,13 @@ func (instance *Session) owesAdmission() bool {
     defer instance.mutex.RUnlock()
 
     return instance.admissionOwed
+}
+
+func (instance *Session) recoversAdmission() bool {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return true == instance.admissionOwed && true == instance.admissionRecovered
 }
 
 /* recordAccount marks the session modified, so the save that settles the admission persists the account */

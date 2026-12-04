@@ -59,6 +59,9 @@ type supervisedExample struct {
     /* tokenKeyDigested: the token store keys an entry by the sha256 of the token, so the token string itself is never a key */
     tokenKeyDigested bool
 
+    /* sessionsInRedis: the example keeps its sessions in the rueidis session storage (APP_SESSION_STORAGE=redis) */
+    sessionsInRedis bool
+
     /* formatVersion is the format version the target's framework writes beside every payload it reads back under the _melody key, 0 for a major that writes none */
     formatVersion int
 }
@@ -94,6 +97,7 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         firewallDoors:    true,
         tokenKeyDigested: true,
         formatVersion:    4,
+        sessionsInRedis:  true,
         switchTarget:     "user-2",
         loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",
         prometheusJob:    "melody-example-v4",
@@ -158,6 +162,12 @@ func (instance supervisedExample) table(name string) string {
 
 func (instance supervisedExample) journalPath() string {
     return instance.exampleDirectory + "/var/log/dev.log"
+}
+
+func (instance supervisedExample) redisSessionKey(sessionId string) string {
+    digest := sha256.Sum256([]byte(sessionId))
+
+    return "{" + instance.redisNamespace + ":session}:" + hex.EncodeToString(digest[:])
 }
 
 func (instance supervisedExample) sessionPath() string {

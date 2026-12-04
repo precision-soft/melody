@@ -2314,8 +2314,8 @@ func TestFileStorage_Admit_RestoresTheEntryTheOrderAndTheEvictedWhenTheFlushFail
 
     previousLastAdmittedAt := storage.lastAdmittedAt
 
-    if evictedIds, admitErr := storage.Admit(sessionRuntime(), "third", "account", sessioncontract.AdmitOptions{Limit: bound.Of(2)}); nil == admitErr || 0 != len(evictedIds) {
-        t.Fatalf("expected the failed flush reported with nothing evicted, got %v %v", evictedIds, admitErr)
+    if admission, admitErr := storage.Admit(sessionRuntime(), "third", "account", sessioncontract.AdmitOptions{Limit: bound.Of(2)}); nil == admitErr || 0 != admission.EvictedCount || 0 != len(admission.EvictedIds) {
+        t.Fatalf("expected the failed flush reported with nothing evicted, got %v %v", admission, admitErr)
     }
 
     if "" != storage.sessionById["third"].Account || previousLastAdmittedAt != storage.lastAdmittedAt {

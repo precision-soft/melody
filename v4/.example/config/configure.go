@@ -85,8 +85,10 @@ func Configure(ctx context.Context, app *melodyapplication.Application, applicat
         app.RegisterModule(melodyawss3.NewModule(moduleInstance.storageModuleConfig()))
     }
 
+    redisSessionStorage := moduleInstance.redisSessionStorageConfig()
+
     if true == moduleInstance.redisConfigured() {
-        app.RegisterModuleProvider(newRedisInfrastructure(moduleInstance.namespace(), moduleInstance.redisProvider, moduleInstance.redisParameters))
+        app.RegisterModuleProvider(newRedisInfrastructure(moduleInstance.namespace(), moduleInstance.redisProvider, moduleInstance.redisParameters, redisSessionStorage))
     }
 }
 

@@ -760,7 +760,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     if grep -q '^melody: exiting with code 1 after unrecovered error: the catalogue database' /tmp/example-v4-boot.log; then echo missing_database_certified=1; else echo missing_database_certified=0; fi
     if grep -q 'goroutine 1 \[running\]' /tmp/example-v4-boot.log; then echo missing_database_dumped=1; else echo missing_database_dumped=0; fi
     rm -f .env.local
-    printf 'PGSQL_DATABASE=nope\nAPP_HTTP_ADDRESS=:18095\n' > .env.local
+    printf 'PGSQL_DATABASE=nope\nAPP_HTTP_ADDRESS=:18095\nAPP_SESSION_STORAGE=file\n' > .env.local
     rm -rf var/log
     ./example-boot --mode=http >/tmp/example-v4-boot-http.log 2>&1 &
     APP_PID=\$!
@@ -810,7 +810,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     kill -KILL \${APP_PID} 2>/dev/null || true
     wait \${APP_PID} 2>/dev/null || true
     rm -f .env.local
-    printf 'REDIS_ADDRESS=\nAPP_HTTP_ADDRESS=:18095\n' > .env.local
+    printf 'REDIS_ADDRESS=\nAPP_HTTP_ADDRESS=:18095\nAPP_SESSION_STORAGE=file\n' > .env.local
     ./example-boot --mode=http >/tmp/example-v4-boot-http.log 2>&1 &
     APP_PID=\$!
     READY=0
@@ -3594,7 +3594,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     cp .env \"\${WORK_DIRECTORY}/.env\"
     cp -r public \"\${WORK_DIRECTORY}/public\"
     cd \"\${WORK_DIRECTORY}\" || exit 1
-    printf 'APP_HTTP_ADDRESS=:18097\n' > .env.local
+    printf 'APP_HTTP_ADDRESS=:18097\nAPP_SESSION_STORAGE=file\n' > .env.local
     wait_ready() {
         for _ in \$(seq 1 150); do
             if wget -q -O /dev/null http://127.0.0.1:18097/health 2>/dev/null; then

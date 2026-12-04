@@ -69,22 +69,25 @@ func redisConnectionFromResolver(resolver melodycontainercontract.Resolver) (*me
     return melodycontainer.FromResolver[*melodyrueidis.Connection](resolver.Runtime().Context(), resolver, melodyrueidis.ServiceConnection)
 }
 
-/* redisInfrastructure is the one switch for a process that has redis: the connection, the token store and the cache backend live on the same client, so they are registered together or not at all, rather than as registrations that must stay paired by hand. */
+/* redisInfrastructure is the one switch for a process that has redis: the connection, the token store, the session storage APP_SESSION_STORAGE may name and the cache backend live on the same client, so they are registered together or not at all, rather than as registrations that must stay paired by hand. */
 type redisInfrastructure struct {
-    namespace  string
-    provider   *melodyrueidis.Provider
-    parameters melodyrueidis.ConnectionParameters
+    namespace      string
+    provider       *melodyrueidis.Provider
+    parameters     melodyrueidis.ConnectionParameters
+    sessionStorage *melodyrueidis.SessionStorageConfig
 }
 
 func newRedisInfrastructure(
     namespace string,
     provider *melodyrueidis.Provider,
     parameters melodyrueidis.ConnectionParameters,
+    sessionStorage *melodyrueidis.SessionStorageConfig,
 ) *redisInfrastructure {
     return &redisInfrastructure{
-        namespace:  namespace,
-        provider:   provider,
-        parameters: parameters,
+        namespace:      namespace,
+        provider:       provider,
+        parameters:     parameters,
+        sessionStorage: sessionStorage,
     }
 }
 
@@ -101,6 +104,7 @@ func (instance *redisInfrastructure) Modules() []melodyapplicationcontract.Modul
             ConnectionBuiltAtBoot: true, ConnectionBootFailure: melodycontainer.BootFailureFailsBoot,
             Locker:     &melodyrueidis.LockerConfig{},
             TokenStore: &melodyrueidis.TokenStoreConfig{Prefix: redisTokenStoreKeyPrefix(instance.namespace)},
+            Session:    instance.sessionStorage,
         }),
         melodyrueidiscache.NewModule(melodyrueidiscache.ModuleConfig{
             Backend: melodyrueidiscache.BackendConfig{

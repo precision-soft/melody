@@ -161,11 +161,11 @@ func (instance *plaintextAddressBootWarningRegistrar) DeclareBootWarning(name st
 func (instance *plaintextAddressBootWarningRegistrar) AddBootWarning(warning applicationcontract.BootWarning) {
 }
 
-func TestModule_RegisterBootWarningsDeclaresThePlaintextAddressCode(t *testing.T) {
+func TestModule_RegisterBootWarningsDeclaresThePlaintextAddressAndTheSessionTtlCodes(t *testing.T) {
     registrar := &plaintextAddressBootWarningRegistrar{}
     NewModule(ModuleConfig{}).RegisterBootWarnings(registrar)
 
-    if 1 != len(registrar.declared) || PlaintextAddressBootWarningName != registrar.declared[0] {
-        t.Fatalf("expected the module to declare %s, got %v", PlaintextAddressBootWarningName, registrar.declared)
+    if 2 != len(registrar.declared) || PlaintextAddressBootWarningName != registrar.declared[0] || SessionUnboundedTtlBootWarningName != registrar.declared[1] {
+        t.Fatalf("expected the module to declare %s and %s, got %v", PlaintextAddressBootWarningName, SessionUnboundedTtlBootWarningName, registrar.declared)
     }
 }

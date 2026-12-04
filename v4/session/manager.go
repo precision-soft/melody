@@ -91,6 +91,20 @@ const DefaultMaxSessionsPerAccount = 10
 /* SessionKeyAccount is the key the manager stores a session's account under beside its values: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
 const SessionKeyAccount = "_account"
 
+/* SessionKeyAdmissionPending marks the values of the save that precedes the session's admission, so a storage leaves the entry out of its account's index until Admit records it; Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+const SessionKeyAdmissionPending = "_admissionPending"
+
+/* SavedAccount answers the account a storage records an entry held under none under at Save: the account the values carry at SessionKeyAccount, or none when they also carry SessionKeyAdmissionPending. */
+func SavedAccount(data map[string]any) string {
+    if pending, _ := data[SessionKeyAdmissionPending].(bool); true == pending {
+        return ""
+    }
+
+    account, _ := data[SessionKeyAccount].(string)
+
+    return account
+}
+
 var managerTouchIntervalRule = bound.Rule[time.Duration]{
     Name:    "ManagerConfig.TouchInterval",
     Minimum: bound.TtlMinimum,
@@ -282,14 +296,21 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
     }
 
     account, _ := data[SessionKeyAccount].(string)
+    pending, _ := data[SessionKeyAdmissionPending].(bool)
     delete(data, SessionKeyAccount)
+    delete(data, SessionKeyAdmissionPending)
+
+    /* an entry whose request ended between its save and its admission is admitted at its next save */
+    admissionRecovered := "" != account && true == pending
 
     return &Session{
-        id:       sessionId,
-        values:   data,
-        modified: false,
-        cleared:  false,
-        account:  account,
+        id:                 sessionId,
+        values:             data,
+        modified:           false,
+        cleared:            false,
+        account:            account,
+        admissionOwed:      admissionRecovered,
+        admissionRecovered: admissionRecovered,
     }, nil
 }
 
@@ -439,15 +460,17 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         )
     }
 
-    if _, carriesReserved := values[SessionKeyAccount]; true == carriesReserved {
-        return exception.NewError(
-            "the session value is reserved for the session manager",
-            map[string]any{
-                "sessionReference": sessionIdLogReference(sessionId),
-                "key":              SessionKeyAccount,
-            },
-            nil,
-        )
+    for _, reservedKey := range []string{SessionKeyAccount, SessionKeyAdmissionPending} {
+        if _, carriesReserved := values[reservedKey]; true == carriesReserved {
+            return exception.NewError(
+                "the session value is reserved for the session manager",
+                map[string]any{
+                    "sessionReference": sessionIdLogReference(sessionId),
+                    "key":              reservedKey,
+                },
+                nil,
+            )
+        }
     }
 
     concreteSession, isConcrete := sessionInstance.(*Session)
@@ -457,8 +480,21 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         account = concreteSession.accountOf()
     }
 
+    /* a recovered admission runs before the write, so an id ended meanwhile is never counted again; when it fails, the write still runs marked, so a fence's answer is the one returned */
+    var recoveredAdmitErr error
+    if "" != account && true == concreteSession.recoversAdmission() {
+        recoveredAdmitErr = instance.admitStored(runtimeInstance, sessionId, account)
+        if nil == recoveredAdmitErr {
+            concreteSession.settleAdmission()
+        }
+    }
+
     if "" != account {
         values[SessionKeyAccount] = account
+
+        if true == concreteSession.owesAdmission() {
+            values[SessionKeyAdmissionPending] = true
+        }
     }
 
     /* Storage.Save is a blind upsert, so the tombstone check and the write are one critical section */
@@ -492,6 +528,17 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
     release()
 
     if nil != saveErr {
+        /* the storage's fence is an answer about the session, not an outage */
+        if true == exception.ChainIs(saveErr, ErrSessionDeleted) {
+            return exception.NewError(
+                "could not save the session",
+                map[string]any{
+                    "sessionReference": sessionIdLogReference(sessionId),
+                },
+                saveErr,
+            )
+        }
+
         return exception.NewError(
             "could not save the session",
             map[string]any{
@@ -499,6 +546,10 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
             },
             exception.MarkInfrastructureFailure(saveErr),
         )
+    }
+
+    if nil != recoveredAdmitErr {
+        return recoveredAdmitErr
     }
 
     if true == isConcrete && "" != account && true == concreteSession.owesAdmission() {
@@ -617,7 +668,7 @@ func (instance *Manager) admitStored(runtimeInstance containercontract.Runtime, 
         return contextEndedError(ctx, "AdmitSession", sessionId)
     }
 
-    evictedIds, admitErr := instance.storage.Admit(
+    admission, admitErr := instance.storage.Admit(
         runtimeInstance,
         sessionId,
         account,
@@ -625,7 +676,7 @@ func (instance *Manager) admitStored(runtimeInstance containercontract.Runtime, 
     )
 
     /* an id the storage answered removed is fenced even beside an error, so a request holding it cannot write it back */
-    fenceErr := instance.fenceEvictedSessions(runtimeInstance, evictedIds)
+    fenceErr := instance.fenceEvictedSessions(runtimeInstance, admission.EvictedIds)
 
     if nil != admitErr {
         return exception.NewError(
@@ -638,13 +689,13 @@ func (instance *Manager) admitStored(runtimeInstance containercontract.Runtime, 
         )
     }
 
-    if 0 < len(evictedIds) {
+    if 0 < admission.EvictedCount {
         if logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == loggerErr && false == internal.IsNilInterface(logger) {
             logger.Info(
                 "the sign-in ended the account's oldest sessions past its cap",
                 loggingcontract.Context{
                     "accountReference": sessionIdLogReference(account),
-                    "ended":            len(evictedIds),
+                    "ended":            admission.EvictedCount,
                 },
             )
         }
