@@ -246,6 +246,23 @@ A config the module cannot wire **panics** at registration, naming the field ([`
 - both `Database` and `DatabaseFactory` set — `encrypt module received both a database and a database factory - set exactly one`;
 - a prebuilt `Database`, the module's or a context's, not of the MySQL dialect — `encrypt module database requires a mysql dialect`; a factory's database is judged at the first command run;
 - a context with an empty or repeated `Name`, with no `Cipher`, or with both a `Database` and a `DatabaseFactory`, each naming the context's index.
+- a cipher whose `Unwrap` chain cycles or runs past eight links — `encrypt cipher chain unwraps back to a cipher already in the chain` / `encrypt cipher chain unwraps past the maximum depth` (see "Decorating a cipher").
+
+## Decorating a cipher
+
+A decorator over the package cipher, for metrics, tracing or a tenant switch, implements `CipherUnwrapper`, `Unwrap() Cipher`, answering the cipher it wraps. Every `Encrypt`, `EncryptDeterministic` and `Decrypt`, the column types' and the Migrator's alike, goes through the decorator, so it observes every value written, read, rotated or converted; only a value that itself carries the encryption marker is sealed as data through the package cipher at the end of the chain, where a decorator without `Unwrap` is refused that value as a cipher implemented outside the package is. A decorator that changes the value it seals therefore reads back every value but a marker-shaped one. The Migrator reads whether a stored seal is random or deterministic through the package cipher at the end of the chain; a seal that cipher cannot open, as under a tenant switch whose `Unwrap` answers another tenant's cipher, is judged through the decorator, deterministic when its deterministic re-seal under the stored key id is the stored value, and a row whose mode cannot be judged that way, its plaintext marker-shaped or the re-seal refused, stops the run naming the key id and is never re-sealed in another mode.
+
+```go
+type countingCipher struct {
+    encrypt.Cipher
+}
+
+func (instance *countingCipher) Unwrap() encrypt.Cipher {
+    return instance.Cipher
+}
+```
+
+`Unwrap` is followed until a package cipher is found; a nil answer ends the chain with none. A chain of more than eight links, or one that returns to a cipher already in it, is a wiring error refused where the cipher is configured, naming the field (`ModuleConfig.Cipher`, a context's `CommandContextConfig.Cipher`, the `cipher` argument of `NewMigrator` and of `NewEncryptDatabaseCommand`), the depth reached, the cipher types of the chain (`chain`) and, for a cycle, the type that closes it (`closingCipher`); a chain that turns malformed after that is answered with the same refusal by the next seal of a marker-shaped value. A bound column (`SealBindings`) still needs the package cipher itself: a decorator is refused there, since a bound seal goes through no door the decorator could observe.
 
 ## Formatting boundaries
 

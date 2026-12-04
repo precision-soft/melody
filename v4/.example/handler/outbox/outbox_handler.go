@@ -1,10 +1,10 @@
 package outbox
 
 import (
-    "context"
     "errors"
     nethttp "net/http"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     outboxintegration "github.com/precision-soft/melody/integrations/outbox/v4"
     "github.com/precision-soft/melody/v4/.example/message"
     "github.com/precision-soft/melody/v4/.example/presenter"
@@ -41,15 +41,13 @@ func EnqueueHandler(database *melodycontainer.LazyService[*bun.DB], store *melod
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "the outbox database is unavailable", databaseErr), nil
         }
 
-        /* the request id travels with the notice as a header, so the consumer's record follows back to this request's journal line */
         options := outboxintegration.EnqueueOptions{}
         if requestContext := request.RequestContext(); nil != requestContext && "" != requestContext.RequestId() {
             options.Headers = map[string]string{OutboxHeaderRequestId: requestContext.RequestId()}
         }
 
-        enqueueErr := databaseInstance.RunInTx(runtimeInstance.Context(), nil, func(ctx context.Context, tx bun.Tx) error {
-            /* the business write belongs on tx here, so it and the outbox write commit atomically */
-            return storeInstance.Enqueue(ctx, tx, message.OutboxNotice{Reference: reference, Text: text}, options)
+        enqueueErr := melodybunorm.RunInTransaction(runtimeInstance, databaseInstance, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+            return storeInstance.Enqueue(transactionRuntime.Context(), melodybunorm.Executor(transactionRuntime, databaseInstance), message.OutboxNotice{Reference: reference, Text: text}, options)
         })
         if nil != enqueueErr {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not enqueue the outbox message", enqueueErr), nil
@@ -114,7 +112,7 @@ func StatusHandler(database *melodycontainer.LazyService[*bun.DB], store *melody
             counts[status] = count
         }
 
-        /* an iteration error ends the loop like exhaustion, parked on the rows, so it is read here: a connection dropped mid-read is a failure, not a truncated counts map served as a 200 */
+        /* rows.Err: a connection dropped mid-read fails rather than serving truncated counts */
         if rowsErr := rows.Err(); nil != rowsErr {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not read the outbox status", rowsErr), nil
         }

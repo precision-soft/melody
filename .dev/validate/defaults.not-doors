@@ -18,6 +18,7 @@ integrations/aws/s3/v4.BucketCheckConfig.BootFailure ~ hardens only: the zero va
 integrations/aws/s3/v4.BucketCheckConfig.Enabled ~ turns an extra boot check on; off checks nothing the default checked
 integrations/bunorm/migrate/v4.RunnerOptions.NoColor ~ colour of the per-query lines, nothing guarded
 integrations/bunorm/v4.ProviderDefinition.IsDefault ~ selects the default connection among the registered ones
+integrations/bunorm/v4.TransactionOptions.ReadOnly ~ asks the driver for a read-only transaction; it guards nothing, the unit of work's choice per call
 integrations/bunorm/v4/audit.EntityOptions.CaptureDeleteBeforeImage ~ widens the trail: the delete is recorded either way, on it carries the row's values too
 integrations/bunorm/v4/audit.RecorderConfig.OwnsStorage ~ ownership of a close: who closes the storage, nothing guarded
 integrations/cron/v4.EntryConfig.LogFileNameRaw ~ the spelling of a derived log file name; the name is confined to the logs directory either way

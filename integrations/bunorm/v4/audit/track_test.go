@@ -12,6 +12,11 @@ import (
 
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
+
+    "github.com/precision-soft/melody/integrations/bunorm/v4"
+    "github.com/precision-soft/melody/v4/container"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
 )
 
 type fakeConnector struct{}
@@ -141,6 +146,8 @@ type scriptedDatabase struct {
     statements []string
     commitErr  error
     execErr    func(query string) error
+    begins     int
+    commits    int
 }
 
 type scriptedConnector struct {
@@ -174,15 +181,16 @@ func (instance *scriptedConnection) Close() error {
 }
 
 func (instance *scriptedConnection) Begin() (driver.Tx, error) {
-    return scriptedTransaction{commitErr: instance.database.commitErr}, nil
+    return instance.BeginTx(context.Background(), driver.TxOptions{})
 }
 
 func (instance *scriptedConnection) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
-    return scriptedTransaction{commitErr: instance.database.commitErr}, nil
+    instance.database.begins++
+
+    return scriptedTransaction{database: instance.database}, nil
 }
 
 func (instance *scriptedConnection) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
-    /* the dialect probes the server version while bun.NewDB builds; that probe is not part of the audited work */
     if true == strings.Contains(query, "version()") {
         return &scriptedRows{columns: []string{"version"}, values: [][]driver.Value{{"8.0.0"}}}, nil
     }
@@ -229,11 +237,13 @@ func (instance *scriptedConnection) ExecContext(_ context.Context, query string,
 }
 
 type scriptedTransaction struct {
-    commitErr error
+    database *scriptedDatabase
 }
 
 func (instance scriptedTransaction) Commit() error {
-    return instance.commitErr
+    instance.database.commits++
+
+    return instance.database.commitErr
 }
 
 func (instance scriptedTransaction) Rollback() error {
@@ -626,5 +636,142 @@ func TestTracker_InsertOfASliceRefusesACallerSuppliedIdentifier(t *testing.T) {
 
     if 0 != len(storage.saves) || 0 != len(scripted.statements) {
         t.Fatalf("expected nothing written, got %d entries and %q", len(storage.saves), scripted.statements)
+    }
+}
+
+type contextCapturingStorage struct {
+    contexts []context.Context
+}
+
+func (instance *contextCapturingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+    instance.contexts = append(instance.contexts, ctx)
+
+    return nil
+}
+
+func TestAuditTracker_StillWritesInsideTheCallersUnit(t *testing.T) {
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    storage := &contextCapturingStorage{}
+    tracker := NewTracker(database, NewRecorder(storage, RecorderConfig{}))
+
+    runErr := bunorm.RunInTransaction(melodyruntime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+        return tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+    })
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if 1 != scripted.begins || 1 != scripted.commits {
+        t.Fatalf("expected the tracker to join the unit's transaction, got %d begins and %d commits", scripted.begins, scripted.commits)
+    }
+
+    if 1 != len(storage.contexts) {
+        t.Fatalf("expected one recording, got %d", len(storage.contexts))
+    }
+
+    if _, isTransaction := databaseFromContext(storage.contexts[0], database).(bun.Tx); false == isTransaction {
+        t.Fatalf("expected the entry recorded through the unit's transaction")
+    }
+
+    if other := bun.NewDB(sql.OpenDB(fakeConnector{}), mysqldialect.New()); other != databaseFromContext(storage.contexts[0], other) {
+        t.Fatalf("expected a storage of another database to keep its own")
+    }
+
+    boundCtx := WithDatabase(context.Background(), database)
+    if insertErr := tracker.Insert(boundCtx, "parityAccount", "1", &parityAccount{Id: 1}); nil == insertErr || false == strings.Contains(insertErr.Error(), "refuses a context bound with WithDatabase") {
+        t.Fatalf("expected a caller-made binding still refused, got: %v", insertErr)
+    }
+}
+
+func TestAuditTracker_RefusesAHandBindingBehindAUnitOfAnotherDatabase(t *testing.T) {
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    otherScripted := &scriptedDatabase{}
+    other := bun.NewDB(sql.OpenDB(&scriptedConnector{database: otherScripted}), mysqldialect.New())
+    tracker := NewTracker(database, NewRecorder(&contextCapturingStorage{}, RecorderConfig{}))
+
+    callerTransaction, beginErr := database.BeginTx(context.Background(), nil)
+    if nil != beginErr {
+        t.Fatalf("begin: %v", beginErr)
+    }
+    defer func() {
+        _ = callerTransaction.Rollback()
+    }()
+
+    handBound := auditTestRuntime(WithDatabase(context.Background(), callerTransaction))
+
+    var insertErr error
+    runErr := bunorm.RunInTransaction(handBound, other, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+        insertErr = tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+
+        return nil
+    })
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if nil == insertErr || false == strings.Contains(insertErr.Error(), "refuses a context bound with WithDatabase") {
+        t.Fatalf("expected the hand binding behind the other database's unit refused, got: %v", insertErr)
+    }
+
+    if 1 != scripted.begins {
+        t.Fatalf("expected no second transaction begun on the tracker's database, got %d begins", scripted.begins)
+    }
+}
+
+func TestAuditTracker_OverASecondDatabaseOfThePoolJoinsTheUnit(t *testing.T) {
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    twin := bun.NewDB(database.DB, mysqldialect.New())
+    tracker := NewTracker(twin, NewRecorder(&contextCapturingStorage{}, RecorderConfig{}))
+
+    runErr := bunorm.RunInTransaction(auditTestRuntime(context.Background()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+        return tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+    })
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if 1 != scripted.begins || 1 != scripted.commits {
+        t.Fatalf("expected the tracker over the twin to join the unit, got %d begins and %d commits", scripted.begins, scripted.commits)
+    }
+}
+
+func TestAuditTracker_OverATwinInsideAUnitBuildsItsStatementsThroughTheTwin(t *testing.T) {
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    originHook := &countingInsertQueryHook{}
+    database.AddQueryHook(originHook)
+
+    twin := bun.NewDB(database.DB, mysqldialect.New())
+    twinHook := &countingInsertQueryHook{}
+    twin.AddQueryHook(twinHook)
+
+    tracker := NewTracker(twin, NewRecorder(&contextCapturingStorage{}, RecorderConfig{}))
+
+    runErr := bunorm.RunInTransaction(auditTestRuntime(context.Background()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+        return tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+    })
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if 1 != twinHook.queries || 0 != originHook.queries {
+        t.Fatalf("expected the twin's hook to see the tracked insert and the origin's none, got twin %d origin %d", twinHook.queries, originHook.queries)
+    }
+}
+
+type countingInsertQueryHook struct {
+    queries int
+}
+
+func (instance *countingInsertQueryHook) BeforeQuery(ctx context.Context, _ *bun.QueryEvent) context.Context {
+    return ctx
+}
+
+func (instance *countingInsertQueryHook) AfterQuery(_ context.Context, event *bun.QueryEvent) {
+    if true == strings.HasPrefix(event.Query, "INSERT") {
+        instance.queries++
     }
 }

@@ -381,3 +381,68 @@ func TestEncryptedString_ScanRefusesABoundSeal(t *testing.T) {
         t.Fatalf("expected ErrSealBound, got %q (%v)", string(scanned), scanErr)
     }
 }
+
+func TestEncryptedString_AMarkerShapedValueThroughADecoratedCipherIsSealedAsDataNotRefused(t *testing.T) {
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    applicationSeal, sealErr := packageCipher.Encrypt("another account's iban", EncryptOptions{})
+    if nil != sealErr {
+        t.Fatalf("seal: %v", sealErr)
+    }
+
+    for name, value := range map[string]string{"own seal": applicationSeal, "marker family": "<ENC>\x00gcm9\x00v1:zzz"} {
+        installCipher(t, defaultCipherName, newUnwrappingChain(packageCipher, 2))
+
+        for _, deterministic := range []bool{false, true} {
+            var stored any
+            var valueErr error
+            if true == deterministic {
+                stored, valueErr = EncryptedDeterministicString(value).Value()
+            } else {
+                stored, valueErr = EncryptedString(value).Value()
+            }
+
+            if nil != valueErr {
+                t.Fatalf("%s (deterministic=%v): expected the value sealed, got: %v", name, deterministic, valueErr)
+            }
+
+            if value == stored {
+                t.Fatalf("%s (deterministic=%v): expected the value sealed as data, stored bare", name, deterministic)
+            }
+
+            var scanned EncryptedString
+            if scanErr := scanned.Scan(stored); nil != scanErr || value != string(scanned) {
+                t.Fatalf("%s (deterministic=%v): expected the value read back byte for byte, got %q (%v)", name, deterministic, string(scanned), scanErr)
+            }
+        }
+    }
+}
+
+func TestEncryptedString_TheDecoratorSeesEachColumnWriteAndReadOfAnOrdinaryValue(t *testing.T) {
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    decorator := &unwrappingCipher{inner: packageCipher}
+    installCipher(t, defaultCipherName, decorator)
+
+    stored, valueErr := EncryptedString("alice@example.com").Value()
+    if nil != valueErr {
+        t.Fatalf("value: %v", valueErr)
+    }
+
+    deterministicStored, deterministicErr := EncryptedDeterministicString("alice@example.com").Value()
+    if nil != deterministicErr {
+        t.Fatalf("deterministic value: %v", deterministicErr)
+    }
+
+    var scanned EncryptedString
+    if scanErr := scanned.Scan(stored); nil != scanErr || "alice@example.com" != string(scanned) {
+        t.Fatalf("scan: %q %v", string(scanned), scanErr)
+    }
+
+    var deterministicScanned EncryptedDeterministicString
+    if scanErr := deterministicScanned.Scan(deterministicStored); nil != scanErr || "alice@example.com" != string(deterministicScanned) {
+        t.Fatalf("deterministic scan: %q %v", string(deterministicScanned), scanErr)
+    }
+
+    if 1 != decorator.encryptCalls || 1 != decorator.encryptDeterministicCalls || 2 != decorator.decryptCalls {
+        t.Fatalf("expected the decorator to see one Encrypt, one EncryptDeterministic and two Decrypt, got %d %d %d", decorator.encryptCalls, decorator.encryptDeterministicCalls, decorator.decryptCalls)
+    }
+}

@@ -9,6 +9,7 @@ import (
     "strings"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
@@ -187,7 +188,6 @@ func (instance *Store) Enroll(
         CreatedAt:      instance.clock.Now(),
     }
 
-    /* every account's set-up past its lifetime goes here, since a sealed secret and its recovery codes that cannot be confirmed serve nothing at rest */
     if _, purgeErr := instance.database.NewDelete().Model((*PendingEnrollment)(nil)).Where("created_at <= ?", instance.pendingCutoff()).Exec(ctx); nil != purgeErr {
         return "", "", nil, purgeErr
     }
@@ -325,14 +325,12 @@ func (instance *Store) pendingCutoff() time.Time {
     return instance.clock.Now().UTC().Add(-instance.pendingLifetime)
 }
 
-/* deleteExpiredPending removes the account's pending enrollment past its lifetime, so its sealed secret and recovery codes do not stay at rest */
 func deleteExpiredPending(ctx context.Context, database bun.IDB, userIdentifier string, cutoff time.Time) error {
     _, deleteErr := database.NewDelete().Model((*PendingEnrollment)(nil)).Where("user_identifier = ?", userIdentifier).Where("created_at <= ?", cutoff).Exec(ctx)
 
     return deleteErr
 }
 
-/* enrollmentUpsert is the write of an active or a pending enrollment kept as a query, so the clause that makes a second one a replacement is readable on its own. All three columns are written: the recovery codes belong to the secret they were minted beside. */
 func enrollmentUpsert(database bun.IDB, model any) *bun.InsertQuery {
     return database.
         NewInsert().
@@ -343,14 +341,17 @@ func enrollmentUpsert(database bun.IDB, model any) *bun.InsertQuery {
         Set("created_at = VALUES(created_at)")
 }
 
-/* DeleteEnrollment removes an account's second factor, secret and recovery codes together, and an enrollment it has pending, in one transaction; it answers whether either was there. A deleted account's identifier is not minted again, but example:db:reset hands identifiers out anew, and an account must not start enrolled. Deleting nothing is not a failure. */
+/* DeleteEnrollment removes an account's second factor, secret and recovery codes together, and an enrollment it has pending, in one transaction; it answers whether either was there. Deleting nothing is not a failure. */
 func (instance *Store) DeleteEnrollment(
     runtimeInstance melodycontainercontract.Runtime,
     userIdentifier string,
 ) (bool, error) {
     removed := false
 
-    txErr := instance.database.RunInTx(runtimeInstance.Context(), nil, func(ctx context.Context, tx bun.Tx) error {
+    txErr := melodybunorm.RunInTransaction(runtimeInstance, instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
         pendingResult, pendingErr := tx.NewDelete().Model((*PendingEnrollment)(nil)).Where("user_identifier = ?", userIdentifier).Exec(ctx)
         if nil != pendingErr {
             return pendingErr
@@ -399,7 +400,7 @@ func (instance *Store) FindTotpSecret(
         Limit(1).
         Scan(runtimeInstance.Context())
     if nil != selectErr {
-        /* a missing row means no second factor; any other error fails closed rather than reading as "not enrolled", which would let primary authentication stand alone */
+        /* any other error fails closed rather than reading as not enrolled */
         if true == errors.Is(selectErr, sql.ErrNoRows) {
             return "", false, nil
         }
@@ -422,10 +423,14 @@ func (instance *Store) RedeemRecoveryCode(
 
     redeemed := false
 
-    txErr := instance.database.RunInTx(
-        runtimeInstance.Context(),
-        nil,
-        func(ctx context.Context, tx bun.Tx) error {
+    txErr := melodybunorm.RunInTransaction(
+        runtimeInstance,
+        instance.database,
+        melodybunorm.TransactionOptions{},
+        func(transactionRuntime melodycontainercontract.Runtime) error {
+            ctx := transactionRuntime.Context()
+            tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
             enrollment := &Enrollment{}
 
             selectErr := tx.NewSelect().
@@ -435,7 +440,6 @@ func (instance *Store) RedeemRecoveryCode(
                 Limit(1).
                 Scan(ctx)
             if nil != selectErr {
-                /* a missing row means no second factor: nothing to redeem, as in FindTotpSecret */
                 if true == errors.Is(selectErr, sql.ErrNoRows) {
                     return nil
                 }
@@ -489,12 +493,11 @@ func (instance *Store) RedeemRecoveryCode(
 var _ melodysecuritycontract.TwoFactorEnrollmentStore = (*Store)(nil)
 var _ melodysecuritycontract.TwoFactorRecoveryStore = (*Store)(nil)
 
-/* recoveryCodeMatches compares a stored recovery code with the one presented in their canonical form, in constant time, so timing does not reveal how much of a code matched; the stored side is canonicalised too, so a hand-edited row compares as honestly as a minted one */
+/* constant time, both sides canonicalised */
 func recoveryCodeMatches(candidate string, presented string) bool {
     return 1 == subtle.ConstantTimeCompare([]byte(canonicalRecoveryCode(candidate)), []byte(canonicalRecoveryCode(presented)))
 }
 
-/* canonicalRecoveryCode is a recovery code as it is minted: lower case, without the hyphen or a space a reader copying it may add or drop */
 func canonicalRecoveryCode(code string) string {
     return strings.NewReplacer(" ", "", "-", "").Replace(strings.ToLower(code))
 }

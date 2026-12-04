@@ -16,7 +16,7 @@ import (
 /* ServiceCipher is the service the module publishes its default cipher under, for a component that takes the cipher by injection; a compartment's cipher is reached through its CipherReference only. */
 const ServiceCipher = "service.encrypt.cipher"
 
-/* ModuleConfig wires the encrypt module. Cipher is the cipher every EncryptedString and EncryptedDeterministicString column seals and opens through, installed when the module registers its services, so every process that loads the module, http, worker and cli alike, reads its columns. Database or DatabaseFactory, at most one, is the database of the melody:encrypt:database bulk command, a factory evaluated at the first command run so a process in another mode never opens it; with neither, no unsuffixed command is registered, and either one needs the Cipher; a prebuilt Database not of the MySQL dialect is refused. Contexts adds one key compartment each. A module with no Cipher and no Contexts is refused at registration, naming the two fields. An application registers the module once, since a module's name is its identity, so every compartment and every binding is declared on one ModuleConfig; a later application in the same process replaces the whole cipher and binding tables of the earlier one, which keeps none of its names or markers. */
+/* ModuleConfig wires the encrypt module. Cipher is the cipher every EncryptedString and EncryptedDeterministicString column seals and opens through, installed when the module registers its services. Database or DatabaseFactory, at most one, is the database of the melody:encrypt:database bulk command; with neither, no unsuffixed command is registered, and either one needs the Cipher; a prebuilt Database not of the MySQL dialect is refused. Contexts adds one key compartment each. A module with no Cipher and no Contexts is refused at registration, naming the two fields. A later application in the same process replaces the whole cipher and binding tables of the earlier one. */
 type ModuleConfig struct {
     Cipher Cipher
 
@@ -31,7 +31,7 @@ type ModuleConfig struct {
     SealBindings []SealBindingConfig
 }
 
-/* SealBindingConfig declares one bound column. Reference is the marker value its column type is parameterized by. The column reads nothing but a seal bound to it: a seal without a binding and a value without the marker are refused, on the column's Scan and in its equality candidates. UnboundAdmitted is the door for a column that still holds plain values or unbound seals: deploy the declaration with it set, run melody:encrypt:database --mode encrypt over the column, which seals its plain values and re-seals its unbound seals under the binding, then remove it. A declaration the module cannot hold is refused at registration naming ModuleConfig.SealBindings and the index: a nil, typed-nil or pointer-form Reference, a label outside <table>.<column> with each part of [A-Za-z0-9_]{1,64}, a cipher name the module installs no cipher under, a marker with fields, with SealBinding on its pointer receiver or embedding DefaultCipherReference by pointer, a marker declared twice, a label declared twice over one cipher instance under one name or two, and a cipher implemented outside the package. A later registration replaces the whole binding table, so a marker it does not declare is unbound. */
+/* SealBindingConfig declares one bound column. Reference is the marker value its column type is parameterized by. The column reads nothing but a seal bound to it: a seal without a binding and a value without the marker are refused, on the column's Scan and in its equality candidates, unless UnboundAdmitted is set. A declaration the module cannot hold is refused at registration naming ModuleConfig.SealBindings and the index: a nil, typed-nil or pointer-form Reference, a label outside <table>.<column> with each part of [A-Za-z0-9_]{1,64}, a cipher name the module installs no cipher under, a marker with fields, with SealBinding on its pointer receiver or embedding DefaultCipherReference by pointer, a marker declared twice, a label declared twice over one cipher instance under one name or two, and a cipher implemented outside the package. */
 type SealBindingConfig struct {
     Reference       SealBindingReference
     UnboundAdmitted bool
@@ -140,7 +140,7 @@ func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel
     return commands
 }
 
-/* the fake writes every encrypted column in clear where no cipher fails closed: it is admitted in the development environment alone, and a kernel that cannot say which environment it runs in admits it nowhere */
+/* the fake writes columns in clear: admitted in development alone, and nowhere when the environment is unknown */
 func (instance *Module) refuseFakeCipherOutsideDevelopment(kernelInstance kernelcontract.Kernel) {
     environment := ""
     if false == isNilKernel(kernelInstance) {
@@ -203,6 +203,10 @@ func (instance *Module) validateConfig() {
         exception.Panic(exception.NewError("encrypt module cipher is a typed nil", map[string]any{"field": "ModuleConfig.Cipher"}, nil))
     }
 
+    if nil != config.Cipher {
+        refuseMalformedCipherChain(config.Cipher, map[string]any{"field": "ModuleConfig.Cipher"})
+    }
+
     if nil != config.Database && nil != config.DatabaseFactory {
         exception.Panic(exception.NewError(
             "encrypt module received both a database and a database factory - set exactly one",
@@ -240,6 +244,8 @@ func (instance *Module) validateConfig() {
                 nil,
             ))
         }
+
+        refuseMalformedCipherChain(contextConfig.Cipher, map[string]any{"field": "CommandContextConfig.Cipher", "index": position, "context": contextConfig.Name})
 
         if nil != contextConfig.Database && nil != contextConfig.DatabaseFactory {
             exception.Panic(exception.NewError(
@@ -318,7 +324,7 @@ func (instance *Module) validateSealBindings() {
             refuse("encrypt module seal binding needs the package cipher; a cipher implemented outside the package, a wrapper included, cannot bind a seal", map[string]any{"cipherReference": marker.String(), "cipherName": name})
         }
 
-        /* two markers of one label over one cipher, under one name or two, would open each other's seals, the separation the binding is for lost without a word; the cipher is the package's or the fake, a comparable pointer */
+        /* two markers of one label over one cipher would open each other's seals */
         labelKey := sealBindingLabelKey{cipher: cipherInstance, label: label}
         if true == seenLabels[labelKey] {
             refuse("encrypt module seal binding declares a label twice under one cipher", map[string]any{"cipherReference": marker.String(), "sealBinding": label, "cipherName": name})
@@ -342,7 +348,6 @@ func refuseForeignDialect(database *bun.DB, refusalContext map[string]any) {
     exception.Panic(exception.NewError("encrypt module database requires a mysql dialect", refusalContext, nil))
 }
 
-/* buildCommand assembles one bulk command from exactly one of a prebuilt database and a factory; a factory runs at the first command run under the run's runtime. */
 func (instance *Module) buildCommand(
     database *bun.DB,
     factory func(runtimeInstance containercontract.Runtime) (*bun.DB, error),
@@ -383,7 +388,6 @@ func (instance *Module) buildCommand(
     return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{DatabaseResolver: databaseResolver, CommandName: commandName, SealBindings: sealBindings})
 }
 
-/* sealBindingsOf answers the declarations of one compartment, the ones a command over its cipher reads */
 func (instance *Module) sealBindingsOf(cipherName string) []SealBindingConfig {
     var sealBindings []SealBindingConfig
 

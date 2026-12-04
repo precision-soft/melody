@@ -199,6 +199,7 @@ The module exports no interface.
 | [`audit.TransactionRider`](../../integrations/bunorm/v4/audit/storage.go) | application | the application rides its audit writes on its own transaction |
 | [`encrypt.Cipher`](../../integrations/bunorm/v4/encrypt/cipher.go) | application | an application may bring its own cipher |
 | [`encrypt.CipherReference`](../../integrations/bunorm/v4/encrypt/cipher_registry.go) | application | an application column names its cipher through it |
+| [`encrypt.CipherUnwrapper`](../../integrations/bunorm/v4/encrypt/cipher_unwrapper.go) | application | an application's cipher decorator implements it to answer the cipher it wraps |
 | [`encrypt.EncryptedColumn`](../../integrations/bunorm/v4/encrypt/encrypted_string.go) | framework | sealed by an unexported method, so only the column types the integration ships implement it |
 | [`encrypt.KeyProvider`](../../integrations/bunorm/v4/encrypt/key_provider.go) | application | the application supplies the keys |
 | [`encrypt.SealBindingReference`](../../integrations/bunorm/v4/encrypt/cipher_registry.go) | application | an application column names its seal binding through it |

@@ -505,7 +505,6 @@ func (instance fakeRuntime) Kind() containercontract.Kind {
     return containercontract.KindRun
 }
 
-/* a ramp, distinguishable from newKey's repeated byte, since a rotation test needs two keys that differ */
 func newRampKey() []byte {
     key := make([]byte, 32)
     for index := range key {
@@ -533,6 +532,83 @@ func (instance *capturingCommand) Run(
 
 type wrappedCipher struct {
     Cipher
+}
+
+type unwrappingCipher struct {
+    inner                     Cipher
+    encryptCalls              int
+    encryptDeterministicCalls int
+    decryptCalls              int
+}
+
+func (instance *unwrappingCipher) Encrypt(plaintext string, options EncryptOptions) (string, error) {
+    instance.encryptCalls++
+
+    return instance.inner.Encrypt(plaintext, options)
+}
+
+func (instance *unwrappingCipher) EncryptDeterministic(plaintext string, options EncryptOptions) (string, error) {
+    instance.encryptDeterministicCalls++
+
+    return instance.inner.EncryptDeterministic(plaintext, options)
+}
+
+func (instance *unwrappingCipher) CiphertextCandidates(plaintext string) ([][]byte, error) {
+    return instance.inner.CiphertextCandidates(plaintext)
+}
+
+func (instance *unwrappingCipher) Decrypt(encoded string) (string, error) {
+    instance.decryptCalls++
+
+    return instance.inner.Decrypt(encoded)
+}
+
+func (instance *unwrappingCipher) Unwrap() Cipher {
+    return instance.inner
+}
+
+const transformingCipherPrefix = "through-the-decorator:"
+
+type transformingCipher struct {
+    inner Cipher
+}
+
+func (instance *transformingCipher) Encrypt(plaintext string, options EncryptOptions) (string, error) {
+    return instance.inner.Encrypt(transformingCipherPrefix+plaintext, options)
+}
+
+func (instance *transformingCipher) EncryptDeterministic(plaintext string, options EncryptOptions) (string, error) {
+    return instance.inner.EncryptDeterministic(transformingCipherPrefix+plaintext, options)
+}
+
+func (instance *transformingCipher) CiphertextCandidates(plaintext string) ([][]byte, error) {
+    return instance.inner.CiphertextCandidates(transformingCipherPrefix + plaintext)
+}
+
+func (instance *transformingCipher) Decrypt(encoded string) (string, error) {
+    plaintext, decryptErr := instance.inner.Decrypt(encoded)
+    if nil != decryptErr {
+        return "", decryptErr
+    }
+
+    if false == strings.HasPrefix(plaintext, transformingCipherPrefix) {
+        return "", fmt.Errorf("value was not written through the decorator: %q", plaintext)
+    }
+
+    return strings.TrimPrefix(plaintext, transformingCipherPrefix), nil
+}
+
+func (instance *transformingCipher) Unwrap() Cipher {
+    return instance.inner
+}
+
+func newUnwrappingChain(inner Cipher, links int) *unwrappingCipher {
+    decorated := &unwrappingCipher{inner: inner}
+    for link := 1; link < links; link++ {
+        decorated = &unwrappingCipher{inner: decorated}
+    }
+
+    return decorated
 }
 
 type accountsNotesBinding struct {

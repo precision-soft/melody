@@ -99,6 +99,44 @@ If you deliberately keep separate registries per context, set each context's `Ma
 - `ManagerName` (default empty) pins the manager used when the `--manager` flag is absent; empty falls back to the registry default.
 - `UnlockTimeout` (a `bound.Duration`, 5s when left out, at least 1ms, unlimited refused) bounds the release of the migration lock after `db:migrate` and `db:rollback`, and the write of the marker of a migration that ran but was not recorded. Both run detached from the command's context, so an interrupted run still frees the lock row and still leaves its marker, and the exit waits on it, which is why it cannot be unlimited. A value outside the rule panics at registration naming `CommandConfig.UnlockTimeout`; a migration context inherits the base config's value unless its own `Command` sets one.
 
+- `CreateTemplatePath` (default empty) is the default of `db:create --template`, for a team that always writes its migrations from one template; empty writes bun's own template. A `--template` given on the run is the value. See "A template of your own".
+
+## A template of your own
+
+`db:create --template <file>` (`CreateTemplateFlagName`) renders the migration from a [`text/template`](https://pkg.go.dev/text/template) file, its path relative to the working directory, against `CreateTemplateData`:
+
+- `Name`: the migration name as given;
+- `Version`: the timestamp that prefixes the file name, `20060102150405` in UTC;
+- `PackageName`: `migrations`, the package bun's own template declares.
+
+The file is read, parsed with `missingkey=error`, executed and judged by `go/parser` as a whole source file before anything is written: a template that cannot be read, does not parse, names a field `CreateTemplateData` does not carry, or renders something that is not a Go source file (an empty rendering, one without a package clause, bare statements) is refused naming the file under `template`, and no file is left. bun writes the file under its own name and directory, and the command replaces it at once with the rendering under that name's version through an atomic write; if that write fails, bun's file is removed, so a failed run leaves no file. The rendered bytes are written as the template wrote them, so the template keeps its own indentation. Without the flag and without `CreateTemplatePath` the file is bun's template, byte for byte.
+
+```go
+package {{.PackageName}}
+
+import (
+    "context"
+
+    "github.com/uptrace/bun"
+)
+
+/* {{.Name}}, version {{.Version}} */
+func init() {
+    Migrations.MustRegister(
+        func(ctx context.Context, database *bun.DB) error {
+            return nil
+        },
+        func(ctx context.Context, database *bun.DB) error {
+            return nil
+        },
+    )
+}
+```
+
+```bash
+go run . db:create --template .dev/migration.go.tmpl add_invoice_index
+```
+
 ## Table names
 
 The two tables bun keeps, the applied migrations and the migration lock, are named by two `.env` keys the module declares, one pair for every command of the process, every migration context included:
@@ -116,7 +154,7 @@ The keys are the one source of the names: `ModuleConfig.KeyDefaults{MigrationsTa
 
 ## Commands
 
-All commands accept the standard Melody output flags. Under `--format=json` a command accumulates its output and renders one machine-readable JSON envelope on a single line — the failure included — instead of the plain-text output; `--format=json-pretty` renders the same document indented for reading by hand, and `--verbose` and `--no-color` shape the plain-text output alone. The per-query lines a migration prints through `RunQueries` (or `Up` / `Down`) follow the same flags: the command hands its posture to the migrations through the context the migrator passes them, so **pass the context you are given** on to `RunQueries` itself: the skeleton `db:create` writes is bun's default template, since the command passes no `WithGoTemplate` option, and it runs no query and prints its own line to standard output. The `RunnerOptions` it takes is the migration's own say: `RunnerOptions{}` prints as the command prints, a `Writer` replaces the command's, and `NoColor: true` prints plain under a
+All commands accept the standard Melody output flags. Under `--format=json` a command accumulates its output and renders one machine-readable JSON envelope on a single line — the failure included — instead of the plain-text output; `--format=json-pretty` renders the same document indented for reading by hand, and `--verbose` and `--no-color` shape the plain-text output alone. The per-query lines a migration prints through `RunQueries` (or `Up` / `Down`) follow the same flags: the command hands its posture to the migrations through the context the migrator passes them, so **pass the context you are given** on to `RunQueries` itself: the skeleton `db:create` writes without `--template` is bun's default template, and it runs no query and prints its own line to standard output. The `RunnerOptions` it takes is the migration's own say: `RunnerOptions{}` prints as the command prints, a `Writer` replaces the command's, and `NoColor: true` prints plain under a
 colour posture, while nothing turns colour on under `--no-color`. A migration that drops the context prints to standard output, and under `--format=json` those lines land in the middle of the document, so a migration that runs under the command passes its context on.
 
 The JSON document therefore carries every block the command produces at any verbosity: `--verbose` never shapes it. Its keys are stable — `data.details`, `data.migrations.applied`, `data.migrations.pending`, `data.migrations.rolledBack`, `data.migrations.ranNotRecorded`, `data.database`, `data.files`, `data.messages` — and are not the headings the text blocks print. `data.database.database` is JSON `null` when the connection reports no current database, where the text block renders `<null>`. One consequence is worth knowing: a JSON run performs the database-identity query a text run only performs under `--verbose`.

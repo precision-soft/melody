@@ -567,7 +567,6 @@ func (instance *ridingRecordingStorage) RidesTransactionOf(origin *bun.DB) bool 
     return instance.rides
 }
 
-/* the worker is wedged on an unbound entry first, so a second delegate call before Save returns can only be the synchronous path */
 func TestAsyncStorage_SaveWithABoundDatabaseGoesThroughTheDelegateSynchronously(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
 
@@ -597,6 +596,47 @@ func TestAsyncStorage_SaveWithABoundDatabaseGoesThroughTheDelegateSynchronously(
     }
 }
 
+type originRidingRecordingStorage struct {
+    *recordingStorage
+    origin *bun.DB
+}
+
+func (instance *originRidingRecordingStorage) RidesTransactionOf(origin *bun.DB) bool {
+    return instance.origin == origin
+}
+
+func TestAsyncStorage_ABoundSaveRidesItsDelegatesTransactionBehindAnotherDatabasesOne(t *testing.T) {
+    installDefaultAsyncStorageLogger(t)
+
+    auditDatabase := newTestDatabase()
+    businessDatabase := newTestDatabase()
+
+    delegate := &originRidingRecordingStorage{recordingStorage: newRecordingStorage(), origin: auditDatabase}
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+
+    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}); nil != saveErr {
+        t.Fatalf("unbound save: %v", saveErr)
+    }
+
+    <-delegate.entered
+
+    nestedContext := withTransactionForDatabase(withTransactionForDatabase(context.Background(), auditDatabase, auditDatabase), businessDatabase, businessDatabase)
+
+    if saveErr := storage.Save(nestedContext, "melody_audit", []Entry{Entry{Entity: "bound"}}); nil != saveErr {
+        t.Fatalf("bound save: %v", saveErr)
+    }
+
+    if 1 != delegate.count() {
+        t.Fatalf("expected the save to ride the audit database's transaction behind the business one, got %d", delegate.count())
+    }
+
+    close(delegate.release)
+
+    if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+}
+
 func TestAsyncStorage_OverflowAttemptsEveryEntryAndCountsEachRefusal(t *testing.T) {
     delegate := newRecordingStorage()
     logger := &capturingLogger{}
@@ -609,7 +649,6 @@ func TestAsyncStorage_OverflowAttemptsEveryEntryAndCountsEachRefusal(t *testing.
 
     <-delegate.entered
 
-    /* one slot is free: of three entries in one call the first is queued and the two behind it are refused, each dead-lettered on its own */
     saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "buffered", Operation: "insert"}, Entry{Entity: "user", EntityId: "dropped-1", Operation: "insert"}, Entry{Entity: "user", EntityId: "dropped-2", Operation: "insert"}})
     if false == errors.Is(saveErr, ErrAsyncStorageQueueFull) {
         t.Fatalf("expected ErrAsyncStorageQueueFull, got: %v", saveErr)
@@ -719,7 +758,6 @@ func TestAsyncStorage_CloseAbandonsADelegateThatIgnoresTheCancellationAfterASeco
 
 func TestAsyncStorage_CloseAbandonsAFileStorageParkedOnAFifo(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
-    /* a fifo with no reader parks the delegate inside the open itself, the shape of a real file backend that stopped answering */
     fifo := filepath.Join(t.TempDir(), "audit.fifo")
     if mkfifoErr := syscall.Mkfifo(fifo, 0o600); nil != mkfifoErr {
         t.Fatalf("mkfifo: %v", mkfifoErr)
@@ -1267,7 +1305,6 @@ func TestAsyncStorage_CloseWithContext_ACancellationDuringTheDrainEndsIt(t *test
         t.Fatalf("expected the save in hand counted outstanding, got %v", closeErr)
     }
 
-    /* the drain grace is two seconds; a close that returned well under it returned on the cancellation, not on the timer */
     if time.Second <= elapsed {
         t.Fatalf("expected the close to return on the cancellation, it took %s", elapsed)
     }
@@ -1292,7 +1329,6 @@ func TestAsyncStorage_CloseWithContext_ACancellationDuringTheCancellationGraceEn
 
     closeContext, cancel := context.WithCancel(contextGivingEachStretch(t, 300*time.Millisecond))
     go func() {
-        /* inside the second stretch: after the 300 ms drain grace, before its 300 ms cancellation grace ends */
         time.Sleep(450 * time.Millisecond)
         cancel()
     }()
@@ -1326,7 +1362,6 @@ func TestAsyncStorage_CloseCountsWhatTheDelegateStoredAfterTheCancellation(t *te
         t.Fatalf("the second entry was not queued: %v", saveErr)
     }
 
-    /* released inside the second stretch: after the 200 ms drain grace, before its 200 ms cancellation grace ends */
     go func() {
         time.Sleep(300 * time.Millisecond)
         close(ignoring.release)
@@ -1867,7 +1902,6 @@ func (instance *earlyDeadlineContext) Value(key any) any {
     return nil
 }
 
-/* the declared deadline that gives each stretch 400ms, which the wedged-close cases cut at the instants they name */
 const wedgedCloseDeadline = 400 * time.Millisecond * 16 / 7
 
 func closeWedgedStorageUnder(t *testing.T, buildCloseContext func() context.Context) error {
@@ -1891,7 +1925,6 @@ func closeWedgedStorageUnder(t *testing.T, buildCloseContext func() context.Cont
 func TestAsyncStorage_ADeadlineReachedDuringTheCancellationStretchIsReportedAbandoned(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
 
-    /* both stretches take the 400ms grace; the deadline lands halfway through the second, 200ms clear of either end */
     closeErr := closeWedgedStorageUnder(t, func() context.Context {
         return newEarlyDeadlineContext(wedgedCloseDeadline, 600*time.Millisecond)
     })
@@ -1910,7 +1943,6 @@ func TestAsyncStorage_ADeadlineReachedDuringTheCancellationStretchIsReportedAban
 func TestAsyncStorage_ADeadlineReadyWithTheCancellationTimerIsTheCause(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
 
-    /* the deadline lands halfway through the second 400ms stretch, but Done never answers, so the stretch's own timer ends the wait */
     closeErr := closeWedgedStorageUnder(t, func() context.Context {
         return newSilentDeadlineContext(wedgedCloseDeadline, 600*time.Millisecond)
     })
@@ -1926,7 +1958,6 @@ func TestAsyncStorage_ADeadlineReadyWithTheCancellationTimerIsTheCause(t *testin
 func TestAsyncStorage_ADeadlineReachedDuringTheDrainIsReportedAsTheBudgetSpent(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
 
-    /* the deadline lands a quarter of the way through the 400ms drain */
     closeErr := closeWedgedStorageUnder(t, func() context.Context {
         return newEarlyDeadlineContext(wedgedCloseDeadline, 100*time.Millisecond)
     })

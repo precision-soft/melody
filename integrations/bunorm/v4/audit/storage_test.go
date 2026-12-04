@@ -2,6 +2,7 @@ package audit
 
 import (
     "context"
+    "database/sql"
     "encoding/json"
     "errors"
     "os"
@@ -11,8 +12,12 @@ import (
     "testing"
     "time"
 
-    "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
+
+    "github.com/precision-soft/melody/integrations/bunorm/v4"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func TestWithDatabase_BindsHandleForRecorder(t *testing.T) {
@@ -166,6 +171,29 @@ func TestDatabaseFromContext_TrackerBindingIsIgnoredByAnotherDatabase(t *testing
     }
 }
 
+func TestDatabaseFromContext_FindsItsOwnDatabasesTransactionBehindAnotherDatabasesOne(t *testing.T) {
+    businessDatabase := newTestDatabase()
+    auditDatabase := newTestDatabase()
+    unboundDatabase := newTestDatabase()
+
+    auditTransaction := newTestDatabase()
+    businessTransaction := newTestDatabase()
+
+    nestedContext := withTransactionForDatabase(withTransactionForDatabase(context.Background(), auditTransaction, auditDatabase), businessTransaction, businessDatabase)
+
+    if bun.IDB(auditTransaction) != databaseFromContext(nestedContext, auditDatabase) {
+        t.Fatalf("expected the audit database's transaction found behind the business one")
+    }
+
+    if bun.IDB(businessTransaction) != databaseFromContext(nestedContext, businessDatabase) {
+        t.Fatalf("expected the innermost transaction for its own database")
+    }
+
+    if bun.IDB(unboundDatabase) != databaseFromContext(nestedContext, unboundDatabase) {
+        t.Fatalf("expected a database without a transaction to keep its own handle")
+    }
+}
+
 func TestBunStorage_SaveRefusesATableTheGrammarDoesNotAllow(t *testing.T) {
     storage := NewBunStorage(newTestDatabase())
 
@@ -312,5 +340,63 @@ func TestFileStorage_LeavesOutAnIdTheStorageNeverAssigned(t *testing.T) {
     decodedEntry, _ := readFileStorageLine(t, path)["entry"].(map[string]any)
     if _, present := decodedEntry["id"]; true == present {
         t.Fatalf("expected no id key for an entry no storage numbered, got %v", decodedEntry)
+    }
+}
+
+func TestWithDatabase_ATransactionBoundByHandIsJoinedByTheUnitOfWork(t *testing.T) {
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+
+    callerTransaction, beginErr := database.BeginTx(context.Background(), nil)
+    if nil != beginErr {
+        t.Fatalf("begin: %v", beginErr)
+    }
+    defer func() {
+        _ = callerTransaction.Rollback()
+    }()
+
+    handBound := auditTestRuntime(WithDatabase(context.Background(), callerTransaction))
+
+    if _, isTransaction := bunorm.Executor(handBound, database).(bun.Tx); false == isTransaction {
+        t.Fatalf("expected Executor to answer the transaction bound by hand")
+    }
+
+    runErr := bunorm.RunInTransaction(handBound, database.WithNamedArg("tenant", 7), bunorm.TransactionOptions{}, func(containercontract.Runtime) error {
+        return nil
+    })
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if 1 != scripted.begins || 0 != scripted.commits {
+        t.Fatalf("expected the unit to join the hand-bound transaction, got %d begins and %d commits", scripted.begins, scripted.commits)
+    }
+}
+
+func TestBunStorage_OverATwinInsideAUnitWritesThroughTheTwinsBuilder(t *testing.T) {
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    originHook := &countingInsertQueryHook{}
+    database.AddQueryHook(originHook)
+
+    twin := bun.NewDB(database.DB, mysqldialect.New())
+    twinHook := &countingInsertQueryHook{}
+    twin.AddQueryHook(twinHook)
+
+    storage := NewBunStorage(twin)
+
+    runErr := bunorm.RunInTransaction(auditTestRuntime(context.Background()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+        return storage.Save(transactionRuntime.Context(), "account_audit", []Entry{{Entity: "parityAccount", EntityId: "1", Operation: OperationInsert}})
+    })
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if 1 != twinHook.queries || 0 != originHook.queries {
+        t.Fatalf("expected the twin's hook to see the audit write and the origin's none, got twin %d origin %d", twinHook.queries, originHook.queries)
+    }
+
+    if 1 != scripted.begins || 1 != scripted.commits {
+        t.Fatalf("expected the write inside the unit, got %d begins and %d commits", scripted.begins, scripted.commits)
     }
 }

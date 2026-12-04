@@ -1398,3 +1398,13 @@ func TestCipher_TheInterfaceHasNoKeyIdTwins(t *testing.T) {
         t.Fatalf("encrypt: %v", sealErr)
     }
 }
+
+func TestSealColumnValue_AChainMalformedAfterConstructionAnswersItsOwnRefusal(t *testing.T) {
+    cycling := &unwrappingCipher{}
+    cycling.inner = &unwrappingCipher{inner: cycling}
+
+    _, sealErr := sealColumnValue(cycling, "<ENC>\x00gcm9\x00v1:zzz", false)
+    if nil == sealErr || false == strings.Contains(sealErr.Error(), "encrypt cipher chain unwraps back to a cipher already in the chain") {
+        t.Fatalf("expected the chain's own refusal, got: %v", sealErr)
+    }
+}

@@ -2,11 +2,14 @@ package bunorm
 
 import (
     "context"
+    "database/sql"
+    "database/sql/driver"
     "errors"
     "sync"
     "testing"
 
     "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -145,4 +148,136 @@ type errorOnlyLogger struct {
 
 func (instance *errorOnlyLogger) Enabled(level loggingcontract.Level) bool {
     return loggingcontract.LevelError == level
+}
+
+type recordingTransactionJournal struct {
+    mutex       sync.Mutex
+    events      []string
+    options     []driver.TxOptions
+    beginErr    error
+    commitErr   error
+    rollbackErr error
+}
+
+func (instance *recordingTransactionJournal) record(event string) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.events = append(instance.events, event)
+}
+
+func (instance *recordingTransactionJournal) recorded() []string {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return append([]string(nil), instance.events...)
+}
+
+type recordingTransactionConnector struct {
+    journal *recordingTransactionJournal
+}
+
+func (instance *recordingTransactionConnector) Connect(context.Context) (driver.Conn, error) {
+    return &recordingTransactionConnection{journal: instance.journal}, nil
+}
+
+func (instance *recordingTransactionConnector) Driver() driver.Driver {
+    return recordingTransactionDriver{}
+}
+
+type recordingTransactionDriver struct{}
+
+func (instance recordingTransactionDriver) Open(string) (driver.Conn, error) {
+    return nil, errors.New("the recording driver opens only through its connector")
+}
+
+type recordingTransactionConnection struct {
+    journal *recordingTransactionJournal
+}
+
+func (instance *recordingTransactionConnection) Prepare(string) (driver.Stmt, error) {
+    return nil, errors.New("the recording connection prepares no statements")
+}
+
+func (instance *recordingTransactionConnection) Close() error {
+    return nil
+}
+
+func (instance *recordingTransactionConnection) Begin() (driver.Tx, error) {
+    return instance.BeginTx(context.Background(), driver.TxOptions{})
+}
+
+func (instance *recordingTransactionConnection) BeginTx(_ context.Context, options driver.TxOptions) (driver.Tx, error) {
+    if nil != instance.journal.beginErr {
+        return nil, instance.journal.beginErr
+    }
+
+    instance.journal.mutex.Lock()
+    instance.journal.options = append(instance.journal.options, options)
+    instance.journal.mutex.Unlock()
+
+    instance.journal.record("begin")
+
+    return &recordingTransaction{journal: instance.journal}, nil
+}
+
+func (instance *recordingTransactionConnection) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+    return nil, errors.New("the recording connection answers no query: " + query)
+}
+
+func (instance *recordingTransactionConnection) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+    instance.journal.record("exec " + query)
+
+    return driver.RowsAffected(1), nil
+}
+
+type recordingTransaction struct {
+    journal *recordingTransactionJournal
+}
+
+func (instance *recordingTransaction) Commit() error {
+    if nil != instance.journal.commitErr {
+        instance.journal.record("commit refused")
+
+        return instance.journal.commitErr
+    }
+
+    instance.journal.record("commit")
+
+    return nil
+}
+
+func (instance *recordingTransaction) Rollback() error {
+    instance.journal.record("rollback")
+
+    return instance.journal.rollbackErr
+}
+
+func newRecordingTransactionDatabase() (*bun.DB, *recordingTransactionJournal) {
+    journal := &recordingTransactionJournal{}
+
+    return bun.NewDB(sql.OpenDB(&recordingTransactionConnector{journal: journal}), mysqldialect.New()), journal
+}
+
+type countingQueryHook struct {
+    mutex   sync.Mutex
+    queries []string
+}
+
+func (instance *countingQueryHook) BeforeQuery(ctx context.Context, event *bun.QueryEvent) context.Context {
+    return ctx
+}
+
+func (instance *countingQueryHook) AfterQuery(_ context.Context, event *bun.QueryEvent) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.queries = append(instance.queries, event.Query)
+}
+
+func (instance *countingQueryHook) seen() []string {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return append([]string(nil), instance.queries...)
 }

@@ -45,8 +45,14 @@ Pass `""` as the id to let the `Tracker` derive it from the model's bun primary 
 > is available when you already hold before/after yourself; wrap the context in `audit.WithDatabase(ctx, tx)`
 > to have those calls write the audit entry through your own unit-of-work transaction, keeping it atomic
 > with the data change. The two doors are **alternatives**: a `Tracker` refuses a context that carries a
-> caller-made `WithDatabase` binding, because running its own transaction inside yours does not compose —
-> it deadlocks the pool — and the refusal names the `Recorder` path to take instead.
+> caller-made `WithDatabase` binding anywhere in the context, a unit of another database on top of it
+> included, because running its own transaction inside yours does not compose — it deadlocks the pool —
+> and the refusal names the `Recorder` path to take instead.
+> Inside a unit of `bunorm.RunInTransaction` neither binding is needed: a `Tracker` over the unit's
+> database, recognised by its connection pool, joins the unit's transaction, the unit deciding the commit,
+> and a `Recorder` writes through it. A `Tracker` joined to a unit commits or rolls back with that unit:
+> its own failure does not undo the unit unless the unit returns it, so a unit that swallows the
+> `Tracker`'s error commits the data change without its audit entry.
 
 ### Actor
 

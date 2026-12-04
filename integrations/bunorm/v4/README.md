@@ -214,6 +214,34 @@ splitter := melodybunorm.NewReadWriteSplitter(registry, ManagerPrimaryName, melo
 })
 ```
 
+## Transactions
+
+`RunInTransaction(runtimeInstance, database, TransactionOptions{}, unitOfWork)` runs a unit of work in a transaction begun on `database` under the runtime's context, and hands the unit a runtime that carries it. A repository queries through `Executor(runtimeInstance, database)`, which answers the transaction the runtime carries for that database and the database itself outside a unit, so a repository called inside a unit rides the unit's connection instead of waiting on the pool for a second one: with every pooled connection held by a transaction waiting that way, an application deadlocks on itself.
+
+```go
+func (instance *InvoiceRepository) Save(runtimeInstance containercontract.Runtime, invoice *Invoice) error {
+    _, insertErr := melodybunorm.Executor(runtimeInstance, instance.database).NewInsert().Model(invoice).Exec(runtimeInstance.Context())
+
+    return insertErr
+}
+
+runErr := melodybunorm.RunInTransaction(runtimeInstance, database, melodybunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+    if saveErr := invoices.Save(transactionRuntime, invoice); nil != saveErr {
+        return saveErr
+    }
+
+    return ledger.Record(transactionRuntime, invoice)
+})
+```
+
+- The unit's nil commits; an error rolls back and is answered as the unit gave it, a failed rollback joined to it; a panic rolls back and is raised again with its own value.
+- A call under a runtime that already carries a transaction of the same database joins it: no begin and no commit, the outermost unit decides, so an inner unit answering nil commits nothing on its own. There is no savepoint: an inner failure the outer unit swallows still commits the inner unit's writes.
+- A transaction of another database is not joined: the call begins its own, and the first database's transaction stays reachable through `Executor` inside it. The two commit one after the other, not atomically.
+- `TransactionOptions{Isolation, ReadOnly}` is handed to the driver; the zero value is the driver's default. A joined call asking another isolation, or read-only of a writable transaction, is refused naming the field.
+- A database is recognised by its connection pool, the `*sql.DB` under the `*bun.DB`: a clone such as `database.WithNamedArg(...)`, a second `*bun.DB` over the same pool and a transaction bound by hand through `audit.WithDatabase(ctx, tx)` are all the same database, so they join the unit's transaction instead of waiting on the pool. `Executor` for a clone or a second `*bun.DB`, a hand-bound transaction's included, answers a handle whose queries that database builds and runs on the unit's transaction: its named arguments apply to every query, its query hooks fire for the builders and `ExecContext`, and raw `QueryContext` and `QueryRowContext` fire no query hook of either database, since bun runs them on the `*sql.Tx` itself. That handle refuses `BeginTx` and `RunInTx`, whose `bun.Tx` would be built by the database that began the transaction and drop the asking database's named arguments and hooks; a nested unit is `RunInTransaction` under the unit's runtime.
+- The runtime a unit receives must not outlive the unit. Under a runtime kept past its unit, `RunInTransaction` refuses with `ErrUnitOfWorkEnded` and runs nothing, and `Executor` still answers the ended transaction, so every statement through it fails with `sql.ErrTxDone` instead of falling back to the database. A transaction bound by hand has no unit to mark it ended, so it must not outlive its own commit or rollback: under it `RunInTransaction` joins and every statement fails with `sql.ErrTxDone`.
+- The audit package reads the same binding: inside a unit, `audit.Tracker` joins the unit's transaction of its own database and a `Recorder` writes its entries through it. A `Tracker` or a `BunStorage` over a clone or a second `*bun.DB` of the unit's pool writes through the handle `Executor` answers for it, so its own named arguments and hooks apply.
+
 ## Dialect providers
 
 - MySQL provider: [`../mysql/v4/`](../mysql/v4/)

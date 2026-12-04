@@ -17,7 +17,6 @@ import (
     "github.com/uptrace/bun"
 )
 
-/* the --mode flag of the bulk command and its three values; decrypt rewrites every processed column as plaintext */
 const (
     EncryptDatabaseModeFlagName  = "mode"
     EncryptDatabaseModeEncrypt   = "encrypt"
@@ -25,7 +24,7 @@ const (
     EncryptDatabaseModeDecrypt   = "decrypt"
 )
 
-/* EncryptDatabaseCommandConfig declares what the bulk command runs against beside its cipher: exactly one of Database, a prebuilt handle, and DatabaseResolver, run at the first command run under the run's runtime and memoized on success, a failure returned from the run and retried on the next one, so a registry-backed database is opened once the container is booted; both or neither is refused naming the two fields. CommandName names the command, melody:encrypt:database when left out, so a multi-context binary exposes one per compartment. */
+/* EncryptDatabaseCommandConfig declares what the bulk command runs against beside its cipher: exactly one of Database, a prebuilt handle, and DatabaseResolver, run at the first command run under the run's runtime and memoized on success, a failure returned from the run and retried on the next one; both or neither is refused naming the two fields. CommandName names the command, melody:encrypt:database when left out. */
 type EncryptDatabaseCommandConfig struct {
     Database         *bun.DB
     DatabaseResolver func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
@@ -35,11 +34,13 @@ type EncryptDatabaseCommandConfig struct {
     SealBindings []SealBindingConfig
 }
 
-/* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; a nil or typed-nil cipher and a config with both or neither database field panic, and so does a Database that is not a MySQL dialect, at construction. */
+/* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; a nil or typed-nil cipher, a cipher whose Unwrap chain cycles or runs past eight links, and a config with both or neither database field panic, and so does a Database that is not a MySQL dialect, at construction. */
 func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfig) *EncryptDatabaseCommand {
     if true == isNilCipher(cipher) {
         exception.Panic(exception.NewError("encrypt database command cipher is nil", map[string]any{"argument": "cipher"}, nil))
     }
+
+    refuseMalformedCipherChain(cipher, map[string]any{"argument": "cipher"})
 
     if (nil == config.Database) == (nil == config.DatabaseResolver) {
         exception.Panic(
@@ -96,7 +97,7 @@ type EncryptDatabaseCommand struct {
     resolveMutex        sync.Mutex
 }
 
-/* resolveMigrator runs the resolver under the lock, so racing runs cannot each open a database and leak the loser's pool; a success is memoized and a failure is retried on the next run. */
+/* the resolver runs under the lock, so racing runs cannot each open a pool and leak the loser's */
 func (instance *EncryptDatabaseCommand) resolveMigrator(runtimeInstance containercontract.Runtime) (*Migrator, error) {
     instance.resolveMutex.Lock()
     defer instance.resolveMutex.Unlock()
@@ -152,7 +153,7 @@ func (instance *EncryptDatabaseCommand) Run(
         Deterministic: commandContext.Bool("deterministic"),
     }
 
-    /* the flag is named in the message, since the exit line does not print the cause */
+    /* named in the message, since the exit line does not print the cause */
     if _, batchSizeErr := resolveBatchSize(specification); nil != batchSizeErr {
         return exception.NewError(
             "--batch must be at least 1; zero selects the default",
@@ -170,7 +171,7 @@ func (instance *EncryptDatabaseCommand) Run(
         return migratorErr
     }
 
-    /* refused here naming the missing flags, since the migrator's own refusal travels as a cause the terminal does not print; an empty value counts as missing */
+    /* named here, since the exit line does not print the migrator's refusal */
     if "" == specification.Table || "" == specification.PrimaryKey || false == everyColumnNamed(specification.Columns) {
         return exception.NewError("--table, --primary-key and at least one --column are required, none of them empty", map[string]any{"table": specification.Table, "primaryKey": specification.PrimaryKey, "columns": specification.Columns}, nil)
     }
@@ -194,7 +195,7 @@ func (instance *EncryptDatabaseCommand) Run(
 
     specification.SealBindings = sealBindings
 
-    /* both writing modes size their columns inside the run, since a non-strict sql_mode keeps an overflowing ciphertext that never authenticates; decrypting only shortens a value, so it needs no room */
+    /* a non-strict sql_mode keeps an overflowing ciphertext; decrypting only shortens a value */
     var stats migrateStats
     var runErr error
 
@@ -212,13 +213,12 @@ func (instance *EncryptDatabaseCommand) Run(
     processed := stats.rows
 
     if nil != runErr {
-        /* the refusal's reason lives in the cause chain, which the exit line does not print, so it goes to the error stream escaped, since a driver refusal echoes its values */
+        /* the exit line does not print the cause; escaped, since a driver refusal echoes its values */
         _, _ = fmt.Fprintln(
             commandErrorWriter(commandContext),
             escapeControlCharacters("encrypt database migration failed: "+readableCauseChain(exception.BuildCauseChain(runErr, exception.DefaultCauseChainDepth)), false),
         )
 
-        /* the rows already converted travel with the error, since they are what says what a re-run costs */
         return exception.NewError(
             "encrypt database migration failed",
             map[string]any{"table": specification.Table, "mode": mode, "processedRows": processed},
@@ -226,10 +226,8 @@ func (instance *EncryptDatabaseCommand) Run(
         )
     }
 
-    /* the record keys the bound columns as the run resolved them against the schema, the spelling the run's errors after the judge use; the table is the operator's, which the judge does not respell */
     recorded := stats.specification
 
-    /* the run's result is in the database, so the operator reads on the command's own stream that it landed and on what */
     _, _ = fmt.Fprintln(
         commandWriter(commandContext),
         escapeControlCharacters(fmt.Sprintf("encrypt database migration finished: table %s, mode %s, %d rows", recorded.Table, mode, processed), false),
@@ -252,7 +250,6 @@ func (instance *EncryptDatabaseCommand) Run(
     return nil
 }
 
-/* resolveSealBindings binds each --column whose label is declared: the label --seal-binding names for it, <table>.<column> otherwise; a column with no declared label runs unbound. A pair that is not column=label, a column that is not one of --column or named twice, and a label the command was not handed are refused naming the flag before any query, since an unbound column run bound would write seals its plain type refuses. */
 func (instance *EncryptDatabaseCommand) resolveSealBindings(table string, columns []string, flagValues []string) (map[string]ColumnSealBinding, error) {
     listed := make(map[string]bool, len(columns))
     for _, column := range columns {
@@ -278,7 +275,6 @@ func (instance *EncryptDatabaseCommand) resolveSealBindings(table string, column
             return nil, exception.NewError("--seal-binding names a label that is not a declared seal binding of this command", map[string]any{"sealBinding": flagValue, "label": label}, nil)
         }
 
-        /* the flag is for a table spelled otherwise than its label; a column whose own <table>.<column> is declared is bound by that declaration alone */
         if canonical := table + "." + column; canonical != label {
             if _, declared := instance.sealBindingsByLabel[canonical]; true == declared {
                 return nil, exception.NewError("--seal-binding names a label other than the column's own declared seal binding", map[string]any{"sealBinding": flagValue, "declared": canonical}, nil)
@@ -304,7 +300,7 @@ func (instance *EncryptDatabaseCommand) resolveSealBindings(table string, column
 
         bindingConfig, declared := instance.sealBindingsByLabel[label]
         if false == declared {
-            /* MySQL folds the case of a column name, the label does not: a --column spelled with another case would run unbound without a word */
+            /* MySQL folds the case of a column name, the label does not */
             if foldedLabel := instance.declaredLabelFolding(label); "" != foldedLabel {
                 return nil, exception.NewError("--table and --column differ only by case from a declared seal binding; spell them as the label does", map[string]any{"column": column, "sealBinding": foldedLabel}, nil)
             }
@@ -322,7 +318,6 @@ func (instance *EncryptDatabaseCommand) resolveSealBindings(table string, column
     return bindings, nil
 }
 
-/* declaredLabelFolding answers the declared label equal to the given one under case folding, empty when none is */
 func (instance *EncryptDatabaseCommand) declaredLabelFolding(label string) string {
     for declared := range instance.sealBindingsByLabel {
         if true == strings.EqualFold(declared, label) {
@@ -333,7 +328,6 @@ func (instance *EncryptDatabaseCommand) declaredLabelFolding(label string) strin
     return ""
 }
 
-/* isNilSealBindingReference answers true for a typed nil behind the interface too, whose SealBinding would panic */
 func isNilSealBindingReference(reference SealBindingReference) bool {
     if nil == reference {
         return true
@@ -344,7 +338,6 @@ func isNilSealBindingReference(reference SealBindingReference) bool {
     return reflect.Pointer == reflected.Kind() && true == reflected.IsNil()
 }
 
-/* boundLabels answers the label each bound column ran under, empty when the run bound none, so the closing record tells a bound run from an unbound one */
 func boundLabels(sealBindings map[string]ColumnSealBinding) map[string]string {
     labels := make(map[string]string, len(sealBindings))
     for column, columnBinding := range sealBindings {
@@ -362,7 +355,6 @@ func batchSizeOf(flagValue int) bound.Count {
     return bound.Of(flagValue)
 }
 
-/* commandWriter is the stream a success is reported on: the command's writer, and standard output for one left nil, a typed nil included */
 func commandWriter(commandContext *clicontract.CommandContext) io.Writer {
     if false == isNilWriter(commandContext.Writer) {
         return commandContext.Writer
@@ -371,7 +363,6 @@ func commandWriter(commandContext *clicontract.CommandContext) io.Writer {
     return os.Stdout
 }
 
-/* commandErrorWriter is the stream a failure is reported on: the command's error writer, which the engine defaults to standard error, and standard error itself for one left nil, a typed nil included, as the engine reads it */
 func commandErrorWriter(commandContext *clicontract.CommandContext) io.Writer {
     if false == isNilWriter(commandContext.ErrWriter) {
         return commandContext.ErrWriter
@@ -380,7 +371,6 @@ func commandErrorWriter(commandContext *clicontract.CommandContext) io.Writer {
     return os.Stderr
 }
 
-/* isNilWriter answers true for a typed nil behind the interface too, so a nil buffer set as the error writer falls back to standard error rather than panicking at the first write */
 func isNilWriter(writer io.Writer) bool {
     if nil == writer {
         return true
@@ -395,7 +385,6 @@ func isNilWriter(writer io.Writer) bool {
     }
 }
 
-/* readableCauseChain joins the chain's links for a terminal, leaving out a link the previous one already ends with, as an *fs.PathError ends with the errno it wraps */
 func readableCauseChain(linkList []string) string {
     partList := make([]string, 0, len(linkList))
 
@@ -415,7 +404,6 @@ func readableCauseChain(linkList []string) string {
 
 var _ clicontract.Command = (*EncryptDatabaseCommand)(nil)
 
-/* everyColumnNamed answers whether the column list holds at least one entry and no empty one */
 func everyColumnNamed(columnList []string) bool {
     if 0 == len(columnList) {
         return false

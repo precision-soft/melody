@@ -42,7 +42,7 @@ var reportableSealFormatPattern = regexp.MustCompile(`^[a-z0-9]{1,16}$`)
 
 /* EncryptOptions is what one seal declares beside its plaintext. */
 type EncryptOptions struct {
-    /* KeyId names the key the value is sealed under; left out, the provider's current key, the reading every Cipher implementation gives it, since the column types and the Migrator seal with it left out. */
+    /* KeyId names the key the value is sealed under; left out, the provider's current key. */
     KeyId string
 }
 
@@ -75,7 +75,7 @@ type aes256Cipher struct {
     materialByKeyId map[string]*keyMaterial
 }
 
-/* keyMaterial memoizes, per key id, the AEAD and the two sub-keys the deterministic nonces of an unbound and of a bound seal are taken under. The key bytes are compared on every read, because a KeyProvider may answer different bytes under the same id. Entries are never evicted, so a provider that rotates to new key ids keeps every retired key resident for the life of the cipher. */
+/* memoized per key id and checked against the key bytes on every read, since a provider may answer other bytes under one id; never evicted */
 type keyMaterial struct {
     key           []byte
     gcm           cipher.AEAD
@@ -137,7 +137,7 @@ func (instance *aes256Cipher) EncryptDeterministic(plaintext string, options Enc
     return instance.sealDeterministic(plaintext, instance.sealKeyId(options))
 }
 
-/* sealDeterministic asks one question more than isPassThroughCiphertext: a random-nonce seal authenticates but is a value CiphertextCandidates never produces, so it is converted in place under its own key id, while a deterministic seal passes through whatever key it carries. */
+/* a random-nonce seal is converted in place under its own key id; a deterministic one passes through */
 func (instance *aes256Cipher) sealDeterministic(plaintext string, keyId string) (string, error) {
     opened, sealed := instance.authenticatedSeal(plaintext)
     if false == sealed {
@@ -158,7 +158,7 @@ type openedSeal struct {
     format        string
 }
 
-/* authenticatedSeal is the write side's classification: every failure answers "not a seal", so a marker-shaped string is read as application data (see isPassThroughCiphertext). */
+/* every failure answers "not a seal", so a marker-shaped string is application data */
 func (instance *aes256Cipher) authenticatedSeal(value string) (openedSeal, bool) {
     if false == hasEncryptionMarker(value) {
         return openedSeal{}, false
@@ -172,7 +172,6 @@ func (instance *aes256Cipher) authenticatedSeal(value string) (openedSeal, bool)
     return opened, true
 }
 
-/* openUnboundSeal opens a gcm1 seal and reads its mode back, the one classification behind the write side's authenticatedSeal and the bound reader's admission of an unbound seal */
 func (instance *aes256Cipher) openUnboundSeal(value string) (openedSeal, error) {
     opened, openErr := instance.openSeal(value)
     if nil != openErr {
@@ -198,12 +197,11 @@ type openedBody struct {
     associatedData []byte
 }
 
-/* openSeal is the opener behind both sides for an unbound seal. The caller establishes the marker first, since the write side reads its absence as "not a seal" and the read side as plaintext to pass through. */
 func (instance *aes256Cipher) openSeal(encoded string) (openedBody, error) {
     return instance.openSealUnder(encoded, nil)
 }
 
-/* openSealUnder opens a gcm1 seal with no associated data when binding is nil, and a gcm2 seal under the binding's associated data otherwise; GCM cannot tell a seal relocated from another binding from a damaged one, so both answer the same error naming the key id and the binding */
+/* GCM cannot tell a seal relocated from another binding from a damaged one, so both answer one error */
 func (instance *aes256Cipher) openSealUnder(encoded string, binding *sealBinding) (openedBody, error) {
     prefix := markerPrefix
     if nil != binding {
@@ -278,7 +276,7 @@ func (instance *aes256Cipher) Decrypt(encoded string) (string, error) {
     return opened.plaintext, nil
 }
 
-/* valueSealer is the door the column types and the Migrator seal through. A value is always sealed as data, even when it is itself one of this cipher's seals: a column an attacker can write and later read back in the clear would otherwise hand back the plaintext of any seal of the compartment, from any row, column or table. The Migrator classifies the STORED value through authenticatedSeal and seals the value it decrypted through sealValueWithKeyId, so nothing it re-writes is inspected for being a seal. A Cipher implemented outside this package does not carry the door, so a column type over it refuses a value carrying the encryption marker instead of risking a bare seal: a wrapper's Encrypt may hand such a value back as it came. */
+/* a value is always sealed as data, even a seal: a column an attacker writes and reads back would otherwise decrypt any seal of the compartment */
 type valueSealer interface {
     sealValue(plaintext string, deterministic bool) (string, error)
 
@@ -295,20 +293,16 @@ func (instance *aes256Cipher) sealValueWithKeyId(plaintext string, keyId string,
     return instance.seal(plaintext, keyId, deterministic)
 }
 
-/* sealBinding is a declared binding as a column reads it: the label its seals are bound to, and whether the column refuses a value that is not bound to it */
 type sealBinding struct {
     label         string
     refuseUnbound bool
 }
 
-/* bindingSealer is the door a bound column type seals, opens and looks up through, carried by the package cipher and the fake; a Cipher implemented outside the package does not carry it, and a bound column over one is refused, since sealing unbound would drop the binding without a word */
 type bindingSealer interface {
     sealBoundValue(plaintext string, binding sealBinding, deterministic bool) (string, error)
 
-    /* sealBoundValueWithKeyId is the Migrator's door: a value re-sealed under the binding keeps the key it was read under, or takes the rotation's target */
     sealBoundValueWithKeyId(plaintext string, keyId string, binding sealBinding, deterministic bool) (string, error)
 
-    /* openStored reads a stored value as the column of the binding does: a gcm2 seal under its label, and a gcm1 seal or a value without the marker only while the binding admits them, refused before any key is asked for otherwise */
     openStored(stored string, binding sealBinding) (openedSeal, error)
 
     boundCandidates(plaintext string, binding sealBinding) ([][]byte, error)
@@ -370,15 +364,22 @@ func (instance *aes256Cipher) boundCandidates(plaintext string, binding sealBind
     return candidates, nil
 }
 
-/* sealColumnValue seals the value a column type writes, through valueSealer when the cipher carries it */
 func sealColumnValue(cipherInstance Cipher, plaintext string, deterministic bool) (string, error) {
-    sealer, isSealer := cipherInstance.(valueSealer)
-    if true == isSealer {
+    if sealer, isSealer := cipherInstance.(valueSealer); true == isSealer {
         return sealer.sealValue(plaintext, deterministic)
     }
 
     if true == carriesMarkerFamily(plaintext) {
-        return "", errSealWrittenAsDataThroughForeignCipher()
+        sealer, chainErr := unwrapCipherChain(cipherInstance)
+        if nil != chainErr {
+            return "", chainErr
+        }
+
+        if nil == sealer {
+            return "", errSealWrittenAsDataThroughForeignCipher()
+        }
+
+        return sealer.sealValue(plaintext, deterministic)
     }
 
     if true == deterministic {
@@ -388,7 +389,7 @@ func sealColumnValue(cipherInstance Cipher, plaintext string, deterministic bool
     return cipherInstance.Encrypt(plaintext, EncryptOptions{})
 }
 
-/* errSealWrittenAsDataThroughForeignCipher refuses a marker-shaped value a column type would write through a cipher implemented outside this package; the context carries no key id, since the value is application data and the id it spells is untrusted */
+/* no key id in the context: the value is application data and the id it spells is untrusted */
 func errSealWrittenAsDataThroughForeignCipher() error {
     return exception.NewError(
         "a column type over a cipher implemented outside this package refuses a value that carries the encryption marker; install the package cipher directly where applications may store such values",
@@ -397,7 +398,7 @@ func errSealWrittenAsDataThroughForeignCipher() error {
     )
 }
 
-/* the write side is deliberately lenient: a marker-shaped value passes through only when it authenticates under a key still in the set, so a retired key's seal is not encrypted twice, and anything else is application data and is sealed under the current key */
+/* deliberately lenient: only a seal under a key in the set passes through, anything else is sealed as data */
 func (instance *aes256Cipher) isPassThroughCiphertext(value string) bool {
     if false == hasEncryptionMarker(value) {
         return false
@@ -412,9 +413,9 @@ func (instance *aes256Cipher) seal(plaintext string, keyId string, deterministic
     return instance.sealUnder(plaintext, keyId, deterministic, nil)
 }
 
-/* sealUnder writes a gcm1 seal with no associated data when binding is nil, and a gcm2 seal under the binding's associated data otherwise, its deterministic nonce taken over that associated data too: GCM with one nonce over two associated data writes the same body, so a nonce of the plaintext alone would still show equal values across bound columns and reuse the nonce */
+/* the bound nonce covers the associated data too, or equal values would show equal across bound columns and reuse the nonce */
 func (instance *aes256Cipher) sealUnder(plaintext string, keyId string, deterministic bool, binding *sealBinding) (string, error) {
-    /* the key id is part of the wire format, in front of a ":" separator, and a custom KeyProvider's id reaches this door unchecked: an empty id or one carrying a colon would write a value that can never be split back apart */
+    /* the key id is split off at the colon, so an empty id or one carrying a colon could never be read back */
     if false == keyIdPattern.MatchString(keyId) {
         return "", exception.NewError("encryption key id must match "+keyIdPattern.String(), map[string]any{"keyId": keyId}, nil)
     }
@@ -470,7 +471,6 @@ func gcmForKey(key []byte, keyId string) (cipher.AEAD, error) {
     return gcm, nil
 }
 
-/* keyIdOf reports the key id a stored value was sealed under. A value without the marker reports none, and a marker whose payload does not parse, or a marker family under a format this build does not read, is an error, so a migration stops on it instead of sealing it again. */
 func keyIdOf(encoded string) (string, bool, error) {
     prefix := markerPrefix
     switch sealShapeOf(encoded) {
@@ -490,7 +490,7 @@ func keyIdOf(encoded string) (string, bool, error) {
     return keyId, true, nil
 }
 
-/* nonceSubKey derives a sub-key a deterministic nonce is taken under, one per label so an unbound and a bound nonce are never the same function of the same input; it reads the key alone, so it is memoized in keyMaterial. */
+/* one sub-key per label, so an unbound and a bound nonce never coincide */
 func nonceSubKey(key []byte, label string) []byte {
     subKeyMac := hmac.New(sha256.New, key)
     subKeyMac.Write([]byte(label))
@@ -505,7 +505,6 @@ func deterministicNonceFrom(nonceKey []byte, plaintext string, size int) []byte 
     return nonceMac.Sum(nil)[:size]
 }
 
-/* boundDeterministicNonceFrom takes the nonce over the associated data and the plaintext, the NUL after the associated data ending it, since the label it closes on carries none */
 func boundDeterministicNonceFrom(boundNonceKey []byte, associatedData []byte, plaintext string, size int) []byte {
     nonceMac := hmac.New(sha256.New, boundNonceKey)
     nonceMac.Write(associatedData)
@@ -515,7 +514,7 @@ func boundDeterministicNonceFrom(boundNonceKey []byte, associatedData []byte, pl
     return nonceMac.Sum(nil)[:size]
 }
 
-/* sealAssociatedData is the one spelling of a bound seal's associated data, read by the sealer, the opener and the nonce: the domain, the format, the key id and the label, NUL-separated; none of the four carries a NUL, so the split is unique */
+/* none of the four parts carries a NUL, so the split is unique */
 func sealAssociatedData(format string, keyId string, label string) []byte {
     return []byte(sealBindingDomain + markerGlue + format + markerGlue + keyId + markerGlue + label)
 }
@@ -529,7 +528,6 @@ const (
     sealShapeUnknown
 )
 
-/* sealShapeOf classifies a stored value once: no marker, an unbound gcm1 seal, a bound gcm2 seal, or the marker family under a format this build does not read */
 func sealShapeOf(value string) sealShape {
     switch {
     case true == strings.HasPrefix(value, markerPrefix):
@@ -543,12 +541,10 @@ func sealShapeOf(value string) sealShape {
     }
 }
 
-/* hasEncryptionMarker reports whether a value carries the marker, which only seal writes: its presence is a claim of provenance, and the body behind it must then be a well-formed seal. */
 func hasEncryptionMarker(value string) bool {
     return strings.HasPrefix(value, markerPrefix)
 }
 
-/* carriesMarkerFamily reports whether a value begins with the marker and its glue, whatever format follows: no text carries that NUL by accident, so such a value is a seal of some format, never plaintext. */
 func carriesMarkerFamily(value string) bool {
     return strings.HasPrefix(value, markerFamily)
 }
@@ -561,7 +557,7 @@ func errUnboundValueRefused(binding sealBinding) error {
     return exception.NewError(ErrUnboundValueRefused.Error(), map[string]any{"sealBinding": binding.label}, ErrUnboundValueRefused)
 }
 
-/* errSealFormatUnknown names the format only when it is a token a build could have written, and never the key id or the body behind it */
+/* the format only when a build could have written it, never the key id or the body */
 func errSealFormatUnknown(value string) error {
     var context map[string]any
 
@@ -573,7 +569,7 @@ func errSealFormatUnknown(value string) error {
     return exception.NewError(ErrSealFormatUnknown.Error(), context, ErrSealFormatUnknown)
 }
 
-/* decodeEncrypted splits the body behind an established marker into its key id and payload, and refuses a body that is not one. The payload floor is the nonce plus the authentication tag, the length of a seal of the empty string, so a shortfall is damage rather than an authentication failure. */
+/* the payload floor is the nonce plus the tag, the seal of the empty string, so a shortfall is damage */
 func decodeEncrypted(value string, prefix string) (string, []byte, error) {
     body := value[len(prefix):]
 
@@ -584,12 +580,12 @@ func decodeEncrypted(value string, prefix string) (string, []byte, error) {
 
     keyId := body[:separator]
 
-    /* the read side holds the key id to the grammar the write side seals under, so an id no seal can carry is malformed and never reaches the KeyProvider or an error context */
+    /* an id no seal can carry never reaches the KeyProvider or an error context */
     if false == keyIdPattern.MatchString(keyId) {
         return "", nil, exception.NewError("encrypted value is malformed", nil, nil)
     }
 
-    /* Strict refuses a non-canonical final base64 quantum: CiphertextCandidates emits only the canonical spelling, so a lenient decode would authenticate a value the equality lookup can never find */
+    /* strict: a lenient decode would authenticate a spelling the equality lookup never finds */
     payload, decodeErr := base64.RawStdEncoding.Strict().DecodeString(body[separator+1:])
     if nil != decodeErr {
         return "", nil, exception.NewError("encrypted value is not valid base64", map[string]any{"keyId": keyId}, decodeErr)

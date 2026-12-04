@@ -10,20 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
 )
 
-/*
-The fourth major's library sections: each drives one v4 module against the live backend it is written for, through
-the module's own api, the run-scoped runtime every v4 door takes in place of a bare context. They live in a module of
-their own so the third major's harness keeps its dependency graph; run.sh runs both. Each section is gated on the
-environment of its backend, as the third major's are, and a cleared variable skips the section by name.
-
-    REDIS_ADDRESS=  skips V4 CACHE, V4 RATE LIMIT, V4 CROSS-APP HMAC AUTH, V4 RUN EXCLUSIVE and V4 LEADER GATE
-    SMTP_ADDRESS=   skips V4 MAIL
-    POSTGRES_DSN=   skips V4 PGSQL ADVISORY LOCK, V4 MIGRATE and V4 OUTBOX
-    AMQP_DSN=       skips V4 AMQP PUBLISH/CONSUME AND DELAYED REDELIVERY
-    MINIO_ENDPOINT= skips V4 OBJECT STORAGE PUT
-
-The websocket, encrypt and session sections need no backend and always run.
-*/
+/* main runs the v4 library sections; a cleared backend variable skips the sections of that backend by name */
 func main() {
     ran := 0
 
@@ -87,8 +74,12 @@ func main() {
         section("V4 OUTBOX")
         runOutboxCheck(dsn)
         ran++
+
+        section("V4 UNIT OF WORK")
+        runUnitOfWorkCheck(dsn)
+        ran++
     } else {
-        fmt.Println("\nSKIPPED: V4 PGSQL ADVISORY LOCK, V4 MIGRATE and V4 OUTBOX need POSTGRES_DSN")
+        fmt.Println("\nSKIPPED: V4 PGSQL ADVISORY LOCK, V4 MIGRATE, V4 OUTBOX and V4 UNIT OF WORK need POSTGRES_DSN")
     }
 
     if dsn := os.Getenv("AMQP_DSN"); "" != dsn {
@@ -110,7 +101,6 @@ func main() {
     fmt.Printf("\nALL V4 LIBRARY SECTIONS PASSED (%d sections)\n", ran)
 }
 
-/* newRuntime is a run runtime over a container of its own, the shape a console command hands a v4 door */
 func newRuntime() containercontract.Runtime {
     return runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
 }

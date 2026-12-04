@@ -451,7 +451,6 @@ func (instance *stubMigrateRows) Next(destination []driver.Value) error {
 func newStubMigrator(t *testing.T, driverName string, rowsAffected int64) *Migrator {
     t.Helper()
 
-    /* a per-call suffix: sql.Register panics on a repeated name, which killed go test -count=N */
     driverName = fmt.Sprintf("%s-%d", driverName, scriptedSqlSequence.Add(1))
     sql.Register(driverName, &stubMigrateDriver{rowsAffected: rowsAffected})
 
@@ -475,7 +474,6 @@ func newRecordingStubMigrator(t *testing.T, driverName string, rowsAffected int6
 
     stub := &stubMigrateDriver{rowsAffected: rowsAffected}
 
-    /* the same per-call sequence suffix as newStubMigrator, for the same repeated-run reason */
     driverName = fmt.Sprintf("%s-%d", driverName, scriptedSqlSequence.Add(1))
     sql.Register(driverName, stub)
 
@@ -569,7 +567,6 @@ func TestSealedProbeLength_PinsTheExpansionAVarchar255StopsFitting(t *testing.T)
         plaintextByteLength int
         expected            int
     }{
-        /* 11 marker characters, a two character key id, a colon, and the base64 of a 12 byte nonce plus the plaintext plus a 16 byte tag */
         {plaintextByteLength: 0, expected: 52},
         {plaintextByteLength: 152, expected: 254},
         {plaintextByteLength: 153, expected: 256},
@@ -944,7 +941,6 @@ func TestEncryptMigrate_ConcurrentNormalisationIsSkippedUnderTheDefaultCollation
         normalising string
         normalised  string
     }{
-        /* the 8.x default is accent- and case-insensitive, so a casing normalisation still matches the value that was read */
         {
             name:        "utf8mb4_0900_ai_ci case normalisation",
             collation:   "utf8mb4_0900_ai_ci",
@@ -952,7 +948,6 @@ func TestEncryptMigrate_ConcurrentNormalisationIsSkippedUnderTheDefaultCollation
             normalising: "LOWER(email)",
             normalised:  "bob@example.com",
         },
-        /* a PAD SPACE collation ignores trailing whitespace, so trimming it matches too */
         {
             name:        "utf8mb4_general_ci whitespace trim",
             collation:   "utf8mb4_general_ci",
@@ -1116,7 +1111,6 @@ func TestEncryptMigrate_RefusesATargetColumnTooNarrowForTheCiphertext(t *testing
     }
     defer sqlDb.Close()
 
-    /* the non-strict sql_mode below is a session setting, so the run has to land on the same connection */
     sqlDb.SetMaxOpenConns(1)
 
     database := bun.NewDB(sqlDb, mysqldialect.New())
@@ -1180,7 +1174,6 @@ func TestEncryptMigrate_RefusesATargetColumnTooNarrowForTheCiphertext(t *testing
         t.Fatalf("expected the refusal to name the table and the column, got %v", diagnostic)
     }
 
-    /* 11 marker characters, a two character key id, a colon and the base64 of a 12 byte nonce, 200 plaintext bytes and a 16 byte tag */
     if 255 != diagnostic["width"] || 318 != diagnostic["requiredWidth"] {
         t.Fatalf("expected the refusal to report width 255 and required width 318, got %v", diagnostic)
     }
@@ -1241,7 +1234,6 @@ func TestEncryptMigrate_RefusesARotationToALongerKeyId(t *testing.T) {
     }
     defer sqlDb.Close()
 
-    /* the non-strict sql_mode below is a session setting, so the run has to land on the same connection */
     sqlDb.SetMaxOpenConns(1)
 
     database := bun.NewDB(sqlDb, mysqldialect.New())
@@ -1278,7 +1270,6 @@ func TestEncryptMigrate_RefusesARotationToALongerKeyId(t *testing.T) {
         t.Fatalf("create %s: %v", table, createErr)
     }
 
-    /* the driver handle rather than bun: bun renders the string into the statement and drops the marker's nul bytes */
     if _, insertErr := sqlDb.ExecContext(ctx, "INSERT INTO "+table+" (id, secret) VALUES (1, ?)", sealed); nil != insertErr {
         t.Fatalf("insert the sealed row: %v", insertErr)
     }
@@ -2540,6 +2531,253 @@ func TestMigrator_EveryDoorRefusesAnAbsentRuntime(t *testing.T) {
     for doorName, doorErr := range map[string]error{"MigrateEncrypt": encryptErr, "MigrateReencrypt": reencryptErr, "MigrateDecrypt": decryptErr, "EnsureColumnCapacity": capacityErr, "EnsureColumnCapacityForReencrypt": reencryptCapacityErr} {
         if nil == doorErr || "the runtime is nil or carries no context" != doorErr.Error() {
             t.Fatalf("%s: expected the absent runtime refused, got %v", doorName, doorErr)
+        }
+    }
+}
+
+func TestMigrator_ADecoratedCipherMigratesARowWhoseValueIsMarkerShaped(t *testing.T) {
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+
+    stored, sealErr := packageCipher.Encrypt("<ENC>\x00gcm9\x00v1:zzz", EncryptOptions{})
+    if nil != sealErr {
+        t.Fatalf("seal: %v", sealErr)
+    }
+
+    decorator := newUnwrappingChain(packageCipher, 2)
+    migrator := &Migrator{cipher: decorator}
+
+    for name, testCase := range map[string]struct {
+        transform func(string) (string, error)
+        keyId     string
+    }{
+        "rotation of a random column":        {transform: migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2"), keyId: "v2"},
+        "rotation of a deterministic column": {transform: migrator.reencryptTransform(TableSpecification{Deterministic: true}, "v2"), keyId: "v2"},
+        "deterministic encrypt re-run":       {transform: migrator.encryptTransform(TableSpecification{Deterministic: true}), keyId: "v1"},
+    } {
+        migrated, migrateErr := testCase.transform(stored)
+        if nil != migrateErr {
+            t.Fatalf("%s: expected the row migrated, got: %v", name, migrateErr)
+        }
+
+        if keyId, _, _ := keyIdOf(migrated); testCase.keyId != keyId {
+            t.Fatalf("%s: expected the value under %s, got %q", name, testCase.keyId, keyId)
+        }
+
+        plaintext, decryptErr := decorator.Decrypt(migrated)
+        if nil != decryptErr || "<ENC>\x00gcm9\x00v1:zzz" != plaintext {
+            t.Fatalf("%s: expected the marker-shaped value kept as data, got %q (%v)", name, plaintext, decryptErr)
+        }
+    }
+}
+
+func TestMigrator_ADecoratedCipherRotatesAndConvertsThroughTheDecorator(t *testing.T) {
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+
+    randomStored, randomErr := packageCipher.Encrypt("alice@example.com", EncryptOptions{})
+    if nil != randomErr {
+        t.Fatalf("seal: %v", randomErr)
+    }
+
+    deterministicStored, deterministicErr := packageCipher.EncryptDeterministic("alice@example.com", EncryptOptions{})
+    if nil != deterministicErr {
+        t.Fatalf("deterministic seal: %v", deterministicErr)
+    }
+
+    for name, testCase := range map[string]struct {
+        transform                 func(migrator *Migrator) func(string) (string, error)
+        stored                    string
+        encryptCalls              int
+        encryptDeterministicCalls int
+    }{
+        "rotation of a random column": {
+            transform: func(migrator *Migrator) func(string) (string, error) {
+                return migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2")
+            },
+            stored:       randomStored,
+            encryptCalls: 1,
+        },
+        "rotation of a deterministic column": {
+            transform: func(migrator *Migrator) func(string) (string, error) {
+                return migrator.reencryptTransform(TableSpecification{Deterministic: true}, "v2")
+            },
+            stored:                    deterministicStored,
+            encryptDeterministicCalls: 1,
+        },
+        "deterministic conversion of a random seal": {
+            transform: func(migrator *Migrator) func(string) (string, error) {
+                return migrator.encryptTransform(TableSpecification{Deterministic: true})
+            },
+            stored:                    randomStored,
+            encryptDeterministicCalls: 1,
+        },
+    } {
+        decorator := &unwrappingCipher{inner: packageCipher}
+
+        migrated, migrateErr := testCase.transform(&Migrator{cipher: decorator})(testCase.stored)
+        if nil != migrateErr || migrated == testCase.stored {
+            t.Fatalf("%s: expected the row re-sealed, got %q (%v)", name, migrated, migrateErr)
+        }
+
+        if 1 != decorator.decryptCalls || testCase.encryptCalls != decorator.encryptCalls || testCase.encryptDeterministicCalls != decorator.encryptDeterministicCalls {
+            t.Fatalf(
+                "%s: expected the decorator to see Decrypt 1, Encrypt %d, EncryptDeterministic %d, got %d %d %d",
+                name, testCase.encryptCalls, testCase.encryptDeterministicCalls, decorator.decryptCalls, decorator.encryptCalls, decorator.encryptDeterministicCalls,
+            )
+        }
+    }
+}
+
+func TestMigrator_RowsRotatedThroughATransformingDecoratorReadBackThroughIt(t *testing.T) {
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    decorator := &transformingCipher{inner: packageCipher}
+    migrator := &Migrator{cipher: decorator}
+
+    randomStored, randomErr := decorator.Encrypt("alice@example.com", EncryptOptions{})
+    if nil != randomErr {
+        t.Fatalf("seal: %v", randomErr)
+    }
+
+    deterministicStored, deterministicErr := decorator.EncryptDeterministic("alice@example.com", EncryptOptions{})
+    if nil != deterministicErr {
+        t.Fatalf("deterministic seal: %v", deterministicErr)
+    }
+
+    for name, testCase := range map[string]struct {
+        transform func(string) (string, error)
+        stored    string
+    }{
+        "rotation of a random column":               {transform: migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2"), stored: randomStored},
+        "rotation of a deterministic column":        {transform: migrator.reencryptTransform(TableSpecification{Deterministic: true}, "v2"), stored: deterministicStored},
+        "deterministic conversion of a random seal": {transform: migrator.encryptTransform(TableSpecification{Deterministic: true}), stored: randomStored},
+    } {
+        migrated, migrateErr := testCase.transform(testCase.stored)
+        if nil != migrateErr {
+            t.Fatalf("%s: expected the row migrated, got: %v", name, migrateErr)
+        }
+
+        plaintext, decryptErr := decorator.Decrypt(migrated)
+        if nil != decryptErr || "alice@example.com" != plaintext {
+            t.Fatalf("%s: expected the row to read back through the decorator, got %q (%v)", name, plaintext, decryptErr)
+        }
+    }
+}
+
+func TestMigrator_AChainMalformedAfterConstructionAnswersItsOwnRefusal(t *testing.T) {
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+
+    stored, sealErr := packageCipher.Encrypt("<ENC>\x00gcm9\x00v1:zzz", EncryptOptions{})
+    if nil != sealErr {
+        t.Fatalf("seal: %v", sealErr)
+    }
+
+    migrator := &Migrator{cipher: newUnwrappingChain(packageCipher, maxCipherUnwrapDepth+1)}
+
+    for name, transform := range map[string]func(string) (string, error){
+        "rotation":                  migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2"),
+        "deterministic conversion": migrator.encryptTransform(TableSpecification{Deterministic: true}),
+    } {
+        if _, migrateErr := transform(stored); nil == migrateErr || false == strings.Contains(migrateErr.Error(), "encrypt cipher chain unwraps past the maximum depth") {
+            t.Fatalf("%s: expected the chain's own refusal, got: %v", name, migrateErr)
+        }
+    }
+}
+
+/* every door goes to the row's tenant while Unwrap answers another tenant's package cipher */
+type tenantSwitchingCipher struct {
+    active              Cipher
+    unwrapped           Cipher
+    refuseDeterministic bool
+}
+
+func (instance *tenantSwitchingCipher) Encrypt(plaintext string, options EncryptOptions) (string, error) {
+    return instance.active.Encrypt(plaintext, options)
+}
+
+func (instance *tenantSwitchingCipher) EncryptDeterministic(plaintext string, options EncryptOptions) (string, error) {
+    if true == instance.refuseDeterministic {
+        return "", errors.New("tenant cipher refuses a deterministic seal")
+    }
+
+    return instance.active.EncryptDeterministic(plaintext, options)
+}
+
+func (instance *tenantSwitchingCipher) CiphertextCandidates(plaintext string) ([][]byte, error) {
+    return instance.active.CiphertextCandidates(plaintext)
+}
+
+func (instance *tenantSwitchingCipher) Decrypt(encoded string) (string, error) {
+    return instance.active.Decrypt(encoded)
+}
+
+func (instance *tenantSwitchingCipher) Unwrap() Cipher {
+    return instance.unwrapped
+}
+
+func TestMigrator_ASealTheUnwrappedCipherCannotOpenKeepsTheModeTheOuterCipherReads(t *testing.T) {
+    tenantA := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    tenantB := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(3), "v2": newKey(4)}}))
+
+    deterministicUnderV1, v1Err := tenantB.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v1"})
+    deterministicUnderV2, v2Err := tenantB.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v2"})
+    randomUnderV1, randomErr := tenantB.Encrypt("alice@example.com", EncryptOptions{KeyId: "v1"})
+    if nil != v1Err || nil != v2Err || nil != randomErr {
+        t.Fatalf("seal: %v %v %v", v1Err, v2Err, randomErr)
+    }
+
+    for name, testCase := range map[string]struct {
+        stored              string
+        expectDeterministic bool
+    }{
+        "a deterministic seal rotated onto another key":     {stored: deterministicUnderV1, expectDeterministic: true},
+        "a deterministic seal already under the target key": {stored: deterministicUnderV2, expectDeterministic: false},
+        "a random seal rotated onto another key":            {stored: randomUnderV1, expectDeterministic: false},
+    } {
+        migrator := &Migrator{cipher: &tenantSwitchingCipher{active: tenantB, unwrapped: tenantA}}
+
+        migrated, migrateErr := migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2")(testCase.stored)
+        if nil != migrateErr {
+            t.Fatalf("%s: %v", name, migrateErr)
+        }
+
+        opened, isOwnSeal := tenantB.(valueSealer).authenticatedSeal(migrated)
+        if false == isOwnSeal || "v2" != opened.keyId || "alice@example.com" != opened.plaintext || testCase.expectDeterministic != opened.deterministic {
+            t.Fatalf("%s: expected a seal of tenant B under v2, deterministic %t, got %+v (own seal %t)", name, testCase.expectDeterministic, opened, isOwnSeal)
+        }
+    }
+}
+
+func TestMigrator_ASealWhoseModeCannotBeReadIsRefusedNamingItsKey(t *testing.T) {
+    tenantA := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    tenantB := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(3), "v2": newKey(4)}}))
+
+    ordinary, ordinaryErr := tenantB.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v1"})
+    markerShaped, markerErr := tenantB.EncryptDeterministic("<ENC>\x00gcm9\x00v1:zzz", EncryptOptions{KeyId: "v1"})
+    if nil != ordinaryErr || nil != markerErr {
+        t.Fatalf("seal: %v %v", ordinaryErr, markerErr)
+    }
+
+    for name, testCase := range map[string]struct {
+        cipher Cipher
+        stored string
+    }{
+        "a decorator refusing the deterministic re-seal": {cipher: &tenantSwitchingCipher{active: tenantB, unwrapped: tenantA, refuseDeterministic: true}, stored: ordinary},
+        "a plaintext of the marker family":               {cipher: &tenantSwitchingCipher{active: tenantB, unwrapped: tenantA}, stored: markerShaped},
+    } {
+        migrator := &Migrator{cipher: testCase.cipher}
+
+        for transformName, transform := range map[string]func(string) (string, error){
+            "rotation":                 migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2"),
+            "deterministic conversion": migrator.encryptTransform(TableSpecification{Deterministic: true}),
+        } {
+            migrated, migrateErr := transform(testCase.stored)
+            if nil == migrateErr || "" != migrated || false == strings.Contains(migrateErr.Error(), "cannot read whether a stored value was sealed deterministically") {
+                t.Fatalf("%s, %s: expected the row refused, got %q (%v)", name, transformName, migrated, migrateErr)
+            }
+
+            var melodyErr *exception.Error
+            if false == errors.As(migrateErr, &melodyErr) || "v1" != melodyErr.Context()["keyId"] {
+                t.Fatalf("%s, %s: expected the refusal to name the key id v1, got %v", name, transformName, migrateErr)
+            }
         }
     }
 }

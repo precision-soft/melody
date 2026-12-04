@@ -658,3 +658,24 @@ func TestNewMigrator_RefusesATypedNilCipher(t *testing.T) {
     var typedNil *aes256Cipher
     NewMigrator(migrator.database, typedNil)
 }
+
+func TestNewEncryptDatabaseCommand_RefusesAMalformedCipherChainNamingItsArgument(t *testing.T) {
+    cycling := &unwrappingCipher{}
+    cycling.inner = &unwrappingCipher{inner: cycling}
+
+    resolver := func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        return newMysqlDatabase(), nil
+    }
+
+    for name, cipherInstance := range map[string]Cipher{
+        "cycle":    cycling,
+        "too deep": newUnwrappingChain(NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})), maxCipherUnwrapDepth+1),
+    } {
+        refusal := recoverRefusalContext(t, func() {
+            NewEncryptDatabaseCommand(cipherInstance, EncryptDatabaseCommandConfig{DatabaseResolver: resolver})
+        })
+        if "cipher" != refusal["argument"] || nil == refusal["chain"] {
+            t.Fatalf("%s: expected the command refused naming its cipher and the chain, got %v", name, refusal)
+        }
+    }
+}

@@ -1830,3 +1830,79 @@ func TestProviderOpen_RefusesANonNumericPortWithoutFilingItUnreachable(t *testin
         t.Fatalf("expected the port refused as a configuration error, got %v", openErr)
     }
 }
+
+type liveUnitOfWorkRow struct {
+    bun.BaseModel `bun:"table:melody_bunorm_unit_of_work_pgsql"`
+
+    Id   int64  `bun:"id,pk,autoincrement"`
+    Name string `bun:"name"`
+}
+
+func TestRunInTransaction_ARepositoryThroughExecutorCompletesOnAPoolOfOne(t *testing.T) {
+    host := os.Getenv("PGSQL_HOST")
+    if "" == host {
+        t.Skip("PGSQL_HOST not set; skipping the live unit of work")
+    }
+
+    database, openErr := NewProvider(ProviderConfig{Insecure: true, Retry: singleAttemptRetry}).Open(
+        testRuntime(),
+        newTestParameters(host, os.Getenv("PGSQL_PORT"), os.Getenv("PGSQL_DATABASE"), os.Getenv("PGSQL_USER"), os.Getenv("PGSQL_PASSWORD")),
+        nil,
+    )
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+
+    database.SetMaxOpenConns(1)
+    t.Cleanup(func() {
+        _, _ = database.NewDropTable().Model((*liveUnitOfWorkRow)(nil)).IfExists().Exec(context.Background())
+        _ = database.Close()
+    })
+
+    if _, createErr := database.NewCreateTable().Model((*liveUnitOfWorkRow)(nil)).IfNotExists().Exec(context.Background()); nil != createErr {
+        t.Fatalf("create: %v", createErr)
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+
+    insert := func(runtimeInstance containercontract.Runtime, name string) error {
+        _, insertErr := bunorm.Executor(runtimeInstance, database).NewInsert().Model(&liveUnitOfWorkRow{Name: name}).Exec(runtimeInstance.Context())
+
+        return insertErr
+    }
+
+    count := func(name string) int {
+        counted, countErr := database.NewSelect().Model((*liveUnitOfWorkRow)(nil)).Where("name = ?", name).Count(ctx)
+        if nil != countErr {
+            t.Fatalf("count: %v", countErr)
+        }
+
+        return counted
+    }
+
+    runErr := bunorm.RunInTransaction(testRuntimeUnder(ctx), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+        if insertErr := insert(transactionRuntime, "committed"); nil != insertErr {
+            return insertErr
+        }
+
+        return bunorm.RunInTransaction(transactionRuntime, database, bunorm.TransactionOptions{}, func(nestedRuntime containercontract.Runtime) error {
+            return insert(nestedRuntime, "committed")
+        })
+    })
+    if nil != runErr || 2 != count("committed") {
+        t.Fatalf("expected both rows committed on one connection, got %d (%v)", count("committed"), runErr)
+    }
+
+    unitErr := errors.New("the unit refused")
+    failedErr := bunorm.RunInTransaction(testRuntimeUnder(ctx), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
+        if insertErr := insert(transactionRuntime, "failed"); nil != insertErr {
+            return insertErr
+        }
+
+        return unitErr
+    })
+    if unitErr != failedErr || 0 != count("failed") {
+        t.Fatalf("expected a failed unit to leave no row, got %d (%v)", count("failed"), failedErr)
+    }
+}

@@ -9,6 +9,7 @@ import (
     "sync"
     "time"
 
+    "github.com/precision-soft/melody/integrations/bunorm/v4/internal/transactioncontext"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
 )
@@ -18,44 +19,39 @@ type Storage interface {
     Save(ctx context.Context, table string, entries []Entry) error
 }
 
-type databaseContextKey struct{}
-
-/* boundDatabase is a handle bound onto the context, together with the database it was opened on when the binding was made by a Tracker rather than by the caller. The origin is compared by handle identity: a storage keeps the tracker's transaction only when it was built over the same *bun.DB instance the Tracker holds, so tracker-side atomicity requires sharing that handle — a second handle onto the same physical database writes outside the transaction. */
-type boundDatabase struct {
-    handle bun.IDB
-    origin *bun.DB
-}
-
-/* WithDatabase binds a database/transaction handle onto the context so a Recorder's Record{Insert, Update,Delete} writes its entry through it — typically the caller's already-open transaction — keeping the audit entry atomic with the data change without forcing the write through the Tracker. A caller that runs its own write inside a unit-of-work transaction records with WithDatabase(ctx, tx); the binding is honoured unconditionally, so it is the caller's statement that the handle can carry the audit rows. */
+/* WithDatabase binds a database or transaction handle onto the context, so a Recorder writes its entry through it, atomic with the caller's data change; the binding is honoured unconditionally. A unit of bunorm.RunInTransaction needs no binding, and a transaction bound here is joined by bunorm.RunInTransaction and answered by bunorm.Executor for a database over its connection pool. */
 func WithDatabase(ctx context.Context, database bun.IDB) context.Context {
-    /* a nil handle — typed or bare — is a wiring error, and bound it would either be ignored in silence (losing the atomicity the caller asked for) or dereferenced inside the caller's own transaction; it is refused where it is written */
     if true == isNilInterface(database) {
         exception.Panic(exception.NewError("audit context database handle is nil", nil, nil))
     }
 
-    return context.WithValue(ctx, databaseContextKey{}, &boundDatabase{handle: database})
+    return transactioncontext.With(ctx, &transactioncontext.Binding{Handle: database, Pool: transactioncontext.PoolOf(database)})
 }
 
-/* withTransactionForDatabase is the tracker-side binding: it remembers which database the transaction belongs to, so a storage writing elsewhere keeps its own handle. */
 func withTransactionForDatabase(ctx context.Context, handle bun.IDB, origin *bun.DB) context.Context {
-    return context.WithValue(ctx, databaseContextKey{}, &boundDatabase{handle: handle, origin: origin})
+    return transactioncontext.With(ctx, &transactioncontext.Binding{Handle: handle, Origin: origin, Pool: origin.DB})
 }
 
 func databaseFromContext(ctx context.Context, fallback bun.IDB) bun.IDB {
-    bound, isBound := ctx.Value(databaseContextKey{}).(*boundDatabase)
-    if false == isBound || nil == bound || nil == bound.handle {
+    bound, isBound := transactioncontext.From(ctx)
+    if false == isBound {
         return fallback
     }
 
-    /* a tracker-made binding is atomicity within one database, not a routing decision: a storage whose own database differs from the transaction's must keep writing to its own, or a split-database deployment would find its audit rows in the business database — or lose the business write when the insert fails there */
-    if nil != bound.origin {
-        fallbackDatabase, isDatabase := fallback.(*bun.DB)
-        if true == isDatabase && fallbackDatabase != bound.origin {
-            return fallback
+    fallbackDatabase, isDatabase := fallback.(*bun.DB)
+
+    /* the binding is atomicity, not routing: a storage over another database keeps writing to its own */
+    for ; nil != bound; bound = bound.Outer {
+        if true == isDatabase && nil != bound.Pool && fallbackDatabase.DB == bound.Pool {
+            return transactioncontext.ExecutorFor(bound, fallbackDatabase)
+        }
+
+        if nil == bound.Origin || false == isDatabase {
+            return bound.Handle
         }
     }
 
-    return bound.handle
+    return fallback
 }
 
 /* TransactionRider is the question AsyncStorage asks its delegate about a bound transaction: whether the delegate's save would write through it. A delegate that does not answer is taken as one that cannot, and its entries are queued. A Storage that decorates another one, for metrics, tracing or retries, answers by forwarding the question to the storage it wraps, so a decorated BunStorage still rides the transaction. */
@@ -63,9 +59,9 @@ type TransactionRider interface {
     RidesTransactionOf(origin *bun.DB) bool
 }
 
-/* RidesTransactionOf answers what databaseFromContext decides: a caller-made binding, which carries no origin, is honoured unconditionally, and a tracker-made one only over the database this storage writes to */
+/* RidesTransactionOf answers what databaseFromContext decides: a caller-made binding, which carries no origin, is honoured unconditionally, and a tracker-made one only over the connection pool this storage writes to */
 func (instance *BunStorage) RidesTransactionOf(origin *bun.DB) bool {
-    return nil == origin || origin == instance.database
+    return nil == origin || origin.DB == instance.database.DB
 }
 
 func NewBunStorage(database *bun.DB) *BunStorage {
@@ -85,7 +81,7 @@ func (instance *BunStorage) Save(ctx context.Context, table string, entries []En
         return nil
     }
 
-    /* the table flows unquoted through ModelTableExpr as raw SQL and a direct caller bypasses the Registry, so its grammar is enforced here as an error, the empty table included */
+    /* the table reaches ModelTableExpr unquoted and a direct caller bypasses the Registry */
     if false == auditTableNamePattern.MatchString(table) {
         return exception.NewError("audit table name is not a valid identifier", map[string]any{"table": table}, nil)
     }
@@ -145,7 +141,7 @@ type fileRecord struct {
     Entry fileEntry `json:"entry"`
 }
 
-/* fileEntry is the line's own shape, so the json keys stay camelCase without tagging Entry, which an application may already marshal in its own documents. */
+/* its own shape keeps the json keys camelCase without tagging Entry */
 type fileEntry struct {
     Id            int64           `json:"id,omitempty"`
     TransactionId int64           `json:"transactionId"`
@@ -157,7 +153,7 @@ type fileEntry struct {
     CreatedAt     time.Time       `json:"createdAt"`
 }
 
-/* a Changes that is not a json array, an Entry built by hand, is written as a json string rather than refused */
+/* a Changes that is not a json array is written as a json string rather than refused */
 func newFileEntry(entry Entry) (fileEntry, error) {
     changes := json.RawMessage(entry.Changes)
     if false == isJsonArray(changes) {

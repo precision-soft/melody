@@ -1,9 +1,17 @@
 package migrate
 
 import (
+    "bytes"
     "errors"
     "fmt"
+    "go/parser"
+    "go/token"
+    "os"
+    "path/filepath"
     "regexp"
+    "strings"
+    "text/template"
+    "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
@@ -13,8 +21,23 @@ import (
     "github.com/uptrace/bun/migrate"
 )
 
-/* migrationNamePattern is the grammar a migration name is held to before it reaches bun's generator, the set bun's own nameRE accepts, kept here so the confinement of the file path is this command's, not the pinned dependency's. */
+/* the set bun's own nameRE accepts, enforced here so the path confinement does not rest on the pinned dependency */
 var migrationNamePattern = regexp.MustCompile(`^[0-9a-z_\-]+$`)
+
+/* CreateTemplateFlagName is the create command's flag naming a text/template file, relative to the working directory, the migration file is rendered from; CommandConfig.CreateTemplatePath is its default. */
+const CreateTemplateFlagName = "template"
+
+/* CreateTemplateData is what a create template renders against: Name is the migration name as given, Version the timestamp that prefixes the file name, PackageName the package bun's own template declares. */
+type CreateTemplateData struct {
+    Name        string
+    Version     string
+    PackageName string
+}
+
+const (
+    createTemplatePackageName = "migrations"
+    createVersionLayout       = "20060102150405"
+)
 
 func NewCreateGoCommand(migrations *migrate.Migrations, config CommandConfig) *CreateCommand {
     return &CreateCommand{base: newBaseCommand(migrations, config)}
@@ -33,7 +56,17 @@ func (instance *CreateCommand) Description() string {
 }
 
 func (instance *CreateCommand) Flags() []clicontract.Flag {
-    return output.MergeFlags(output.StandardFlags(), []clicontract.Flag{instance.base.managerFlag()})
+    return output.MergeFlags(
+        output.StandardFlags(),
+        []clicontract.Flag{
+            instance.base.managerFlag(),
+            &clicontract.StringFlag{
+                Name:  CreateTemplateFlagName,
+                Usage: "text/template file the migration is rendered from, relative to the working directory (defaults to bun's template)",
+                Value: instance.base.config.CreateTemplatePath,
+            },
+        },
+    )
 }
 
 func (instance *CreateCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
@@ -45,7 +78,7 @@ func (instance *CreateCommand) runCreate(
     commandContext *clicontract.CommandContext,
     outputInstance *commandOutput,
 ) (runErr error) {
-    /* the result of this command is the file it writes, not the report: a report the writer lost is recorded in the journal rather than failing a run whose file is already in place — the re-run an exit of one invites creates a second migration beside the first */
+    /* the written file is the result: a lost report is journaled, since a failed exit invites a re-run that creates a second migration */
     outputInstance.reportLostWritesTo(instance.base.journal(runtimeInstance))
 
     migrationName := ""
@@ -58,7 +91,6 @@ func (instance *CreateCommand) runCreate(
         return exception.NewError("migration name is required (usage: "+instance.Name()+" <name>)", map[string]any{"usage": instance.Name() + " <name>"}, nil)
     }
 
-    /* the name becomes part of a file path, so a path separator or a parent reference is refused here, before bun, rather than relying on the pinned dependency's regexp */
     if false == migrationNamePattern.MatchString(migrationName) {
         return exception.NewError(
             "migration name must match "+migrationNamePattern.String(),
@@ -67,7 +99,6 @@ func (instance *CreateCommand) runCreate(
         )
     }
 
-    /* no database is opened: the file is written from the migrations collection alone and the manager name only labels the detail line. A name given explicitly is still checked against the registry without opening, so a misspelt --manager is refused here. */
     managerName := instance.base.managerLabel(commandContext)
 
     if defaultManagerLabel != managerName {
@@ -90,16 +121,50 @@ func (instance *CreateCommand) runCreate(
         return migratorErr
     }
 
-    files, createErr := migrator.CreateGoMigration(runtimeInstance.Context(), migrationName)
+    templatePath := commandContext.String(CreateTemplateFlagName)
+
+    var parsedTemplate *template.Template
+    var templateOptions []migrate.GoMigrationOption
+    if "" != templatePath {
+        loaded, loadErr := loadCreateTemplate(templatePath)
+        if nil != loadErr {
+            return loadErr
+        }
+
+        rendered, renderErr := renderCreateTemplate(loaded, templatePath, migrationName, firstRenderingTime().UTC().Format(createVersionLayout))
+        if nil != renderErr {
+            return renderErr
+        }
+
+        parsedTemplate = loaded
+        templateOptions = append(templateOptions, migrate.WithGoTemplate(sprintfVerbatim(rendered)))
+    }
+
+    files, createErr := migrator.CreateGoMigration(runtimeInstance.Context(), migrationName, templateOptions...)
     if nil != createErr {
         return createErr
     }
 
-    /* bun wrote the file with a single os.WriteFile, so the same content is rewritten atomically and durably before the command reports success */
+    if nil != parsedTemplate && nil != files && "" != files.Path {
+        content, contentErr := renderCreatedFile(parsedTemplate, templatePath, migrationName, files)
+        if nil != contentErr {
+            _ = os.Remove(files.Path)
+
+            return contentErr
+        }
+
+        files.Content = content
+    }
+
+    /* bun wrote the file with a plain os.WriteFile, so it is rewritten atomically and durably */
     if nil != files && "" != files.Path {
-        if finishErr := finishFileAtomically(files.Path, []byte(files.Content)); nil != finishErr {
-            /* only the directory fsync failed and the file is in place, so a warning, not a failure, whose re-run would create a second migration */
+        if finishErr := writeMigrationFile(files.Path, []byte(files.Content)); nil != finishErr {
+            /* the file is in place, so a failed directory fsync warns: a failure would invite a re-run creating a second migration */
             if false == errors.Is(finishErr, errDirectorySyncAfterRename) {
+                if nil != parsedTemplate {
+                    _ = os.Remove(files.Path)
+                }
+
                 return finishErr
             }
 
@@ -131,7 +196,6 @@ func (instance *CreateCommand) runCreate(
 func (instance *CreateCommand) formatMigrationFiles(file *migrate.MigrationFile) []string {
     lines := make([]string, 0)
 
-    /* bun answers a file on every success; the guard keeps a nil from being dereferenced after the migration is created */
     if nil == file {
         return append(lines, "<unknown>")
     }
@@ -149,6 +213,52 @@ func (instance *CreateCommand) formatMigrationFiles(file *migrate.MigrationFile)
     lines = append(lines, "<unknown>")
 
     return lines
+}
+
+func loadCreateTemplate(templatePath string) (*template.Template, error) {
+    source, readErr := os.ReadFile(templatePath)
+    if nil != readErr {
+        return nil, exception.NewError("migration template could not be read", map[string]any{"template": templatePath}, readErr)
+    }
+
+    parsed, parseErr := template.New(filepath.Base(templatePath)).Option("missingkey=error").Parse(string(source))
+    if nil != parseErr {
+        return nil, exception.NewError("migration template does not parse", map[string]any{"template": templatePath}, parseErr)
+    }
+
+    return parsed, nil
+}
+
+func renderCreateTemplate(parsed *template.Template, templatePath string, migrationName string, version string) (string, error) {
+    var rendered bytes.Buffer
+    if executeErr := parsed.Execute(&rendered, CreateTemplateData{Name: migrationName, Version: version, PackageName: createTemplatePackageName}); nil != executeErr {
+        return "", exception.NewError("migration template could not be rendered", map[string]any{"template": templatePath}, executeErr)
+    }
+
+    /* a whole source file: go/format alone admits an empty source, a bare statement or declarations without a package clause */
+    if _, parseErr := parser.ParseFile(token.NewFileSet(), templatePath, rendered.Bytes(), parser.AllErrors); nil != parseErr {
+        return "", exception.NewError("migration template did not render a Go source file", map[string]any{"template": templatePath}, parseErr)
+    }
+
+    return rendered.String(), nil
+}
+
+/* rendered again under the version bun put in the file name, which differs from the first render's when the second turned between the two */
+func renderCreatedFile(parsed *template.Template, templatePath string, migrationName string, files *migrate.MigrationFile) (string, error) {
+    version, _, _ := strings.Cut(filepath.Base(files.Path), "_")
+
+    return renderCreateTemplate(parsed, templatePath, migrationName, version)
+}
+
+/* firstRenderingTime is the clock of the rendering judged before bun is called, held in a variable so a test can put it in another second than bun's file name. */
+var firstRenderingTime = time.Now
+
+/* writeMigrationFile is the final write of a created migration, held in a variable so a test can make it fail after the rendering. */
+var writeMigrationFile = finishFileAtomically
+
+/* bun formats its template with the package name as the one argument, which the trailing zero-width verb consumes */
+func sprintfVerbatim(content string) string {
+    return strings.ReplaceAll(content, "%", "%%") + "%.0s"
 }
 
 var _ clicontract.Command = (*CreateCommand)(nil)

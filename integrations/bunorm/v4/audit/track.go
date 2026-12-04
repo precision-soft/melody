@@ -6,6 +6,7 @@ import (
     "reflect"
     "strings"
 
+    "github.com/precision-soft/melody/integrations/bunorm/v4/internal/transactioncontext"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
 )
@@ -35,7 +36,7 @@ func (instance *Tracker) Insert(ctx context.Context, entity string, entityId str
         return exception.NewError("audited insert of several rows takes no caller-supplied identifier; each row records its own primary key", map[string]any{"entity": entity, "entityId": entityId}, nil)
     }
 
-    return instance.runInTx(ctx, entity, OperationInsert, func(ctx context.Context, tx bun.Tx) error {
+    return instance.runInTx(ctx, entity, OperationInsert, func(ctx context.Context, tx bun.IDB) error {
         if _, insertErr := tx.NewInsert().Model(model).Exec(ctx); nil != insertErr {
             return exception.NewError("audited insert failed", map[string]any{"entity": entity}, insertErr)
         }
@@ -43,7 +44,7 @@ func (instance *Tracker) Insert(ctx context.Context, entity string, entityId str
         recordContext := withTransactionForDatabase(ctx, tx, instance.database)
 
         if false == isSlice {
-            /* an autoincrement key is known only after the insert, so the entry's entity_id is derived from the populated model */
+            /* an autoincrement key is known only after the insert */
             return instance.recorder.RecordInsert(recordContext, entity, instance.resolveEntityId(entityId, model), model)
         }
 
@@ -62,7 +63,6 @@ func (instance *Tracker) Insert(ctx context.Context, entity string, entityId str
     })
 }
 
-/* sliceRowsOf answers the addressable rows of a model that is a pointer to a slice, the form bun inserts several rows from, and false for any other model */
 func sliceRowsOf(model any) (reflect.Value, bool) {
     value := reflect.ValueOf(model)
     if reflect.Pointer != value.Kind() || true == value.IsNil() || reflect.Slice != value.Elem().Kind() {
@@ -72,14 +72,18 @@ func sliceRowsOf(model any) (reflect.Value, bool) {
     return value.Elem(), true
 }
 
-/* runInTx is every Tracker operation's transaction boundary. It refuses a context carrying a caller-made WithDatabase binding, since a second transaction on the same pool deadlocks against the caller's own, and it wraps bun's raw BeginTx and Commit failures so they name the entity and the operation too. */
-func (instance *Tracker) runInTx(ctx context.Context, entity string, operation string, unitOfWork func(ctx context.Context, tx bun.Tx) error) error {
-    if bound, isBound := ctx.Value(databaseContextKey{}).(*boundDatabase); true == isBound && nil != bound && nil == bound.origin && nil != bound.handle {
+/* joins a unit's transaction on the Tracker's database through the rule of bunorm.Executor and refuses a caller-made WithDatabase binding, which would deadlock on the pool */
+func (instance *Tracker) runInTx(ctx context.Context, entity string, operation string, unitOfWork func(ctx context.Context, tx bun.IDB) error) error {
+    if true == transactioncontext.BoundByHand(ctx) {
         return exception.NewError(
             "audit tracker refuses a context bound with WithDatabase: the tracker owns its own transaction, and running it inside the caller's would deadlock the pool — record through Recorder.Record* to join an existing transaction",
             map[string]any{"entity": entity, "operation": operation},
             nil,
         )
+    }
+
+    if bound, isJoined := transactioncontext.TransactionOf(ctx, instance.database); true == isJoined {
+        return unitOfWork(ctx, transactioncontext.ExecutorFor(bound, instance.database))
     }
 
     var unitErr error
@@ -94,7 +98,7 @@ func (instance *Tracker) runInTx(ctx context.Context, entity string, operation s
         return nil
     }
 
-    /* the closure's own failure is already named and travels unchanged; only an error the closure did not produce is one of the two margins. A search, not ==: a storage error of a non-comparable type, a struct carrying a slice, makes == panic */
+    /* errors.Is, not ==: a non-comparable error type makes == panic */
     if nil != unitErr && true == exception.ChainIs(txErr, unitErr) {
         return txErr
     }
@@ -103,7 +107,7 @@ func (instance *Tracker) runInTx(ctx context.Context, entity string, operation s
 }
 
 func (instance *Tracker) Update(ctx context.Context, entity string, entityId string, model any) error {
-    return instance.runInTx(ctx, entity, OperationUpdate, func(ctx context.Context, tx bun.Tx) error {
+    return instance.runInTx(ctx, entity, OperationUpdate, func(ctx context.Context, tx bun.IDB) error {
         before, cloneErr := beforeImageModel(instance.database, model)
         if nil != cloneErr {
             return cloneErr
@@ -123,7 +127,7 @@ func (instance *Tracker) Update(ctx context.Context, entity string, entityId str
 
 /* Delete records the identifier, the actor and the time of a delete, never the passed model's other fields, which the caller usually leaves zero. An entity whose deleted contents must be recoverable opts into CaptureDeleteBeforeImage. */
 func (instance *Tracker) Delete(ctx context.Context, entity string, entityId string, model any) error {
-    return instance.runInTx(ctx, entity, OperationDelete, func(ctx context.Context, tx bun.Tx) error {
+    return instance.runInTx(ctx, entity, OperationDelete, func(ctx context.Context, tx bun.IDB) error {
         var before any
 
         if true == instance.recorder.registry.capturesDeleteBeforeImageFor(entity) {
@@ -144,7 +148,7 @@ func (instance *Tracker) Delete(ctx context.Context, entity string, entityId str
             return exception.NewError("audited delete failed", map[string]any{"entity": entity}, deleteErr)
         }
 
-        /* a delete that matched no row removed nothing, so recording it would put a deletion that never happened in the trail; a driver that cannot report the count is trusted rather than second-guessed */
+        /* a delete that matched no row is not recorded; a driver that cannot report the count is trusted */
         if affected, affectedErr := result.RowsAffected(); nil == affectedErr && 0 == affected {
             return nil
         }
@@ -153,7 +157,6 @@ func (instance *Tracker) Delete(ctx context.Context, entity string, entityId str
     })
 }
 
-/* resolveEntityId keeps a caller-supplied id, or derives it from the model's primary key when none was given (the common case for autoincrement keys, unknown before the insert). */
 func (instance *Tracker) resolveEntityId(entityId string, model any) string {
     if "" != entityId {
         return entityId
@@ -162,7 +165,6 @@ func (instance *Tracker) resolveEntityId(entityId string, model any) string {
     return entityIdFromModel(instance.database, model)
 }
 
-/* entityIdFromModel reads the bun primary-key value(s) off a model via its table schema; a composite key is joined with ":". Returns "" when the model is not a struct pointer, has no primary key, or a primary-key field is reached through a nil pointer. */
 func entityIdFromModel(database *bun.DB, model any) string {
     value := reflect.ValueOf(model)
     if reflect.Pointer != value.Kind() || true == value.IsNil() {
@@ -198,7 +200,7 @@ func entityIdFromModel(database *bun.DB, model any) string {
         }
 
         part := fmt.Sprintf("%v", fieldValue.Interface())
-        /* a single part cannot make the join ambiguous, so a single-column key is never escaped and a key carrying ":" or "\" keeps joining the trail recorded before the escaping */
+        /* a single part cannot make the join ambiguous, so it is never escaped */
         if 1 < len(table.PKs) {
             part = escapeEntityIdPart(part)
         }
@@ -209,14 +211,13 @@ func entityIdFromModel(database *bun.DB, model any) string {
     return strings.Join(parts, ":")
 }
 
-/* escapeEntityIdPart keeps the ":" join of a composite key unambiguous, so ("a:b","c") and ("a","b:c") derive distinct entity ids; a part carrying neither ":" nor "\" renders unchanged, so existing trails keep joining, and a single-column key is never escaped. */
 func escapeEntityIdPart(part string) string {
     part = strings.ReplaceAll(part, `\`, `\\`)
 
     return strings.ReplaceAll(part, ":", `\:`)
 }
 
-/* beforeImageModel answers a model of the same type holding the primary key alone, for the stored row to be read into: a field carried over from the new model would survive the read wherever the column decodes into what is already there, a json map keeping the new keys. */
+/* the primary key alone: a field carried over from the new model would survive the read where a column decodes into what is there */
 func beforeImageModel(database *bun.DB, model any) (any, error) {
     value := reflect.ValueOf(model)
     if reflect.Pointer != value.Kind() || true == value.IsNil() || reflect.Struct != value.Elem().Kind() {

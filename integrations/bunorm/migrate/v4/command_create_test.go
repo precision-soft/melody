@@ -1,6 +1,7 @@
 package migrate
 
 import (
+    "bytes"
     "context"
     "encoding/json"
     "errors"
@@ -9,11 +10,14 @@ import (
     "regexp"
     "strings"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4"
+    melodycli "github.com/precision-soft/melody/v4/cli"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/uptrace/bun"
@@ -388,5 +392,313 @@ func TestCreateCommand_ALostReportWriteIsAWarningInTheJournalNotAFailure(t *test
     runErr = runMigrationCommandTo(t, document, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--format=json", "create_orders")
     if nil != runErr || 2 != len(journal.warnings) {
         t.Fatalf("expected the lost json document journaled the same way, got err=%v warnings=%v", runErr, journal.warnings)
+    }
+}
+
+func runCreateInto(t *testing.T, config CommandConfig, arguments ...string) (string, string, error) {
+    t.Helper()
+
+    database, _ := newFakeBunDatabase()
+    runtimeInstance := newRuntimeWithDatabase(t, database)
+
+    directory := t.TempDir()
+    migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
+
+    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, config), append([]string{"--no-color"}, arguments...)...)
+
+    return directory, rendered, runErr
+}
+
+func onlyCreatedFile(t *testing.T, directory string) (string, string) {
+    t.Helper()
+
+    entries, readErr := os.ReadDir(directory)
+    if nil != readErr || 1 != len(entries) {
+        t.Fatalf("expected exactly one file, got %d (%v)", len(entries), readErr)
+    }
+
+    content, contentErr := os.ReadFile(filepath.Join(directory, entries[0].Name()))
+    if nil != contentErr {
+        t.Fatalf("read: %v", contentErr)
+    }
+
+    return entries[0].Name(), string(content)
+}
+
+func expectNoCreatedFile(t *testing.T, directory string) {
+    t.Helper()
+
+    entries, readErr := os.ReadDir(directory)
+    if nil != readErr || 0 != len(entries) {
+        t.Fatalf("expected no file, got %d (%v)", len(entries), readErr)
+    }
+}
+
+func writeCreateTemplate(t *testing.T, source string) string {
+    t.Helper()
+
+    templatePath := filepath.Join(t.TempDir(), "migration.go.tmpl")
+    if writeErr := os.WriteFile(templatePath, []byte(source), 0o600); nil != writeErr {
+        t.Fatalf("write template: %v", writeErr)
+    }
+
+    return templatePath
+}
+
+const namedCreateTemplate = `package {{.PackageName}}
+
+/* {{.Name}} at {{.Version}}, 100% ours */
+func init() {
+    Migrations.MustRegister(up{{.Version}}, down{{.Version}})
+}
+`
+
+func TestCreateCommand_WithoutATemplateWritesWhatBunsOwnGeneratorWrites(t *testing.T) {
+    bunDirectory := t.TempDir()
+    bunFile, bunErr := migrate.NewMigrator(nil, migrate.NewMigrations(migrate.WithMigrationsDirectory(bunDirectory))).CreateGoMigration(context.Background(), "create_users")
+    if nil != bunErr {
+        t.Fatalf("bun: %v", bunErr)
+    }
+
+    bunContent, readErr := os.ReadFile(bunFile.Path)
+    if nil != readErr {
+        t.Fatalf("read bun's file: %v", readErr)
+    }
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "create_users")
+    if nil != runErr {
+        t.Fatalf("create: %v", runErr)
+    }
+
+    if _, content := onlyCreatedFile(t, directory); string(bunContent) != content {
+        t.Fatalf("expected bun's template byte for byte, got:\n%s\nwant:\n%s", content, bunContent)
+    }
+}
+
+func TestCreateCommand_RendersTheNamedTemplateWithNameVersionAndPackage(t *testing.T) {
+    templatePath := writeCreateTemplate(t, namedCreateTemplate)
+
+    directory, rendered, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+    if nil != runErr {
+        t.Fatalf("create: %v", runErr)
+    }
+
+    fileName, content := onlyCreatedFile(t, directory)
+    version, _, _ := strings.Cut(fileName, "_")
+    want := "package migrations\n\n/* create_users at " + version + ", 100% ours */\nfunc init() {\n    Migrations.MustRegister(up" + version + ", down" + version + ")\n}\n"
+    if want != content {
+        t.Fatalf("expected the template rendered as written, got:\n%s\nwant:\n%s", content, want)
+    }
+
+    if false == strings.Contains(rendered, fileName) {
+        t.Fatalf("expected the file listed, got %q", rendered)
+    }
+}
+
+func TestCreateCommand_ATemplateThatDoesNotParseWritesNothing(t *testing.T) {
+    templatePath := writeCreateTemplate(t, "package {{.PackageName\n")
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+    if nil == runErr || false == strings.Contains(runErr.Error(), "does not parse") {
+        t.Fatalf("expected the parse refusal, got: %v", runErr)
+    }
+
+    expectNoCreatedFile(t, directory)
+}
+
+func TestCreateCommand_ATemplateNamingAnUnknownFieldWritesNothing(t *testing.T) {
+    templatePath := writeCreateTemplate(t, "package {{.PackageName}}\n\nconst author = \"{{.Author}}\"\n")
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+    if nil == runErr || false == strings.Contains(runErr.Error(), "could not be rendered") {
+        t.Fatalf("expected the render refusal, got: %v", runErr)
+    }
+
+    expectNoCreatedFile(t, directory)
+}
+
+func TestCreateCommand_AResultThatIsNotGoIsRefusedAndLeavesNoFile(t *testing.T) {
+    templatePath := writeCreateTemplate(t, "package {{.PackageName}}\n\nfunc init( {\n")
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+    if nil == runErr || false == strings.Contains(runErr.Error(), "did not render a Go source file") {
+        t.Fatalf("expected the source file refusal, got: %v", runErr)
+    }
+
+    expectNoCreatedFile(t, directory)
+}
+
+func TestCreateCommand_TheConfiguredPathIsTheFlagsDefault(t *testing.T) {
+    templatePath := writeCreateTemplate(t, "package {{.PackageName}}\n\nconst configured = \"{{.Name}}\"\n")
+
+    config := resolvedDefaultOptions
+    config.CreateTemplatePath = templatePath
+
+    directory, _, runErr := runCreateInto(t, config, "create_users")
+    if nil != runErr {
+        t.Fatalf("create: %v", runErr)
+    }
+
+    if _, content := onlyCreatedFile(t, directory); "package migrations\n\nconst configured = \"create_users\"\n" != content {
+        t.Fatalf("expected the configured template, got:\n%s", content)
+    }
+}
+
+func TestCreateCommand_TheFlagOverridesTheConfiguredPath(t *testing.T) {
+    configuredPath := writeCreateTemplate(t, "package {{.PackageName}}\n\nconst configured = true\n")
+    flagPath := writeCreateTemplate(t, "package {{.PackageName}}\n\nconst flagged = true\n")
+
+    config := resolvedDefaultOptions
+    config.CreateTemplatePath = configuredPath
+
+    directory, _, runErr := runCreateInto(t, config, "--"+CreateTemplateFlagName, flagPath, "create_users")
+    if nil != runErr {
+        t.Fatalf("create: %v", runErr)
+    }
+
+    if _, content := onlyCreatedFile(t, directory); "package migrations\n\nconst flagged = true\n" != content {
+        t.Fatalf("expected the flag's template, got:\n%s", content)
+    }
+}
+
+func TestCreateCommand_AMissingTemplateFileIsRefusedNamingThePath(t *testing.T) {
+    templatePath := filepath.Join(t.TempDir(), "absent.go.tmpl")
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+    if nil == runErr || false == strings.Contains(runErr.Error(), "could not be read") {
+        t.Fatalf("expected the read refusal, got: %v", runErr)
+    }
+
+    if templatePath != exception.FromError(runErr).Context()["template"] {
+        t.Fatalf("expected the refusal to name the path, got %v", exception.FromError(runErr).Context())
+    }
+
+    expectNoCreatedFile(t, directory)
+}
+
+func TestCreateCommand_RenderCreatedFileTakesTheVersionFromTheFileName(t *testing.T) {
+    parsed, loadErr := loadCreateTemplate(writeCreateTemplate(t, "package {{.PackageName}}\n\nconst version = \"{{.Version}}\"\n"))
+    if nil != loadErr {
+        t.Fatalf("load: %v", loadErr)
+    }
+
+    content, renderErr := renderCreatedFile(parsed, "migration.go.tmpl", "create_users", &migrate.MigrationFile{Path: "/migrations/20991231235959_create_users.go"})
+    if nil != renderErr || "package migrations\n\nconst version = \"20991231235959\"\n" != content {
+        t.Fatalf("expected the file name's version, got %q (%v)", content, renderErr)
+    }
+}
+
+func TestCreateCommand_ARenderingThatIsNotAGoSourceFileIsRefusedNamingTheTemplate(t *testing.T) {
+    for name, source := range map[string]string{
+        "an empty template": "",
+        "no package clause": "func init() {}\n",
+        "a bare statement":  "x := 1\n",
+    } {
+        t.Run(name, func(t *testing.T) {
+            templatePath := writeCreateTemplate(t, source)
+
+            directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+            if nil == runErr || false == strings.Contains(runErr.Error(), "did not render a Go source file") {
+                t.Fatalf("expected the source file refusal, got: %v", runErr)
+            }
+
+            if templatePath != exception.FromError(runErr).Context()["template"] {
+                t.Fatalf("expected the refusal to name the template, got %v", exception.FromError(runErr).Context())
+            }
+
+            expectNoCreatedFile(t, directory)
+        })
+    }
+}
+
+func TestCreateCommand_AFailedFinalWriteWithATemplateLeavesNoFile(t *testing.T) {
+    previous := writeMigrationFile
+    t.Cleanup(func() { writeMigrationFile = previous })
+    writeMigrationFile = func(destination string, content []byte) error {
+        return errors.New("rename refused by the filesystem")
+    }
+
+    templatePath := writeCreateTemplate(t, namedCreateTemplate)
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+    if nil == runErr || false == strings.Contains(runErr.Error(), "rename refused by the filesystem") {
+        t.Fatalf("expected the write failure, got: %v", runErr)
+    }
+
+    expectNoCreatedFile(t, directory)
+}
+
+func TestCreateCommand_AnEmptyTemplateValueOverAConfiguredPathWritesBunsTemplate(t *testing.T) {
+    bunDirectory := t.TempDir()
+    bunFile, bunErr := migrate.NewMigrator(nil, migrate.NewMigrations(migrate.WithMigrationsDirectory(bunDirectory))).CreateGoMigration(context.Background(), "create_users")
+    if nil != bunErr {
+        t.Fatalf("bun: %v", bunErr)
+    }
+
+    bunContent, readErr := os.ReadFile(bunFile.Path)
+    if nil != readErr {
+        t.Fatalf("read bun's file: %v", readErr)
+    }
+
+    config := resolvedDefaultOptions
+    config.CreateTemplatePath = writeCreateTemplate(t, "package {{.PackageName}}\n\nconst configured = true\n")
+
+    directory, _, runErr := runCreateInto(t, config, "--"+CreateTemplateFlagName, "", "create_users")
+    if nil != runErr {
+        t.Fatalf("create: %v", runErr)
+    }
+
+    if _, content := onlyCreatedFile(t, directory); string(bunContent) != content {
+        t.Fatalf("expected bun's template byte for byte, got:\n%s", content)
+    }
+}
+
+func TestCreateCommand_AnEmptyJoinedTemplateValueIsRefusedByTheParserWithNoFile(t *testing.T) {
+    database, _ := newFakeBunDatabase()
+    runtimeInstance := newRuntimeWithDatabase(t, database)
+
+    config := resolvedDefaultOptions
+    config.CreateTemplatePath = writeCreateTemplate(t, "package {{.PackageName}}\n\nconst configured = true\n")
+
+    directory := t.TempDir()
+    command := NewCreateGoCommand(migrate.NewMigrations(migrate.WithMigrationsDirectory(directory)), config)
+
+    parseErr := melodycli.DispatchCommand(
+        context.Background(),
+        command,
+        runtimeInstance,
+        []string{command.Name(), "--no-color", "--" + CreateTemplateFlagName + "=", "create_users"},
+        &bytes.Buffer{},
+        melodycli.DispatchOptions{},
+    )
+    if nil == parseErr || false == strings.Contains(parseErr.Error(), "flag needs an argument") {
+        t.Fatalf("expected the parser's refusal, got: %v", parseErr)
+    }
+
+    expectNoCreatedFile(t, directory)
+}
+
+func TestCreateCommand_AFileWhoseVersionDiffersFromTheFirstRenderingsCarriesTheFileNamesVersion(t *testing.T) {
+    previous := firstRenderingTime
+    t.Cleanup(func() { firstRenderingTime = previous })
+    firstRenderingTime = func() time.Time {
+        return time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
+    }
+
+    templatePath := writeCreateTemplate(t, "package {{.PackageName}}\n\nconst version = \"{{.Version}}\"\n")
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "--"+CreateTemplateFlagName, templatePath, "create_users")
+    if nil != runErr {
+        t.Fatalf("create: %v", runErr)
+    }
+
+    fileName, content := onlyCreatedFile(t, directory)
+    version, _, _ := strings.Cut(fileName, "_")
+    if "20000101000000" == version {
+        t.Fatalf("expected bun's version in the file name, got %s", fileName)
+    }
+
+    if "package migrations\n\nconst version = \""+version+"\"\n" != content {
+        t.Fatalf("expected the file name's version %s, got:\n%s", version, content)
     }
 }
