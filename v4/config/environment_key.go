@@ -126,6 +126,14 @@ func (instance *Configuration) DeclareEnvironmentKey(owner string, key configcon
     /* registered before the resolution, so a secret it reads marks it */
     instance.parameters[key.Parameter] = parameter
 
+    if true == instance.isPublicLocked(key.Key, true) {
+        /* the construction pass marked a key of the .env artifacts by its name before this declaration named its public parameter */
+        instance.rebuildSecretMarksLocked()
+    } else {
+        instance.markEnvironmentKeySecretByNameLocked(key.Key)
+        instance.markParameterSecretByNameLocked(key.Parameter)
+    }
+
     /* an overridden key's own text is still read by %env(KEY)%, so it is judged at its declaration too */
     if true == isOverridden {
         if _, keyErr := instance.resolveTemplate(environmentPlaceholder(key.Key), key.Key, make(map[string]bool), make(map[string]bool)); nil != keyErr && false == isDeferrableDeclarationError(keyErr) {
@@ -155,12 +163,17 @@ func (instance *Configuration) DeclareEnvironmentKey(owner string, key configcon
     }
 
     if true == key.Secret {
+        instance.recordExplicitSecretEnvironmentKeyLocked(key.Key)
         instance.propagateEnvironmentKeySecretMarkLocked(key.Key)
 
         /* the mark says what the parameter carries, so an override from another source stays redacted */
-        if true == isOverridden && false == parameter.isSecret.Load() {
-            parameter.isSecret.Store(true)
-            instance.propagateSecretMarkLocked(key.Parameter)
+        if true == isOverridden {
+            instance.recordExplicitSecretParameterLocked(key.Parameter)
+
+            if false == parameter.isSecret.Load() {
+                parameter.isSecret.Store(true)
+                instance.propagateSecretMarkLocked(key.Parameter)
+            }
         }
     }
 

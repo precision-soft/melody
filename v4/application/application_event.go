@@ -4,6 +4,7 @@ import (
     "slices"
     "sort"
 
+    "github.com/precision-soft/melody/v4/event"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -23,7 +24,7 @@ func frameworkEvents() []frameworkEventDeclaration {
         {eventName: kernelcontract.EventKernelRequest},
         {eventName: kernelcontract.EventKernelController},
         {eventName: kernelcontract.EventKernelResponse, config: eventcontract.EventConfig{TagsToRunAfterFailure: []string{kernelcontract.ListenerTagKernelCors, kernelcontract.ListenerTagKernelSecurityHeaders}}},
-        {eventName: kernelcontract.EventKernelTerminate, config: eventcontract.EventConfig{TagsToRunAfterFailure: []string{kernelcontract.ListenerTagKernelAccessLog}}},
+        {eventName: kernelcontract.EventKernelTerminate, config: eventcontract.EventConfig{TagsToRunAfterFailure: []string{kernelcontract.ListenerTagKernelAccessLog, event.TagRunsAfterFailure}}},
         {eventName: kernelcontract.EventKernelException},
         {eventName: securitycontract.EventSecurityAuthorizationGranted},
         {eventName: securitycontract.EventSecurityAuthorizationDenied},

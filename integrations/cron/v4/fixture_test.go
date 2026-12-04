@@ -251,6 +251,10 @@ func (instance *stubConfiguration) MarkSecret(name string) bool {
     return false
 }
 
+func (instance *stubConfiguration) MarkPublic(name string) bool {
+    return false
+}
+
 func (instance *stubConfiguration) Resolve() error {
     return nil
 }

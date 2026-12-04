@@ -583,6 +583,172 @@ func TestProcessRole_AnswersTheResolvedRole(t *testing.T) {
     }
 }
 
+func TestApplication_MarkParameterPublic_WithdrawsTheMarkAPatternPutOnTheParameter(t *testing.T) {
+    applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
+    applicationInstance.RegisterParameter("app.s3.access_key", "AKIAEXAMPLE")
+    applicationInstance.RegisterSecretParameter("app.vault_key", "v")
+
+    if false == applicationInstance.Configuration().MustGet("app.s3.access_key").IsSecret() {
+        t.Fatalf("expected the access key id marked by its name first")
+    }
+
+    applicationInstance.MarkParameterPublic("app.s3.access_key")
+    applicationInstance.MarkParameterPublic("app.vault_key")
+
+    if true == applicationInstance.Configuration().MustGet("app.s3.access_key").IsSecret() {
+        t.Fatalf("expected the public mark to withdraw the mark of the pattern")
+    }
+
+    if false == applicationInstance.Configuration().MustGet("app.vault_key").IsSecret() {
+        t.Fatalf("expected the explicit mark to stand")
+    }
+}
+
+func TestApplication_MarkParameterPublic_RefusesAfterBoot(t *testing.T) {
+    applicationInstance := newCollisionTestApplication(t)
+    applicationInstance.booted = true
+
+    testhelper.AssertPanicsWithError(t, func() {
+        applicationInstance.MarkParameterPublic("app.s3.access_key")
+    }, "cannot mark a parameter public after application boot")
+}
+
+func TestApplication_MarkParameterPublic_ExemptsAModuleKeyDeclaredAtBoot(t *testing.T) {
+    for _, isSet := range []bool{true, false} {
+        values := map[string]string{}
+        if true == isSet {
+            values["MELODY_X_ACCESS_KEY"] = "AKIAEXAMPLE"
+        }
+
+        applicationInstance := newEnvironmentKeyBootApplication(t, values)
+        applicationInstance.RegisterModule(&environmentKeyTestModule{name: "x", keys: []configcontract.EnvironmentKey{{Key: "MELODY_X_ACCESS_KEY", Parameter: "melody.x.access_key", Field: "x.ModuleConfig.AccessKey", Default: "AKIADEFAULT"}}})
+        applicationInstance.MarkParameterPublic("melody.x.access_key")
+        applicationInstance.Boot()
+
+        if true == applicationInstance.Configuration().MustGet("melody.x.access_key").IsSecret() {
+            t.Fatalf("expected the module's parameter in clear, its key set in the artifacts %v", isSet)
+        }
+    }
+}
+
+const unmatchedPublicMarkBootChildVariable = "MELODY_TEST_UNMATCHED_PUBLIC_MARK_BOOT_CHILD"
+
+func TestBoot_RefusesAPublicMarkThatNamesNothing(t *testing.T) {
+    if "" != os.Getenv(unmatchedPublicMarkBootChildVariable) {
+        applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
+        applicationInstance.RegisterParameter("app.sort_key", "name")
+        applicationInstance.MarkParameterPublic("APP.SORT_KEY")
+
+        applicationInstance.Boot()
+
+        return
+    }
+
+    command := exec.Command(os.Args[0], "-test.run=^TestBoot_RefusesAPublicMarkThatNamesNothing$")
+    command.Env = append(os.Environ(), unmatchedPublicMarkBootChildVariable+"=1")
+
+    output, runErr := command.CombinedOutput()
+    if text := string(output); nil == runErr || false == strings.Contains(text, "after unrecovered error: "+publicMarkUnmatchedMessage) {
+        t.Fatalf("expected the boot refused over the public mark that names nothing, got %v: %s", runErr, text[max(0, len(text)-1500):])
+    }
+}
+
+func TestRefuseUnmatchedPublicMarks_RefusesOnlyWhatStillNamesNothing(t *testing.T) {
+    applicationInstance := newCollisionTestApplication(t)
+    applicationInstance.RegisterParameter("app.sort_key", "name")
+
+    applicationInstance.MarkParameterPublic("app.sort_key")
+    applicationInstance.MarkParameterPublic("APP.SORT_KEY")
+    applicationInstance.MarkParameterPublic("app.later_key")
+    applicationInstance.RegisterParameter("app.later_key", "id")
+
+    refusal := refusalOf(t, applicationInstance.refuseUnmatchedPublicMarks)
+    if nil == refusal || publicMarkUnmatchedMessage != refusal.Message() {
+        t.Fatalf("expected the unmatched public mark refused, got %v", refusal)
+    }
+
+    if names, isList := refusal.Context()["names"].([]string); false == isList || 1 != len(names) || "APP.SORT_KEY" != names[0] {
+        t.Fatalf("expected the refusal to name only the mark that names nothing, got %v", refusal.Context())
+    }
+
+    for _, name := range []string{"app.sort_key", "app.later_key"} {
+        if true == applicationInstance.configuration.MustGet(name).IsSecret() {
+            t.Fatalf("expected %s in clear", name)
+        }
+    }
+
+    if 0 != len(applicationInstance.unmatchedPublicMarks) {
+        t.Fatalf("expected the queue emptied, got %#v", applicationInstance.unmatchedPublicMarks)
+    }
+}
+
+func TestApplication_MarkParameterPublicOptional_AdmitsANameThatNamesNothingAndRefusesAfterBoot(t *testing.T) {
+    applicationInstance := newCollisionTestApplication(t)
+
+    applicationInstance.MarkParameterPublicOptional("app.absent_key")
+    applicationInstance.MarkParameterPublicOptional("app.late_key")
+    applicationInstance.RegisterParameter("app.late_key", "id")
+
+    if 0 != len(applicationInstance.unmatchedPublicMarks) {
+        t.Fatalf("expected no optional name queued for the refusal, got %#v", applicationInstance.unmatchedPublicMarks)
+    }
+
+    if refusal := refusalOf(t, applicationInstance.refuseUnmatchedPublicMarks); nil != refusal {
+        t.Fatalf("expected an optional public mark that names nothing admitted, got %v", refusal)
+    }
+
+    if true == applicationInstance.configuration.MustGet("app.late_key").IsSecret() {
+        t.Fatalf("expected the name registered after its optional public mark in clear")
+    }
+
+    if false == strings.Contains(publicMarkUnmatchedMessage, "MarkParameterPublicOptional") {
+        t.Fatalf("expected the refusal of the strict form to name the optional door, got %q", publicMarkUnmatchedMessage)
+    }
+
+    applicationInstance.booted = true
+    testhelper.AssertPanicsWithError(t, func() {
+        applicationInstance.MarkParameterPublicOptional("app.late_key")
+    }, "cannot mark a parameter public after application boot")
+}
+
+func TestApplication_Mode_AnswersTheModeTheFlagsResolved(t *testing.T) {
+    for _, mode := range []string{config.ModeHttp, config.ModeCli} {
+        applicationInstance := &Application{
+            runtimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: mode, Role: config.RoleWorker}),
+        }
+
+        if mode != applicationInstance.Mode() {
+            t.Fatalf("expected the flags' mode %q, got %q", mode, applicationInstance.Mode())
+        }
+    }
+
+    originalArguments := os.Args
+    t.Cleanup(func() {
+        os.Args = originalArguments
+    })
+    os.Args = []string{"app"}
+
+    environment := []byte(config.EnvironmentNameKey + "=" + config.EnvironmentDevelopment + "\n" + config.DefaultModeKey + "=" + config.ModeCli + "\n")
+    directory := t.TempDir()
+    if writeErr := os.WriteFile(filepath.Join(directory, ".env"), environment, 0o600); nil != writeErr {
+        t.Fatalf("write .env: %v", writeErr)
+    }
+    t.Chdir(directory)
+
+    applicationInstance := NewApplication(
+        context.Background(),
+        ApplicationConfig{EnvironmentFiles: fstest.MapFS{".env": &fstest.MapFile{Data: environment}}, PublicFiles: testhelper.NewEmbeddedStaticFs()},
+    )
+
+    if config.ModeCli != applicationInstance.Mode() {
+        t.Fatalf("expected the default-mode key to resolve the mode before boot, got %q", applicationInstance.Mode())
+    }
+
+    if config.RoleAll != applicationInstance.ProcessRole() {
+        t.Fatalf("expected no named role to answer all, got %q", applicationInstance.ProcessRole())
+    }
+}
+
 func newEnvironmentRefusalApplication(t *testing.T, mode string, environmentValues map[string]string) *Application {
     t.Helper()
 

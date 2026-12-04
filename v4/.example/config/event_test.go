@@ -142,8 +142,8 @@ func TestRegisterSubscribers_DeclaresTheDeletionsCleanupTags(t *testing.T) {
             continue
         }
 
-        if false == registered.Declared || "release,cache" != strings.Join(registered.Config.TagsToRunAfterFailure, ",") {
-            t.Fatalf("expected %s declared with the release and cache tags, got %+v", event.EventUserDeleted, registered)
+        if false == registered.Declared || melodyevent.TagRunsAfterFailure != strings.Join(registered.Config.TagsToRunAfterFailure, ",") {
+            t.Fatalf("expected %s declared with the framework's run-after-failure tag, got %+v", event.EventUserDeleted, registered)
         }
 
         if 3 != len(registered.Listeners) {

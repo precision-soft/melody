@@ -38,6 +38,7 @@ func (instance *Configuration) resolveAll(deferUnresolvedReferences bool) error 
     /* a key is no parameter, so the credential an undeclared MELODY_ key may hold is marked on the key, before its readers resolve */
     if false == deferUnresolvedReferences {
         for _, key := range instance.undeclaredEnvironmentKeysLocked() {
+            instance.recordExplicitSecretEnvironmentKeyLocked(key)
             instance.propagateEnvironmentKeySecretMarkLocked(key)
         }
     }

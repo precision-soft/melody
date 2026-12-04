@@ -38,7 +38,7 @@ func TestFrameworkTags_AnswersACopyOfTheCallersOwn(t *testing.T) {
     tags := FrameworkTags()
     tags[0] = "changed"
 
-    if FrameworkAccessLog != FrameworkTags()[0] || 3 != len(FrameworkTags()) || FrameworkSecurityHeaders != FrameworkTags()[2] {
-        t.Fatalf("expected the three framework tags, got %v", FrameworkTags())
+    if FrameworkAccessLog != FrameworkTags()[0] || 4 != len(FrameworkTags()) || FrameworkSecurityHeaders != FrameworkTags()[2] || FrameworkRunsAfterFailure != FrameworkTags()[3] {
+        t.Fatalf("expected the four framework tags, got %v", FrameworkTags())
     }
 }

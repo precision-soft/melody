@@ -34,6 +34,10 @@ func (instance *Module) otlpModuleConfig(endpoint string) melodyotlp.ModuleConfi
 
 /* Configure wires the application. The context is the signal context main hands the application, because the module binds the database registry's lazy opens to it; the version is the one the build stamped, which the health route and the otlp exporter report. */
 func Configure(ctx context.Context, app *melodyapplication.Application, applicationVersion string) {
+    /* an identifier, not a credential, although its name ends in _key */
+    app.MarkParameterPublic(parameterEncryptCurrentKey)
+    app.MarkParameterPublic(parameterS3AccessKey)
+
     moduleInstance := NewExampleModule(ctx, app.Configuration())
     moduleInstance.applicationVersion = applicationVersion
 

@@ -17,7 +17,7 @@ func newOverriddenConfiguration(values map[string]string, keys []configcontract.
         return nil, environmentErr
     }
 
-    return NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{EnvironmentKeys: keys, ParameterOverrides: overrides})
+    return NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{EnvironmentKeys: keys, ParameterOverrides: overrides, SecretNamePatterns: []string{}})
 }
 
 func mustOverriddenConfiguration(t *testing.T, values map[string]string, keys []configcontract.EnvironmentKey, overrides map[string]string) *Configuration {

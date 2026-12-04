@@ -46,6 +46,10 @@ func (instance *moduleTestConfiguration) MarkSecret(name string) bool {
     return false
 }
 
+func (instance *moduleTestConfiguration) MarkPublic(name string) bool {
+    return false
+}
+
 func (instance *moduleTestConfiguration) Resolve() error {
     return nil
 }

@@ -884,7 +884,7 @@ func newLateRegistrationConfiguration(t *testing.T) *Configuration {
 }
 
 func TestMarkSecret_PropagatesThroughAParameterReference(t *testing.T) {
-    configuration, err := NewConfiguration(&Environment{values: map[string]string{}}, "/tmp/melody", ConfigurationConfig{})
+    configuration, err := NewConfiguration(&Environment{values: map[string]string{}}, "/tmp/melody", ConfigurationConfig{SecretNamePatterns: []string{}})
     if nil != err {
         t.Fatalf("configuration error: %v", err)
     }

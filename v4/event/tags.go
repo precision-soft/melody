@@ -7,6 +7,9 @@ import (
     "github.com/precision-soft/melody/v4/internal/listenertag"
 )
 
+/* TagRunsAfterFailure marks a listener independent of the listeners ahead of it: on an event listing it in EventConfig.TagsToRunAfterFailure, it still runs after one of them failed. The framework lists it on kernel.terminate. */
+const TagRunsAfterFailure = listenertag.FrameworkRunsAfterFailure
+
 /* requireTags refuses a tag list a dispatch could not match exactly or the framework's namespace does not hold: an empty tag, a tag carrying whitespace or a control character, a tag in the melody. namespace the framework does not define, and a tag listed twice. The field names the refusal; nil and an empty list are both untagged. */
 func requireTags(field string, eventName string, tags []string) {
     reason, index, tag, refused := listenertag.Refused(tags)

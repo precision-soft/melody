@@ -155,20 +155,27 @@ func TestExampleKeys_EmptyBaseCurrencyStaysEmpty(t *testing.T) {
 }
 
 func TestExampleKeys_CredentialsAndOutboundUrlsAreSecret(t *testing.T) {
-    secretKeyList := []string{
-        environmentKeyMysqlPassword,
-        environmentKeyPgsqlPassword,
-        environmentKeyS3SecretKey,
-        environmentKeyAmqpDsn,
-        environmentKeyMetricsToken,
-        environmentKeyRatesApiKey,
-        environmentKeyEncryptKeys,
-        environmentKeyJwtSecret,
-        environmentKeyJwtPreviousSecret,
-        environmentKeyInternalAuthSecret,
-        environmentKeySmtpPassword,
-        environmentKeyRatesBaseUrl,
-        environmentKeyReportExportEndpoint,
+    secretParameterList := []string{
+        parameterMysqlPassword,
+        parameterPgsqlPassword,
+        parameterS3SecretKey,
+        parameterAmqpDsn,
+        parameterMetricsToken,
+        parameterRatesApiKey,
+        parameterEncryptKeys,
+        parameterJwtSecret,
+        parameterJwtPreviousSecret,
+        parameterInternalAuthSecret,
+        parameterSmtpPassword,
+        parameterRatesBaseUrl,
+        parameterReportExportEndpoint,
+    }
+
+    configuration := exampleConfiguration(t, map[string]string{environmentKeyRatesBaseUrl: "http://rates.example.test/v1/"})
+    for _, parameter := range secretParameterList {
+        if false == configuration.MustGet(parameter).IsSecret() {
+            t.Errorf("expected %s secret, by its name or its declaration", parameter)
+        }
     }
 
     declaredSecret := map[string]bool{}
@@ -176,15 +183,10 @@ func TestExampleKeys_CredentialsAndOutboundUrlsAreSecret(t *testing.T) {
         declaredSecret[key.Key] = key.Secret
     }
 
-    for _, key := range secretKeyList {
+    for _, key := range []string{environmentKeyEncryptKeys, environmentKeyRatesBaseUrl, environmentKeyReportExportEndpoint} {
         if false == declaredSecret[key] {
-            t.Errorf("expected %s declared secret", key)
+            t.Errorf("expected %s, which no secret name pattern matches, declared secret", key)
         }
-    }
-
-    configuration := exampleConfiguration(t, map[string]string{environmentKeyRatesBaseUrl: "http://rates.example.test/v1/"})
-    if false == configuration.MustGet(parameterRatesBaseUrl).IsSecret() {
-        t.Fatalf("expected the rates url secret without a userinfo")
     }
 }
 

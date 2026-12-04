@@ -41,6 +41,9 @@ type ConfigurationConfig struct {
 
     /* SupportedFormatVersions is ApplicationConfig.SupportedFormatVersions: nil is the current version and the third major's, a version no translator reads or one declared twice is refused naming the field. */
     SupportedFormatVersions []serializercontract.FormatVersion
+
+    /* SecretNamePatterns is ApplicationConfig.SecretNamePatterns: nil is DefaultSecretNamePatterns, an empty list marks nothing by name, and a malformed pattern is refused naming the field and its index. */
+    SecretNamePatterns []string
 }
 
 func NewConfiguration(
@@ -50,6 +53,11 @@ func NewConfiguration(
 ) (*Configuration, error) {
     if nil == environment {
         return nil, exception.NewError("environment is required", nil, nil)
+    }
+
+    secretNamePatterns, secretNamePatternsErr := compileSecretNamePatterns(configurationConfig.SecretNamePatterns, "ApplicationConfig.SecretNamePatterns")
+    if nil != secretNamePatternsErr {
+        return nil, secretNamePatternsErr
     }
 
     logger := logging.EmergencyLogger()
@@ -62,6 +70,7 @@ func NewConfiguration(
         namespace:     configurationConfig.Namespace,
 
         supportedFormatVersions: configurationConfig.SupportedFormatVersions,
+        secretNamePatterns:      secretNamePatterns,
     }
 
     applyDefaultsErr := configuration.applyDefaults(projectDirectory)
@@ -73,6 +82,8 @@ func NewConfiguration(
     if nil != applyEnvironmentOverridesErr {
         return nil, applyEnvironmentOverridesErr
     }
+
+    configuration.markRegisteredSecretNames()
 
     declareApplicationEnvironmentKeysErr := configuration.declareApplicationEnvironmentKeys(configurationConfig.EnvironmentKeys)
     if nil != declareApplicationEnvironmentKeysErr {
@@ -114,7 +125,7 @@ func NewConfiguration(
     return configuration, nil
 }
 
-/* Configuration holds the environment, the parameters and the cli, kernel and http sections; after MarkServing a Resolve is refused. */
+/* Configuration holds the environment, the parameters and the cli, kernel and http sections; after MarkServing a Resolve and a MarkPublic are refused. */
 type Configuration struct {
     mutex       sync.RWMutex
     environment *Environment
@@ -143,6 +154,14 @@ type Configuration struct {
     declaredEnvironmentParameters map[string]string
 
     secretEnvironmentKeys map[string]bool
+
+    secretNamePatterns []secretNamePattern
+
+    publicNames map[string]bool
+
+    /* the seeds a rebuild of the marks starts from beside the patterns */
+    explicitSecretParameters      map[string]bool
+    explicitSecretEnvironmentKeys map[string]bool
 
     /* keyed by the retired spelling, holding the declared key that replaced it */
     declaredRetiredEnvironmentKeys map[string]string
@@ -293,6 +312,12 @@ func (instance *Configuration) registerRuntimeParameter(name string, value any, 
     /* published before the resolution, since the secret propagation reads this map, and removed again on failure */
     instance.parameters[name] = parameter
 
+    if true == isSecret {
+        instance.recordExplicitSecretParameterLocked(name)
+    } else {
+        instance.markParameterSecretByNameLocked(name)
+    }
+
     if true == instance.resolved {
         stringValue, isString := value.(string)
         if true == isString {
@@ -335,6 +360,7 @@ func (instance *Configuration) MarkSecret(name string) bool {
     }
 
     parameter.isSecret.Store(true)
+    instance.recordExplicitSecretParameterLocked(name)
 
     instance.propagateSecretMarkLocked(name)
 
@@ -343,12 +369,12 @@ func (instance *Configuration) MarkSecret(name string) bool {
 
 /* a mark travels over two tables: a parameter to the parameters and keys reading it, a key to the parameters and keys reading it and the keys a .env value assembled from it; a match inside doubled-percent escaped text over-marks, which errs toward redacting more */
 func (instance *Configuration) propagateSecretMarkLocked(markedName string) {
-    instance.propagateSecretMarksLocked([]string{markedName}, nil)
+    instance.propagateSecretMarksLocked(liveSecretMarks{configuration: instance}, []string{markedName}, nil)
 }
 
 func (instance *Configuration) propagateEnvironmentKeySecretMarkLocked(markedKey string) {
     instance.markEnvironmentKeySecretLocked(markedKey)
-    instance.propagateSecretMarksLocked(nil, []string{markedKey})
+    instance.propagateSecretMarksLocked(liveSecretMarks{configuration: instance}, nil, []string{markedKey})
 }
 
 func (instance *Configuration) markEnvironmentKeySecretLocked(key string) bool {
@@ -365,7 +391,37 @@ func (instance *Configuration) markEnvironmentKeySecretLocked(key string) bool {
     return true
 }
 
-func (instance *Configuration) propagateSecretMarksLocked(markedParameters []string, markedKeys []string) {
+/* the marks a propagation writes: the live ones, or the set a rebuild computes before it swaps it in */
+type secretMarks interface {
+    isParameterMarked(name string) bool
+
+    markParameter(name string)
+
+    /* answers whether the key was not marked yet */
+    markEnvironmentKey(key string) bool
+}
+
+type liveSecretMarks struct {
+    configuration *Configuration
+}
+
+func (instance liveSecretMarks) isParameterMarked(name string) bool {
+    parameter := instance.configuration.getInternalParameter(name)
+
+    return nil != parameter && true == parameter.isSecret.Load()
+}
+
+func (instance liveSecretMarks) markParameter(name string) {
+    if parameter := instance.configuration.getInternalParameter(name); nil != parameter {
+        parameter.isSecret.Store(true)
+    }
+}
+
+func (instance liveSecretMarks) markEnvironmentKey(key string) bool {
+    return instance.configuration.markEnvironmentKeySecretLocked(key)
+}
+
+func (instance *Configuration) propagateSecretMarksLocked(marks secretMarks, markedParameters []string, markedKeys []string) {
     for 0 < len(markedParameters) || 0 < len(markedKeys) {
         if 0 < len(markedParameters) {
             currentName := markedParameters[0]
@@ -373,15 +429,15 @@ func (instance *Configuration) propagateSecretMarksLocked(markedParameters []str
 
             /* the parameter a declared key feeds, not overridden, holds the key's value, so the key's other readers carry it too */
             if feedingKey, isFed := instance.declaredEnvironmentParameters[currentName]; true == isFed && false == instance.isOverriddenLocked(currentName) {
-                if true == instance.markEnvironmentKeySecretLocked(feedingKey) {
+                if true == marks.markEnvironmentKey(feedingKey) {
                     markedKeys = append(markedKeys, feedingKey)
                 }
             }
 
-            markedParameters = append(markedParameters, instance.markParametersReadingLocked(currentName, false)...)
+            markedParameters = append(markedParameters, instance.markParametersReadingLocked(marks, currentName, false)...)
 
             for _, readingKey := range instance.environmentKeysReadingLocked(currentName, false) {
-                if true == instance.markEnvironmentKeySecretLocked(readingKey) {
+                if true == marks.markEnvironmentKey(readingKey) {
                     markedKeys = append(markedKeys, readingKey)
                 }
             }
@@ -392,7 +448,7 @@ func (instance *Configuration) propagateSecretMarksLocked(markedParameters []str
         currentKey := markedKeys[0]
         markedKeys = markedKeys[1:]
 
-        markedParameters = append(markedParameters, instance.markParametersReadingLocked(currentKey, true)...)
+        markedParameters = append(markedParameters, instance.markParametersReadingLocked(marks, currentKey, true)...)
 
         readingKeys := instance.environmentKeysReadingLocked(currentKey, true)
 
@@ -400,18 +456,18 @@ func (instance *Configuration) propagateSecretMarksLocked(markedParameters []str
         readingKeys = append(readingKeys, instance.environment.keysAssembledFrom(currentKey)...)
 
         for _, readingKey := range readingKeys {
-            if true == instance.markEnvironmentKeySecretLocked(readingKey) {
+            if true == marks.markEnvironmentKey(readingKey) {
                 markedKeys = append(markedKeys, readingKey)
             }
         }
     }
 }
 
-func (instance *Configuration) markParametersReadingLocked(name string, readsKey bool) []string {
+func (instance *Configuration) markParametersReadingLocked(marks secretMarks, name string, readsKey bool) []string {
     markedNames := make([]string, 0)
 
     for parameterName, parameter := range instance.parameters {
-        if true == parameter.isSecret.Load() {
+        if true == marks.isParameterMarked(parameterName) {
             continue
         }
 
@@ -421,7 +477,7 @@ func (instance *Configuration) markParametersReadingLocked(name string, readsKey
         }
 
         if true == templateReads(templateValue, name, readsKey) {
-            parameter.isSecret.Store(true)
+            marks.markParameter(parameterName)
             markedNames = append(markedNames, parameterName)
         }
     }

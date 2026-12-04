@@ -258,6 +258,13 @@ func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testin
         t.Fatalf("expected the amqp module registered exactly beside AMQP_DSN, the dsn %q", amqpDsn)
     }
 
+    /* identifiers whose names end in _key, made public by Configure, beside a credential the same pattern marks */
+    for parameterName, isSecret := range map[string]bool{"app.encrypt.current_key": false, "app.s3.access_key": false, "app.s3.secret_key": true} {
+        if isSecret != applicationInstance.Configuration().MustGet(parameterName).IsSecret() {
+            t.Fatalf("expected %s secret %v after Configure", parameterName, isSecret)
+        }
+    }
+
     server := httptest.NewServer(handler)
 
     response, requestErr := nethttp.Get(server.URL + "/health")

@@ -56,6 +56,9 @@ func (instance *Configuration) applyParameterOverrides(overrides map[string]stri
         }
 
         instance.parameters[name] = newOverriddenParameter(existing.environmentKey, name, overrides[name])
+
+        /* the mark a pattern put on the replaced parameter follows its name */
+        instance.markParameterSecretByNameLocked(name)
     }
 
     return nil

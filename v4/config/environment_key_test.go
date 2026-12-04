@@ -651,7 +651,7 @@ func newConfigurationWithApplicationKeys(values map[string]string, keys []config
         return nil, environmentErr
     }
 
-    return NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{EnvironmentKeys: keys})
+    return NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{EnvironmentKeys: keys, SecretNamePatterns: []string{}})
 }
 
 func applicationKey(key string, parameter string, defaultText string) configcontract.EnvironmentKey {

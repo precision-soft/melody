@@ -107,7 +107,7 @@ const (
     defaultRatesBaseCurrency = "EUR"
 )
 
-/* a key with no default and no rule is an integration switch: absent or blank leaves its door unwired */
+/* a key with no default and no rule is an integration switch: absent or blank leaves its door unwired; a credential whose name the framework's secret name patterns match is marked by its name, so only the others are declared secret */
 func EnvironmentKeys() []configcontract.EnvironmentKey {
     return []configcontract.EnvironmentKey{
         exampleKey(environmentKeyHttpAddress, parameterHttpAddress, defaultHttpAddress, false, nameRule),
@@ -125,35 +125,35 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
         exampleKey(environmentKeyMysqlPort, parameterMysqlPort, "", false, nil),
         exampleKey(environmentKeyMysqlDatabase, parameterMysqlDatabase, "", false, nil),
         exampleKey(environmentKeyMysqlUser, parameterMysqlUser, "", false, nil),
-        exampleKey(environmentKeyMysqlPassword, parameterMysqlPassword, "", true, nil),
+        exampleKey(environmentKeyMysqlPassword, parameterMysqlPassword, "", false, nil),
         exampleKey(environmentKeyMysqlInsecure, parameterMysqlInsecure, "", false, switchRule),
 
         exampleKey(environmentKeyPgsqlHost, parameterPgsqlHost, "", false, nil),
         exampleKey(environmentKeyPgsqlPort, parameterPgsqlPort, "", false, nil),
         exampleKey(environmentKeyPgsqlDatabase, parameterPgsqlDatabase, "", false, nil),
         exampleKey(environmentKeyPgsqlUser, parameterPgsqlUser, "", false, nil),
-        exampleKey(environmentKeyPgsqlPassword, parameterPgsqlPassword, "", true, nil),
+        exampleKey(environmentKeyPgsqlPassword, parameterPgsqlPassword, "", false, nil),
         exampleKey(environmentKeyPgsqlInsecure, parameterPgsqlInsecure, "", false, switchRule),
 
         exampleKey(environmentKeyRedisAddress, parameterRedisAddress, "", false, nil),
         exampleKey(environmentKeySessionFile, parameterSessionFile, "", false, nil),
         exampleKey(environmentKeySessionStorage, parameterSessionStorage, sessionStorageMemory, false, melodyconfig.ChoiceKeyRule([]string{sessionStorageMemory, sessionStorageFile, sessionStorageRedis})),
-        exampleKey(environmentKeyMetricsToken, parameterMetricsToken, "", true, nil),
+        exampleKey(environmentKeyMetricsToken, parameterMetricsToken, "", false, nil),
         exampleKey(environmentKeyEncryptKeys, parameterEncryptKeys, "", true, nil),
         exampleKey(environmentKeyEncryptCurrentKey, parameterEncryptCurrentKey, "", false, nil),
 
-        exampleKey(environmentKeyAmqpDsn, parameterAmqpDsn, "", true, nil),
+        exampleKey(environmentKeyAmqpDsn, parameterAmqpDsn, "", false, nil),
 
         exampleKey(environmentKeyS3Endpoint, parameterS3Endpoint, "", false, nil),
         exampleKey(environmentKeyS3AccessKey, parameterS3AccessKey, "", false, nil),
-        exampleKey(environmentKeyS3SecretKey, parameterS3SecretKey, "", true, nil),
+        exampleKey(environmentKeyS3SecretKey, parameterS3SecretKey, "", false, nil),
         exampleKey(environmentKeyS3Insecure, parameterS3Insecure, "", false, switchRule),
         exampleKey(environmentKeyS3Region, parameterS3Region, "", false, nil),
         exampleKey(environmentKeyS3Bucket, parameterS3Bucket, "", false, nil),
 
         exampleKey(environmentKeySmtpAddress, parameterSmtpAddress, "", false, nil),
         exampleKey(environmentKeySmtpUsername, parameterSmtpUsername, "", false, nil),
-        exampleKey(environmentKeySmtpPassword, parameterSmtpPassword, "", true, nil),
+        exampleKey(environmentKeySmtpPassword, parameterSmtpPassword, "", false, nil),
         exampleKey(environmentKeySmtpAllowPlaintext, parameterSmtpAllowPlaintext, "", false, switchRule),
         exampleKey(environmentKeySmtpImplicitTls, parameterSmtpImplicitTls, "", false, switchRule),
 
@@ -167,18 +167,18 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
 
         /* the two outbound urls are secret whatever they hold: a userinfo in either is a credential the client sends */
         exampleKey(environmentKeyRatesBaseUrl, parameterRatesBaseUrl, "", true, nil),
-        exampleKey(environmentKeyRatesApiKey, parameterRatesApiKey, "", true, nil),
+        exampleKey(environmentKeyRatesApiKey, parameterRatesApiKey, "", false, nil),
         /* without a rule a present blank line is the value: an empty base the refresh refuses, never folded onto the seed's */
         exampleKey(environmentKeyRatesBaseCurrency, parameterRatesBaseCurrency, defaultRatesBaseCurrency, false, nil),
         exampleKey(environmentKeyReportExportEndpoint, parameterReportExportEndpoint, "", true, nil),
 
         exampleKey(environmentKeyJwtKeyId, parameterJwtKeyId, exampleJwtKeyId, false, nameRule),
-        exampleKey(environmentKeyJwtSecret, parameterJwtSecret, "", true, nil),
+        exampleKey(environmentKeyJwtSecret, parameterJwtSecret, "", false, nil),
         exampleKey(environmentKeyJwtPreviousKeyId, parameterJwtPreviousKeyId, exampleJwtPreviousKeyId, false, nameRule),
-        exampleKey(environmentKeyJwtPreviousSecret, parameterJwtPreviousSecret, "", true, nil),
+        exampleKey(environmentKeyJwtPreviousSecret, parameterJwtPreviousSecret, "", false, nil),
         exampleKey(environmentKeyInternalAuthKeyId, parameterInternalAuthKeyId, internalCallerKeyId, false, nameRule),
         exampleKey(environmentKeyInternalAuthApplication, parameterInternalAuthApplication, internalCallerApplication, false, nameRule),
-        exampleKey(environmentKeyInternalAuthSecret, parameterInternalAuthSecret, "", true, nil),
+        exampleKey(environmentKeyInternalAuthSecret, parameterInternalAuthSecret, "", false, nil),
     }
 }
 

@@ -41,6 +41,8 @@ type routeRegistrar func(kernelInstance kernelcontract.Kernel)
 
 const secretMarkUnmatchedMessage = "a secret marking matched no parameter, so the credential it meant stays in clear; the name may be misspelled or name an environment key, which is declared Secret rather than marked; a parameter this environment may not define is marked with MarkParameterSecretOptional"
 
+const publicMarkUnmatchedMessage = "a public marking named no parameter and no environment key, so the value it meant stays redacted; the name may be misspelled or differ in case; a name this environment may not define is marked with MarkParameterPublicOptional"
+
 const (
     servingClaimNone int32 = iota
     servingClaimRun
@@ -99,6 +101,7 @@ type Application struct {
     bootCollisions            []bootCollision
     unappliedSecretMarks      []string
     optionalSecretMarks       []string
+    unmatchedPublicMarks      []string
     /* set when the framework supplied the session storage; with an unbounded session ttl it grows from the request path */
     defaultInMemorySessionStorage bool
     defaultInMemoryCacheBackend   bool
@@ -228,6 +231,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     instance.buildMessageBusTransportsCloser()
 
     instance.refuseUnappliedSecretMarks()
+    instance.refuseUnmatchedPublicMarks()
 
     instance.collectIgnoredRetryPolicyService()
 
@@ -344,6 +348,35 @@ func (instance *Application) MarkParameterSecretOptional(name string) {
     instance.markParameterSecret(name, true)
 }
 
+/* MarkParameterPublic exempts a parameter, by its name, and the declared environment key feeding it from ApplicationConfig.SecretNamePatterns, for a name a pattern matches that holds no credential; a module's key declared later at Boot is exempted at its declaration. An explicit mark, or one carried from a secret the parameter reads, stands. A name that names no parameter and no environment key at the end of the boot, matched exactly as written, refuses the boot naming it; a name this environment may not define is marked with MarkParameterPublicOptional. */
+func (instance *Application) MarkParameterPublic(name string) {
+    instance.markParameterPublic(name, false)
+}
+
+/* MarkParameterPublicOptional exempts a name as MarkParameterPublic does, and a name that still names nothing at the end of the boot is dropped without a word: the door for a parameter or a key that exists in some environments only. */
+func (instance *Application) MarkParameterPublicOptional(name string) {
+    instance.markParameterPublic(name, true)
+}
+
+func (instance *Application) markParameterPublic(name string, optional bool) {
+    if true == instance.registrationClosed() {
+        exception.Panic(
+            exception.NewError(
+                "cannot mark a parameter public after application boot",
+                exceptioncontract.Context{
+                    "parameterName": name,
+                },
+                nil,
+            ),
+        )
+    }
+
+    /* the name stays in the public set either way, so an optional name declared later is exempted at its declaration */
+    if false == instance.configuration.MarkPublic(name) && false == optional {
+        instance.unmatchedPublicMarks = append(instance.unmatchedPublicMarks, name)
+    }
+}
+
 func (instance *Application) markParameterSecret(name string, optional bool) {
     if true == instance.registrationClosed() {
         exception.Panic(
@@ -407,6 +440,28 @@ func (instance *Application) refuseUnappliedSecretMarks() {
     ))
 }
 
+/* refuseUnmatchedPublicMarks runs with refuseUnappliedSecretMarks: a public marking that still names nothing is a misspelled name, and the value it meant stays redacted. */
+func (instance *Application) refuseUnmatchedPublicMarks() {
+    unmatched := make([]string, 0, len(instance.unmatchedPublicMarks))
+    for _, name := range instance.unmatchedPublicMarks {
+        if false == instance.configuration.MarkPublic(name) {
+            unmatched = append(unmatched, name)
+        }
+    }
+
+    instance.unmatchedPublicMarks = nil
+
+    if 0 == len(unmatched) {
+        return
+    }
+
+    exception.Panic(exception.NewError(
+        publicMarkUnmatchedMessage,
+        exceptioncontract.Context{"names": unmatched},
+        nil,
+    ))
+}
+
 func (instance *Application) registerParameter(
     name string,
     value any,
@@ -447,6 +502,11 @@ func (instance *Application) Configuration() configcontract.Configuration {
 /* ProcessRole is the resolved process role (config.RoleWeb, config.RoleWorker or config.RoleAll): an explicit --role flag wins over the MELODY_PROCESS_ROLE parameter, which defaults to all. Melody gates nothing on it; wiring code queries it to decide whether to register background runners on this process, and services resolve it through ServiceProcessRole. Nothing waits for those runners: when Run returns the container closes, so a runner that must finish observes the run context and drains before its handler returns. */
 func (instance *Application) ProcessRole() string {
     return instance.runtimeFlags.Role()
+}
+
+/* Mode is the resolved runtime mode, config.ModeHttp or config.ModeCli: an explicit --mode flag wins, any other non-runtime argument implies cli, otherwise the MELODY_DEFAULT_MODE parameter applies. It answers the same before Boot, since NewApplication parses the flags. A worker is a process role of either mode, read through ProcessRole, not a third mode. */
+func (instance *Application) Mode() string {
+    return instance.runtimeFlags.Mode()
 }
 
 /* Run serves the application once: a second call, or one after HttpHandler handed the handler out, panics naming the misuse, before anything is booted or marked serving. A handler build in progress is waited for, so a build that hands nothing out leaves Run to serve. */

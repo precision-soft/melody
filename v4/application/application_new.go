@@ -70,6 +70,9 @@ type ApplicationConfig struct {
     /* EnvironmentKeys are the .env keys the application owns, outside the MELODY_ namespace, each with the default, rule, secret mark, retired spellings and refusals of a module's key. They are declared when the application is built, before any parameter is read. A key in the MELODY_ namespace is refused. */
     EnvironmentKeys []configcontract.EnvironmentKey
 
+    /* SecretNamePatterns mark as a credential every parameter and environment key whose name one of them matches, the framework's and the application's, at its registration, the mark carried to the parameters reading it like an explicit one. A pattern is a case-insensitive glob over the words of a name, its runs of letters split at _, ., -, a digit and a camelCase boundary and read a second time with an acronym split before its last capital, a * standing for any number of whole words: *_DSN matches APP_AMQP_DSN and app.amqp.dsn, *TOKEN* matches myAPIToken. Nil is config.DefaultSecretNamePatterns(), an empty list marks nothing by name; a malformed pattern refuses NewApplication naming its index. Application.MarkParameterPublic exempts a false positive. */
+    SecretNamePatterns []string
+
     /* Events is what the application declares on the framework's own events, by event name: kernel.request, kernel.controller, kernel.response, kernel.terminate, kernel.exception, the six security.* events and http.request.profile. The application declares all twelve through EventDispatcher.DeclareEvent when it is built, each with the framework's own tags followed by the TagsToRunAfterFailure given here and under the dispatcher's rules, so a later DeclareEvent on one of those names is refused as already declared. A name that is not a framework event refuses the application by name, and a tag the dispatcher refuses is answered naming this field; an application event is declared through EventDispatcher.DeclareEvent. */
     Events map[string]eventcontract.EventConfig
 
@@ -156,7 +159,7 @@ func NewApplication(
         )
     }
 
-    configuration, newConfigurationErr := config.NewConfiguration(environment, projectDirectory, config.ConfigurationConfig{EnvironmentKeys: applicationConfig.EnvironmentKeys, ParameterOverrides: applicationConfig.ParameterOverrides, HttpPublicUrl: applicationConfig.HttpPublicUrl, Namespace: applicationConfig.Namespace, SupportedFormatVersions: applicationConfig.SupportedFormatVersions})
+    configuration, newConfigurationErr := config.NewConfiguration(environment, projectDirectory, config.ConfigurationConfig{EnvironmentKeys: applicationConfig.EnvironmentKeys, ParameterOverrides: applicationConfig.ParameterOverrides, HttpPublicUrl: applicationConfig.HttpPublicUrl, Namespace: applicationConfig.Namespace, SupportedFormatVersions: applicationConfig.SupportedFormatVersions, SecretNamePatterns: applicationConfig.SecretNamePatterns})
     if nil != newConfigurationErr {
         /* the wrap names construction, not resolution: NewConfiguration also fails on validation and on building its views, and a resolve failure already carries its own message */
         exception.Panic(

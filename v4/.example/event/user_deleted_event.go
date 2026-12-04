@@ -1,23 +1,16 @@
 package event
 
 import (
+    melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
 )
 
-const (
-    EventUserDeleted = "user.deleted"
+const EventUserDeleted = "user.deleted"
 
-    /* ListenerTagUserDeletedRelease marks a listener releasing what the account held, its tokens and its second factor */
-    ListenerTagUserDeletedRelease = "release"
-
-    /* ListenerTagUserDeletedCache marks a listener dropping the account's cache keys */
-    ListenerTagUserDeletedCache = "cache"
-)
-
-/* UserDeletedEventConfig is the deletion's declaration, made where its name is defined: the releases and the cache drop still run once a listener ahead of them failed, so an outage of one leaves none of the others undone. */
+/* UserDeletedEventConfig is the deletion's declaration, made where its name is defined: its listeners are independent and each carries melodyevent.TagRunsAfterFailure, so an outage of one leaves none of the others undone. */
 func UserDeletedEventConfig() melodyeventcontract.EventConfig {
     return melodyeventcontract.EventConfig{
-        TagsToRunAfterFailure: []string{ListenerTagUserDeletedRelease, ListenerTagUserDeletedCache},
+        TagsToRunAfterFailure: []string{melodyevent.TagRunsAfterFailure},
     }
 }
 

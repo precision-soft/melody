@@ -48,7 +48,7 @@ func TestDeclareFrameworkEvents_DeclaresTheTwelveFrameworkEvents(t *testing.T) {
         case kernelcontract.EventKernelResponse:
             expected = kernelcontract.ListenerTagKernelCors + "," + kernelcontract.ListenerTagKernelSecurityHeaders
         case kernelcontract.EventKernelTerminate:
-            expected = kernelcontract.ListenerTagKernelAccessLog
+            expected = kernelcontract.ListenerTagKernelAccessLog + "," + event.TagRunsAfterFailure
         }
 
         if expected != strings.Join(tags, ",") {

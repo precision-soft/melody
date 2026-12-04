@@ -2984,6 +2984,101 @@ func TestEventDispatcher_ATaggedListenerBehindTheFailureRunsWhenTheEventDeclares
     }
 }
 
+func TestEventDispatcher_AListenerCarryingTagRunsAfterFailureRunsBehindAFailureAndItsFailureIsJoined(t *testing.T) {
+    dispatcher, clockInstance := testNewEventDispatcher()
+    recorder := newTagsTestRecorder()
+
+    firstFailure := errors.New("the cache is down")
+    secondFailure := errors.New("the token store is down")
+
+    dispatcher.DeclareEvent("user.deleted", eventcontract.EventConfig{TagsToRunAfterFailure: []string{TagRunsAfterFailure}})
+    dispatcher.AddListener("user.deleted", recorder.listener("cache", firstFailure), eventcontract.ListenerConfig{Priority: 30, Tags: []string{TagRunsAfterFailure}})
+    dispatcher.AddListener("user.deleted", recorder.listener("tokens", secondFailure), eventcontract.ListenerConfig{Priority: 20, Tags: []string{TagRunsAfterFailure}})
+    dispatcher.AddListener("user.deleted", recorder.listener("untagged", nil), eventcontract.ListenerConfig{Priority: 15})
+    dispatcher.AddListener("user.deleted", recorder.listener("twoFactor", nil), eventcontract.ListenerConfig{Priority: 10, Tags: []string{TagRunsAfterFailure}})
+
+    _, err := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("user.deleted", nil, clockInstance.Now()))
+
+    if "cache,tokens,twoFactor" != recorder.ranList() {
+        t.Fatalf("expected every listener carrying the tag to run behind the failure, ran %s", recorder.ranList())
+    }
+
+    if false == errors.Is(recorder.priorFailures["twoFactor"], firstFailure) || false == errors.Is(recorder.priorFailures["twoFactor"], secondFailure) {
+        t.Fatalf("expected the last listener to read both failures ahead of it, got %v", recorder.priorFailures["twoFactor"])
+    }
+
+    joined, isJoined := err.(interface{ Unwrap() []error })
+    if false == isJoined || 2 != len(joined.Unwrap()) || false == errors.Is(joined.Unwrap()[0], firstFailure) || false == errors.Is(joined.Unwrap()[1], secondFailure) {
+        t.Fatalf("expected the two failures joined in run order, got %T (%v)", err, err)
+    }
+}
+
+func TestEventDispatcher_TagRunsAfterFailure_ADeliberateStopStillEndsIt(t *testing.T) {
+    dispatcher, clockInstance := testNewEventDispatcher()
+    recorder := newTagsTestRecorder()
+
+    dispatcher.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{TagRunsAfterFailure}})
+    dispatcher.AddListener("e", func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        recorder.ran = append(recorder.ran, "stopping")
+        eventValue.StopPropagation()
+
+        return nil
+    }, eventcontract.ListenerConfig{Priority: 30, Tags: []string{TagRunsAfterFailure}})
+    dispatcher.AddListener("e", recorder.listener("behind", nil), eventcontract.ListenerConfig{Priority: 10, Tags: []string{TagRunsAfterFailure}})
+
+    _, err := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", nil, clockInstance.Now()))
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if "stopping" != recorder.ranList() {
+        t.Fatalf("expected a deliberate stop to end the dispatch whatever the tag, ran %s", recorder.ranList())
+    }
+}
+
+func TestEventDispatcher_TagRunsAfterFailure_TheZeroValueStillEndsAtTheFirstFailure(t *testing.T) {
+    dispatcher, clockInstance := testNewEventDispatcher()
+    recorder := newTagsTestRecorder()
+
+    failure := errors.New("failure")
+
+    dispatcher.DeclareEvent("e", eventcontract.EventConfig{})
+    dispatcher.AddListener("e", recorder.listener("failing", failure), eventcontract.ListenerConfig{Priority: 30})
+    dispatcher.AddListener("e", recorder.listener("behind", nil), eventcontract.ListenerConfig{Priority: 10, Tags: []string{TagRunsAfterFailure}})
+
+    _, err := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", nil, clockInstance.Now()))
+
+    if "failing" != recorder.ranList() || false == errors.Is(err, failure) {
+        t.Fatalf("expected the zero declaration to end the dispatch at the first failure, ran %s, got %v", recorder.ranList(), err)
+    }
+}
+
+func TestEventDispatcher_TagRunsAfterFailure_ARequiredListenerBehindAFailureRunsAndIsNotReportedSkipped(t *testing.T) {
+    dispatcher, clockInstance := testNewEventDispatcher()
+    recorder := newTagsTestRecorder()
+
+    failure := errors.New("failure")
+
+    dispatcher.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{TagRunsAfterFailure}})
+    dispatcher.AddListener("e", recorder.listener("failing", failure), eventcontract.ListenerConfig{Priority: 30})
+    dispatcher.AddListener("e", recorder.listener("required", nil), eventcontract.ListenerConfig{Priority: 10, Tags: []string{TagRunsAfterFailure}, Failure: eventcontract.ListenerFailureConfig{Required: true}})
+
+    _, err := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", nil, clockInstance.Now()))
+
+    if "failing,required" != recorder.ranList() {
+        t.Fatalf("expected the required listener carrying the tag to run behind the failure, ran %s", recorder.ranList())
+    }
+
+    var skipped *RequiredListenerSkippedError
+    if true == errors.As(err, &skipped) {
+        t.Fatalf("expected no required listener reported skipped, got %v", err)
+    }
+
+    if false == errors.Is(err, failure) {
+        t.Fatalf("expected the failure as the answer, got %v", err)
+    }
+}
+
 func TestEventDispatcher_AnUndeclaredEventRunsNoTaggedListenerAfterAFailure(t *testing.T) {
     dispatcher, clockInstance := testNewEventDispatcher()
     recorder := newTagsTestRecorder()

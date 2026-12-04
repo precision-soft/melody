@@ -38,7 +38,7 @@ func (instance *UserEventSubscriber) SubscribedEvents() map[string][]melodyevent
             melodyevent.NewSubscribedEvent(instance.onUserUpdated(), melodyeventcontract.ListenerConfig{}),
         },
         event.EventUserDeleted: {
-            melodyevent.NewSubscribedEvent(instance.onUserDeleted(), melodyeventcontract.ListenerConfig{Tags: []string{event.ListenerTagUserDeletedCache}}),
+            melodyevent.NewSubscribedEvent(instance.onUserDeleted(), melodyeventcontract.ListenerConfig{Tags: []string{melodyevent.TagRunsAfterFailure}}),
         },
     }
 }

@@ -579,6 +579,40 @@ func TestNewApplication_TheContainerWalkStackCliDepthAndAccessLogFieldsAreRefuse
     }
 }
 
+func TestNewApplication_RefusesAMalformedSecretNamePatternNamingItsIndex(t *testing.T) {
+    if "" != os.Getenv(newApplicationRefusalProbeMarker) {
+        NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs(), SecretNamePatterns: []string{"*_KEY", "API__KEY"}})
+
+        os.Exit(93)
+    }
+
+    child := exec.Command(os.Args[0], "-test.run=^TestNewApplication_RefusesAMalformedSecretNamePatternNamingItsIndex$")
+    child.Env = append(os.Environ(), newApplicationRefusalProbeMarker+"=patterns")
+
+    output, runErr := child.CombinedOutput()
+
+    exitError, isExitError := runErr.(*exec.ExitError)
+    if false == isExitError || 1 != exitError.ExitCode() || false == strings.Contains(string(output), `"field":"ApplicationConfig.SecretNamePatterns"`) || false == strings.Contains(string(output), `"index":1`) {
+        t.Fatalf("expected the application refused naming the field and the index, got err %v with output: %s", runErr, string(output))
+    }
+}
+
+func TestNewApplication_AnEmptySecretNamePatternListReachesTheConfiguration(t *testing.T) {
+    applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs(), SecretNamePatterns: []string{}})
+    applicationInstance.RegisterParameter("app.smtp.password", "hunter2")
+
+    if true == applicationInstance.Configuration().MustGet("app.smtp.password").IsSecret() {
+        t.Fatalf("expected the empty list to mark nothing by name")
+    }
+
+    defaultApplication := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
+    defaultApplication.RegisterParameter("app.smtp.password", "hunter2")
+
+    if false == defaultApplication.Configuration().MustGet("app.smtp.password").IsSecret() {
+        t.Fatalf("expected the default patterns to mark the password by name")
+    }
+}
+
 func TestNewApplication_TheContainerWalkFieldReachesTheContainer(t *testing.T) {
     applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs(), ContainerTeardownWalk: container.TeardownWalkConfig{Nodes: bound.Of(2)}})
     serviceContainer := applicationInstance.kernel.ServiceContainer()
