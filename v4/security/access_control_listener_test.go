@@ -1888,3 +1888,82 @@ func TestAccessControlListener_AMarkThatCannotBeWrittenFailsTheRequestClosed(t *
         t.Fatalf("expected the unwritable mark to fail the request")
     }
 }
+
+func TestAccessControl_TheAnonymousRefusalCarriesTheFirewallsChallenge(t *testing.T) {
+    firewallConfig := func(entryPoint securitycontract.EntryPoint) CompiledFirewallConfig {
+        return CompiledFirewallConfig{
+            AccessControl:         newRefusalSiteAccessControl(),
+            AccessDecisionManager: &accessControlListenerTestAccessDecisionManager{},
+            EntryPoint:            entryPoint,
+            EntryPointSource:      SourceFirewall,
+            Challenge:             `Basic realm="admin"`,
+        }
+    }
+
+    for name, testCase := range map[string]struct {
+        firewall          *CompiledFirewall
+        token             securitycontract.Token
+        expectedReason    string
+        expectedChallenge string
+    }{
+        "missing_security_context": {
+            expectedReason:    "missing_security_context",
+            expectedChallenge: DefaultChallenge,
+        },
+        "missing_token": {
+            firewall:          newRefusalSiteFirewall(firewallConfig(nil)),
+            expectedReason:    "missing_token",
+            expectedChallenge: `Basic realm="admin"`,
+        },
+        "entry_point_answered_nothing": {
+            firewall:          newRefusalSiteFirewall(firewallConfig(&accessControlListenerTestEntryPoint{})),
+            token:             NewAnonymousToken(),
+            expectedReason:    "entry_point_answered_nothing",
+            expectedChallenge: `Basic realm="admin"`,
+        },
+        "a refused credential under a non-bearer challenge": {
+            firewall:          newRefusalSiteFirewall(firewallConfig(&accessControlListenerTestEntryPoint{})),
+            token:             NewRefusedCredentialToken(),
+            expectedReason:    "entry_point_answered_nothing",
+            expectedChallenge: `Basic realm="admin"`,
+        },
+        "a refused credential under a bearer challenge": {
+            firewall: func() *CompiledFirewall {
+                config := firewallConfig(&accessControlListenerTestEntryPoint{})
+                config.Challenge = `Bearer realm="api"`
+
+                return newRefusalSiteFirewall(config)
+            }(),
+            token:             NewRefusedCredentialToken(),
+            expectedReason:    "entry_point_answered_nothing",
+            expectedChallenge: `Bearer realm="api", error="invalid_token"`,
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            kernel := newTestKernel()
+            runtimeInstance := newTestRuntime()
+
+            firewalls := []*CompiledFirewall{}
+            if nil != testCase.firewall {
+                firewalls = append(firewalls, testCase.firewall)
+                SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(testCase.firewall, testCase.token))
+            }
+
+            RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(firewalls, newRefusalSiteAccessControl())))
+
+            requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, newSecurityTestRequest("GET", "/admin", nil, runtimeInstance))
+            if _, dispatchErr := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != dispatchErr {
+                t.Fatalf("unexpected error: %v", dispatchErr)
+            }
+
+            httpException := exception.AsHttpException(requestEvent.Refusal())
+            if nil == httpException || 401 != httpException.StatusCode() || testCase.expectedReason != httpException.Context()["reason"] {
+                t.Fatalf("expected the %s 401, got %v", testCase.expectedReason, requestEvent.Refusal())
+            }
+
+            if testCase.expectedChallenge != httpException.Challenge() {
+                t.Fatalf("expected the challenge %q, got %q", testCase.expectedChallenge, httpException.Challenge())
+            }
+        })
+    }
+}

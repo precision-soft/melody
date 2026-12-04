@@ -223,6 +223,7 @@ func RenderExceptionResponse(runtimeInstance containercontract.Runtime, request 
     response := renderErrorResponse(runtimeInstance, request, statusCode, message, payloadExtras)
 
     SetRetryAfter(response, retryAfter)
+    SetChallenge(response, httpException.Challenge())
 
     return response
 }

@@ -29,7 +29,7 @@ const maxNestingDepthCeiling = 10000
 /* maxRenderedMapKeyLength is the default of ValidatorConfig.MaxRenderedMapKeyLength, which bounds the bytes of a map key an error path spells. A key is chosen by the client and sits in the path of every element beneath it, so an unbounded key puts a full copy of itself into every rule's field name and every recorded error. 128 bytes keeps whole every key an application ordinarily indexes by (a UUID, a 64-byte hex digest, a slug, a header or locale name), and bounds n errors under a longer key at n times the bound. */
 const maxRenderedMapKeyLength = 128
 
-/* maxValidationErrors is the default of ValidatorConfig.MaxErrors, which bounds the errors one Validate call collects. A client chooses how many elements a body holds, so the walk stops at the first error past the bound and the answer closes with one entry of the code errorLimitExceededCode instead. */
+/* maxValidationErrors is the default of ValidatorConfig.MaxErrors, which bounds the errors one Validate call collects. A client chooses how many elements a body holds, so the walk stops at the first error past the bound and the answer closes with one entry of the code ErrorLimitExceededCode instead. */
 const maxValidationErrors = 1000
 
 /* maxRenderedPathLength is the default of ValidatorConfig.MaxRenderedPathLength, which bounds the bytes of the path one entry spells. A client chooses how deep a body nests and how long its keys are, so a longer path is cut at its head and closed there by truncatedPathMarker: the tail keeps the member nearest the error, the useful end. 256 bytes keeps whole every path an application ordinarily validates, two keys of maxRenderedMapKeyLength included. */
@@ -38,8 +38,8 @@ const maxRenderedPathLength = 256
 /* maxValidationAnswerBytes is the default of ValidatorConfig.MaxAnswerBytes, which bounds the bytes one answer spells in its paths and messages, so an answer and its log record keep a fixed ceiling whatever the document and whatever a constraint of the application answers; an ordinary answer, even one cut at maxValidationErrors, stays under it. */
 const maxValidationAnswerBytes = 512 << 10
 
-/* errorLimitExceededCode is the code of the entry that closes an answer cut at maxValidationErrors or at maxValidationAnswerBytes. */
-const errorLimitExceededCode = "errorLimitExceeded"
+/* ErrorLimitExceededCode is the code of the entry that closes an answer cut at maxValidationErrors or at maxValidationAnswerBytes. */
+const ErrorLimitExceededCode = "errorLimitExceeded"
 
 /* truncatedMapKeyMarker closes a map key cut at ValidatorConfig.MaxRenderedMapKeyLength, so the field name shows that the key is cut. */
 const truncatedMapKeyMarker = "...(truncated)"
@@ -522,7 +522,7 @@ func (instance *Validator) validateInternal(runtimeInstance containercontract.Ru
         errors = append(errors, NewValidationError(
             "",
             message,
-            errorLimitExceededCode,
+            ErrorLimitExceededCode,
             map[string]any{
                 "maxErrors":      walk.limits.maxErrors,
                 "maxAnswerBytes": walk.limits.maxAnswerBytes,

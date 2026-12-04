@@ -1,8 +1,6 @@
 package security
 
 import (
-    "crypto/hmac"
-    "crypto/sha256"
     "encoding/base64"
     "encoding/json"
     "math"
@@ -19,14 +17,33 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* JwtAlgorithmHs256 is the one algorithm the validator implements, HMAC with SHA-256, by design: a token choosing among algorithms is the confusion alg none came from, so another algorithm is another TokenValidator behind NewBearerTokenSource. */
-const JwtAlgorithmHs256 = "HS256"
-
 const (
     jwtDefaultSubject = "sub"
     jwtDefaultRoles   = "roles"
     jwtMaxNumericDate = 253402300799
 )
+
+/* jwtRegisteredClaimsOtherThanTheSubject are the RFC 7519 registered claim names a subject may not travel under */
+var jwtRegisteredClaimsOtherThanTheSubject = []string{"iss", "aud", "exp", "nbf", "iat", "jti"}
+
+/* resolveJwtSubjectClaim is the one judgement of the issuer's and the validator's subject claim: sub when left out, a blank name, one with surrounding whitespace and another registered claim's name refused, compared as written since RFC 7519 claim names are case-sensitive */
+func resolveJwtSubjectClaim(subjectClaim string, field string) (string, error) {
+    if "" == subjectClaim {
+        return jwtDefaultSubject, nil
+    }
+
+    if strings.TrimSpace(subjectClaim) != subjectClaim {
+        return "", exception.NewError("jwt subject claim is blank or carries surrounding whitespace", exceptioncontract.Context{"field": field, "claim": subjectClaim}, nil)
+    }
+
+    for _, registeredClaim := range jwtRegisteredClaimsOtherThanTheSubject {
+        if registeredClaim == subjectClaim {
+            return "", exception.NewError("jwt subject claim names another registered claim", exceptioncontract.Context{"field": field, "claim": subjectClaim}, nil)
+        }
+    }
+
+    return subjectClaim, nil
+}
 
 /* jwtNumericDateResolution is the resolution the future checks grant a NumericDate: issuers write whole seconds, their instant truncated down, so a validator whose clock trails the issuer's by a millisecond across a second boundary reads a fresh token as issued in its future */
 const jwtNumericDateResolution = time.Second
@@ -97,9 +114,9 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
         futureIssuedAtTolerance = revocationEpochSkew.Value
     }
 
-    subjectClaim := config.SubjectClaim
-    if "" == subjectClaim {
-        subjectClaim = jwtDefaultSubject
+    subjectClaim, subjectClaimErr := resolveJwtSubjectClaim(config.SubjectClaim, "JwtConfig.SubjectClaim")
+    if nil != subjectClaimErr {
+        exception.Panic(exception.FromError(subjectClaimErr))
     }
 
     rolesClaim := config.RolesClaim
@@ -135,6 +152,7 @@ type JwtConfig struct {
     /* MaxCandidateKeys is the most keys of the key set one token is tried against: 8 when left out, at least 1, unlimited refused; a set answering more is refused as unavailable. */
     MaxCandidateKeys bound.Count
 
+    /* SubjectClaim is the claim the subject is read from: sub when left out; a blank name, one with surrounding whitespace and iss, aud, exp, nbf, iat or jti are refused. */
     SubjectClaim string
     RolesClaim   string
     ScopeClaim   string
@@ -192,15 +210,21 @@ func (instance *JwtTokenValidator) Validate(
     }
 
     var header struct {
-        Algorithm string `json:"alg"`
-        Type      string `json:"typ"`
-        KeyId     string `json:"kid"`
+        Algorithm string          `json:"alg"`
+        Type      string          `json:"typ"`
+        KeyId     string          `json:"kid"`
+        Critical  json.RawMessage `json:"crit"`
     }
     if unmarshalErr := json.Unmarshal(headerBytes, &header); nil != unmarshalErr {
         return securitycontract.Claims{}, exception.NewError("jwt header is not valid json", nil, unmarshalErr)
     }
 
-    if JwtAlgorithmHs256 != header.Algorithm {
+    /* the validator understands no header extension, and RFC 7515 refuses a token whose crit names one it does not, or is empty or malformed */
+    if nil != header.Critical {
+        return securitycontract.Claims{}, exception.NewError("jwt critical header extension is not understood", nil, nil)
+    }
+
+    if false == isImplementedJwtAlgorithm(header.Algorithm) {
         return securitycontract.Claims{}, exception.NewError(
             "jwt algorithm is not supported",
             map[string]any{"algorithm": internal.BoundDiagnosticText(header.Algorithm)},
@@ -298,13 +322,13 @@ func (instance *JwtTokenValidator) verifySignature(
 
     candidates := 0
     for _, key := range keys {
-        /* a key verifies only under the algorithm it names, so a token cannot choose how its key is used */
+        /* a key verifies only under the algorithm it names, so a token cannot choose how its key is used: an HS256 token never meets an RSA or an EC key as an HMAC secret */
         if key.Algorithm != algorithm {
             continue
         }
 
         /* a custom set's empty or short secret would verify a token anyone can sign, so it verifies nothing and is reported as the set's failure */
-        if minimumHmacSha256SecretLength > len(key.Secret) {
+        if JwtAlgorithmHs256 == key.Algorithm && minimumHmacSha256SecretLength > len(key.Secret) {
             shortSecret := shortSecretContext("argument", "keySet", len(key.Secret), minimumHmacSha256SecretLength)
             shortSecret["keyId"] = internal.BoundDiagnosticText(key.KeyId)
 
@@ -313,8 +337,16 @@ func (instance *JwtTokenValidator) verifySignature(
             )
         }
 
+        if JwtAlgorithmHs256 != key.Algorithm {
+            if judgeErr := judgeJwtKey(key, false); nil != judgeErr {
+                return exception.MarkInfrastructureFailure(
+                    exception.NewError("jwt key cannot verify under its algorithm", map[string]any{"keyId": internal.BoundDiagnosticText(key.KeyId)}, judgeErr),
+                )
+            }
+        }
+
         candidates++
-        if true == hmac.Equal(signature, signHmacSha256(signingInput, key.Secret)) {
+        if true == verifyJwtSignature(key, signingInput, signature) {
             return nil
         }
     }
@@ -464,12 +496,6 @@ func audienceContains(rawClaims map[string]any, expected string) bool {
     default:
         return false
     }
-}
-
-func signHmacSha256(signingInput string, secret []byte) []byte {
-    hasher := hmac.New(sha256.New, secret)
-    hasher.Write([]byte(signingInput))
-    return hasher.Sum(nil)
 }
 
 func stringClaim(rawClaims map[string]any, name string) string {

@@ -9,6 +9,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* RequestOptions is the contract's options struct, named here so a caller of the client needs no second import. */
@@ -50,12 +51,16 @@ type resolvedRequestOptions struct {
     bearerToken          string
     basicAuth            *BasicAuth
     maxResponseBodyBytes int
+    signer               httpclientcontract.RequestSigner
+
+    /* signerField names where the signer in force was set, so a refusal of what it answered names it */
+    signerField string
 
     maxResponseBodyUnlimited bool
 }
 
 /* resolveRequestOptions decides the options before anything is dialled, so a refused option never follows a committed side effect a caller would retry. A verb that takes its body positionally hands it as positionalJson, which refuses a Body or a Json beside it. */
-func resolveRequestOptions(options RequestOptions, positionalJson any, hasPositionalJson bool, bodyCap responseBodyCap) (resolvedRequestOptions, error) {
+func resolveRequestOptions(options RequestOptions, positionalJson any, hasPositionalJson bool, bodyCap responseBodyCap, clientSigner httpclientcontract.RequestSigner) (resolvedRequestOptions, error) {
     headers, headersErr := canonicalizeHeaderMap(options.Headers)
     if nil != headersErr {
         return resolvedRequestOptions{}, headersErr
@@ -113,6 +118,23 @@ func resolveRequestOptions(options RequestOptions, positionalJson any, hasPositi
         }
     }
 
+    if nil != options.Signer && true == internal.IsNilInterface(options.Signer) {
+        return resolvedRequestOptions{}, exception.NewError(
+            "the request signer is a typed nil",
+            exceptioncontract.Context{
+                "field": "RequestOptions.Signer",
+            },
+            nil,
+        )
+    }
+
+    signer := clientSigner
+    signerField := "HttpClientConfig.Signer"
+    if nil != options.Signer {
+        signer = options.Signer
+        signerField = "RequestOptions.Signer"
+    }
+
     if _, timeoutErr := bound.Resolve(options.Timeout, requestTimeoutRule); nil != timeoutErr {
         return resolvedRequestOptions{}, timeoutErr
     }
@@ -133,6 +155,8 @@ func resolveRequestOptions(options RequestOptions, positionalJson any, hasPositi
         timeout:              options.Timeout,
         bearerToken:          options.BearerToken,
         maxResponseBodyBytes: maxResponseBodyBytes.Value,
+        signer:               signer,
+        signerField:          signerField,
 
         maxResponseBodyUnlimited: maxResponseBodyBytes.Unlimited,
     }

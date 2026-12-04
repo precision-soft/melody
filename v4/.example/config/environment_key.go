@@ -85,7 +85,10 @@ const (
     parameterRatesBaseCurrency    = wiring.ParameterRatesBaseCurrency
     parameterReportExportEndpoint = wiring.ParameterReportExportEndpoint
 
+    parameterJwtKeyId                = "app.jwt.key_id"
     parameterJwtSecret               = "app.jwt.secret"
+    parameterJwtPreviousKeyId        = "app.jwt.previous_key_id"
+    parameterJwtPreviousSecret       = "app.jwt.previous_secret"
     parameterInternalAuthKeyId       = "app.internal_auth.key_id"
     parameterInternalAuthApplication = "app.internal_auth.application"
     parameterInternalAuthSecret      = "app.internal_auth.secret"
@@ -169,7 +172,10 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
         exampleKey(environmentKeyRatesBaseCurrency, parameterRatesBaseCurrency, defaultRatesBaseCurrency, false, nil),
         exampleKey(environmentKeyReportExportEndpoint, parameterReportExportEndpoint, "", true, nil),
 
+        exampleKey(environmentKeyJwtKeyId, parameterJwtKeyId, exampleJwtKeyId, false, nameRule),
         exampleKey(environmentKeyJwtSecret, parameterJwtSecret, "", true, nil),
+        exampleKey(environmentKeyJwtPreviousKeyId, parameterJwtPreviousKeyId, exampleJwtPreviousKeyId, false, nameRule),
+        exampleKey(environmentKeyJwtPreviousSecret, parameterJwtPreviousSecret, "", true, nil),
         exampleKey(environmentKeyInternalAuthKeyId, parameterInternalAuthKeyId, internalCallerKeyId, false, nameRule),
         exampleKey(environmentKeyInternalAuthApplication, parameterInternalAuthApplication, internalCallerApplication, false, nameRule),
         exampleKey(environmentKeyInternalAuthSecret, parameterInternalAuthSecret, "", true, nil),

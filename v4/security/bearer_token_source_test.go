@@ -154,8 +154,8 @@ func TestBearerTokenSource_EnrichmentFailureFallsBackToAnonymous(t *testing.T) {
         t.Fatalf("resolve: %v", resolveErr)
     }
 
-    if true == token.IsAuthenticated() {
-        t.Fatalf("expected anonymous token when enrichment fails")
+    if true == token.IsAuthenticated() || true == IsCredentialRefused(token) {
+        t.Fatalf("expected the anonymous token, never the refused credential, when enrichment fails, got %T", token)
     }
 }
 
@@ -190,7 +190,7 @@ func TestBearerTokenSource_AStoreThatCannotAnswerIsUnavailable(t *testing.T) {
     }
 
     unknown, _ := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{}).Resolve(testRuntime(), bearerRequest("opaque-unknown"))
-    expectAnonymousToken(t, unknown)
+    expectRefusedCredentialToken(t, unknown)
 
     missing, _ := source.Resolve(testRuntime(), newSecurityTestRequest("GET", "/", nil, testRuntime()))
     expectAnonymousToken(t, missing)
@@ -211,7 +211,7 @@ func TestBearerTokenSource_AKeySetThatCannotAnswerIsUnavailable(t *testing.T) {
     }
 
     unknown, _ := NewBearerTokenSource(NewJwtTokenValidator(&stubJwtKeySet{}, JwtConfig{}), BearerTokenSourceConfig{}).Resolve(testRuntime(), bearerRequest(tokenString))
-    expectAnonymousToken(t, unknown)
+    expectRefusedCredentialToken(t, unknown)
 }
 
 func TestBearerTokenSource_BadCredentialStaysAtInfo(t *testing.T) {
@@ -293,5 +293,19 @@ func TestBearerTokenSource_IsStateless(t *testing.T) {
 
     if false == source.Stateless() {
         t.Fatalf("expected the bearer source to answer stateless")
+    }
+}
+
+func TestBearerTokenSource_APresentedAndRefusedTokenIsTheRefusedCredential(t *testing.T) {
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{})
+
+    refused, _ := source.Resolve(testRuntime(), bearerRequest("missing"))
+    if false == IsCredentialRefused(refused) || true == refused.IsAuthenticated() {
+        t.Fatalf("expected a refused credential, got %T", refused)
+    }
+
+    absent, _ := source.Resolve(testRuntime(), bearerRequest(""))
+    if true == IsCredentialRefused(absent) {
+        t.Fatalf("expected no credential to be the anonymous token, got %T", absent)
     }
 }

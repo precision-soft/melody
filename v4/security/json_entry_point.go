@@ -12,19 +12,14 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-const DefaultJsonEntryPointChallenge = "Bearer"
-
-/* JsonEntryPointConfig is what a json entry point is built from; the zero value challenges with DefaultJsonEntryPointChallenge. */
+/* JsonEntryPointConfig is what a json entry point is built from; the zero value challenges with the matched firewall's Challenge. */
 type JsonEntryPointConfig struct {
-    /* Challenge is the WWW-Authenticate value of the 401; a control character or a line break is refused. */
+    /* Challenge is the WWW-Authenticate value of the 401: absent is the matched firewall's, DefaultChallenge where no firewall is matched; a control character or a line break is refused. */
     Challenge string
 }
 
 func NewJsonEntryPoint(config JsonEntryPointConfig) *JsonEntryPoint {
     challenge := config.Challenge
-    if "" == challenge {
-        challenge = DefaultJsonEntryPointChallenge
-    }
 
     /* a header value holding a line break would split the response */
     if challenge != internal.EscapeControlCharacters(challenge) {
@@ -48,8 +43,22 @@ func (instance *JsonEntryPoint) Start(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
 ) (httpcontract.Response, error) {
+    securityContext, _ := SecurityContextFromRuntime(runtimeInstance)
+
+    challenge := instance.challenge
+    if "" == challenge {
+        challenge = DefaultChallenge
+        if nil != securityContext && nil != securityContext.Firewall() {
+            challenge = securityContext.Firewall().Challenge()
+        }
+    }
+
+    if nil != securityContext {
+        challenge = anonymousChallenge(challenge, securityContext.Token())
+    }
+
     response := http.JsonErrorResponse(nethttp.StatusUnauthorized, "unauthorized")
-    response.Headers().Set("WWW-Authenticate", instance.challenge)
+    response.Headers().Set("WWW-Authenticate", challenge)
 
     return response, nil
 }

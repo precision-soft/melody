@@ -634,6 +634,23 @@ func TestCompile_TheUnavailableRetryAfterIsInheritedOverriddenAndDefaulted(t *te
     }
 }
 
+func TestCompile_TheFirewallsChallengeIsHandedToTheCompiledOneAndDefaulted(t *testing.T) {
+    for challenge, expected := range map[string]string{"": security.DefaultChallenge, `Basic realm="admin"`: `Basic realm="admin"`} {
+        compiled, compileErr := Compile(Configuration{
+            firewalls: []firewallDeclaration{
+                {name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Challenge: challenge, Override: openFirewallConfig().Override}},
+            },
+        })
+        if nil != compileErr {
+            t.Fatalf("compile: %v", compileErr)
+        }
+
+        if actual := compiled.Firewalls()[0].Challenge(); expected != actual {
+            t.Fatalf("expected %q, got %q", expected, actual)
+        }
+    }
+}
+
 type fixedVoteVoter struct {
     attribute string
     result    securitycontract.VoteResult

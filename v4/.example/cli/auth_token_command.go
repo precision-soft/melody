@@ -1,29 +1,34 @@
 package cli
 
 import (
-    "crypto/hmac"
-    "crypto/sha256"
-    "encoding/base64"
-    "encoding/json"
     "fmt"
     "math"
+    "slices"
     "time"
 
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
 
+    melodybound "github.com/precision-soft/melody/v4/bound"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodyclioutput "github.com/precision-soft/melody/v4/cli/output"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyexception "github.com/precision-soft/melody/v4/exception"
+    melodyexceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-func NewAuthenticationTokenCommand(secret []byte) *AuthenticationTokenCommand {
+/* NewAuthenticationTokenCommand mints with the keys the token firewall verifies with, under currentKeyId unless --key-id names another of them */
+func NewAuthenticationTokenCommand(keys []melodysecuritycontract.JwtKey, currentKeyId string) *AuthenticationTokenCommand {
     return &AuthenticationTokenCommand{
-        secret: secret,
+        keys:         keys,
+        currentKeyId: currentKeyId,
     }
 }
 
 type AuthenticationTokenCommand struct {
-    secret []byte
+    keys         []melodysecuritycontract.JwtKey
+    currentKeyId string
 }
 
 func (instance *AuthenticationTokenCommand) Name() string {
@@ -31,7 +36,7 @@ func (instance *AuthenticationTokenCommand) Name() string {
 }
 
 func (instance *AuthenticationTokenCommand) Description() string {
-    return "mints an HS256 JWT for the token-protected secure api"
+    return "mints an HS256 JWT for the token-protected secure api, under the current key id or the one --key-id names"
 }
 
 func (instance *AuthenticationTokenCommand) Flags() []melodyclicontract.Flag {
@@ -51,6 +56,10 @@ func (instance *AuthenticationTokenCommand) Flags() []melodyclicontract.Flag {
         &melodyclicontract.StringFlag{
             Name:  "device",
             Usage: "device the token is issued to; a revocation can then end this device without ending the others",
+        },
+        &melodyclicontract.StringFlag{
+            Name:  "key-id",
+            Usage: "key id the token is signed under, one the token firewall holds; defaults to the current key, APP_JWT_KEY_ID",
         },
         &melodyclicontract.IntFlag{
             Name:   "ttl",
@@ -91,12 +100,8 @@ func (instance *AuthenticationTokenCommand) Run(
         ttl = maxTtlSeconds
     }
 
-    now := time.Now()
     claims := map[string]any{
-        "sub":   user,
         "roles": roles,
-        "iat":   now.Unix(),
-        "exp":   now.Add(time.Duration(ttl) * time.Second).Unix(),
     }
 
     if 0 < len(scopeRoles) {
@@ -107,21 +112,35 @@ func (instance *AuthenticationTokenCommand) Run(
         claims[examplesecurity.DeviceClaim] = device
     }
 
-    _, writeErr := fmt.Fprintln(commandContext.Writer, signHs256(instance.secret, claims))
+    keyId := commandContext.String("key-id")
+    if "" == keyId {
+        keyId = instance.currentKeyId
+    }
+
+    if false == slices.ContainsFunc(instance.keys, func(key melodysecuritycontract.JwtKey) bool { return keyId == key.KeyId }) {
+        return melodyexception.NewError("auth token: the key id is not one the token firewall holds", melodyexceptioncontract.Context{"flag": "key-id", "keyId": keyId}, nil)
+    }
+
+    issuer := melodysecurity.NewJwtIssuer(
+        melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{Keys: instance.keys, CurrentKeyId: keyId}),
+        melodysecurity.JwtIssuerConfig{},
+    )
+
+    tokenString, issueErr := issuer.Issue(
+        runtimeInstance,
+        melodysecurity.JwtIssueOptions{
+            Subject: user,
+            Claims:  claims,
+            Ttl:     melodybound.Of(time.Duration(ttl) * time.Second),
+        },
+    )
+    if nil != issueErr {
+        return issueErr
+    }
+
+    _, writeErr := fmt.Fprintln(commandContext.Writer, tokenString)
 
     return writeErr
-}
-
-func signHs256(secret []byte, claims map[string]any) string {
-    headerJson, _ := json.Marshal(map[string]any{"alg": "HS256", "typ": "JWT"})
-    payloadJson, _ := json.Marshal(claims)
-
-    signingInput := base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
-
-    mac := hmac.New(sha256.New, secret)
-    mac.Write([]byte(signingInput))
-
-    return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 var _ melodyclicontract.Command = (*AuthenticationTokenCommand)(nil)

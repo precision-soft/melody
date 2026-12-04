@@ -212,7 +212,7 @@ func assertTokenFirewallJsonEntryPoint(target supervisedExample, client *liveExa
         fail("%s: the 401 from %s carries no error message or no time: %s", translationLabel, path, exampleTruncate(response.bodyText()))
     }
 
-    /* the WWW-Authenticate header is the sharpest available proof of WHICH entry point ran: only the json one sets it, so its absence means the refusal came from somewhere else even when the status happens to be 401 */
+    /* the WWW-Authenticate header proves the 401 is the firewall's anonymous answer: a handler's own 401 carries none */
     if "" == response.headerList.Get("WWW-Authenticate") {
         fail(
             "%s: the 401 from %s carries no WWW-Authenticate header — the refusal did not come from the token firewall's json entry point",

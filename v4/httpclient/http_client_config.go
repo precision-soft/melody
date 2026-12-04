@@ -9,6 +9,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
 )
 
 /* HttpClientConfig is the configuration of one client. A field left out takes its default: no base url, a 30s timeout, no header, the default transport, a 10 MiB response body cap, no decorator, and redirects followed up to net/http's cap of ten requests. */
@@ -35,6 +36,9 @@ type HttpClientConfig struct {
 
     /* RoundTripperDecorators wrap the client's transport, the first outermost, and see every request it puts on the wire, each redirect hop included, after the client attached its headers. A decorator clones the request before adding a header, as net/http asks of a RoundTripper. A header a decorator adds crosses a redirect to another origin: the client strips only what it attached itself. */
     RoundTripperDecorators []RoundTripperDecorator
+
+    /* Signer signs every request over the exact bytes it sends, after the query is merged and the body encoded; RequestOptions.Signer wins over it. Absent signs nothing. */
+    Signer httpclientcontract.RequestSigner
 }
 
 /* RoundTripperDecorator wraps the next round tripper of a client's chain and answers the one the client sends through. */

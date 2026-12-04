@@ -101,8 +101,9 @@ func ApiRefusalOfError(
 
     response := ApiErrorWithErr(runtimeInstance, request, statusCode, message, refusalErr)
 
-    /* the envelope replaces the framework's rendering, so it carries the refusal's Retry-After itself */
+    /* the envelope replaces the framework's rendering, so it carries the refusal's Retry-After and WWW-Authenticate itself */
     melodyhttp.SetRetryAfter(response, httpException.RetryAfter())
+    melodyhttp.SetChallenge(response, httpException.Challenge())
 
     return response
 }

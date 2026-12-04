@@ -12,13 +12,31 @@ import (
     "testing"
 
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
+const (
+    authTokenTestSecret         = "auth-token-command-test-secret-padded-to-the-hs256-minimum"
+    authTokenTestPreviousSecret = "auth-token-command-test-previous-secret-padded-to-the-minimum"
+)
+
+func authTokenTestKeys() []melodysecuritycontract.JwtKey {
+    return []melodysecuritycontract.JwtKey{
+        {KeyId: "test-2", Algorithm: melodysecurity.JwtAlgorithmHs256, Secret: []byte(authTokenTestSecret)},
+        {KeyId: "test-1", Algorithm: melodysecurity.JwtAlgorithmHs256, Secret: []byte(authTokenTestPreviousSecret)},
+    }
+}
+
+func newAuthTokenTestCommand() *AuthenticationTokenCommand {
+    return NewAuthenticationTokenCommand(authTokenTestKeys(), "test-2")
+}
+
 func TestAuthenticationTokenCommandPrintsTheTokenOnTheCommandWriter(t *testing.T) {
-    secret := []byte("auth-token-command-test-secret-padded-to-the-hs256-minimum")
+    secret := []byte(authTokenTestSecret)
     captured := &bytes.Buffer{}
 
-    runErr := NewAuthenticationTokenCommand(secret).Run(nil, newStringFlagContext(map[string]string{"user": "alice"}, captured))
+    runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), newStringFlagContext(map[string]string{"user": "alice"}, captured))
     if nil != runErr {
         t.Fatalf("expected the token to be minted, got %v", runErr)
     }
@@ -57,7 +75,7 @@ func TestAuthenticationTokenCommandPrintsTheTokenOnTheCommandWriter(t *testing.T
 func TestAuthenticationTokenCommandAnswersARefusedWrite(t *testing.T) {
     refusal := errors.New("broken pipe")
 
-    runErr := NewAuthenticationTokenCommand([]byte("secret-padded-to-the-hs256-minimum")).Run(nil, newStringFlagContext(nil, &refusingWriter{refusal: refusal}))
+    runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), newStringFlagContext(nil, &refusingWriter{refusal: refusal}))
     if false == errors.Is(runErr, refusal) {
         t.Fatalf("expected the refused write to fail the command, got %v", runErr)
     }
@@ -68,7 +86,7 @@ func mintedClaims(t *testing.T, contextValues parsedContextValues) map[string]an
 
     captured := &bytes.Buffer{}
     contextValues.WriterValue = captured
-    if runErr := NewAuthenticationTokenCommand([]byte("auth-token-command-test-secret-padded-to-the-hs256-minimum")).Run(nil, contextValues.parse()); nil != runErr {
+    if runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), contextValues.parse()); nil != runErr {
         t.Fatalf("expected the token to be minted, got %v", runErr)
     }
 
@@ -146,5 +164,36 @@ func TestAuthenticationTokenCommand_IntegerFlagsParseInBaseTen(t *testing.T) {
                 t.Fatalf("expected --%s=%s to read as %d, got %d", flagName, spelling, expected, observed)
             }
         }
+    }
+}
+
+func TestAuthenticationTokenCommand_SignsUnderTheCurrentKeyAndAKeyIdItIsGiven(t *testing.T) {
+    validator := melodysecurity.NewJwtTokenValidator(
+        melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{Keys: authTokenTestKeys(), CurrentKeyId: "test-2"}),
+        melodysecurity.JwtConfig{},
+    )
+
+    for keyId, expectedKeyId := range map[string]string{"": "test-2", "test-1": "test-1"} {
+        captured := &bytes.Buffer{}
+        if runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), newStringFlagContext(map[string]string{"key-id": keyId}, captured)); nil != runErr {
+            t.Fatalf("%q: expected the token minted, got %v", keyId, runErr)
+        }
+
+        tokenString := strings.TrimSpace(captured.String())
+        headerJson, _ := base64.RawURLEncoding.DecodeString(strings.Split(tokenString, ".")[0])
+        header := map[string]any{}
+        _ = json.Unmarshal(headerJson, &header)
+        if expectedKeyId != header["kid"] {
+            t.Fatalf("%q: expected the token under %s, got %v", keyId, expectedKeyId, header)
+        }
+
+        if _, validateErr := validator.Validate(exampleTestRuntime(), tokenString); nil != validateErr {
+            t.Fatalf("%q: expected the token firewall's keys to verify it, got %v", keyId, validateErr)
+        }
+    }
+
+    runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), newStringFlagContext(map[string]string{"key-id": "test-0"}, &bytes.Buffer{}))
+    if nil == runErr || false == strings.Contains(runErr.Error(), "the key id is not one the token firewall holds") {
+        t.Fatalf("expected a key id the firewall does not hold refused, got %v", runErr)
     }
 }

@@ -1,0 +1,78 @@
+package security
+
+import (
+    "strings"
+
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/http"
+    httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
+    "github.com/precision-soft/melody/v4/internal"
+    securitycontract "github.com/precision-soft/melody/v4/security/contract"
+)
+
+/* HmacRequestSignerConfig is what an HmacRequestSigner adds to every envelope beside what it signs. */
+type HmacRequestSignerConfig struct {
+    /* Actor answers the originating actor the envelope propagates, read under the request's runtime; nil, or a nil actor answered, propagates none, and an error fails the request before it is sent. */
+    Actor func(runtimeInstance containercontract.Runtime) (securitycontract.Actor, error)
+}
+
+/* NewHmacRequestSigner signs an http client's requests with an HmacEnvelopeSigner, the envelope a callee's HmacTokenSource verifies; a nil signer is refused by panic naming the argument. */
+func NewHmacRequestSigner(signer *HmacEnvelopeSigner, config HmacRequestSignerConfig) *HmacRequestSigner {
+    if nil == signer {
+        exception.Panic(exception.NewError("hmac request signer envelope signer is nil", map[string]any{"argument": "signer"}, nil))
+    }
+
+    return &HmacRequestSigner{
+        signer: signer,
+        actor:  config.Actor,
+    }
+}
+
+type HmacRequestSigner struct {
+    signer *HmacEnvelopeSigner
+    actor  func(runtimeInstance containercontract.Runtime) (securitycontract.Actor, error)
+}
+
+/* SignRequest signs the request's escaped path as the callee's router matches it, its raw query and its body, under the envelope signer's header name. */
+func (instance *HmacRequestSigner) SignRequest(
+    runtimeInstance containercontract.Runtime,
+    request httpclientcontract.SignableRequest,
+) (httpclientcontract.SignedHeader, error) {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "security.HmacRequestSigner.SignRequest"); nil != runtimeErr {
+        return httpclientcontract.SignedHeader{}, runtimeErr
+    }
+
+    var actor securitycontract.Actor
+    if nil != instance.actor {
+        resolvedActor, actorErr := instance.actor(runtimeInstance)
+        if nil != actorErr {
+            return httpclientcontract.SignedHeader{}, actorErr
+        }
+
+        if false == internal.IsNilInterface(resolvedActor) {
+            actor = resolvedActor
+        }
+    }
+
+    value, signErr := instance.signer.Sign(runtimeInstance, request.Method, signedHmacPath(request.Path), request.Body, SignOptions{Actor: actor})
+    if nil != signErr {
+        return httpclientcontract.SignedHeader{}, signErr
+    }
+
+    return httpclientcontract.SignedHeader{Name: instance.signer.HeaderName(), Value: value}, nil
+}
+
+var _ httpclientcontract.RequestSigner = (*HmacRequestSigner)(nil)
+
+/* signedHmacPath turns the path as sent into the spelling the callee's HmacTokenSource compares, the router's, the raw query kept as sent */
+func signedHmacPath(pathAsSent string) string {
+    escapedPath, rawQuery, hasQuery := strings.Cut(pathAsSent, "?")
+
+    routedPath := http.RequestPathAsRouted(escapedPath)
+    if false == hasQuery {
+        return routedPath
+    }
+
+    return routedPath + "?" + rawQuery
+}

@@ -30,7 +30,7 @@ func (instance *Module) RegisterCliCommands(kernelInstance melodykernelcontract.
             instance.messageBusTransport,
             kernelInstance.Clock(),
         ),
-        cli.NewAuthenticationTokenCommand(instance.jwtSecret),
+        cli.NewAuthenticationTokenCommand(instance.jwtKeys, instance.jwtCurrentKeyId),
         cli.NewInternalSignCommand(
             melodycontainer.Lazy[*melodysecurity.HmacEnvelopeSigner](kernelInstance.ServiceContainer(), ServiceInternalAuthSigner),
             instance.internalAuthSigner,

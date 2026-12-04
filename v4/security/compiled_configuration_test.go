@@ -496,3 +496,11 @@ func TestNewCompiledFirewall_RefusesADoorPathWithoutAHandler(t *testing.T) {
         })
     }
 }
+
+func TestNewCompiledFirewall_RefusesAChallengeHoldingALineBreak(t *testing.T) {
+    for _, challenge := range []string{"Bearer\r\nSet-Cookie: forged=1", "Bearer\x00", "Bearer "} {
+        expectPanicNamingField(t, "CompiledFirewallConfig.Challenge", func() {
+            _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/"), Challenge: challenge})
+        })
+    }
+}

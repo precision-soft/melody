@@ -772,6 +772,19 @@ func TestApiRefusalOfErrorCarriesTheRefusalsRetryAfter(t *testing.T) {
     }
 }
 
+func TestApiRefusalOfErrorCarriesTheRefusalsChallenge(t *testing.T) {
+    runtimeInstance, request := runtimeRefusingNothing(t)
+
+    challenged := ApiRefusalOfError(runtimeInstance, request, melodyexception.NewHttpError(nethttp.StatusUnauthorized, melodyexception.HttpErrorConfig{Message: "unauthorized", Challenge: `Bearer error="invalid_token"`}), 5*time.Second)
+    if nethttp.StatusUnauthorized != challenged.StatusCode() || `Bearer error="invalid_token"` != challenged.Headers().Get("WWW-Authenticate") {
+        t.Fatalf("expected 401 with the refusal's challenge, got %d %q", challenged.StatusCode(), challenged.Headers().Get("WWW-Authenticate"))
+    }
+
+    if response := ApiRefusalOfError(runtimeInstance, request, melodyexception.Unauthorized("invalid credentials"), 5*time.Second); "" != response.Headers().Get("WWW-Authenticate") {
+        t.Fatalf("expected no challenge for a refusal without one, got %q", response.Headers().Get("WWW-Authenticate"))
+    }
+}
+
 func TestApiRefusalOfErrorAnswersAMarkedErrorAsUnavailable(t *testing.T) {
     runtimeInstance, request := runtimeRefusingNothing(t)
 

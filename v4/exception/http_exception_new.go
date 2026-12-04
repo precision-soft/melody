@@ -3,6 +3,8 @@ package exception
 import (
     nethttp "net/http"
     "time"
+    "unicode"
+    "unicode/utf8"
 
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
@@ -42,6 +44,9 @@ type HttpErrorConfig struct {
 
     /* RetryAfter is how long the client should wait before it asks again, served by the error renderer as the Retry-After header in whole seconds rounded up; zero serves none, a negative value is refused. */
     RetryAfter time.Duration
+
+    /* Challenge is the WWW-Authenticate value the error renderer serves; empty serves none, and a challenge on a status other than 401 or holding a control character or a line break is refused. */
+    Challenge string
 }
 
 /* NewHttpError builds an http exception answering statusCode, refused outside 400..599 as NewHttpException is, with the identity the config declares: the error renderer serves code, key and parameters inside the error object beside the message, each left out when empty, so a client branches on the code and translates the key without parsing the message. The framework translates nothing. */
@@ -61,6 +66,8 @@ func NewHttpError(statusCode int, config HttpErrorConfig) *HttpException {
         )
     }
 
+    refuseInvalidChallenge(statusCode, config.Challenge)
+
     return &HttpException{
         statusCode: statusCode,
         message:    config.Message,
@@ -70,7 +77,54 @@ func NewHttpError(statusCode int, config HttpErrorConfig) *HttpException {
         context:    make(exceptioncontract.Context),
         causeErr:   config.Cause,
         retryAfter: config.RetryAfter,
+        challenge:  config.Challenge,
     }
+}
+
+func refuseInvalidChallenge(statusCode int, challenge string) {
+    if "" == challenge {
+        return
+    }
+
+    if nethttp.StatusUnauthorized != statusCode {
+        Panic(
+            NewEmergency(
+                "http error challenge on a status other than 401",
+                exceptioncontract.Context{
+                    "field":      "HttpErrorConfig.Challenge",
+                    "statusCode": statusCode,
+                },
+                nil,
+            ),
+        )
+    }
+
+    if true == challengeHoldsControlCharacter(challenge) {
+        Panic(
+            NewEmergency(
+                "http error challenge holds a control character or a line break",
+                exceptioncontract.Context{
+                    "field": "HttpErrorConfig.Challenge",
+                },
+                nil,
+            ),
+        )
+    }
+}
+
+/* a header value holding a line break would split the response; the internal package imports this one, so the rule is repeated here */
+func challengeHoldsControlCharacter(challenge string) bool {
+    if false == utf8.ValidString(challenge) {
+        return true
+    }
+
+    for _, character := range challenge {
+        if true == unicode.IsControl(character) || '\u2028' == character || '\u2029' == character {
+            return true
+        }
+    }
+
+    return false
 }
 
 /* a success or a redirect raised as an error would serve the error body as a success */

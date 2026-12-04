@@ -31,10 +31,14 @@ func (instance fixedRevocationEpochStore) RevocationEpoch(runtimeInstance melody
     return instance.epoch, nil
 }
 
+func exampleJwtKeyRing(secret []byte) *melodysecurity.JwtKeyRing {
+    return melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{Keys: exampleJwtKeys(exampleJwtKeyId, secret, exampleJwtPreviousKeyId, nil), CurrentKeyId: exampleJwtKeyId})
+}
+
 func signedTestJwt(t *testing.T, secret []byte, claims map[string]any) string {
     t.Helper()
 
-    headerBytes, _ := json.Marshal(map[string]any{"alg": "HS256", "typ": "JWT"})
+    headerBytes, _ := json.Marshal(map[string]any{"alg": "HS256", "typ": "JWT", "kid": exampleJwtKeyId})
     claimBytes, marshalErr := json.Marshal(claims)
     if nil != marshalErr {
         t.Fatalf("marshal claims: %v", marshalErr)
@@ -55,7 +59,7 @@ func TestExampleJwtConfig_RefusesATokenIssuedInsideTheSkewAfterARevocation(t *te
     config.Clock = melodyclock.NewFrozenClock(revokedAt.Add(10 * time.Second))
 
     config.RevocationEpochStore = fixedRevocationEpochStore{epoch: revokedAt}
-    validator := melodysecurity.NewJwtTokenValidator(exampleJwtKeySet([]byte(exampleJwtSecret)), config)
+    validator := melodysecurity.NewJwtTokenValidator(exampleJwtKeyRing([]byte(exampleJwtSecret)), config)
 
     tokenIssuedAt := func(issuedAt time.Time) string {
         return signedTestJwt(t, []byte(exampleJwtSecret), map[string]any{

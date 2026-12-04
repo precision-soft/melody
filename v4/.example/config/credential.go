@@ -8,9 +8,12 @@ import (
     melodyexceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* the keys of the two signing secrets: the bearer tokens of the token firewall are verified with the first, and the envelopes of the internal firewall with the second, under the key id and the caller application beside it */
+/* the token firewall signs with the current jwt key and verifies with it or the previous one; the internal firewall signs its envelopes with the internal auth key */
 const (
+    environmentKeyJwtKeyId                = "APP_JWT_KEY_ID"
     environmentKeyJwtSecret               = "APP_JWT_SECRET"
+    environmentKeyJwtPreviousKeyId        = "APP_JWT_PREVIOUS_KEY_ID"
+    environmentKeyJwtPreviousSecret       = "APP_JWT_PREVIOUS_SECRET"
     environmentKeyInternalAuthKeyId       = "APP_INTERNAL_AUTH_KEY_ID"
     environmentKeyInternalAuthApplication = "APP_INTERNAL_AUTH_APP"
     environmentKeyInternalAuthSecret      = "APP_INTERNAL_AUTH_SECRET"
@@ -21,8 +24,8 @@ func (instance *Module) isDevelopment() bool {
     return melodyconfig.EnvironmentDevelopment == instance.configuration.Kernel().Environment()
 }
 
-/* credential answers the value a credential key holds. In development a blank key takes the value .env commits, so a checkout boots as it is; outside development a blank key or the committed value refuses the boot (see refuseDevelopmentCredential). */
-func (instance *Module) credential(environmentKey string, parameter string, developmentValue string) string {
+/* credential answers the value a credential key holds. In development a blank key takes the value .env commits, so a checkout boots as it is; outside development a blank key, the committed value or any of the other committed values it is handed refuses the boot (see refuseDevelopmentCredential). */
+func (instance *Module) credential(environmentKey string, parameter string, developmentValue string, otherCommittedValueList ...string) string {
     value := instance.parameterValue(parameter)
 
     if true == instance.isDevelopment() {
@@ -33,7 +36,26 @@ func (instance *Module) credential(environmentKey string, parameter string, deve
         return value
     }
 
-    refuseDevelopmentCredential(environmentKey, value, []string{developmentValue}, nil)
+    refuseDevelopmentCredential(environmentKey, value, append([]string{developmentValue}, otherCommittedValueList...), nil)
+
+    return value
+}
+
+/* optionalCredential answers the value of a credential a deployment may leave out. In development a blank key takes the value .env commits; outside development a blank key answers blank, and the committed value or any of the other committed values it is handed refuses the boot. */
+func (instance *Module) optionalCredential(environmentKey string, parameter string, developmentValue string, otherCommittedValueList ...string) string {
+    value := instance.parameterValue(parameter)
+
+    if "" == strings.TrimSpace(value) {
+        if true == instance.isDevelopment() {
+            return developmentValue
+        }
+
+        return ""
+    }
+
+    if false == instance.isDevelopment() {
+        refuseDevelopmentCredential(environmentKey, value, append([]string{developmentValue}, otherCommittedValueList...), nil)
+    }
 
     return value
 }

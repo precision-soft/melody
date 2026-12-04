@@ -387,6 +387,11 @@ func TestLoginDoor_RefusedCredentialsAnswer401AndRaiseTheFailure(t *testing.T) {
                 t.Fatalf("expected 401, got %d", recorder.Code)
             }
 
+            /* a sign-in form answers its own refusal, it is no http authentication scheme to challenge with */
+            if "" != recorder.Header().Get("WWW-Authenticate") {
+                t.Fatalf("expected the login door's 401 without a challenge, got %q", recorder.Header().Get("WWW-Authenticate"))
+            }
+
             if 1 != *fixture.failures || 0 != fixture.login.calls {
                 t.Fatalf("expected one failure and no handler call, got %d and %d", *fixture.failures, fixture.login.calls)
             }
@@ -416,8 +421,8 @@ func TestLoginDoor_ASecondFactorNotPresentedIsAChallengeAnnouncedToNobody(t *tes
 
     recorder := fixture.serve(t, nethttp.MethodPost, doorLoginPath, nil)
 
-    if nethttp.StatusUnauthorized != recorder.Code || 0 != *fixture.failures {
-        t.Fatalf("expected 401 and no failure event, got %d and %d", recorder.Code, *fixture.failures)
+    if nethttp.StatusUnauthorized != recorder.Code || 0 != *fixture.failures || "" != recorder.Header().Get("WWW-Authenticate") {
+        t.Fatalf("expected 401 without a challenge and no failure event, got %d, %q and %d", recorder.Code, recorder.Header().Get("WWW-Authenticate"), *fixture.failures)
     }
 
     if false == errors.Is(refusal, ErrSecondFactorRequired) {

@@ -25,7 +25,10 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
+    "github.com/precision-soft/melody/v4/security"
 )
 
 func TestHttpClientBuildsUrlAndAddsQuery(t *testing.T) {
@@ -3040,5 +3043,587 @@ func TestHttpClient_AStreamUnderAnUnlimitedCapReadsPastTheDefault(t *testing.T) 
     read, readErr := io.Copy(io.Discard, stream.Body())
     if nil != readErr || int64(bodyBytes) != read {
         t.Fatalf("expected the whole body past the default cap, read %d bytes, error %v", read, readErr)
+    }
+}
+
+type recordingRequestSigner struct {
+    headerName string
+    signErr    error
+    requests   []httpclientcontract.SignableRequest
+}
+
+func (instance *recordingRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+    instance.requests = append(instance.requests, request)
+    if nil != instance.signErr {
+        return httpclientcontract.SignedHeader{}, instance.signErr
+    }
+
+    return httpclientcontract.SignedHeader{Name: instance.headerName, Value: "signed"}, nil
+}
+
+func newSignatureCountingServer(t *testing.T, hits *atomic.Int64, headers chan<- http.Header) *httptest.Server {
+    t.Helper()
+
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        hits.Add(1)
+        if nil != headers {
+            headers <- request.Header.Clone()
+        }
+        writer.WriteHeader(200)
+    }))
+    t.Cleanup(server.Close)
+
+    return server
+}
+
+func TestHttpClient_ASignedRequestCarriesTheHeaderOverTheExactBytesAndQuerySent(t *testing.T) {
+    secrets := security.NewStaticHmacSecretProvider(security.HmacKeyRing{
+        CurrentKeyId: "key-current",
+        Keys:         map[string]security.HmacKey{"key-current": {Application: "wms-service", Secret: []byte("current-shared-secret-value-0001")}},
+    })
+    source := security.NewHmacTokenSource(secrets, security.NewStaticHmacApplicationRegistry(map[string][]string{"wms-service": {"ROLE_SERVICE"}}), security.HmacTokenSourceConfig{})
+
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        token, resolveErr := source.Resolve(testRuntime(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+        if nil != resolveErr || false == token.IsAuthenticated() {
+            writer.WriteHeader(401)
+            return
+        }
+        writer.WriteHeader(200)
+    }))
+    defer server.Close()
+
+    signer := security.NewHmacRequestSigner(security.NewHmacEnvelopeSigner(testRuntime(), secrets, "wms-service", security.HmacEnvelopeSignerConfig{}), security.HmacRequestSignerConfig{})
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+    posted, postErr := client.Post(testRuntime(), "internal/caf%C3%A9/orders?b=2", map[string]any{"sku": "X-1"}, RequestOptions{Query: map[string]string{"a": "1 2"}})
+    if nil != postErr || 200 != posted.StatusCode() {
+        t.Fatalf("expected the callee to accept the signed post, got %v %v", posted, postErr)
+    }
+
+    streamed, streamErr := client.RequestStream(testRuntime(), "PUT", "internal/raw", RequestOptions{Body: []byte("raw body"), Query: map[string]string{"page": "3"}})
+    if nil != streamErr {
+        t.Fatalf("unexpected stream error: %v", streamErr)
+    }
+    defer streamed.Close()
+
+    if 200 != streamed.StatusCode() {
+        t.Fatalf("expected the callee to accept the signed stream request, got %d", streamed.StatusCode())
+    }
+
+    unsigned := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/"})
+    refused, refusedErr := unsigned.Get(testRuntime(), "internal/orders", RequestOptions{})
+    if nil != refusedErr || 401 != refused.StatusCode() {
+        t.Fatalf("expected the callee to refuse an unsigned request, got %v %v", refused, refusedErr)
+    }
+}
+
+func TestHttpClient_TheSignerSeesTheEncodedBodyAndThePathAsSent(t *testing.T) {
+    var hits atomic.Int64
+    server := newSignatureCountingServer(t, &hits, nil)
+
+    signer := &recordingRequestSigner{headerName: "X-Signature"}
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+    if _, postErr := client.Post(testRuntime(), "orders/a%2Fb?b=2", map[string]any{"sku": "X-1"}, RequestOptions{Query: map[string]string{"a": "1"}}); nil != postErr {
+        t.Fatalf("unexpected error: %v", postErr)
+    }
+
+    if 1 != len(signer.requests) || "POST" != signer.requests[0].Method || "/orders/a%2Fb?b=2&a=1" != signer.requests[0].Path || `{"sku":"X-1"}` != string(signer.requests[0].Body) {
+        t.Fatalf("expected the signer to see the request as sent, got %+v", signer.requests)
+    }
+}
+
+func TestHttpClient_APerCallSignerOverridesTheClients(t *testing.T) {
+    var hits atomic.Int64
+    headers := make(chan http.Header, 1)
+    server := newSignatureCountingServer(t, &hits, headers)
+
+    clientSigner := &recordingRequestSigner{headerName: "X-Client-Signature"}
+    callSigner := &recordingRequestSigner{headerName: "X-Call-Signature"}
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: clientSigner})
+
+    if _, getErr := client.Get(testRuntime(), "orders", RequestOptions{Signer: callSigner}); nil != getErr {
+        t.Fatalf("unexpected error: %v", getErr)
+    }
+
+    received := <-headers
+    if 0 != len(clientSigner.requests) || 1 != len(callSigner.requests) || "signed" != received.Get("X-Call-Signature") || "" != received.Get("X-Client-Signature") {
+        t.Fatalf("expected the call's signer alone, got client %d call %d headers %v", len(clientSigner.requests), len(callSigner.requests), received)
+    }
+}
+
+func TestHttpClient_AReaderBodyBesideASignerIsTheUnsupportedBodyItIsWithoutOne(t *testing.T) {
+    var hits atomic.Int64
+    server := newSignatureCountingServer(t, &hits, nil)
+
+    signer := &recordingRequestSigner{headerName: "X-Signature"}
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+    _, requestErr := client.Request(testRuntime(), "POST", "orders", RequestOptions{Body: strings.NewReader("streamed")})
+
+    var refusal *exception.Error
+    if false == errors.As(requestErr, &refusal) || "unsupported body type" != refusal.Message() {
+        t.Fatalf("expected the reader body refused as an unsupported body, got %v", requestErr)
+    }
+
+    if 0 != hits.Load() || 0 != len(signer.requests) {
+        t.Fatalf("expected nothing dialled and nothing signed, got %d hits %d signatures", hits.Load(), len(signer.requests))
+    }
+}
+
+func TestHttpClient_ACallerHeaderOfTheSignersNameIsRefused(t *testing.T) {
+    var hits atomic.Int64
+    server := newSignatureCountingServer(t, &hits, nil)
+
+    signer := &recordingRequestSigner{headerName: "X-Signature"}
+
+    for name, config := range map[string]struct {
+        client        HttpClientConfig
+        options       RequestOptions
+        conflictsWith string
+    }{
+        "the request's header": {client: HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer}, options: RequestOptions{Headers: map[string]string{"x-signature": "forged"}}, conflictsWith: "RequestOptions.Headers"},
+        "the client's header":  {client: HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer, Headers: map[string]string{"X-Signature": "forged"}}, conflictsWith: "HttpClientConfig.Headers"},
+    } {
+        _, getErr := newTestHttpClient(t, config.client).Get(testRuntime(), "orders", config.options)
+
+        var refusal *exception.Error
+        if false == errors.As(getErr, &refusal) || "X-Signature" != refusal.Context()["headerName"] || "HttpClientConfig.Signer" != refusal.Context()["field"] || config.conflictsWith != refusal.Context()["conflictsWith"] {
+            t.Fatalf("%s: expected the header refused naming the signer and %s, got %v %v", name, config.conflictsWith, getErr, refusal)
+        }
+    }
+
+    if 0 != hits.Load() {
+        t.Fatalf("expected nothing dialled, got %d hits", hits.Load())
+    }
+}
+
+func TestHttpClient_ASignerErrorFailsTheCallAndDialsNothing(t *testing.T) {
+    var hits atomic.Int64
+    server := newSignatureCountingServer(t, &hits, nil)
+
+    signErr := errors.New("key store down")
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &recordingRequestSigner{headerName: "X-Signature", signErr: signErr}})
+
+    _, getErr := client.Get(testRuntime(), "orders", RequestOptions{})
+    if false == errors.Is(getErr, signErr) {
+        t.Fatalf("expected the signer's error in the chain, got %v", getErr)
+    }
+
+    if 0 != hits.Load() {
+        t.Fatalf("expected nothing dialled, got %d hits", hits.Load())
+    }
+}
+
+func TestHttpClient_ASignedHeaderIsStrippedOnACrossOriginRedirect(t *testing.T) {
+    headers := make(chan http.Header, 1)
+    target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        headers <- request.Header.Clone()
+        writer.WriteHeader(200)
+    }))
+    defer target.Close()
+
+    origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        http.Redirect(writer, request, target.URL+"/landing", http.StatusFound)
+    }))
+    defer origin.Close()
+
+    signer := &recordingRequestSigner{headerName: "X-Signature"}
+    client := newTestHttpClient(t, HttpClientConfig{Signer: signer})
+    if _, getErr := client.Get(testRuntime(), origin.URL+"/start", RequestOptions{}); nil != getErr {
+        t.Fatalf("unexpected error: %v", getErr)
+    }
+
+    if received := <-headers; "" != received.Get("X-Signature") || 1 != len(signer.requests) {
+        t.Fatalf("expected the signature stripped and never signed again at the other origin, got %q after %d signatures", received.Get("X-Signature"), len(signer.requests))
+    }
+}
+
+func TestHttpClient_AHopComingBackToTheOriginAfterTheChainLeftItCarriesNoCredential(t *testing.T) {
+    returnHeaders := make(chan http.Header, 1)
+    var foreignUrl string
+    origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        if "/start" == request.URL.Path {
+            http.Redirect(writer, request, foreignUrl+"/hop", http.StatusTemporaryRedirect)
+            return
+        }
+
+        returnHeaders <- request.Header.Clone()
+        writer.WriteHeader(200)
+    }))
+    defer origin.Close()
+
+    foreign := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        http.Redirect(writer, request, origin.URL+"/admin/delete?chosen=by-foreign", http.StatusTemporaryRedirect)
+    }))
+    defer foreign.Close()
+    foreignUrl = foreign.URL
+
+    signer := &recordingRequestSigner{headerName: "X-Signature"}
+    client := newTestHttpClient(t, HttpClientConfig{Signer: signer, Headers: map[string]string{"X-Api-Key": "client-secret"}})
+
+    _, postErr := client.Post(
+        testRuntime(),
+        origin.URL+"/start",
+        map[string]any{"sku": "X-1"},
+        RequestOptions{Headers: map[string]string{"X-Call-Key": "call-secret"}, BearerToken: "bearer-secret"},
+    )
+    if nil != postErr {
+        t.Fatalf("unexpected error: %v", postErr)
+    }
+
+    received := <-returnHeaders
+    for _, headerName := range []string{"X-Signature", "X-Api-Key", "X-Call-Key", "Authorization"} {
+        if "" != received.Get(headerName) {
+            t.Fatalf("expected no %s on the hop back to the origin, got %q", headerName, received.Get(headerName))
+        }
+    }
+
+    if 1 != len(signer.requests) {
+        t.Fatalf("expected the first hop signed alone, got %d signatures", len(signer.requests))
+    }
+}
+
+func TestNewHttpClient_RefusesATypedNilSigner(t *testing.T) {
+    var typedNil *recordingRequestSigner
+
+    _, configErr := NewHttpClient(HttpClientConfig{Signer: typedNil})
+    var refusal *exception.Error
+    if false == errors.As(configErr, &refusal) || "HttpClientConfig.Signer" != refusal.Context()["field"] {
+        t.Fatalf("expected the typed nil signer refused naming the field, got %v", configErr)
+    }
+
+    _, optionErr := NewDefaultHttpClient().Get(testRuntime(), "http://127.0.0.1:1/", RequestOptions{Signer: typedNil})
+    if false == errors.As(optionErr, &refusal) || "RequestOptions.Signer" != refusal.Context()["field"] {
+        t.Fatalf("expected the typed nil per-call signer refused naming the field, got %v", optionErr)
+    }
+}
+
+type answeringRequestSigner struct {
+    header     httpclientcontract.SignedHeader
+    signatures int
+}
+
+func (instance *answeringRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+    instance.signatures++
+
+    return instance.header, nil
+}
+
+type bodyOverwritingRequestSigner struct{}
+
+func (instance *bodyOverwritingRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+    for index := range request.Body {
+        request.Body[index] = 'x'
+    }
+
+    return httpclientcontract.SignedHeader{Name: "X-Signature", Value: "signed"}, nil
+}
+
+/* newHmacCalleeServer answers 200 to a request its HmacTokenSource accepts and 401 otherwise, and redirects /r307 to /landing?x=1 with a 307 and /r302 to /landing with a 302 */
+func newHmacCalleeServer(t *testing.T) (*httptest.Server, *security.HmacRequestSigner, *atomic.Int64) {
+    t.Helper()
+
+    secrets := security.NewStaticHmacSecretProvider(security.HmacKeyRing{
+        CurrentKeyId: "key-current",
+        Keys:         map[string]security.HmacKey{"key-current": {Application: "wms-service", Secret: []byte("current-shared-secret-value-0001")}},
+    })
+    source := security.NewHmacTokenSource(secrets, security.NewStaticHmacApplicationRegistry(map[string][]string{"wms-service": {"ROLE_SERVICE"}}), security.HmacTokenSourceConfig{})
+
+    var accepted atomic.Int64
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        switch request.URL.Path {
+        case "/r307":
+            http.Redirect(writer, request, "/landing?x=1", http.StatusTemporaryRedirect)
+            return
+        case "/r302":
+            http.Redirect(writer, request, "/landing", http.StatusFound)
+            return
+        }
+
+        token, resolveErr := source.Resolve(testRuntime(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+        if nil != resolveErr || false == token.IsAuthenticated() {
+            writer.WriteHeader(401)
+            return
+        }
+
+        accepted.Add(1)
+        writer.WriteHeader(200)
+    }))
+    t.Cleanup(server.Close)
+
+    signer := security.NewHmacRequestSigner(security.NewHmacEnvelopeSigner(testRuntime(), secrets, "wms-service", security.HmacEnvelopeSignerConfig{}), security.HmacRequestSignerConfig{})
+
+    return server, signer, &accepted
+}
+
+func TestHttpClient_TheSignerSeesTheTargetTheRequestLineCarries(t *testing.T) {
+    requestTargets := make(chan string, 1)
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        requestTargets <- request.RequestURI
+        writer.WriteHeader(200)
+    }))
+    defer server.Close()
+
+    for _, target := range []string{"", "?a=1", "/p?", "/p?a=1&a=2", "/a%2Fb/caf%C3%A9?q=a+b%20c", "/a/../b", "//double", "/;v=1"} {
+        signer := &recordingRequestSigner{headerName: "X-Signature"}
+        client := newTestHttpClient(t, HttpClientConfig{Signer: signer})
+
+        if _, getErr := client.Get(testRuntime(), server.URL+target, RequestOptions{}); nil != getErr {
+            t.Fatalf("%q: unexpected error: %v", target, getErr)
+        }
+
+        requestTarget := <-requestTargets
+        if 1 != len(signer.requests) || requestTarget != signer.requests[0].Path {
+            t.Fatalf("%q: expected the signer to see %q, got %+v", target, requestTarget, signer.requests)
+        }
+    }
+}
+
+func TestHttpClient_TheHmacCalleeAcceptsTheBareOriginAndAnEmptyQuery(t *testing.T) {
+    server, signer, _ := newHmacCalleeServer(t)
+    client := newTestHttpClient(t, HttpClientConfig{Signer: signer})
+
+    for _, target := range []string{"", "?a=1", "/p?"} {
+        response, getErr := client.Get(testRuntime(), server.URL+target, RequestOptions{})
+        if nil != getErr || 200 != response.StatusCode() {
+            t.Fatalf("%q: expected the callee to accept the signed request, got %v %v", target, response, getErr)
+        }
+    }
+}
+
+func TestHttpClient_ASameOriginRedirectIsSignedAgainForItsOwnHop(t *testing.T) {
+    server, signer, accepted := newHmacCalleeServer(t)
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+    for _, path := range []string{"r307", "r302"} {
+        response, postErr := client.Post(testRuntime(), path, map[string]any{"sku": "X-1"}, RequestOptions{})
+        if nil != postErr || 200 != response.StatusCode() {
+            t.Fatalf("%s: expected the landing hop accepted under its own signature, got %v %v", path, response, postErr)
+        }
+    }
+
+    if 2 != accepted.Load() {
+        t.Fatalf("expected two accepted landings, got %d", accepted.Load())
+    }
+}
+
+func TestHttpClient_EachRedirectHopIsSignedWithItsOwnMethodPathAndBody(t *testing.T) {
+    signatures := make(chan string, 4)
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        signatures <- request.Header.Get("X-Signature")
+        switch request.URL.Path {
+        case "/r307":
+            http.Redirect(writer, request, "/landing?x=1", http.StatusTemporaryRedirect)
+        case "/r303":
+            http.Redirect(writer, request, "/landing", http.StatusSeeOther)
+        default:
+            writer.WriteHeader(200)
+        }
+    }))
+    defer server.Close()
+
+    for path, expected := range map[string]httpclientcontract.SignableRequest{
+        "r307": {Method: "POST", Path: "/landing?x=1", Body: []byte(`{"sku":"X-1"}`)},
+        "r303": {Method: "GET", Path: "/landing"},
+    } {
+        signer := &recordingRequestSigner{headerName: "X-Signature"}
+        client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+        if _, postErr := client.Post(testRuntime(), path, map[string]any{"sku": "X-1"}, RequestOptions{}); nil != postErr {
+            t.Fatalf("%s: unexpected error: %v", path, postErr)
+        }
+
+        <-signatures
+        if landingSignature := <-signatures; "signed" != landingSignature {
+            t.Fatalf("%s: expected the landing hop to carry a signature, got %q", path, landingSignature)
+        }
+
+        if 2 != len(signer.requests) || expected.Method != signer.requests[1].Method || expected.Path != signer.requests[1].Path || string(expected.Body) != string(signer.requests[1].Body) {
+            t.Fatalf("%s: expected the landing hop signed as %+v, got %+v", path, expected, signer.requests)
+        }
+    }
+}
+
+func TestHttpClient_ASignerRefusingARedirectHopFailsTheCall(t *testing.T) {
+    var landings atomic.Int64
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        if "/start" == request.URL.Path {
+            http.Redirect(writer, request, "/landing", http.StatusFound)
+            return
+        }
+
+        landings.Add(1)
+        writer.WriteHeader(200)
+    }))
+    defer server.Close()
+
+    signErr := errors.New("key store down")
+    signer := &failingSecondSignatureRequestSigner{signErr: signErr}
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+    if _, getErr := client.Get(testRuntime(), "start", RequestOptions{}); false == errors.Is(getErr, signErr) {
+        t.Fatalf("expected the signer's error in the chain, got %v", getErr)
+    }
+
+    if 0 != landings.Load() {
+        t.Fatalf("expected the landing hop never sent, got %d", landings.Load())
+    }
+}
+
+type failingSecondSignatureRequestSigner struct {
+    signErr    error
+    signatures int
+}
+
+func (instance *failingSecondSignatureRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+    instance.signatures++
+    if 1 < instance.signatures {
+        return httpclientcontract.SignedHeader{}, instance.signErr
+    }
+
+    return httpclientcontract.SignedHeader{Name: "X-Signature", Value: "signed"}, nil
+}
+
+func TestHttpClient_ASignedHeaderTheTransportWouldDropOrRewriteIsRefusedBeforeTheDial(t *testing.T) {
+    var hits atomic.Int64
+    server := newSignatureCountingServer(t, &hits, nil)
+
+    for _, header := range []httpclientcontract.SignedHeader{
+        {Name: "", Value: "signed"},
+        {Name: "   ", Value: "signed"},
+        {Name: "X Signature", Value: "signed"},
+        {Name: "X-Signature:", Value: "signed"},
+        {Name: "X-Sign\u00e9", Value: "signed"},
+        {Name: "Host", Value: "signed"},
+        {Name: "content-length", Value: "signed"},
+        {Name: "Transfer-Encoding", Value: "signed"},
+        {Name: "Connection", Value: "signed"},
+        {Name: "Keep-Alive", Value: "signed"},
+        {Name: "Proxy-Connection", Value: "signed"},
+        {Name: "Proxy-Authorization", Value: "signed"},
+        {Name: "Te", Value: "signed"},
+        {Name: "Trailer", Value: "signed"},
+        {Name: "Upgrade", Value: "signed"},
+        {Name: "X-Signature", Value: ""},
+        {Name: "X-Signature", Value: "  "},
+        {Name: "X-Signature", Value: "signed\r\nX-Injected: 1"},
+        {Name: "X-Signature", Value: "signed\x7f"},
+    } {
+        signer := &answeringRequestSigner{header: header}
+        client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+        _, getErr := client.Get(testRuntime(), "orders", RequestOptions{})
+
+        var refusal *exception.Error
+        if false == errors.As(getErr, &refusal) || "HttpClientConfig.Signer" != refusal.Context()["field"] {
+            t.Fatalf("%+v: expected the signed header refused naming the signer, got %v", header, getErr)
+        }
+
+        _, callErr := NewDefaultHttpClient().Get(testRuntime(), server.URL+"/orders", RequestOptions{Signer: signer})
+        if false == errors.As(callErr, &refusal) || "RequestOptions.Signer" != refusal.Context()["field"] {
+            t.Fatalf("%+v: expected the per-call signer named, got %v", header, callErr)
+        }
+    }
+
+    if 0 != hits.Load() {
+        t.Fatalf("expected nothing dialled, got %d hits", hits.Load())
+    }
+}
+
+func TestHttpClient_ASignedHeaderValueHoldingATabIsSent(t *testing.T) {
+    var hits atomic.Int64
+    headers := make(chan http.Header, 1)
+    server := newSignatureCountingServer(t, &hits, headers)
+
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &answeringRequestSigner{header: httpclientcontract.SignedHeader{Name: "X-Signature", Value: "key-1\tsigned"}}})
+    if _, getErr := client.Get(testRuntime(), "orders", RequestOptions{}); nil != getErr {
+        t.Fatalf("unexpected error: %v", getErr)
+    }
+
+    if received := <-headers; "key-1\tsigned" != received.Get("X-Signature") {
+        t.Fatalf("expected the tab kept in the signed value, got %q", received.Get("X-Signature"))
+    }
+}
+
+func TestHttpClient_ASignedHeaderNamingTheClientsOwnCredentialOrContentTypeNamesTheSigner(t *testing.T) {
+    var hits atomic.Int64
+    server := newSignatureCountingServer(t, &hits, nil)
+
+    for conflictsWith, call := range map[string]func(client *HttpClient) error{
+        "RequestOptions.BearerToken": func(client *HttpClient) error {
+            _, err := client.Get(testRuntime(), "orders", RequestOptions{BearerToken: "token"})
+            return err
+        },
+        "RequestOptions.BasicAuth": func(client *HttpClient) error {
+            _, err := client.Get(testRuntime(), "orders", RequestOptions{BasicAuth: &BasicAuth{Username: "user", Password: "password"}})
+            return err
+        },
+        "RequestOptions.Json": func(client *HttpClient) error {
+            _, err := client.Post(testRuntime(), "orders", map[string]any{"sku": "X-1"}, RequestOptions{})
+            return err
+        },
+    } {
+        headerName := "Authorization"
+        if "RequestOptions.Json" == conflictsWith {
+            headerName = "content-type"
+        }
+
+        client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &answeringRequestSigner{header: httpclientcontract.SignedHeader{Name: headerName, Value: "signed"}}})
+
+        callErr := call(client)
+
+        var refusal *exception.Error
+        if false == errors.As(callErr, &refusal) || "HttpClientConfig.Signer" != refusal.Context()["field"] || conflictsWith != refusal.Context()["conflictsWith"] {
+            t.Fatalf("%s: expected the signer named beside %s, got %v %v", conflictsWith, conflictsWith, callErr, refusal)
+        }
+    }
+
+    if 0 != hits.Load() {
+        t.Fatalf("expected nothing dialled, got %d hits", hits.Load())
+    }
+}
+
+func TestHttpClient_TheSignedHeaderNameIsTrimmedAndCanonicalBeforeItIsJudged(t *testing.T) {
+    var hits atomic.Int64
+    headers := make(chan http.Header, 1)
+    server := newSignatureCountingServer(t, &hits, headers)
+
+    signer := &answeringRequestSigner{header: httpclientcontract.SignedHeader{Name: " x-signature ", Value: "signed"}}
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+    _, collisionErr := client.Get(testRuntime(), "orders", RequestOptions{Headers: map[string]string{"X-Signature": "forged"}})
+
+    var refusal *exception.Error
+    if false == errors.As(collisionErr, &refusal) || "X-Signature" != refusal.Context()["headerName"] {
+        t.Fatalf("expected the trimmed name to collide with the caller's header, got %v", collisionErr)
+    }
+
+    if _, getErr := client.Get(testRuntime(), "orders", RequestOptions{}); nil != getErr {
+        t.Fatalf("unexpected error: %v", getErr)
+    }
+
+    if received := <-headers; "signed" != received.Get("X-Signature") {
+        t.Fatalf("expected the signature under its canonical name, got %v", received)
+    }
+}
+
+func TestHttpClient_TheSignerCannotChangeTheBodySent(t *testing.T) {
+    bodies := make(chan string, 1)
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        body, _ := io.ReadAll(request.Body)
+        bodies <- string(body)
+        writer.WriteHeader(200)
+    }))
+    defer server.Close()
+
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &bodyOverwritingRequestSigner{}})
+    if _, postErr := client.Post(testRuntime(), "orders", map[string]any{"sku": "X-1"}, RequestOptions{}); nil != postErr {
+        t.Fatalf("unexpected error: %v", postErr)
+    }
+
+    if body := <-bodies; `{"sku":"X-1"}` != body {
+        t.Fatalf("expected the body as encoded, got %q", body)
     }
 }

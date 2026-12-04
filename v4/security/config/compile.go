@@ -236,6 +236,7 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
                     EntryPointSource:            entryPointSource,
                     AccessDeniedHandlerSource:   deniedHandlerSource,
                     UnavailableRetryAfter:       effectiveUnavailableRetryAfter(configuration.global, firewall),
+                    Challenge:                   firewall.config.Challenge,
                 },
             ),
         )

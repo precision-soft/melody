@@ -3,8 +3,10 @@ package security
 import (
     "crypto/hmac"
     "crypto/sha256"
+    "crypto/x509"
     "encoding/base64"
     "encoding/json"
+    "encoding/pem"
     "errors"
     "strings"
     "testing"
@@ -1202,10 +1204,10 @@ func TestJwtTokenValidator_MaxCandidateKeys_UnlimitedRefused(t *testing.T) {
 }
 
 func TestJwtTokenValidator_UnsupportedAlgorithm_KeySetNotAsked(t *testing.T) {
-    keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{{Algorithm: "none"}, {Algorithm: "RS256", Secret: []byte(thirtyTwoByteSecret)}}}
+    keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{{Algorithm: "none"}, {Algorithm: "HS512", Secret: []byte(thirtyTwoByteSecret)}, {Algorithm: "PS256", Secret: []byte(thirtyTwoByteSecret)}}}
     validator := NewJwtTokenValidator(keySet, JwtConfig{})
 
-    for _, algorithm := range []string{"none", "RS256"} {
+    for _, algorithm := range []string{"none", "NONE", "HS512", "PS256", ""} {
         _, validateErr := validator.Validate(testRuntime(), signJwtWithAlg([]byte(thirtyTwoByteSecret), algorithm, keySetTestClaims()))
         if nil == validateErr || "jwt algorithm is not supported" != validateErr.Error() {
             t.Fatalf("%s: expected the algorithm refused, got %v", algorithm, validateErr)
@@ -1249,5 +1251,98 @@ func TestJwtTokenValidator_AShortKeyOfACustomSetVerifiesNothing(t *testing.T) {
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
     if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims())); nil != validateErr {
         t.Fatalf("expected a 32-byte key to verify, got %v", validateErr)
+    }
+}
+
+func jwtTestSigningInput(header map[string]any, claims map[string]any) string {
+    headerJson, _ := json.Marshal(header)
+    payloadJson, _ := json.Marshal(claims)
+
+    return base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
+}
+
+func TestJwtTokenValidator_AnHs256TokenOverAnAsymmetricKeyIsRefused(t *testing.T) {
+    rsaKey := jwtTestRsaKey(t, 0)
+    ring := NewJwtKeyRing(JwtKeyRingConfig{Keys: []securitycontract.JwtKey{{KeyId: "rsa-1", Algorithm: JwtAlgorithmRs256, PrivateKey: rsaKey}}, CurrentKeyId: "rsa-1"})
+
+    publicDer, marshalErr := x509.MarshalPKIXPublicKey(rsaKey.Public())
+    if nil != marshalErr {
+        t.Fatalf("marshal: %v", marshalErr)
+    }
+
+    publicPem := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDer})
+
+    for name, secret := range map[string][]byte{"the der public key": publicDer, "the pem public key": publicPem} {
+        tokenString := signJwtWithHeader(secret, map[string]any{"alg": JwtAlgorithmHs256, "typ": "JWT", "kid": "rsa-1"}, keySetTestClaims())
+
+        _, validateErr := NewJwtTokenValidator(ring, JwtConfig{}).Validate(testRuntime(), tokenString)
+        if nil == validateErr || "jwt key is not known" != validateErr.Error() {
+            t.Fatalf("%s: expected the HS256 token refused against an RS256 key, got %v", name, validateErr)
+        }
+    }
+}
+
+func TestJwtTokenValidator_AlgNoneIsRefusedWhateverTheKey(t *testing.T) {
+    ring := NewJwtKeyRing(JwtKeyRingConfig{Keys: []securitycontract.JwtKey{{KeyId: "hmac-1", Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret)}}, CurrentKeyId: "hmac-1"})
+
+    for _, algorithm := range []string{"none", "None", "NONE"} {
+        tokenString := jwtTestSigningInput(map[string]any{"alg": algorithm, "typ": "JWT", "kid": "hmac-1"}, keySetTestClaims()) + "."
+
+        _, validateErr := NewJwtTokenValidator(ring, JwtConfig{}).Validate(testRuntime(), tokenString)
+        if nil == validateErr || "jwt algorithm is not supported" != validateErr.Error() {
+            t.Fatalf("%s: expected alg none refused, got %v", algorithm, validateErr)
+        }
+    }
+}
+
+func TestJwtTokenValidator_ACriticalHeaderExtensionIsRefused(t *testing.T) {
+    validator := newTestJwtValidator([]byte(thirtyTwoByteSecret), JwtConfig{})
+
+    for name, critical := range map[string]any{
+        "an extension it does not understand": []string{"http://example.com/ext"},
+        "a registered name":                   []string{"exp"},
+        "an empty list":                       []string{},
+        "a malformed value":                   "exp",
+    } {
+        t.Run(name, func(t *testing.T) {
+            tokenString := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": JwtAlgorithmHs256, "typ": "JWT", "crit": critical, "http://example.com/ext": true, "exp": 1}, keySetTestClaims())
+
+            _, validateErr := validator.Validate(testRuntime(), tokenString)
+            if nil == validateErr || "jwt critical header extension is not understood" != validateErr.Error() {
+                t.Fatalf("expected the critical extension refused, got %v", validateErr)
+            }
+        })
+    }
+
+    tokenString := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": JwtAlgorithmHs256, "typ": "JWT"}, keySetTestClaims())
+    if _, validateErr := validator.Validate(testRuntime(), tokenString); nil != validateErr {
+        t.Fatalf("expected a header without crit to verify, got %v", validateErr)
+    }
+}
+
+func TestResolveJwtSubjectClaim_TheIssuerAndTheValidatorJudgeTheSubjectClaimAlike(t *testing.T) {
+    ring := jwtIssuerTestRing(t)
+
+    for _, refusedClaim := range []string{" ", "\t", " uid", "uid ", "iss", "aud", "exp", "nbf", "iat", "jti"} {
+        expectPanicNamingField(t, "JwtIssuerConfig.SubjectClaim", func() {
+            NewJwtIssuer(ring, JwtIssuerConfig{SubjectClaim: refusedClaim})
+        })
+
+        expectPanicNamingField(t, "JwtConfig.SubjectClaim", func() {
+            NewJwtTokenValidator(ring, JwtConfig{SubjectClaim: refusedClaim})
+        })
+    }
+
+    for _, admittedClaim := range []string{"", "sub", "uid", "EXP", "Jti"} {
+        issuer := NewJwtIssuer(ring, JwtIssuerConfig{SubjectClaim: admittedClaim})
+        tokenString, issueErr := issuer.Issue(testRuntime(), JwtIssueOptions{Subject: "user-7"})
+        if nil != issueErr {
+            t.Fatalf("%q: unexpected issue error: %v", admittedClaim, issueErr)
+        }
+
+        claims, validateErr := NewJwtTokenValidator(ring, JwtConfig{SubjectClaim: admittedClaim}).Validate(testRuntime(), tokenString)
+        if nil != validateErr || "user-7" != claims.UserIdentifier {
+            t.Fatalf("%q: expected the subject read back under the same claim, got %+v %v", admittedClaim, claims, validateErr)
+        }
     }
 }

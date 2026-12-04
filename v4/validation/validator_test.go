@@ -2829,7 +2829,7 @@ func TestValidator_AsManyErrorsAsTheBudgetHoldsAnswerEveryOneWithoutAClosingEntr
     }
 
     for _, validationError := range errors {
-        if errorLimitExceededCode == validationError.Code() {
+        if ErrorLimitExceededCode == validationError.Code() {
             t.Fatalf("expected no closing entry for an answer within the budget")
         }
     }
@@ -2849,7 +2849,7 @@ func TestValidator_OneErrorPastTheBudgetClosesTheAnswerWithTheLimitEntry(t *test
     }
 
     closing := errors[maxValidationErrors]
-    if "" != closing.Field() || errorLimitExceededCode != closing.Code() || "errorLimitExceeded" != closing.Code() {
+    if "" != closing.Field() || ErrorLimitExceededCode != closing.Code() || "errorLimitExceeded" != closing.Code() {
         t.Fatalf("expected the closing entry at the root with its code, got %q under %q", closing.Code(), closing.Field())
     }
 
@@ -2929,11 +2929,11 @@ func TestValidator_TheBudgetCountsTheErrorsOfEveryDoor(t *testing.T) {
         codes[validationError.Code()]++
     }
 
-    if 1 != codes[ErrorNestingDepthExceeded] || 0 == codes[ErrorUnknownRule] || 0 == codes[ConstraintNotBlankErrorIsBlank] || 1 != codes[errorLimitExceededCode] {
+    if 1 != codes[ErrorNestingDepthExceeded] || 0 == codes[ErrorUnknownRule] || 0 == codes[ConstraintNotBlankErrorIsBlank] || 1 != codes[ErrorLimitExceededCode] {
         t.Fatalf("expected the three doors and the closing entry, got %v", codes)
     }
 
-    if errorLimitExceededCode != errors[maxValidationErrors].Code() {
+    if ErrorLimitExceededCode != errors[maxValidationErrors].Code() {
         t.Fatalf("expected the closing entry last, got %q", errors[maxValidationErrors].Code())
     }
 }
@@ -3015,7 +3015,7 @@ func TestValidator_AnAnswerPastTheByteBudgetClosesWithTheSizeEntry(t *testing.T)
     }
 
     closing := errors[len(errors)-1]
-    if errorLimitExceededCode != closing.Code() || "validation stopped after the maximum size of the answer" != closing.Message() || maxValidationAnswerBytes != closing.Context()["maxAnswerBytes"] {
+    if ErrorLimitExceededCode != closing.Code() || "validation stopped after the maximum size of the answer" != closing.Message() || maxValidationAnswerBytes != closing.Context()["maxAnswerBytes"] {
         t.Fatalf("expected the size entry closing the answer, got %q %q %v", closing.Code(), closing.Message(), closing.Context())
     }
 
@@ -3055,7 +3055,7 @@ func TestValidator_ADepthCutReachedThroughAStructFieldSpendsTheBudget(t *testing
 
     errors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), payload{Items: items}, ValidateOptions{}))
 
-    if maxValidationErrors+1 != len(errors) || errorLimitExceededCode != errors[maxValidationErrors].Code() {
+    if maxValidationErrors+1 != len(errors) || ErrorLimitExceededCode != errors[maxValidationErrors].Code() {
         t.Fatalf("expected the budget filled and closed, got %d entries ending in %q", len(errors), errors[len(errors)-1].Code())
     }
 
@@ -3075,7 +3075,7 @@ func TestValidator_AMalformedTagOnEveryElementSpendsTheBudget(t *testing.T) {
 
     errors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), payload{Items: make([]element, maxValidationErrors+1)}, ValidateOptions{}))
 
-    if maxValidationErrors+1 != len(errors) || errorLimitExceededCode != errors[maxValidationErrors].Code() || ErrorInvalidRuleSyntax != errors[0].Code() {
+    if maxValidationErrors+1 != len(errors) || ErrorLimitExceededCode != errors[maxValidationErrors].Code() || ErrorInvalidRuleSyntax != errors[0].Code() {
         t.Fatalf("expected the budget filled by the malformed tag and closed, got %d entries, the first %q", len(errors), errors[0].Code())
     }
 }
@@ -3093,7 +3093,7 @@ func TestValidator_AnAnswerRecalledFromTheMemoSpendsTheBudget(t *testing.T) {
 
     errors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), payload{Items: items}, ValidateOptions{}))
 
-    if maxValidationErrors+1 != len(errors) || errorLimitExceededCode != errors[maxValidationErrors].Code() {
+    if maxValidationErrors+1 != len(errors) || ErrorLimitExceededCode != errors[maxValidationErrors].Code() {
         t.Fatalf("expected the budget filled by recalled answers and closed, got %d entries", len(errors))
     }
 }
@@ -3158,9 +3158,16 @@ func TestNewValidator_AdmitsTheNestingDepthCeiling(t *testing.T) {
     }
 }
 
+func TestValidate_TheClosingEntryOfACutAnswerCarriesTheExportedCode(t *testing.T) {
+    errors := requireValidationErrors(t, NewValidator(ValidatorConfig{MaxErrors: bound.Of(1)}).Validate(testValidationRuntime(), budgetPayload{Items: make([]budgetElement, 2)}, ValidateOptions{}))
+    if 2 != len(errors) || ErrorLimitExceededCode != errors[1].Code() || "errorLimitExceeded" != errors[1].Code() {
+        t.Fatalf("expected the closing entry to carry the exported code, got %d entries", len(errors))
+    }
+}
+
 func TestNewValidator_AppliesEachConfiguredLimit(t *testing.T) {
     countErrors := requireValidationErrors(t, NewValidator(ValidatorConfig{MaxErrors: bound.Of(3)}).Validate(testValidationRuntime(), budgetPayload{Items: make([]budgetElement, 10)}, ValidateOptions{}))
-    if 4 != len(countErrors) || errorLimitExceededCode != countErrors[3].Code() || 3 != countErrors[3].Context()["maxErrors"] {
+    if 4 != len(countErrors) || ErrorLimitExceededCode != countErrors[3].Code() || 3 != countErrors[3].Context()["maxErrors"] {
         t.Fatalf("expected three entries and the closing one, got %d", len(countErrors))
     }
 

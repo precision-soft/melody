@@ -847,3 +847,14 @@ func TestSetRetryAfter_ReplacesADelayAlreadySet(t *testing.T) {
         t.Fatalf("expected one Retry-After 2, got %v", values)
     }
 }
+
+func TestSetChallenge_ReplacesAChallengeAlreadySetAndWritesNothingForAnEmptyOne(t *testing.T) {
+    response := TextResponse(nethttp.StatusUnauthorized, "sign in")
+    SetChallenge(response, `Basic realm="old"`)
+    SetChallenge(response, "Bearer")
+    SetChallenge(response, "")
+
+    if values := response.Headers().Values("WWW-Authenticate"); 1 != len(values) || "Bearer" != values[0] {
+        t.Fatalf("expected one WWW-Authenticate Bearer, got %v", values)
+    }
+}

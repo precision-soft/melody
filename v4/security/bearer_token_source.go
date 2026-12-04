@@ -58,7 +58,7 @@ func (instance *BearerTokenSource) Resolve(
 
     claims, validateErr := instance.validator.Validate(runtimeInstance, tokenString)
     if nil != validateErr {
-        /* a store that cannot answer is the unavailable token, recorded once by the resolution listener; a credential that failed its checks is anonymous */
+        /* a store that cannot answer is the unavailable token, recorded once by the resolution listener; a credential that failed its checks is the refused one, anonymous and challenged with invalid_token */
         if true == exception.IsInfrastructureFailure(validateErr) {
             return NewUnavailableToken(validateErr), nil
         }
@@ -68,7 +68,7 @@ func (instance *BearerTokenSource) Resolve(
             logger.Info("bearer token rejected", exception.LogContext(validateErr, exception.LogContextOptions{}))
         }
 
-        return NewAnonymousToken(), nil
+        return NewRefusedCredentialToken(), nil
     }
 
     if false == internal.IsNilInterface(instance.enricher) {

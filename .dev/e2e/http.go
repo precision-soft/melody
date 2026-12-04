@@ -49,6 +49,10 @@ The section runs when EXAMPLE_BASE_URL is set and needs REDIS_ADDRESS to clear t
 func runExampleHttpCheck(target supervisedExample, loadBalancerUrl string, redisAddress string) {
     baseUrl := target.baseUrl
 
+    if 4 <= target.major {
+        assertExampleAnonymousChallenge(baseUrl)
+    }
+
     /* the sign-in spends the same per-address budget the section counts, so it runs before the counters are cleared: the count below starts at zero */
     client := newExampleHttpClient()
     signInExampleHttpEditor(client, target, "")
@@ -281,6 +285,29 @@ func signInExampleHttpOn(client *http.Client, baseUrl string, route string, host
 
 func requestThrottledWrite(client *http.Client, baseUrl string, hostHeader string, forwardedFor string) int {
     return requestExample(client, "POST", baseUrl, exampleThrottledWriteRoute, hostHeader, forwardedFor, exampleThrottledWriteBody)
+}
+
+/* assertExampleAnonymousChallenge proves an anonymous 401 of a protected route names its scheme: the token firewall on /secure declares no challenge, so its entry point answers the firewall's, Bearer when left out. */
+func assertExampleAnonymousChallenge(baseUrl string) {
+    request, requestErr := http.NewRequest("GET", strings.TrimRight(baseUrl, "/")+"/secure/me/", nil)
+    if nil != requestErr {
+        fail("example http: build request: %v", requestErr)
+    }
+
+    request.Header.Set("Accept", "application/json")
+
+    response, responseErr := newExampleHttpClient().Do(request)
+    if nil != responseErr {
+        fail("example http: %s: %v", request.URL, responseErr)
+    }
+    defer response.Body.Close()
+
+    _, _ = io.Copy(io.Discard, response.Body)
+
+    if http.StatusUnauthorized != response.StatusCode || "Bearer" != response.Header.Get("WWW-Authenticate") {
+        fail("example http: an anonymous call to /secure/me/ answered %d with WWW-Authenticate %q, wanted 401 with Bearer", response.StatusCode, response.Header.Get("WWW-Authenticate"))
+    }
+    pass("example http: an anonymous 401 of a protected route carries WWW-Authenticate: Bearer")
 }
 
 func requestExampleListing(client *http.Client, baseUrl string, hostHeader string) int {

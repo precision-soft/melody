@@ -16,8 +16,22 @@ import (
     "github.com/precision-soft/melody/v4/session"
 )
 
-func newAnonymousRefusal(reason string) error {
-    refusal := exception.NewHttpException(nethttp.StatusUnauthorized, "unauthorized")
+/* newAnonymousRefusal challenges with the matched firewall's scheme, DefaultChallenge where no firewall covers the path */
+func newAnonymousRefusal(firewall *CompiledFirewall, token securitycontract.Token, reason string) error {
+    challenge := DefaultChallenge
+    if nil != firewall {
+        challenge = firewall.Challenge()
+    }
+
+    challenge = anonymousChallenge(challenge, token)
+
+    refusal := exception.NewHttpError(
+        nethttp.StatusUnauthorized,
+        exception.HttpErrorConfig{
+            Message:   "unauthorized",
+            Challenge: challenge,
+        },
+    )
     refusal.SetContextValue("reason", reason)
 
     return refusal
@@ -190,7 +204,7 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                     return eventSecurityAuthorizationDeniedErr
                 }
 
-                requestEvent.Refuse(newAnonymousRefusal("missing_security_context"))
+                requestEvent.Refuse(newAnonymousRefusal(nil, nil, "missing_security_context"))
 
                 return nil
             }
@@ -218,7 +232,7 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                     return eventSecurityAuthorizationDeniedErr
                 }
 
-                requestEvent.Refuse(newAnonymousRefusal("missing_token"))
+                requestEvent.Refuse(newAnonymousRefusal(securityContext.Firewall(), nil, "missing_token"))
 
                 return nil
             }
@@ -287,7 +301,7 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                     }
                 }
 
-                requestEvent.Refuse(newAnonymousRefusal("entry_point_answered_nothing"))
+                requestEvent.Refuse(newAnonymousRefusal(securityContext.Firewall(), token, "entry_point_answered_nothing"))
 
                 return nil
             }

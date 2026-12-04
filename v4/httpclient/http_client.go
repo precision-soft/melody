@@ -38,6 +38,7 @@ type HttpClient struct {
     baseUrl      string
     headers      map[string]string
     maxRedirects int
+    signer       httpclientcontract.RequestSigner
 
     maxResponseBodyBytes int
 }
@@ -102,6 +103,16 @@ func NewHttpClient(config HttpClientConfig) (*HttpClient, error) {
         DisableKeepAlives:     transportConfig.DisableKeepAlives,
     }
 
+    if nil != config.Signer && true == internal.IsNilInterface(config.Signer) {
+        return nil, exception.NewError(
+            "the request signer is a typed nil",
+            exceptioncontract.Context{
+                "field": "HttpClientConfig.Signer",
+            },
+            nil,
+        )
+    }
+
     roundTripper, decoratorErr := decorateRoundTripper(transport, config.RoundTripperDecorators)
     if nil != decoratorErr {
         return nil, decoratorErr
@@ -117,6 +128,7 @@ func NewHttpClient(config HttpClientConfig) (*HttpClient, error) {
         baseUrl:      config.BaseUrl,
         headers:      headers,
         maxRedirects: maxRedirects.Value,
+        signer:       config.Signer,
 
         maxResponseBodyBytes: maxResponseBodyBytes.Value,
     }
@@ -174,7 +186,7 @@ type requestCredentialHeadersKeyType struct{}
 
 var requestCredentialHeadersKey = requestCredentialHeadersKeyType{}
 
-/* credentialStrippingRedirectPolicy keeps the client's redirect cap, ten by default as net/http's own, and removes every credential the client attaches once the redirect leaves the original origin, a scheme downgrade included; net/http strips only Authorization, WWW-Authenticate and Cookie, and only across domains. It is a method, not a closure over the header map, since net/http runs it on the request goroutine while SetHeader may be writing that map. */
+/* credentialStrippingRedirectPolicy keeps the client's redirect cap, ten by default as net/http's own, and removes every credential the client attaches from every hop once the chain has left the original origin, a scheme downgrade included, even a hop that comes back to it, since net/http builds each hop from the first request's headers; net/http strips only Authorization, WWW-Authenticate and Cookie, and only across domains. It is a method, not a closure over the header map, since net/http runs it on the request goroutine while SetHeader may be writing that map. */
 func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.Request, via []*nethttp.Request) error {
     if instance.maxRedirects <= len(via) {
         return exception.NewError(
@@ -187,8 +199,8 @@ func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.R
         )
     }
 
-    if true == isSameOrigin(via[0].URL, request.URL) {
-        return nil
+    if true == chainStayedOnOrigin(request, via) {
+        return instance.signRedirectHop(request)
     }
 
     instance.mutex.RLock()
@@ -213,20 +225,57 @@ func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.R
     return nil
 }
 
-/* withRequestCredentialHeaders carries the caller's per-request header names to the redirect policy, which net/http hands a request derived from this one. */
-func withRequestCredentialHeaders(request *nethttp.Request, headers map[string]string) *nethttp.Request {
-    if 0 == len(headers) {
-        return request
+/* requestSigningKeyType keys what a redirect hop is signed with on the request context, which net/http hands every hop it derives from the request. */
+type requestSigningKeyType struct{}
+
+var requestSigningKey = requestSigningKeyType{}
+
+/* requestSigning is the runtime, the options and the encoded body of a signed request, read again for each hop of a redirect. */
+type requestSigning struct {
+    runtimeInstance containercontract.Runtime
+    requestOptions  resolvedRequestOptions
+    sentBody        []byte
+    headerName      string
+}
+
+/* signRedirectHop signs a same-origin hop over its own method, target and body, since each hop is built from the first request's headers and the first signature binds the first target: a 307 or a 308 sends the body again, a hop turned into a GET sends none. */
+func (instance *HttpClient) signRedirectHop(request *nethttp.Request) error {
+    signing, isSigned := request.Context().Value(requestSigningKey).(*requestSigning)
+    if false == isSigned {
+        return nil
     }
 
-    headerNames := make([]string, 0, len(headers))
-    for headerName := range headers {
-        headerNames = append(headerNames, headerName)
+    request.Header.Del(signing.headerName)
+
+    var hopBody []byte
+    if nil != request.GetBody {
+        hopBody = signing.sentBody
+    }
+
+    _, signErr := instance.signRequest(signing.runtimeInstance, request, hopBody, signing.requestOptions)
+
+    return signErr
+}
+
+/* withRequestCredentialHeaders carries the caller's per-request header names and the signer's to the redirect policy, which net/http hands a request derived from this one. */
+func withRequestCredentialHeaders(request *nethttp.Request, headerNames []string) *nethttp.Request {
+    if 0 == len(headerNames) {
+        return request
     }
 
     return request.WithContext(
         context.WithValue(request.Context(), requestCredentialHeadersKey, headerNames),
     )
+}
+
+func chainStayedOnOrigin(request *nethttp.Request, via []*nethttp.Request) bool {
+    for _, previousRequest := range via[1:] {
+        if false == isSameOrigin(via[0].URL, previousRequest.URL) {
+            return false
+        }
+    }
+
+    return isSameOrigin(via[0].URL, request.URL)
 }
 
 /* isSameOrigin compares the scheme, the case-insensitive host and the effective port, so "https://host" and "https://host:443" are one origin. */
@@ -467,12 +516,12 @@ func (instance *HttpClient) Request(runtimeInstance containercontract.Runtime, m
         return nil, nilErr
     }
 
-    requestOptions, err := resolveRequestOptions(options, nil, false, responseBodyCap{inherited: instance.maxResponseBodyBytes})
+    requestOptions, err := resolveRequestOptions(options, nil, false, responseBodyCap{inherited: instance.maxResponseBodyBytes}, instance.signer)
     if nil != err {
         return nil, err
     }
 
-    return instance.exchange(runtimeInstance.Context(), method, urlString, requestOptions)
+    return instance.exchange(runtimeInstance, method, urlString, requestOptions)
 }
 
 func (instance *HttpClient) requestWithJson(runtimeInstance containercontract.Runtime, method string, urlString string, body any, options RequestOptions, door string) (httpclientcontract.Response, error) {
@@ -480,18 +529,18 @@ func (instance *HttpClient) requestWithJson(runtimeInstance containercontract.Ru
         return nil, nilErr
     }
 
-    requestOptions, err := resolveRequestOptions(options, body, true, responseBodyCap{inherited: instance.maxResponseBodyBytes})
+    requestOptions, err := resolveRequestOptions(options, body, true, responseBodyCap{inherited: instance.maxResponseBodyBytes}, instance.signer)
     if nil != err {
         return nil, err
     }
 
-    return instance.exchange(runtimeInstance.Context(), method, urlString, requestOptions)
+    return instance.exchange(runtimeInstance, method, urlString, requestOptions)
 }
 
-func (instance *HttpClient) exchange(contextInstance context.Context, method string, urlString string, requestOptions resolvedRequestOptions) (httpclientcontract.Response, error) {
+func (instance *HttpClient) exchange(runtimeInstance containercontract.Runtime, method string, urlString string, requestOptions resolvedRequestOptions) (httpclientcontract.Response, error) {
     maxResponseBodyBytes := requestOptions.maxResponseBodyBytes
 
-    request, err := instance.buildRequest(contextInstance, method, urlString, requestOptions)
+    request, err := instance.buildRequest(runtimeInstance, method, urlString, requestOptions)
     if nil != err {
         return nil, err
     }
@@ -560,12 +609,12 @@ func (instance *HttpClient) RequestStream(
         return nil, nilErr
     }
 
-    requestOptions, err := resolveRequestOptions(options, nil, false, responseBodyCap{inherited: instance.maxResponseBodyBytes, streamed: true})
+    requestOptions, err := resolveRequestOptions(options, nil, false, responseBodyCap{inherited: instance.maxResponseBodyBytes, streamed: true}, instance.signer)
     if nil != err {
         return nil, err
     }
 
-    requestInstance, err := instance.buildRequest(runtimeInstance.Context(), method, urlString, requestOptions)
+    requestInstance, err := instance.buildRequest(runtimeInstance, method, urlString, requestOptions)
     if nil != err {
         return nil, err
     }
@@ -617,9 +666,9 @@ func newRequestFailedError(method string, requestUrl *url.URL, err error) error 
     )
 }
 
-/* buildRequest turns the resolved options into a net/http request. The caller's context is bound here, since the per-request credential header names are planted in the request context and a later WithContext would drop them from the redirect policy's reach. */
+/* the context is bound here: a later WithContext would drop the credential header names the redirect policy reads from it */
 func (instance *HttpClient) buildRequest(
-    contextInstance context.Context,
+    runtimeInstance containercontract.Runtime,
     method string,
     urlString string,
     requestOptions resolvedRequestOptions,
@@ -634,7 +683,14 @@ func (instance *HttpClient) buildRequest(
         return nil, err
     }
 
-    request, err := nethttp.NewRequestWithContext(contextInstance, method, fullUrl, bodyReader)
+    var sentBody []byte
+    if nil != requestOptions.signer && nil != bodyReader {
+        /* every body the client admits is held in memory, so reading it here cannot fail and the signer sees the bytes sent */
+        sentBody, _ = io.ReadAll(bodyReader)
+        bodyReader = bytes.NewReader(sentBody)
+    }
+
+    request, err := nethttp.NewRequestWithContext(runtimeInstance.Context(), method, fullUrl, bodyReader)
     if nil != err {
         return nil, exception.NewError(
             "failed to create request",
@@ -657,15 +713,177 @@ func (instance *HttpClient) buildRequest(
         request.Header.Set(key, value)
     }
 
-    request = withRequestCredentialHeaders(request, requestOptions.headers)
-
     if true == requestOptions.json {
         request.Header.Set("Content-Type", "application/json")
     }
 
     applyAuthorization(request, requestOptions)
 
-    return request, nil
+    credentialHeaderNames := make([]string, 0, len(requestOptions.headers)+1)
+    for headerName := range requestOptions.headers {
+        credentialHeaderNames = append(credentialHeaderNames, headerName)
+    }
+
+    if nil == requestOptions.signer {
+        return withRequestCredentialHeaders(request, credentialHeaderNames), nil
+    }
+
+    signedHeaderName, signErr := instance.signRequest(runtimeInstance, request, sentBody, requestOptions)
+    if nil != signErr {
+        return nil, signErr
+    }
+
+    credentialHeaderNames = append(credentialHeaderNames, signedHeaderName)
+    request = withRequestCredentialHeaders(request, credentialHeaderNames)
+
+    return request.WithContext(
+        context.WithValue(request.Context(), requestSigningKey, &requestSigning{
+            runtimeInstance: runtimeInstance,
+            requestOptions:  requestOptions,
+            sentBody:        sentBody,
+            headerName:      signedHeaderName,
+        }),
+    ), nil
+}
+
+/* signRequest writes the signer's header over the request as it is sent: the target the request line carries, the escaped path with its query, "/" for none, and the encoded body. A header the transport drops, rewrites or consumes on the way, an empty value and a name already on the request are refused naming the signer, since each would send the request unsigned. */
+func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtime, request *nethttp.Request, sentBody []byte, requestOptions resolvedRequestOptions) (string, error) {
+    signedHeader, signErr := requestOptions.signer.SignRequest(
+        runtimeInstance,
+        httpclientcontract.SignableRequest{
+            Method: request.Method,
+            Path:   request.URL.RequestURI(),
+            Body:   bytes.Clone(sentBody),
+        },
+    )
+    if nil != signErr {
+        return "", exception.NewError(
+            "the request signer refused the request",
+            exceptioncontract.Context{
+                "method": request.Method,
+                "url":    sanitizeUrlForDiagnostics(request.URL.String()),
+                "field":  requestOptions.signerField,
+            },
+            signErr,
+        )
+    }
+
+    trimmedName := strings.TrimSpace(signedHeader.Name)
+    if "" == trimmedName {
+        return "", exception.NewError("the request signer answered no header name", exceptioncontract.Context{"field": requestOptions.signerField}, nil)
+    }
+
+    if false == isHeaderFieldToken(trimmedName) {
+        return "", exception.NewError(
+            "the request signer answered a header name that is not a token",
+            exceptioncontract.Context{"field": requestOptions.signerField, "headerName": internal.BoundDiagnosticText(trimmedName)},
+            nil,
+        )
+    }
+
+    headerName := nethttp.CanonicalHeaderKey(trimmedName)
+    if true == transportOwnedHeaderNames[headerName] {
+        return "", exception.NewError(
+            "the request signer answered a header the transport owns or does not forward",
+            exceptioncontract.Context{"field": requestOptions.signerField, "headerName": headerName},
+            nil,
+        )
+    }
+
+    if "" == strings.TrimSpace(signedHeader.Value) || false == isHeaderFieldValue(signedHeader.Value) {
+        return "", exception.NewError(
+            "the request signer answered an empty header value or one holding a control character",
+            exceptioncontract.Context{"field": requestOptions.signerField, "headerName": headerName},
+            nil,
+        )
+    }
+
+    if _, exists := request.Header[headerName]; true == exists {
+        return "", exception.NewError(
+            "the request already carries the signer's header",
+            exceptioncontract.Context{
+                "field":         requestOptions.signerField,
+                "headerName":    headerName,
+                "conflictsWith": instance.headerSourceOf(headerName, requestOptions),
+            },
+            nil,
+        )
+    }
+
+    request.Header.Set(headerName, signedHeader.Value)
+
+    return headerName, nil
+}
+
+/* transportOwnedHeaderNames are the headers net/http writes itself or a hop consumes, so a signature under one never reaches the callee */
+var transportOwnedHeaderNames = map[string]bool{
+    "Host":                true,
+    "Content-Length":      true,
+    "Transfer-Encoding":   true,
+    "Connection":          true,
+    "Keep-Alive":          true,
+    "Proxy-Connection":    true,
+    "Proxy-Authorization": true,
+    "Te":                  true,
+    "Trailer":             true,
+    "Upgrade":             true,
+}
+
+/* headerSourceOf names the option a header already on the request came from */
+func (instance *HttpClient) headerSourceOf(headerName string, requestOptions resolvedRequestOptions) string {
+    if _, exists := requestOptions.headers[headerName]; true == exists {
+        return "RequestOptions.Headers"
+    }
+
+    if "Authorization" == headerName && "" != requestOptions.bearerToken {
+        return "RequestOptions.BearerToken"
+    }
+
+    if "Authorization" == headerName && nil != requestOptions.basicAuth {
+        return "RequestOptions.BasicAuth"
+    }
+
+    if "Content-Type" == headerName && true == requestOptions.json {
+        return "RequestOptions.Json"
+    }
+
+    instance.mutex.RLock()
+    _, clientHeader := instance.headers[headerName]
+    instance.mutex.RUnlock()
+
+    if true == clientHeader {
+        return "HttpClientConfig.Headers"
+    }
+
+    return "the request"
+}
+
+/* isHeaderFieldToken reports whether the name is an RFC 9110 token, the only spelling a field name may take */
+func isHeaderFieldToken(name string) bool {
+    for index := 0; index < len(name); index++ {
+        character := name[index]
+        if ('a' <= character && 'z' >= character) || ('A' <= character && 'Z' >= character) || ('0' <= character && '9' >= character) {
+            continue
+        }
+
+        if false == strings.ContainsRune("!#$%&'*+-.^_`|~", rune(character)) {
+            return false
+        }
+    }
+
+    return true
+}
+
+/* isHeaderFieldValue reports whether the value holds no control character but the horizontal tab, which net/http would refuse or a callee read as a second header */
+func isHeaderFieldValue(value string) bool {
+    for index := 0; index < len(value); index++ {
+        character := value[index]
+        if ('\t' != character && 0x20 > character) || 0x7f == character {
+            return false
+        }
+    }
+
+    return true
 }
 
 /* applyAuthorization writes the credential the caller asked for, a bearer token or basic, which travels whenever asked for, empty halves included. It runs after every header door, so a typed credential wins over the client's own Authorization header; one beside the request's own is refused when the options are resolved. */

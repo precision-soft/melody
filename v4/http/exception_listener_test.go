@@ -1185,3 +1185,30 @@ func TestRenderExceptionResponse_DebugModeShowsAPlainMarkedErrorsText(t *testing
         t.Fatalf("expected the cause kept out of the production body, got %s", production)
     }
 }
+
+func TestExceptionListener_A401WithAChallengeWritesWwwAuthenticate(t *testing.T) {
+    runtimeInstance := newErrorRendererTextAndJsonRuntime()
+    unauthorized := exception.NewHttpError(401, exception.HttpErrorConfig{Message: "unauthorized", Challenge: `Bearer realm="api"`})
+
+    for _, accept := range []string{"application/json", "text/html", "text/plain"} {
+        request := httptest.NewRequest("GET", "/api/test", nil)
+        request.Header.Set("Accept", accept)
+
+        response := RenderExceptionResponse(runtimeInstance, testhelper.NewHttpTestRequestFromHttpRequest(request), unauthorized, ExceptionRenderOptions{})
+        if 401 != response.StatusCode() || `Bearer realm="api"` != response.Headers().Get("WWW-Authenticate") {
+            t.Fatalf("expected 401 with the challenge for %s, got %d %q", accept, response.StatusCode(), response.Headers().Get("WWW-Authenticate"))
+        }
+    }
+}
+
+func TestExceptionListener_A401WithoutOneWritesNone(t *testing.T) {
+    runtimeInstance := newErrorRendererTextAndJsonRuntime()
+    request := httptest.NewRequest("GET", "/api/test", nil)
+
+    for _, err := range []error{exception.Unauthorized(""), exception.Forbidden(""), exception.MarkInfrastructureFailure(exception.NewHttpError(401, exception.HttpErrorConfig{Challenge: "Bearer"}))} {
+        response := RenderExceptionResponse(runtimeInstance, testhelper.NewHttpTestRequestFromHttpRequest(request), err, ExceptionRenderOptions{})
+        if _, exists := response.Headers()["Www-Authenticate"]; true == exists {
+            t.Fatalf("expected no challenge for %v, got %q", err, response.Headers().Get("WWW-Authenticate"))
+        }
+    }
+}

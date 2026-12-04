@@ -34,7 +34,8 @@ type Module struct {
     messageBusConsume   melodymessagebuscontract.Bus
     messageBusTransport melodymessagebuscontract.Transport
 
-    jwtSecret            []byte
+    jwtKeys              []melodysecuritycontract.JwtKey
+    jwtCurrentKeyId      string
     tokenValidator       melodysecuritycontract.TokenValidator
     opaqueTokenStore     *melodysecurity.InMemoryTokenStore
     opaqueTokenValidator melodysecuritycontract.TokenValidator

@@ -164,6 +164,7 @@ func TestExampleKeys_CredentialsAndOutboundUrlsAreSecret(t *testing.T) {
         environmentKeyRatesApiKey,
         environmentKeyEncryptKeys,
         environmentKeyJwtSecret,
+        environmentKeyJwtPreviousSecret,
         environmentKeyInternalAuthSecret,
         environmentKeySmtpPassword,
         environmentKeyRatesBaseUrl,

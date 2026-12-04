@@ -262,3 +262,30 @@ func TestNewHttpException_TheRefusalNamesTheStatusAndTheRange(t *testing.T) {
 
     NewHttpException(302, "boom")
 }
+
+func TestNewHttpError_CarriesTheChallenge(t *testing.T) {
+    if `Bearer realm="api"` != NewHttpError(nethttp.StatusUnauthorized, HttpErrorConfig{Challenge: `Bearer realm="api"`}).Challenge() {
+        t.Fatalf("expected the challenge carried")
+    }
+
+    var nilException *HttpException
+    if "" != nilException.Challenge() || "" != NewHttpException(nethttp.StatusUnauthorized, "unauthorized").Challenge() {
+        t.Fatalf("expected no challenge without one")
+    }
+}
+
+func TestNewHttpError_RefusesAChallengeWithALineBreak(t *testing.T) {
+    for _, challenge := range []string{"Bearer\r\nSet-Cookie: forged=1", "Bearer\nrealm", "Bearer\x00", "Bearer ", "Bearer\x85", "Bearer\xff"} {
+        assertPanicsWithEmergency(t, "http error challenge holds a control character or a line break", func() {
+            NewHttpError(nethttp.StatusUnauthorized, HttpErrorConfig{Challenge: challenge})
+        })
+    }
+}
+
+func TestNewHttpError_RefusesAChallengeOnAStatusThatIsNot401(t *testing.T) {
+    for _, statusCode := range []int{nethttp.StatusForbidden, nethttp.StatusProxyAuthRequired, nethttp.StatusServiceUnavailable} {
+        assertPanicsWithEmergency(t, "http error challenge on a status other than 401", func() {
+            NewHttpError(statusCode, HttpErrorConfig{Challenge: "Bearer"})
+        })
+    }
+}

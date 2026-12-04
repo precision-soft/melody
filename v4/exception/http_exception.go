@@ -16,6 +16,7 @@ type HttpException struct {
     key        string
     parameters map[string]any
     retryAfter time.Duration
+    challenge  string
     /* stateMutex guards context and alreadyLogged: a memoized failure is shared across request goroutines. */
     stateMutex    sync.RWMutex
     context       exceptioncontract.Context
@@ -133,6 +134,15 @@ func (instance *HttpException) RetryAfter() time.Duration {
     }
 
     return instance.retryAfter
+}
+
+/* Challenge answers the WWW-Authenticate value the error renderer serves for this 401; an exception built without one, or a nil receiver, answers "". */
+func (instance *HttpException) Challenge() string {
+    if nil == instance {
+        return ""
+    }
+
+    return instance.challenge
 }
 
 /* Parameters answers a copy of the values the key is rendered with; an exception built without NewHttpError answers an empty map, a nil receiver nil. */

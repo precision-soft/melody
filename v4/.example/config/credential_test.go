@@ -67,7 +67,7 @@ func TestBuildTokenAuth_OutsideDevelopmentRefusesATokenSignedWithTheCommittedSec
     config := exampleJwtConfig()
     config.Clock = melodyclock.NewFrozenClock(issuedAt.Add(time.Minute))
     config.RevocationEpochStore = fixedRevocationEpochStore{}
-    validator := melodysecurity.NewJwtTokenValidator(exampleJwtKeySet(moduleInstance.jwtSecret), config)
+    validator := melodysecurity.NewJwtTokenValidator(melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{Keys: moduleInstance.jwtKeys, CurrentKeyId: moduleInstance.jwtCurrentKeyId}), config)
 
     tokenSignedWith := func(secret string) string {
         return signedTestJwt(t, []byte(secret), map[string]any{
@@ -138,4 +138,88 @@ func currentKeyIdOf(t *testing.T, moduleInstance *Module) string {
 
 func hmacTestRuntime() melodycontainercontract.Runtime {
     return melodyruntime.NewRun(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+func TestBuildTokenAuth_ThePreviousSecretIsOptionalOutsideDevelopmentAndNeverTheCommittedOne(t *testing.T) {
+    production := map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction, environmentKeyJwtSecret: ownJwtSecret}
+
+    withoutPrevious := moduleWithEnvironment(t, production)
+    withoutPrevious.buildTokenAuth()
+    if 1 != len(withoutPrevious.jwtKeys) || exampleJwtKeyId != withoutPrevious.jwtKeys[0].KeyId {
+        t.Fatalf("expected the current key alone outside development, got %d keys", len(withoutPrevious.jwtKeys))
+    }
+
+    production[environmentKeyJwtPreviousSecret] = exampleJwtPreviousSecret
+    if refusal := recoveredRefusal(t, func() { moduleWithEnvironment(t, production).buildTokenAuth() }); nil == refusal || false == strings.Contains(refusal.Error(), environmentKeyJwtPreviousSecret) {
+        t.Fatalf("expected the committed previous secret refused by name, got %v", refusal)
+    }
+
+    development := moduleWithEnvironment(t, map[string]string{})
+    development.buildTokenAuth()
+    if 2 != len(development.jwtKeys) || exampleJwtPreviousKeyId != development.jwtKeys[1].KeyId {
+        t.Fatalf("expected the committed previous key in development, got %d keys", len(development.jwtKeys))
+    }
+}
+
+func TestBuildTokenAuth_NeitherJwtKeyHoldsEitherCommittedSecretOutsideDevelopment(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        secret         string
+        previousSecret string
+        refusedKey     string
+    }{
+        "the committed current secret as the previous one": {ownJwtSecret, exampleJwtSecret, environmentKeyJwtPreviousSecret},
+        "the committed previous secret as the current one": {exampleJwtPreviousSecret, "", environmentKeyJwtSecret},
+        "the committed current secret as the current one":  {exampleJwtSecret, "", environmentKeyJwtSecret},
+        "the committed previous secret as the previous one": {ownJwtSecret, exampleJwtPreviousSecret, environmentKeyJwtPreviousSecret},
+    } {
+        t.Run(name, func(t *testing.T) {
+            production := map[string]string{
+                melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction,
+                environmentKeyJwtSecret:         testCase.secret,
+                environmentKeyJwtPreviousSecret: testCase.previousSecret,
+            }
+
+            refusal := recoveredRefusal(t, func() { moduleWithEnvironment(t, production).buildTokenAuth() })
+            if nil == refusal || false == strings.Contains(refusal.Error(), testCase.refusedKey) || false == strings.Contains(refusal.Error(), "development value") {
+                t.Fatalf("expected %s refused as a committed value, got %v", testCase.refusedKey, refusal)
+            }
+        })
+    }
+}
+
+func TestBuildTokenAuth_ThePreviousKeyRepeatingTheCurrentRefusesTheBoot(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        environment map[string]string
+        refusedKey  string
+    }{
+        "the same key id": {map[string]string{environmentKeyJwtKeyId: "key-7", environmentKeyJwtPreviousKeyId: " key-7 ", environmentKeyJwtPreviousSecret: "an-operator-chosen-previous-jwt-secret"}, environmentKeyJwtPreviousKeyId},
+        "the same secret": {map[string]string{environmentKeyJwtPreviousSecret: ownJwtSecret}, environmentKeyJwtPreviousSecret},
+    } {
+        t.Run(name, func(t *testing.T) {
+            production := map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction, environmentKeyJwtSecret: ownJwtSecret}
+            for key, value := range testCase.environment {
+                production[key] = value
+            }
+
+            refusal := recoveredRefusal(t, func() { moduleWithEnvironment(t, production).buildTokenAuth() })
+            if nil == refusal || false == strings.HasPrefix(refusal.Error(), testCase.refusedKey+" ") {
+                t.Fatalf("expected %s refused, got %v", testCase.refusedKey, refusal)
+            }
+        })
+    }
+}
+
+func TestBuildTokenAuth_TrimsTheConfiguredKeyIds(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{
+        melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction,
+        environmentKeyJwtKeyId:          " key-9 ",
+        environmentKeyJwtSecret:         ownJwtSecret,
+        environmentKeyJwtPreviousKeyId:  " key-8 ",
+        environmentKeyJwtPreviousSecret: "an-operator-chosen-previous-jwt-secret",
+    })
+    moduleInstance.buildTokenAuth()
+
+    if "key-9" != moduleInstance.jwtCurrentKeyId || 2 != len(moduleInstance.jwtKeys) || "key-9" != moduleInstance.jwtKeys[0].KeyId || "key-8" != moduleInstance.jwtKeys[1].KeyId {
+        t.Fatalf("expected the trimmed key ids, got %q %+v", moduleInstance.jwtCurrentKeyId, moduleInstance.jwtKeys)
+    }
 }

@@ -2,6 +2,10 @@ package security
 
 import (
     "context"
+    "crypto/ecdsa"
+    "crypto/elliptic"
+    "crypto/rand"
+    "crypto/rsa"
     "errors"
     "io"
     nethttp "net/http"
@@ -561,6 +565,18 @@ func expectAnonymousToken(t *testing.T, token securitycontract.Token) {
     }
 }
 
+func expectRefusedCredentialToken(t *testing.T, token securitycontract.Token) {
+    t.Helper()
+
+    if _, unavailable := AuthenticationUnavailableCause(token); true == unavailable {
+        t.Fatalf("expected a refused credential, got an unavailable one")
+    }
+
+    if false == IsCredentialRefused(token) || true == token.IsAuthenticated() {
+        t.Fatalf("expected an unauthenticated refused credential, got %T", token)
+    }
+}
+
 func mustSession(sessionInstance sessioncontract.Session, sessionErr error) sessioncontract.Session {
     if nil != sessionErr {
         panic(sessionErr)
@@ -930,3 +946,40 @@ func (instance *stubJwtKeySet) queriesSeen() []securitycontract.JwtKeyQuery {
 }
 
 const testApiKey = "melody-test-api-key-0123456789abcdef"
+
+var (
+    jwtTestRsaKeyOnce sync.Once
+    jwtTestRsaKeys    [2]*rsa.PrivateKey
+    jwtTestRsaKeyErr  error
+)
+
+/* 2048-bit keys are slow to generate, so two are generated once per test binary */
+func jwtTestRsaKey(t *testing.T, index int) *rsa.PrivateKey {
+    t.Helper()
+
+    jwtTestRsaKeyOnce.Do(func() {
+        for keyIndex := range jwtTestRsaKeys {
+            jwtTestRsaKeys[keyIndex], jwtTestRsaKeyErr = rsa.GenerateKey(rand.Reader, 2048)
+            if nil != jwtTestRsaKeyErr {
+                return
+            }
+        }
+    })
+
+    if nil != jwtTestRsaKeyErr {
+        t.Fatalf("generate: %v", jwtTestRsaKeyErr)
+    }
+
+    return jwtTestRsaKeys[index]
+}
+
+func jwtTestEcdsaKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
+    t.Helper()
+
+    key, generateErr := ecdsa.GenerateKey(curve, rand.Reader)
+    if nil != generateErr {
+        t.Fatalf("generate: %v", generateErr)
+    }
+
+    return key
+}

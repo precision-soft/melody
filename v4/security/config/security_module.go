@@ -75,6 +75,9 @@ type FirewallConfig struct {
 
     Csrf FirewallCsrfConfig
 
+    /* Challenge is the WWW-Authenticate value of the firewall's anonymous 401: absent is security.DefaultChallenge, a control character or a line break is refused. */
+    Challenge string
+
     Override FirewallOverride
 }
 

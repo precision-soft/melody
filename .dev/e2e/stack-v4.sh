@@ -9,7 +9,7 @@
 # Checks:
 #   - V4 LOGIN FAILURE   a refused password on the supervised v4 example writes the security login failure line,
 #                        read out of band from its journal and tied to the 401 by its request id
-#   - V4 PARAMETERS      debug:parameters marks and redacts each of the example's nine credentials, no raw value
+#   - V4 PARAMETERS      debug:parameters marks and redacts each of the example's ten credentials, no raw value
 #                        of its .env reaches the dump, and an ordinary parameter still prints in clear
 #   - V4 ROLE GRANT      example:grant:role widens the row through the atomic door, audited under the run's process
 #                        id; a session opened before carries the role, and a password changed behind it closes it
@@ -113,17 +113,17 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters -
 # whitespace is stripped so each json object greps as one line whatever the printer's indentation
 V4_SECRETS_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
 
-# the fourth major carries more credentials than the third: the signing secrets, the encrypt keys, the metrics
+# the fourth major carries more credentials than the third: the signing secrets, the previous jwt one included, the encrypt keys, the metrics
 # token and the outbound api key are each marked, so each is named here and read back redacted
 V4_UNREDACTED_LIST_STRING=""
-for V4_SECRET_KEY_STRING in APP_JWT_SECRET APP_INTERNAL_AUTH_SECRET APP_ENCRYPT_KEYS APP_METRICS_TOKEN RATES_API_KEY MYSQL_PASSWORD PGSQL_PASSWORD S3_SECRET_KEY AMQP_DSN; do
+for V4_SECRET_KEY_STRING in APP_JWT_SECRET APP_JWT_PREVIOUS_SECRET APP_INTERNAL_AUTH_SECRET APP_ENCRYPT_KEYS APP_METRICS_TOKEN RATES_API_KEY MYSQL_PASSWORD PGSQL_PASSWORD S3_SECRET_KEY AMQP_DSN; do
     V4_SECRET_ENTRY_STRING="$(printf '%s' "${V4_SECRETS_JSON_STRING}" | grep -o "\"environmentKey\":\"${V4_SECRET_KEY_STRING}\"[^}]*" | head -1 || true)"
     if ! grep -q '"value":"\*\*\*\*\*\*\*\*"' <<<"${V4_SECRET_ENTRY_STRING}" || ! grep -q '"isSecret":true' <<<"${V4_SECRET_ENTRY_STRING}"; then
         V4_UNREDACTED_LIST_STRING="${V4_UNREDACTED_LIST_STRING} ${V4_SECRET_KEY_STRING}"
     fi
 done
 if [[ "" = "${V4_UNREDACTED_LIST_STRING}" ]]; then
-    check_pass "the nine credentials of the v4 example are each marked secret and printed redacted"
+    check_pass "the ten credentials of the v4 example are each marked secret and printed redacted"
 else
     check_fail "credentials missing, unmarked or printed in clear:${V4_UNREDACTED_LIST_STRING}"
 fi
@@ -132,7 +132,7 @@ fi
 # from the example's own .env, the distinctive ones only, since a short password also spells an ordinary value
 V4_LEAKED_LIST_STRING=""
 if [[ "" != "${V4_SECRETS_JSON_STRING}" ]] && grep -q '"environmentKey":"APP_JWT_SECRET"' <<<"${V4_SECRETS_JSON_STRING}"; then
-    for V4_SECRET_KEY_STRING in APP_JWT_SECRET APP_INTERNAL_AUTH_SECRET APP_METRICS_TOKEN RATES_API_KEY; do
+    for V4_SECRET_KEY_STRING in APP_JWT_SECRET APP_JWT_PREVIOUS_SECRET APP_INTERNAL_AUTH_SECRET APP_METRICS_TOKEN RATES_API_KEY; do
         V4_RAW_VALUE_STRING="$(grep "^${V4_SECRET_KEY_STRING}=" "${REPOSITORY_ROOT_DIRECTORY_STRING}/v4/.example/.env" | head -1 | cut -d= -f2- | tr -d ' \n\t')"
         if [[ "" != "${V4_RAW_VALUE_STRING}" ]] && grep -qF "${V4_RAW_VALUE_STRING}" <<<"${V4_SECRETS_JSON_STRING}"; then
             V4_LEAKED_LIST_STRING="${V4_LEAKED_LIST_STRING} ${V4_SECRET_KEY_STRING}"
@@ -726,7 +726,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     echo \"prod_committed_jwt_exit=\$?\"
     if grep -q 'APP_JWT_SECRET holds the development value' /tmp/example-v4-boot.log; then echo prod_committed_jwt_named=1; else echo prod_committed_jwt_named=0; fi
     if grep -q 'melody-example-signing-secret' /tmp/example-v4-boot.log; then echo prod_committed_jwt_leaked=1; else echo prod_committed_jwt_leaked=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=stack-chosen-metrics-scrape-token-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=stack-chosen-metrics-scrape-token-of-its-own\n' > .env.local
     ./example-boot debug:container >/tmp/example-v4-boot.log 2>&1
     echo \"prod_debug_container_exit=\$?\"
     if grep -q 'cli command not found' /tmp/example-v4-boot.log; then echo prod_debug_container_named=1; else echo prod_debug_container_named=0; fi
@@ -736,20 +736,20 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     ./example-boot app:info >/tmp/example-v4-boot.log 2>&1
     echo \"melody_http_address_exit=\$?\"
     if grep -q 'MELODY_HTTP_ADDRESS is set and reads nothing' /tmp/example-v4-boot.log; then echo melody_http_address_named=1; else echo melody_http_address_named=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_committed_internal_exit=\$?\"
     if grep -q 'APP_INTERNAL_AUTH_SECRET holds the development value' /tmp/example-v4-boot.log && ! grep -q 'melody-example-internal-shared-secret' /tmp/example-v4-boot.log; then echo prod_committed_internal_named=1; else echo prod_committed_internal_named=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_committed_metrics_exit=\$?\"
     if grep -q 'APP_METRICS_TOKEN holds the development value' /tmp/example-v4-boot.log && ! grep -q 'melody-example-metrics-scrape-token' /tmp/example-v4-boot.log; then echo prod_committed_metrics_named=1; else echo prod_committed_metrics_named=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=\n' > .env.local
+    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=\n' > .env.local
     rm -f var/log/prod.log
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_empty_metrics_exit=\$?\"
     echo \"prod_empty_metrics_warned=\$(grep -c 'example.metrics.public' var/log/prod.log 2>/dev/null)\"
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=short\n' > .env.local
+    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=short\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"short_jwt_exit=\$?\"
     if grep -q 'jwt secret is shorter than its minimum' /tmp/example-v4-boot.log; then echo short_jwt_named=1; else echo short_jwt_named=0; fi

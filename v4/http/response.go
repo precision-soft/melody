@@ -135,6 +135,21 @@ func SetRetryAfter(response httpcontract.Response, delay time.Duration) {
     response.SetHeaders(headers)
 }
 
+/* SetChallenge writes the WWW-Authenticate header; an empty challenge, or a nil response, writes nothing. The header is written through SetHeaders, as SetRetryAfter writes its own. */
+func SetChallenge(response httpcontract.Response, challenge string) {
+    if "" == challenge || true == internal.IsNilInterface(response) {
+        return
+    }
+
+    headers := response.Headers().Clone()
+    if nil == headers {
+        headers = make(nethttp.Header)
+    }
+
+    headers.Set("WWW-Authenticate", challenge)
+    response.SetHeaders(headers)
+}
+
 func NewResponse(statusCode int, body []byte) *Response {
     headers := make(nethttp.Header)
     headers.Set("Content-Type", ContentTypeTextPlain)

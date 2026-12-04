@@ -96,6 +96,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`http/contract.UrlGenerationRouteDefinition`](../http/contract/url_generation_route_definition.go) | framework | the router builds the definitions url generation reads |
 | [`http/contract.UrlGenerator`](../http/contract/url_generator.go) | framework | the framework's url generator |
 | [`httpclient/contract.Client`](../httpclient/contract/http_client.go) | application | an application implements it in its tests to answer outbound calls |
+| [`httpclient/contract.RequestSigner`](../httpclient/contract/request_signer.go) | application | an application supplies the signer that authenticates its outbound requests |
 | [`httpclient/contract.Response`](../httpclient/contract/response.go) | framework | the framework's client builds every response |
 | [`httpclient/contract.StreamResponse`](../httpclient/contract/stream_response.go) | framework | the framework's client builds every stream response |
 | [`kernel/contract.Kernel`](../kernel/contract/kernel.go) | framework | the framework's kernel |
@@ -121,8 +122,9 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.Actor`](../security/contract/actor.go) | framework | the framework builds the actor a token carries |
 | [`security/contract.ActorAware`](../security/contract/actor.go) | application | a token trait an application token implements |
 | [`security/contract.ActorImpersonating`](../security/contract/actor.go) | application | a token trait an application token implements |
-| [`security/contract.AuthenticationUnavailable`](../security/contract/token.go) | framework | a marker the framework's security errors carry |
+| [`security/contract.AuthenticationUnavailable`](../security/contract/token.go) | application | a token trait the token a source or an authenticator answers implements, an application's included, read off that token as `CredentialRefused` is |
 | [`security/contract.Authenticator`](../security/contract/authenticator.go) | application | every authenticator of an application implements it |
+| [`security/contract.CredentialRefused`](../security/contract/token.go) | application | a token trait the token a source answers implements, an application's included, read off that token as `AuthenticationUnavailable` is |
 | [`security/contract.EntryPoint`](../security/contract/entry_point.go) | application | an application writes the answer an unauthenticated request receives |
 | [`security/contract.EpochRevocableTokenStore`](../security/contract/token_store.go) | application | a token store is written by the application or an integration |
 | [`security/contract.FailedAttemptStore`](../security/contract/failed_attempt_store.go) | application | a shared failed-attempt store is written by the application or an integration |
@@ -131,6 +133,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.ImpersonatedUserResolver`](../security/contract/impersonation.go) | application | the application resolves the user it impersonates |
 | [`security/contract.Impersonating`](../security/contract/impersonation.go) | application | a token trait an application token implements |
 | [`security/contract.JwtKeySet`](../security/contract/jwt_key_set.go) | application | the application supplies the keys a token is verified with |
+| [`security/contract.JwtSigningKeySource`](../security/contract/jwt_key_set.go) | application | the application supplies the key a token is issued with |
 | [`security/contract.LoginHandler`](../security/contract/login_handler.go) | application | an application writes its login answer |
 | [`security/contract.LogoutHandler`](../security/contract/logout_handler.go) | application | an application writes its logout answer |
 | [`security/contract.Matcher`](../security/contract/matcher.go) | application | an application writes its own request matcher |

@@ -19,6 +19,9 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
+/* DefaultChallenge is the WWW-Authenticate value of a firewall's anonymous 401 when its configuration names none. */
+const DefaultChallenge = "Bearer"
+
 /* CompiledFirewallConfig is everything a compiled firewall is built from, for a caller that compiles by hand; securityconfig.Compile builds it from a declaration. Name and Matcher are required; a nil Rules entry is refused by its index; a Source left empty reads as SourceNone; a TokenSource left out answers the anonymous token on every request, so nothing a rule protects is granted. */
 type CompiledFirewallConfig struct {
     Name               string
@@ -67,6 +70,9 @@ type CompiledFirewallConfig struct {
 
     /* UnavailableRetryAfter is the Retry-After of the 503 an unavailable token earns on a protected route: absent is 5s, 1s to 1h in whole seconds, unlimited refused. */
     UnavailableRetryAfter bound.Duration
+
+    /* Challenge is the WWW-Authenticate value of the firewall's anonymous 401: absent is DefaultChallenge, a control character or a line break is refused. */
+    Challenge string
 }
 
 func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
@@ -141,6 +147,25 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         refusal.SetContextValue("firewallName", config.Name)
 
         exception.Panic(refusal)
+    }
+
+    challenge := config.Challenge
+    if "" == challenge {
+        challenge = DefaultChallenge
+    }
+
+    /* a header value holding a line break would split the response */
+    if challenge != internal.EscapeControlCharacters(challenge) {
+        exception.Panic(
+            exception.NewError(
+                "security firewall challenge holds a control character or a line break",
+                exceptioncontract.Context{
+                    "firewallName": config.Name,
+                    "field":        "CompiledFirewallConfig.Challenge",
+                },
+                nil,
+            ),
+        )
     }
 
     csrf, csrfErr := ResolveCsrfConfig(config.Csrf, "CompiledFirewallConfig.Csrf")
@@ -223,6 +248,7 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         entryPointSource:            sourceOrNone(config.EntryPointSource),
         accessDeniedHandlerSource:   sourceOrNone(config.AccessDeniedHandlerSource),
         unavailableRetryAfter:       unavailableRetryAfter,
+        challenge:                   challenge,
     }
 }
 
@@ -266,6 +292,7 @@ type CompiledFirewall struct {
     entryPointSource            Source
     accessDeniedHandlerSource   Source
     unavailableRetryAfter       time.Duration
+    challenge                   string
 }
 
 /* Csrf answers the firewall's resolved csrf configuration. */
@@ -299,6 +326,11 @@ func (instance *CompiledFirewall) Rules() []securitycontract.Rule {
 
 func (instance *CompiledFirewall) UnavailableRetryAfter() time.Duration {
     return instance.unavailableRetryAfter
+}
+
+/* Challenge answers the WWW-Authenticate value of the firewall's anonymous 401. */
+func (instance *CompiledFirewall) Challenge() string {
+    return instance.challenge
 }
 
 func (instance *CompiledFirewall) TokenSource() securitycontract.TokenSource {

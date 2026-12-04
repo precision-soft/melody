@@ -22,5 +22,10 @@ type AuthenticationUnavailable interface {
     AuthenticationUnavailableCause() error
 }
 
+/* CredentialRefused is implemented by the token a source answers when a bearer credential was presented and refused by its checks, an expired, mis-signed or unknown token. The token is not authenticated; its 401 challenges with error="invalid_token" when the firewall's challenge is a Bearer one, as RFC 6750 asks. */
+type CredentialRefused interface {
+    CredentialRefused() bool
+}
+
 /* TokenResolver answers the request's token through the runtime it is handed; an error is answered as a token source's, refused with its status, 500 for a plain one and the unavailable reading for one carrying exception.MarkInfrastructureFailure, and a typed nil error is no error. */
 type TokenResolver func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (Token, error)
