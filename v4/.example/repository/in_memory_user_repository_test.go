@@ -1,17 +1,14 @@
 package repository
 
 import (
-    "context"
     "sync"
     "testing"
 
     "github.com/precision-soft/melody/v4/.example/entity"
 )
 
-/* net/http overlaps a listing and a delete; a non-terminal element makes DeleteById compact the array under the reader */
-
 func TestInMemoryUserRepositoryConcurrentReadAndDelete(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryUserRepository(true)
 
     waitGroup := sync.WaitGroup{}
@@ -21,7 +18,7 @@ func TestInMemoryUserRepositoryConcurrentReadAndDelete(t *testing.T) {
         defer waitGroup.Done()
 
         for round := 0; round < concurrentRounds; round++ {
-            users, allErr := repositoryInstance.All(ctx)
+            users, allErr := repositoryInstance.All(runtimeInstance)
             if nil != allErr {
                 t.Errorf("all: %v", allErr)
                 return
@@ -41,13 +38,13 @@ func TestInMemoryUserRepositoryConcurrentReadAndDelete(t *testing.T) {
         defer waitGroup.Done()
 
         for round := 0; round < concurrentRounds; round++ {
-            createErr := repositoryInstance.Create(ctx, entity.NewUser("user-first", "first", "hash", []string{entity.RoleUser}))
+            createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("user-first", "first", "hash", []string{entity.RoleUser}))
             if nil != createErr {
                 t.Errorf("create first: %v", createErr)
                 return
             }
 
-            createErr = repositoryInstance.Create(ctx, entity.NewUser("user-second", "second", "hash", []string{entity.RoleUser}))
+            createErr = repositoryInstance.Create(runtimeInstance, entity.NewUser("user-second", "second", "hash", []string{entity.RoleUser}))
             if nil != createErr {
                 t.Errorf("create second: %v", createErr)
                 return
@@ -69,7 +66,7 @@ func TestInMemoryUserRepositoryConcurrentReadAndDelete(t *testing.T) {
 
     waitGroup.Wait()
 
-    users, allErr := repositoryInstance.All(ctx)
+    users, allErr := repositoryInstance.All(runtimeInstance)
     if nil != allErr {
         t.Fatalf("all: %v", allErr)
     }
@@ -80,10 +77,10 @@ func TestInMemoryUserRepositoryConcurrentReadAndDelete(t *testing.T) {
 }
 
 func TestInMemoryUserRepositoryFindByUsernameIgnoresCase(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryUserRepository(true)
 
-    user, found, findErr := repositoryInstance.FindByUsername(ctx, "  ADMIN ")
+    user, found, findErr := repositoryInstance.FindByUsername(runtimeInstance, "  ADMIN ")
     if nil != findErr {
         t.Fatalf("find by username: %v", findErr)
     }
@@ -98,15 +95,15 @@ func TestInMemoryUserRepositoryFindByUsernameIgnoresCase(t *testing.T) {
 }
 
 func TestInMemoryUserRepositoryRefusesAnIdentifierThatIsAlreadyTaken(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryUserRepository(true)
 
     first := entity.NewUser("user-90", "zz-first", "digest", []string{entity.RoleUser})
-    if createErr := repositoryInstance.Create(ctx, first); nil != createErr {
+    if createErr := repositoryInstance.Create(runtimeInstance, first); nil != createErr {
         t.Fatalf("expected a free identifier to be accepted, got %v", createErr)
     }
 
-    createErr := repositoryInstance.Create(ctx, entity.NewUser("user-90", "zz-second", "digest", []string{entity.RoleUser}))
+    createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("user-90", "zz-second", "digest", []string{entity.RoleUser}))
     if nil == createErr {
         t.Fatalf("expected the occupied identifier to be refused")
     }
@@ -115,7 +112,7 @@ func TestInMemoryUserRepositoryRefusesAnIdentifierThatIsAlreadyTaken(t *testing.
         t.Fatalf("expected the refusal the sibling repositories answer, got %q", createErr.Error())
     }
 
-    all, allErr := repositoryInstance.All(ctx)
+    all, allErr := repositoryInstance.All(runtimeInstance)
     if nil != allErr {
         t.Fatalf("all: %v", allErr)
     }
@@ -131,7 +128,7 @@ func TestInMemoryUserRepositoryRefusesAnIdentifierThatIsAlreadyTaken(t *testing.
         t.Fatalf("expected one row to carry the identifier, found %d", carrying)
     }
 
-    found, exists, findErr := repositoryInstance.FindById(ctx, "user-90")
+    found, exists, findErr := repositoryInstance.FindById(runtimeInstance, "user-90")
     if nil != findErr {
         t.Fatalf("find by id: %v", findErr)
     }
@@ -142,10 +139,10 @@ func TestInMemoryUserRepositoryRefusesAnIdentifierThatIsAlreadyTaken(t *testing.
 }
 
 func TestInMemoryUserRepositoryGrantRoleAppendsOnceOntoACopy(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryUserRepository(true)
 
-    before, _, _ := repositoryInstance.FindByUsername(ctx, "user")
+    before, _, _ := repositoryInstance.FindByUsername(runtimeInstance, "user")
 
     granted, outcome, grantErr := repositoryInstance.GrantRole(exampleTestRuntime(), before.Id, entity.RoleEditor)
     if nil != grantErr || GrantRoleGranted != outcome {
@@ -160,7 +157,7 @@ func TestInMemoryUserRepositoryGrantRoleAppendsOnceOntoACopy(t *testing.T) {
         t.Fatalf("the grant handed back %v, wanted the widened account", granted)
     }
     granted.Roles[0] = "mutated"
-    if stored, _, _ := repositoryInstance.FindById(ctx, before.Id); "mutated" == stored.Roles[0] {
+    if stored, _, _ := repositoryInstance.FindById(runtimeInstance, before.Id); "mutated" == stored.Roles[0] {
         t.Fatal("the account handed back is the stored value")
     }
 
@@ -169,7 +166,7 @@ func TestInMemoryUserRepositoryGrantRoleAppendsOnceOntoACopy(t *testing.T) {
         t.Fatalf("a second grant answered %d, %v; wanted GrantRoleAlreadyHeld", outcome, grantErr)
     }
 
-    after, _, _ := repositoryInstance.FindById(ctx, before.Id)
+    after, _, _ := repositoryInstance.FindById(runtimeInstance, before.Id)
     if 2 != len(after.Roles) || entity.RoleEditor != after.Roles[1] {
         t.Fatalf("two grants of one role stored %v, wanted it once", after.Roles)
     }
@@ -181,7 +178,7 @@ func TestInMemoryUserRepositoryGrantRoleAppendsOnceOntoACopy(t *testing.T) {
 }
 
 func TestInMemoryUserRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryUserRepository(true)
 
     if _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "user-3", nil); nil != deleteErr {
@@ -189,7 +186,7 @@ func TestInMemoryUserRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *test
     }
 
     user := entity.NewUser("", "probe", "hash", []string{entity.RoleUser})
-    if createErr := repositoryInstance.Create(ctx, user); nil != createErr {
+    if createErr := repositoryInstance.Create(runtimeInstance, user); nil != createErr {
         t.Fatalf("create: %v", createErr)
     }
 

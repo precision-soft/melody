@@ -49,7 +49,7 @@ func resolver() *directoryImpersonatedUserResolver {
     return &directoryImpersonatedUserResolver{roleHierarchy: security.NewRoleHierarchy()}
 }
 
-func (instance failingUserRepository) FindById(context.Context, string) (*entity.User, bool, error) {
+func (instance failingUserRepository) FindById(melodycontainercontract.Runtime, string) (*entity.User, bool, error) {
     return nil, false, errors.New("the directory is down")
 }
 
@@ -70,7 +70,7 @@ func TestDirectoryImpersonatedUserResolver_DeniesWhatItMayNotTakeOn(t *testing.T
         entity.NewUser("user-9", "switcher", "digest", []string{melodysecuritycontract.RoleAllowedToSwitch}),
         entity.NewUser("user-10", "roleless", "digest", []string{}),
     } {
-        if createErr := userRepository.Create(context.Background(), account); nil != createErr {
+        if createErr := userRepository.Create(exampleTestRuntime(), account); nil != createErr {
             t.Fatalf("create %s: %v", account.Id, createErr)
         }
     }
@@ -109,10 +109,10 @@ type countingUserRepository struct {
     lookups int
 }
 
-func (instance *countingUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
+func (instance *countingUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
     instance.lookups++
 
-    return instance.UserRepository.FindById(ctx, id)
+    return instance.UserRepository.FindById(runtimeInstance, id)
 }
 
 func TestDirectoryImpersonatedUserResolver_AnIdentifierTheSignInRefusesNeverReachesTheDirectory(t *testing.T) {

@@ -20,13 +20,10 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
 )
 
-/* catalogReadingCacheKey is where a reading is left for whoever asks next: the scheduled refresh writes it and the history door reads it as the current reading. */
 const catalogReadingCacheKey = "catalog.reading"
 
-/* catalogReadingMinimumLifetime is the shortest a cached reading lives: the schedule takes one on the hour, so a reading held for less than the hour and a margin would leave the door to take most of them on a cold cache */
 const catalogReadingMinimumLifetime = time.Hour + 5*time.Minute
 
-/* catalogReadingLifetime answers the configured refresh interval, held at least for the schedule's hour and its margin */
 func catalogReadingLifetime(refreshInterval time.Duration) time.Duration {
     if catalogReadingMinimumLifetime > refreshInterval {
         return catalogReadingMinimumLifetime
@@ -35,16 +32,12 @@ func catalogReadingLifetime(refreshInterval time.Duration) time.Duration {
     return refreshInterval
 }
 
-/* the two counts inside the payload, named once for the writer and the reader */
 const (
     catalogReadingProductCountField = "products="
     catalogReadingJournalCountField = "journal="
 )
 
-/* catalogReadingRecordedAtField names the stamp inside the payload: the instant travels inside the one cached value, so it cannot lapse apart from the reading. */
 const catalogReadingRecordedAtField = "recorded_at="
-
-/* the services in this package are registered by melody:wiring:generate, which renders them into generated/wiring_gen.go for config.Module; they exercise a dependency resolved by type, two scalars bound to configuration parameters and one bound through a directive */
 
 func NewReportFormatter() *ReportFormatter {
     return &ReportFormatter{}
@@ -57,7 +50,6 @@ func (instance *ReportFormatter) Format(title string, count int) string {
     return fmt.Sprintf("%s: %d entries", title, count)
 }
 
-/* NewCatalogReportService takes everything a reading needs and not the archive, the second database, which opens lazily: Archive and RecentReadings resolve its repository when called, so a process that never touches the archive never dials it. */
 //melody:bind refreshInterval=app.reporting.refresh_interval
 func NewCatalogReportService(
     formatter *ReportFormatter,
@@ -69,7 +61,7 @@ func NewCatalogReportService(
     maxItemsPerPage int,
     refreshInterval time.Duration,
 ) (*CatalogReportService, error) {
-    /* the page size caps every listing of the archive, so one below a single reading would answer every listing empty */
+    /* a page size below one would answer every listing empty */
     if 1 > maxItemsPerPage {
         return nil, errors.New("app.max_items_per_page must be at least 1, got " + strconv.Itoa(maxItemsPerPage))
     }
@@ -97,7 +89,6 @@ type CatalogReportService struct {
     refreshInterval   time.Duration
 }
 
-/* CatalogReading is one reading of the nomenclature, stamped by the clock the service was built with. */
 type CatalogReading struct {
     RecordedAt time.Time
     Headline   string
@@ -105,17 +96,15 @@ type CatalogReading struct {
     FromCache  bool
 }
 
-/* Reading yields the current reading, from the cache when the scheduled refresh left one there; a cached reading keeps the instant it was taken at, so the caller can tell how old the answer is. */
 func (instance *CatalogReportService) Reading(runtimeInstance melodycontainercontract.Runtime) (*CatalogReading, error) {
     /* one round trip: Get answers presence and value together, so no entry can expire between two reads */
     payload, cached, getErr := melodycache.Get[string](melodycache.For(runtimeInstance, instance.cache), catalogReadingCacheKey)
-    /* an entry of another type falls through to Refresh, which overwrites it */
     if nil != getErr && false == melodycache.IsDeserializationError(getErr) {
         return nil, getErr
     }
 
     if true == cached {
-        /* the stamp comes out of the payload, not off the clock, so RecordedAt is the age of the reading; a payload whose stamp cannot be read back falls through to Refresh */
+        /* the stamp comes out of the payload, not off the clock, so RecordedAt is the age of the reading */
         recordedAt, readable := recordedAtOf(payload)
         productCount, counted := payloadCountOf(payload, catalogReadingProductCountField)
         if true == readable && true == counted {
@@ -131,10 +120,7 @@ func (instance *CatalogReportService) Reading(runtimeInstance melodycontainercon
     return instance.Refresh(runtimeInstance)
 }
 
-/* Refresh takes a new reading and leaves it in the cache whatever was there before; the scheduled command calls it, so a request rarely computes one. */
 func (instance *CatalogReportService) Refresh(runtimeInstance melodycontainercontract.Runtime) (*CatalogReading, error) {
-    ctx := runtimeInstance.Context()
-
     recordedAt := instance.clock.Now()
 
     products, listErr := instance.productService.List(runtimeInstance)
@@ -142,7 +128,7 @@ func (instance *CatalogReportService) Refresh(runtimeInstance melodycontainercon
         return nil, listErr
     }
 
-    journalCount, countErr := instance.journalRepository.Count(ctx)
+    journalCount, countErr := instance.journalRepository.Count(runtimeInstance)
     if nil != countErr {
         return nil, countErr
     }
@@ -164,7 +150,6 @@ func (instance *CatalogReportService) Refresh(runtimeInstance melodycontainercon
     }, nil
 }
 
-/* Archive records a reading in the archive and answers whether this call wrote it. It is not a step of Refresh, because a request with a cold cache takes a reading too, and a read must not write to a second database; the scheduled command calls it under the archive's advisory lock, so overlapping processes record one reading. The row's counts are read back out of the reading's payload. A reading already recorded at that instant is not a failure: the caller is told it did not write, and every other failure is answered. */
 func (instance *CatalogReportService) Archive(runtimeInstance melodycontainercontract.Runtime, reading *CatalogReading) (bool, error) {
     if nil == reading {
         return false, fmt.Errorf("reading is required")
@@ -181,7 +166,7 @@ func (instance *CatalogReportService) Archive(runtimeInstance melodycontainercon
         return false, fmt.Errorf("the reading's payload carries no counts to archive: %q", reading.Payload)
     }
 
-    appendErr := readingRepository.Append(runtimeInstance.Context(), &repository.CatalogReadingRecord{
+    appendErr := readingRepository.Append(runtimeInstance, &repository.CatalogReadingRecord{
         TakenAt:      ArchivedInstantOf(reading.RecordedAt),
         Headline:     reading.Headline,
         Payload:      reading.Payload,
@@ -199,7 +184,6 @@ func (instance *CatalogReportService) Archive(runtimeInstance melodycontainercon
     return false, appendErr
 }
 
-/* readingRepositoryOf resolves the archive when it is needed, from the container the runtime carries: a resolution, not a capture, so the container records what this service holds of the archive when it holds it. */
 func (instance *CatalogReportService) readingRepositoryOf(runtimeInstance melodycontainercontract.Runtime) (repository.CatalogReadingRepository, error) {
     return melodyruntime.FromRuntime[repository.CatalogReadingRepository](
         runtimeInstance,
@@ -207,23 +191,20 @@ func (instance *CatalogReportService) readingRepositoryOf(runtimeInstance melody
     )
 }
 
-/* ArchivedInstantOf is the instant a reading is archived under: taken at, in UTC, truncated to the second. The truncation is the archive's identity: the payload writes recorded_at in RFC 3339 without a fraction, so the key agrees with the value it keys, and two refreshes inside one second are the same reading. */
 func ArchivedInstantOf(recordedAt time.Time) time.Time {
     return recordedAt.UTC().Truncate(time.Second)
 }
 
 
-/* RecentReadings lists the archive, newest first, resolving it when asked, so the history door is the one request that touches the second database. */
 func (instance *CatalogReportService) RecentReadings(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*repository.CatalogReadingRecord, error) {
     readingRepository, resolveErr := instance.readingRepositoryOf(runtimeInstance)
     if nil != resolveErr {
         return nil, resolveErr
     }
 
-    return readingRepository.Recent(runtimeInstance.Context(), limit)
+    return readingRepository.Recent(runtimeInstance, limit)
 }
 
-/* payloadFieldOf reads one field back out of the payload Refresh wrote, and says whether it found one. No field carries spaces, so it is read to the end of the value or the next field; a payload of another shape answers false. */
 func payloadFieldOf(payload string, field string) (string, bool) {
     fieldIndex := strings.Index(payload, field)
     if 0 > fieldIndex {
@@ -238,7 +219,6 @@ func payloadFieldOf(payload string, field string) (string, bool) {
     return value, true
 }
 
-/* payloadCountOf reads a count back out of the payload, so the counts an archived row carries are the reading's own. */
 func payloadCountOf(payload string, field string) (int, bool) {
     value, found := payloadFieldOf(payload, field)
     if false == found {
@@ -267,17 +247,14 @@ func recordedAtOf(payload string) (time.Time, bool) {
     return recordedAt, true
 }
 
-/* Title is the catalogue's title, the app.catalog_title parameter */
 func (instance *CatalogReportService) Title() string {
     return instance.catalogTitle
 }
 
-/* Headline is the reading's sentence: the catalogue's title and the products the reading counted */
 func (instance *CatalogReportService) Headline(productCount int) string {
     return instance.formatter.Format(instance.catalogTitle, productCount)
 }
 
-/* PageSize is the most readings a listing of the archive answers, and what it answers when its caller asks for no count: the app.max_items_per_page parameter */
 func (instance *CatalogReportService) PageSize() int {
     return instance.maxItemsPerPage
 }
@@ -287,13 +264,11 @@ func (instance *CatalogReportService) RefreshInterval() time.Duration {
     return instance.refreshInterval
 }
 
-/* the name stays out of the "service." namespace the framework reserves: a scoped registration there is refused at boot, so a scoped service never shadows a protected singleton. The container-lifetime services keep the "service.example." spelling, which registration admits. */
+/* outside the "service." namespace, where the framework refuses a scoped registration */
 const ServiceRequestReportTrail = "service-example-reporting-request-trail"
 
-/* ServiceCatalogJournalSource is the lazy handle on the catalogue journal the request report trail writes through */
 const ServiceCatalogJournalSource = "service.example.reporting_catalog_journal_source"
 
-/* the trail belongs to one request: it is built from the request context the kernel installs into every scope, and the directive makes the generator emit it into the scoped registration. A scoped service may take container singletons beside the request context. */
 //melody:scoped
 //melody:service ServiceRequestReportTrail
 func NewRequestReportTrail(
@@ -315,10 +290,8 @@ func NewRequestReportTrail(
     }, nil
 }
 
-/* CatalogJournalSource answers the catalogue journal when a trail has something to write. The trail is built for every request, the reads included, and the journal's first resolution applies its migration: resolved at the flush, a journal that cannot be built fails the request that changed the nomenclature and leaves every other request alone. */
-type CatalogJournalSource func(ctx context.Context) (repository.CatalogJournalRepository, error)
+type CatalogJournalSource func(ctx context.Context) (repository.CatalogJournalRepository, melodycontainercontract.Runtime, error)
 
-/* RequestReportTrail collects one request's changes to the nomenclature before they are written. The event listeners record into it and the flush middleware writes it once the handler chain returns, both through the scope, so a journal row proves the scope holds one instance. Every entry carries the request that caused it, and a request that changed several records costs one round trip. */
 type RequestReportTrail struct {
     requestContext *melodyhttp.RequestContext
     formatter      *ReportFormatter
@@ -331,7 +304,6 @@ func (instance *RequestReportTrail) RequestId() string {
     return instance.requestContext.RequestId()
 }
 
-/* Record adds one change to what this request will write. Nothing reaches the journal until Flush. */
 func (instance *RequestReportTrail) Record(actor string, action string, subject string, subjectId string) {
     instance.entries = append(instance.entries, &repository.CatalogJournalEntry{
         RequestId:  instance.requestContext.RequestId(),
@@ -343,18 +315,25 @@ func (instance *RequestReportTrail) Record(actor string, action string, subject 
     })
 }
 
-/* Flush writes what the request accumulated and empties the trail. The trail is emptied only after the write succeeds, so a failed flush leaves the entries for Close to retry; a batch is one statement that fails whole, so only a commit whose acknowledgement was lost can make Close's retry write it twice. An empty trail touches nothing, the journal not even resolved, so a second call after a successful one is a no-op. */
-func (instance *RequestReportTrail) Flush(ctx context.Context) error {
+func (instance *RequestReportTrail) Flush(runtimeInstance melodycontainercontract.Runtime) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "reporting.RequestReportTrail.Flush"); nil != refuseErr {
+        return refuseErr
+    }
+
     if 0 == len(instance.entries) {
         return nil
     }
 
-    journalRepository, journalErr := instance.journalSource(ctx)
+    journalRepository, _, journalErr := instance.journalSource(runtimeInstance.Context())
     if nil != journalErr {
         return journalErr
     }
 
-    appendErr := journalRepository.AppendBatch(ctx, instance.entries)
+    return instance.flushInto(runtimeInstance, journalRepository)
+}
+
+func (instance *RequestReportTrail) flushInto(runtimeInstance melodycontainercontract.Runtime, journalRepository repository.CatalogJournalRepository) error {
+    appendErr := journalRepository.AppendBatch(runtimeInstance, instance.entries)
     if nil != appendErr {
         return appendErr
     }
@@ -364,12 +343,19 @@ func (instance *RequestReportTrail) Flush(ctx context.Context) error {
     return nil
 }
 
-/* CloseWithContext is the scope's last word on the trail: it flushes what the flush middleware did not, as after a panic on the way out of the handler chain, so the record of a change is kept, under the scope's close deadline. */
 func (instance *RequestReportTrail) CloseWithContext(closeContext context.Context) error {
-    return instance.Flush(closeContext)
+    if 0 == len(instance.entries) {
+        return nil
+    }
+
+    journalRepository, closeRuntime, journalErr := instance.journalSource(closeContext)
+    if nil != journalErr {
+        return journalErr
+    }
+
+    return instance.flushInto(closeRuntime, journalRepository)
 }
 
-/* Entries reports what this request has recorded so far, as the report renders it. */
 func (instance *RequestReportTrail) Entries() []string {
     copied := make([]string, 0, len(instance.entries))
 

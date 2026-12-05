@@ -188,7 +188,7 @@ func TestProductService_RefusesAReferenceThatNamesNothing(t *testing.T) {
         t.Fatalf("a create naming no currency answered %v", createErr)
     }
 
-    if _, found, _ := productRepository.FindById(context.Background(), "prod-probe"); true == found {
+    if _, found, _ := productRepository.FindById(exampleTestRuntime(), "prod-probe"); true == found {
         t.Fatalf("a refused create stored the product")
     }
 
@@ -209,8 +209,8 @@ type paddingProductRepository struct {
     repository.ProductRepository
 }
 
-func (instance *paddingProductRepository) FindById(ctx context.Context, id string) (*entity.Product, bool, error) {
-    return instance.ProductRepository.FindById(ctx, strings.TrimRight(id, " "))
+func (instance *paddingProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
+    return instance.ProductRepository.FindById(runtimeInstance, strings.TrimRight(id, " "))
 }
 
 func TestProductService_FindByIdAnswersAPaddedIdentifierAsAbsentAndCachesNothingUnderIt(t *testing.T) {
@@ -267,7 +267,7 @@ type refusingUpdateProductRepository struct {
     repository.ProductRepository
 }
 
-func (instance *refusingUpdateProductRepository) Update(ctx context.Context, product *entity.Product) (bool, error) {
+func (instance *refusingUpdateProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
     return false, errors.New("the database refused the update")
 }
 
@@ -282,14 +282,14 @@ func TestProductService_ARefusedUpdateLeavesTheStoredEntityUntouched(t *testing.
 
     productService := NewProductService(&refusingUpdateProductRepository{ProductRepository: productRepository}, catalogue.category, catalogue.currency, catalogue.cache, melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}), melodyclock.NewSystemClock(), time.Hour)
 
-    before, _, _ := productRepository.FindById(context.Background(), "prod-1")
+    before, _, _ := productRepository.FindById(exampleTestRuntime(), "prod-1")
     name := before.Name
 
     if _, _, updateErr := productService.Update(catalogue.runtime, "prod-1", "Renamed", before.Description, before.CategoryId, before.Price, before.CurrencyId, before.Stock); nil == updateErr {
         t.Fatalf("expected the refused update answered")
     }
 
-    stored, _, _ := productRepository.FindById(context.Background(), "prod-1")
+    stored, _, _ := productRepository.FindById(exampleTestRuntime(), "prod-1")
     if name != stored.Name {
         t.Fatalf("expected the stored product untouched by the refused update, got %q", stored.Name)
     }
@@ -299,11 +299,15 @@ type slowProductRepository struct {
     repository.ProductRepository
 }
 
-func (instance *slowProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+func (instance *slowProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
-func (instance *slowProductRepository) FindById(ctx context.Context, id string) (*entity.Product, bool, error) {
+func (instance *slowProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 

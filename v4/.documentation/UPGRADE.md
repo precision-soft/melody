@@ -4209,6 +4209,14 @@ debug.NewMiddlewareCommand(
 
 **Remedy.** Pass the request's or the command's runtime, `service.WriteRuntime(runtime)` for a write that names its caller in the audit trail; to make two writes one unit, call them inside `bunorm.RunInTransaction` with the runtime it hands the unit.
 
+### Example: every repository method takes the runtime
+
+**What changed.** Every method of the example's `CategoryRepository`, `CurrencyRepository`, `ProductRepository`, `UserRepository`, `CatalogJournalRepository` and `CatalogReadingRepository` takes a `container/contract.Runtime` where it took a `context.Context`, refuses a nil runtime by name, and on the database queries through `bunorm.Executor`, so a read inside a unit of work joins its transaction; `ProductRepository.HoldingReferences(action)` keeps its form, since it runs no statement of its own. A create that mints its identifier takes the table's lock, reads the sequence's floor and raises it on one pool connection pinned for the create, its identifier list read and insert riding that connection outside a unit and the unit's inside one, so a mint needs one connection outside a unit and one beside the unit's inside it; a create that stores a supplied identifier with a numeric tail raises the sequence on a pool connection the same way. The raise commits there, so a rolled back unit leaves a gap in the sequence, as `AUTO_INCREMENT` does, and such a create inside a unit on a pool capped at one connection is refused with `repository.ErrIdentifierMintNeedsASecondConnection` rather than waiting for a connection; `UserService.FindByUsernameInDirectory`, `UserService.AuthenticateByUsernameAndPassword` and `RequestReportTrail.Flush` take the runtime too, and a `CatalogJournalSource` answers the journal with the runtime the scope's close writes under.
+
+**Symptom.** A call passing a context does not compile.
+
+**Remedy.** Pass the request's, the command's or the service's runtime, `service.WriteRuntime(runtime)` for a write that names its caller; never a runtime built for the call. The one runtime built for a call is the trail's close: the scope closes `RequestReportTrail` with a context alone, after the request's runtime is gone, so the `CatalogJournalSource` answers the container's runtime over that close context and the close writes under it, outside any unit of work.
+
 ### Example: the database reset empties the outbox
 
 **What changed.** `example:db:reset --force` empties `melody_outbox` after the audit trail and before the reseed, and its plan names the table.

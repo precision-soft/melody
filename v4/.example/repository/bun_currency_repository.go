@@ -1,19 +1,18 @@
 package repository
 
 import (
-    "context"
     "database/sql"
     "errors"
     "fmt"
     "strings"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     "github.com/precision-soft/melody/v4/.example/entity"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
 )
 
-/* currencyRow is the nomenclature as the database holds it; the entity stays free of storage concerns because it is cached through a gob serializer. */
 type currencyRow struct {
     bun.BaseModel `bun:"table:melody_example_v4_currency,alias:currency"`
 
@@ -25,7 +24,7 @@ type currencyRow struct {
     ProviderRateAsOf time.Time `bun:"provider_rate_as_of,notnull"`
 }
 
-/* newCurrencyRow is the one place an entity becomes a row, and it moves the instant to UTC: the mysql dialect renders a time.Time in its own location when none is configured while the driver reads the column back as UTC, so an instant with an offset would come back shifted by it. */
+/* UTC: the mysql dialect renders a time.Time in its own location while the driver reads the column back as UTC */
 func newCurrencyRow(currency *entity.Currency) *currencyRow {
     return &currencyRow{
         Id:               currency.Id,
@@ -45,7 +44,6 @@ func newBunCurrencyRepository(database *bun.DB) *bunCurrencyRepository {
     return &bunCurrencyRepository{database: database}
 }
 
-/* currencyIdentifierMintLockName names the advisory lock the creates of melody_example_v4_currency mint their identifiers under */
 const currencyIdentifierMintLockName = "melody_example_v4_currency.id"
 
 type bunCurrencyRepository struct {
@@ -69,10 +67,17 @@ func (instance *bunCurrencyRepository) seedIfEmpty(runtimeInstance melodycontain
     })
 }
 
-func (instance *bunCurrencyRepository) All(ctx context.Context) ([]*entity.Currency, error) {
+func (instance *bunCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Currency, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     rowList := make([]*currencyRow, 0)
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(&rowList).
         Order("id ASC").
@@ -89,8 +94,12 @@ func (instance *bunCurrencyRepository) All(ctx context.Context) ([]*entity.Curre
     return currencies, nil
 }
 
-func (instance *bunCurrencyRepository) FindById(ctx context.Context, id string) (*entity.Currency, bool, error) {
-    row, found, findErr := instance.findRowById(ctx, id)
+func (instance *bunCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Currency, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
+    row, found, findErr := instance.findRowById(runtimeInstance, id)
     if nil != findErr {
         return nil, false, findErr
     }
@@ -102,11 +111,13 @@ func (instance *bunCurrencyRepository) FindById(ctx context.Context, id string) 
     return row.toEntity(), true, nil
 }
 
-/* findRowById separates a row that is not there from a query that could not run: only sql.ErrNoRows is an answer. */
-func (instance *bunCurrencyRepository) findRowById(ctx context.Context, id string) (*currencyRow, bool, error) {
+func (instance *bunCurrencyRepository) findRowById(runtimeInstance melodycontainercontract.Runtime, id string) (*currencyRow, bool, error) {
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     row := &currencyRow{}
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(row).
         Where("id = ?", id).
@@ -123,7 +134,13 @@ func (instance *bunCurrencyRepository) findRowById(ctx context.Context, id strin
     return row, true, nil
 }
 
-func (instance *bunCurrencyRepository) Create(ctx context.Context, currency *entity.Currency) error {
+func (instance *bunCurrencyRepository) Create(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
     validationErr := validateCurrency(currency)
     if nil != validationErr {
         return validationErr
@@ -135,7 +152,7 @@ func (instance *bunCurrencyRepository) Create(ctx context.Context, currency *ent
             return ceilingErr
         }
 
-        _, exists, existsErr := instance.findRowById(ctx, currency.Id)
+        _, exists, existsErr := instance.findRowById(runtimeInstance, currency.Id)
         if nil != existsErr {
             return existsErr
         }
@@ -146,13 +163,13 @@ func (instance *bunCurrencyRepository) Create(ctx context.Context, currency *ent
     }
 
     return asCurrencyCodeAlreadyExists(insertWithMintedIdentifier(
-        ctx,
+        runtimeInstance,
         instance.database,
         currencyIdentifierMintLockName,
         identifierSequence{prefix: "cur-", identifier: func() string { return currency.Id }},
         mintsIdentifier,
-        func(floor string) error {
-            identifierList, identifierErr := instance.identifierList(ctx)
+        func(executor bun.IDB, floor string) error {
+            identifierList, identifierErr := identifierListOf[currencyRow](ctx, executor)
             if nil != identifierErr {
                 return identifierErr
             }
@@ -161,8 +178,8 @@ func (instance *bunCurrencyRepository) Create(ctx context.Context, currency *ent
 
             return nil
         },
-        func() error {
-            _, insertErr := instance.database.
+        func(executor bun.IDB) error {
+            _, insertErr := executor.
                 NewInsert().
                 Model(newCurrencyRow(currency)).
                 Exec(ctx)
@@ -172,7 +189,14 @@ func (instance *bunCurrencyRepository) Create(ctx context.Context, currency *ent
     ))
 }
 
-func (instance *bunCurrencyRepository) Update(ctx context.Context, currency *entity.Currency) (bool, error) {
+func (instance *bunCurrencyRepository) Update(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.Update"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     validationErr := validateCurrency(currency)
     if nil != validationErr {
         return false, validationErr
@@ -183,7 +207,7 @@ func (instance *bunCurrencyRepository) Update(ctx context.Context, currency *ent
         return false, fmt.Errorf("id is required")
     }
 
-    _, found, findErr := instance.findRowById(ctx, id)
+    _, found, findErr := instance.findRowById(runtimeInstance, id)
     if nil != findErr {
         return false, findErr
     }
@@ -192,7 +216,7 @@ func (instance *bunCurrencyRepository) Update(ctx context.Context, currency *ent
         return false, nil
     }
 
-    result, updateErr := instance.renameQuery(currency).Exec(ctx)
+    result, updateErr := renameQuery(executor, currency).Exec(ctx)
     if nil != updateErr {
         return false, asCurrencyCodeAlreadyExists(updateErr)
     }
@@ -201,28 +225,34 @@ func (instance *bunCurrencyRepository) Update(ctx context.Context, currency *ent
         return true, nil
     }
 
-    /* MySQL answers the rows an update changed, not the rows it matched, so an update writing the values the row already holds reports none: the row is read again, and only a row that is gone by now is answered as absent */
-    _, stillFound, refindErr := instance.findRowById(ctx, id)
+    /* MySQL answers the rows an update changed, not matched, so an unchanged row is read again to tell it from a gone one */
+    _, stillFound, refindErr := instance.findRowById(runtimeInstance, id)
 
     return stillFound, refindErr
 }
 
-/* renameQuery writes the code and the name alone: the quote the caller read may be older than the row's by now, and only the conditional write of UpdateQuote judges that. */
-func (instance *bunCurrencyRepository) renameQuery(currency *entity.Currency) *bun.UpdateQuery {
-    return instance.database.
+func renameQuery(executor bun.IDB, currency *entity.Currency) *bun.UpdateQuery {
+    return executor.
         NewUpdate().
         Model(newCurrencyRow(currency)).
         Column("code", "name").
         WherePK()
 }
 
-func (instance *bunCurrencyRepository) UpdateQuote(ctx context.Context, id string, quote entity.RateQuote) (bool, error) {
+func (instance *bunCurrencyRepository) UpdateQuote(runtimeInstance melodycontainercontract.Runtime, id string, quote entity.RateQuote) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.UpdateQuote"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
         return false, fmt.Errorf("id is required")
     }
 
-    result, updateErr := instance.updateQuoteQuery(normalizedId, quote).Exec(ctx)
+    result, updateErr := updateQuoteQuery(executor, normalizedId, quote).Exec(ctx)
     if nil != updateErr {
         return false, updateErr
     }
@@ -230,12 +260,11 @@ func (instance *bunCurrencyRepository) UpdateQuote(ctx context.Context, id strin
     return affectedAtLeastOneRow(result), nil
 }
 
-/* updateQuoteQuery is the conditional write of UpdateQuote in one statement, instants written and compared in UTC. The row is written when it holds no newer reading on this clock, or when it names the same reading the provider re-quotes, and never when it already holds the quote, so two concurrent documents land in reading order whichever process writes last. */
-func (instance *bunCurrencyRepository) updateQuoteQuery(id string, quote entity.RateQuote) *bun.UpdateQuery {
+func updateQuoteQuery(executor bun.IDB, id string, quote entity.RateQuote) *bun.UpdateQuery {
     asOf := quote.AsOf.UTC()
     providerAsOf := quote.ProviderAsOf.UTC()
 
-    return instance.database.
+    return executor.
         NewUpdate().
         Model((*currencyRow)(nil)).
         Set("rate = ?", quote.Rate).
@@ -246,13 +275,20 @@ func (instance *bunCurrencyRepository) updateQuoteQuery(id string, quote entity.
         Where("NOT (rate = ? AND provider_rate_as_of = ?)", quote.Rate, providerAsOf)
 }
 
-func (instance *bunCurrencyRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *bunCurrencyRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.DeleteById"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
         return false, fmt.Errorf("id is required")
     }
 
-    result, deleteErr := instance.database.
+    result, deleteErr := executor.
         NewDelete().
         Model((*currencyRow)(nil)).
         Where("id = ?", normalizedId).
@@ -262,21 +298,6 @@ func (instance *bunCurrencyRepository) DeleteById(ctx context.Context, id string
     }
 
     return affectedAtLeastOneRow(result), nil
-}
-
-func (instance *bunCurrencyRepository) identifierList(ctx context.Context) ([]string, error) {
-    identifierList := make([]string, 0)
-
-    selectErr := instance.database.
-        NewSelect().
-        Model((*currencyRow)(nil)).
-        Column("id").
-        Scan(ctx, &identifierList)
-    if nil != selectErr {
-        return nil, selectErr
-    }
-
-    return identifierList, nil
 }
 
 var _ CurrencyRepository = (*bunCurrencyRepository)(nil)

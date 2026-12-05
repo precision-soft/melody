@@ -60,7 +60,7 @@ type refusingAuthenticationRepository struct {
     repository.UserRepository
 }
 
-func (instance *refusingAuthenticationRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *refusingAuthenticationRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     return nil, false, errors.New(authenticationCauseSecret)
 }
 
@@ -286,7 +286,7 @@ type absentAuthenticationRepository struct {
     repository.UserRepository
 }
 
-func (instance *absentAuthenticationRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *absentAuthenticationRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     return nil, false, nil
 }
 
@@ -512,7 +512,7 @@ type acceptingAuthenticationRepository struct {
     user *entity.User
 }
 
-func (instance *acceptingAuthenticationRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *acceptingAuthenticationRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     if nil == instance.user || instance.user.Username != username {
         return nil, false, nil
     }
@@ -634,7 +634,7 @@ func passwordOnlyLogin() security.LoginChain {
 }
 
 func checkPasswordThroughUserService(runtimeInstance melodycontainercontract.Runtime, username string, password string) (*entity.User, bool, error) {
-    return service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).AuthenticateByUsernameAndPassword(runtimeInstance.Context(), username, password)
+    return service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).AuthenticateByUsernameAndPassword(runtimeInstance, username, password)
 }
 
 const (
@@ -682,7 +682,6 @@ type secondFactorLogin struct {
     sessionStorage  melodysessioncontract.Storage
 }
 
-/* exampleSessionCap is the cap the example sets through MELODY_HTTP_SESSION_MAX_PER_ACCOUNT */
 const exampleSessionCap = 5
 
 type secondFactorLoginOptions struct {
@@ -1010,7 +1009,7 @@ type accountDirectory struct {
     accountList []*entity.User
 }
 
-func (instance *accountDirectory) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *accountDirectory) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     for _, account := range instance.accountList {
         if username == account.Username {
             return account, true, nil
@@ -1075,7 +1074,6 @@ func TestLogoutHandler_TheSignOutGivesTheSessionsPlaceBack(t *testing.T) {
         t.Fatalf("logout handler: %v", logoutErr)
     }
 
-    /* what the sign-out door does once the handler answered */
     if deleteErr := login.sessionManager.DeleteSession(exampleTestRuntime(), signedOutSessionId); nil != deleteErr {
         t.Fatalf("delete session: %v", deleteErr)
     }

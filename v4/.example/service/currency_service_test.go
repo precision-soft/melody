@@ -274,7 +274,7 @@ type staleReadCurrencyRepository struct {
     snapshot *entity.Currency
 }
 
-func (instance *staleReadCurrencyRepository) FindById(ctx context.Context, id string) (*entity.Currency, bool, error) {
+func (instance *staleReadCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Currency, bool, error) {
     if nil != instance.snapshot && instance.snapshot.Id == id {
         snapshot := instance.snapshot
         instance.snapshot = nil
@@ -282,13 +282,13 @@ func (instance *staleReadCurrencyRepository) FindById(ctx context.Context, id st
         return snapshot, true, nil
     }
 
-    return instance.CurrencyRepository.FindById(ctx, id)
+    return instance.CurrencyRepository.FindById(runtimeInstance, id)
 }
 
 func TestCurrencyServiceUpdateRate_RefusesAnOlderDocumentThatReadTheRowBeforeANewerOneWroteIt(t *testing.T) {
     currencyService, dispatcher, runtimeInstance := currencyServiceUnderTest(t)
 
-    before, _, _ := currencyService.currencyRepository.FindById(context.Background(), "cur-usd")
+    before, _, _ := currencyService.currencyRepository.FindById(exampleTestRuntime(), "cur-usd")
     stale := &staleReadCurrencyRepository{CurrencyRepository: currencyService.currencyRepository, snapshot: before}
     currencyService.currencyRepository = stale
 
@@ -306,7 +306,7 @@ func TestCurrencyServiceUpdateRate_RefusesAnOlderDocumentThatReadTheRowBeforeANe
         t.Fatalf("the older document answered %d, %v; wanted stale", outcome, err)
     }
 
-    stored, _, _ := currencyService.currencyRepository.FindById(context.Background(), "cur-usd")
+    stored, _, _ := currencyService.currencyRepository.FindById(exampleTestRuntime(), "cur-usd")
     if 1.2 != stored.Rate || false == stored.RateAsOf.Equal(newer) {
         t.Fatalf("the older document landed over the newer one: %v at %v", stored.Rate, stored.RateAsOf)
     }
@@ -376,12 +376,12 @@ type quoteBeforeRenameRepository struct {
     quote entity.RateQuote
 }
 
-func (instance *quoteBeforeRenameRepository) Update(ctx context.Context, currency *entity.Currency) (bool, error) {
-    if _, quoteErr := instance.CurrencyRepository.UpdateQuote(ctx, currency.Id, instance.quote); nil != quoteErr {
+func (instance *quoteBeforeRenameRepository) Update(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (bool, error) {
+    if _, quoteErr := instance.CurrencyRepository.UpdateQuote(runtimeInstance, currency.Id, instance.quote); nil != quoteErr {
         return false, quoteErr
     }
 
-    return instance.CurrencyRepository.Update(ctx, currency)
+    return instance.CurrencyRepository.Update(runtimeInstance, currency)
 }
 
 func TestCurrencyServiceUpdate_AnswersAndPublishesTheRowAsWrittenAfterAConcurrentQuote(t *testing.T) {
@@ -425,13 +425,13 @@ type rereadRefusingCurrencyRepository struct {
     reads int
 }
 
-func (instance *rereadRefusingCurrencyRepository) FindById(ctx context.Context, id string) (*entity.Currency, bool, error) {
+func (instance *rereadRefusingCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Currency, bool, error) {
     instance.reads++
     if 1 < instance.reads {
         return nil, false, errors.New("the read-back could not complete")
     }
 
-    return instance.CurrencyRepository.FindById(ctx, id)
+    return instance.CurrencyRepository.FindById(runtimeInstance, id)
 }
 
 func TestCurrencyServiceUpdate_AFailedReadBackAfterTheWriteStillDispatchesTheEvent(t *testing.T) {
@@ -459,8 +459,8 @@ type paddingCurrencyRepository struct {
     repository.CurrencyRepository
 }
 
-func (instance *paddingCurrencyRepository) FindById(ctx context.Context, id string) (*entity.Currency, bool, error) {
-    return instance.CurrencyRepository.FindById(ctx, strings.TrimRight(id, " "))
+func (instance *paddingCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Currency, bool, error) {
+    return instance.CurrencyRepository.FindById(runtimeInstance, strings.TrimRight(id, " "))
 }
 
 func TestCurrencyService_FindByIdAnswersAPaddedIdentifierAsAbsentAndCachesNothingUnderIt(t *testing.T) {
@@ -485,11 +485,11 @@ type gatedCurrencyRepository struct {
     release chan struct{}
 }
 
-func (instance *gatedCurrencyRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *gatedCurrencyRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
     close(instance.entered)
     <-instance.release
 
-    return instance.CurrencyRepository.DeleteById(ctx, id)
+    return instance.CurrencyRepository.DeleteById(runtimeInstance, id)
 }
 
 func TestCurrencyService_AProductWriteCannotPassItsCheckWhileTheCurrencyIsDeleted(t *testing.T) {
@@ -502,7 +502,7 @@ func TestCurrencyService_AProductWriteCannotPassItsCheckWhileTheCurrencyIsDelete
         t.Fatalf("build the currency repository: %v", currencyErr)
     }
 
-    if createErr := currencyRepository.Create(context.Background(), entity.NewCurrency("cur-gbp", "GBP", "Pound Sterling", 0.85, currencyQuoteInstant)); nil != createErr {
+    if createErr := currencyRepository.Create(exampleTestRuntime(), entity.NewCurrency("cur-gbp", "GBP", "Pound Sterling", 0.85, currencyQuoteInstant)); nil != createErr {
         t.Fatalf("create the unused currency: %v", createErr)
     }
 
@@ -531,7 +531,6 @@ func TestCurrencyService_AProductWriteCannotPassItsCheckWhileTheCurrencyIsDelete
         createDone <- createErr
     }()
 
-    /* the delete is held open while the write is given time to run; with the catalogue lock it cannot pass its check before the delete ends */
     select {
     case <-createDone:
         t.Fatalf("the product write completed while the currency's delete held its check open")
@@ -548,7 +547,7 @@ func TestCurrencyService_AProductWriteCannotPassItsCheckWhileTheCurrencyIsDelete
         t.Fatalf("expected the write refused for the deleted currency, got %v", createErr)
     }
 
-    if _, found, _ := productRepository.FindById(context.Background(), "prod-race"); true == found {
+    if _, found, _ := productRepository.FindById(exampleTestRuntime(), "prod-race"); true == found {
         t.Fatalf("a product was stored priced in the deleted currency")
     }
 }
@@ -584,11 +583,15 @@ type slowCurrencyRepository struct {
     repository.CurrencyRepository
 }
 
-func (instance *slowCurrencyRepository) All(ctx context.Context) ([]*entity.Currency, error) {
+func (instance *slowCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Currency, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
-func (instance *slowCurrencyRepository) FindById(ctx context.Context, id string) (*entity.Currency, bool, error) {
+func (instance *slowCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Currency, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 
@@ -614,7 +617,7 @@ func TestCurrencyService_RefusesToDeleteAPaddedIdentifierOfACurrencyAProductIsPr
         t.Fatalf("the delete of a padded priced currency answered deleted=%v err=%v", deleted, deleteErr)
     }
 
-    if _, found, _ := currencyService.currencyRepository.FindById(context.Background(), "cur-ron"); false == found {
+    if _, found, _ := currencyService.currencyRepository.FindById(exampleTestRuntime(), "cur-ron"); false == found {
         t.Fatalf("a refused delete removed the currency")
     }
 }

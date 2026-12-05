@@ -1,12 +1,12 @@
 package repository
 
 import (
-    "context"
     "fmt"
     "strings"
     "sync"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 func newInMemoryCategoryRepository(seedsNomenclature bool) CategoryRepository {
@@ -26,19 +26,26 @@ func newInMemoryCategoryRepository(seedsNomenclature bool) CategoryRepository {
 type inMemoryCategoryRepository struct {
     mutex      sync.RWMutex
     categories []*entity.Category
-    /* mintFloor is the highest identifier this repository ever stored, see raisedFloor */
     mintFloor string
 }
 
-/* the slice is a shallow copy: the entity pointers stay shared with the repository, so a caller that mutates an entity in place bypasses the lock */
-func (instance *inMemoryCategoryRepository) All(ctx context.Context) ([]*entity.Category, error) {
+/* a shallow copy: the entity pointers stay shared with the repository */
+func (instance *inMemoryCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCategoryRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
     return append([]*entity.Category{}, instance.categories...), nil
 }
 
-func (instance *inMemoryCategoryRepository) FindById(ctx context.Context, id string) (*entity.Category, bool, error) {
+func (instance *inMemoryCategoryRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Category, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCategoryRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
@@ -61,7 +68,11 @@ func (instance *inMemoryCategoryRepository) findByIdLocked(id string) (*entity.C
     return nil, false
 }
 
-func (instance *inMemoryCategoryRepository) Create(ctx context.Context, category *entity.Category) error {
+func (instance *inMemoryCategoryRepository) Create(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCategoryRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -88,7 +99,11 @@ func (instance *inMemoryCategoryRepository) Create(ctx context.Context, category
     return nil
 }
 
-func (instance *inMemoryCategoryRepository) Update(ctx context.Context, category *entity.Category) (bool, error) {
+func (instance *inMemoryCategoryRepository) Update(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCategoryRepository.Update"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -118,7 +133,11 @@ func (instance *inMemoryCategoryRepository) Update(ctx context.Context, category
     return false, nil
 }
 
-func (instance *inMemoryCategoryRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *inMemoryCategoryRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCategoryRepository.DeleteById"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

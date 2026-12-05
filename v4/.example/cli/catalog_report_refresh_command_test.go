@@ -150,7 +150,7 @@ type sequenceArchive struct {
     refusal  error
 }
 
-func (instance *sequenceArchive) Append(ctx context.Context, record *repository.CatalogReadingRecord) error {
+func (instance *sequenceArchive) Append(runtimeInstance melodycontainercontract.Runtime, record *repository.CatalogReadingRecord) error {
     instance.sequence.record("archive")
 
     instance.mutex.Lock()
@@ -171,14 +171,14 @@ func (instance *sequenceArchive) Append(ctx context.Context, record *repository.
     return nil
 }
 
-func (instance *sequenceArchive) Recent(ctx context.Context, limit int) ([]*repository.CatalogReadingRecord, error) {
+func (instance *sequenceArchive) Recent(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*repository.CatalogReadingRecord, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
     return append([]*repository.CatalogReadingRecord{}, instance.rows...), nil
 }
 
-func (instance *sequenceArchive) Count(ctx context.Context) (int, error) {
+func (instance *sequenceArchive) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

@@ -1,7 +1,6 @@
 package repository
 
 import (
-    "context"
     "testing"
 
     "github.com/precision-soft/melody/v4/.example/entity"
@@ -57,7 +56,7 @@ func TestNewUserRepository_SeedsTheAccountsOnlyOnAMarkedStorage(t *testing.T) {
         t.Fatalf("build the unmarked repository: %v", unmarkedErr)
     }
 
-    if users, _ := unmarked.All(context.Background()); 0 != len(users) {
+    if users, _ := unmarked.All(exampleTestRuntime()); 0 != len(users) {
         t.Fatalf("expected an unmarked in-memory directory empty, got %d accounts", len(users))
     }
 
@@ -66,7 +65,7 @@ func TestNewUserRepository_SeedsTheAccountsOnlyOnAMarkedStorage(t *testing.T) {
         t.Fatalf("build the marked repository: %v", markedErr)
     }
 
-    if users, _ := marked.All(context.Background()); 3 != len(users) {
+    if users, _ := marked.All(exampleTestRuntime()); 3 != len(users) {
         t.Fatalf("expected a marked in-memory directory to hold the three accounts, got %d", len(users))
     }
 

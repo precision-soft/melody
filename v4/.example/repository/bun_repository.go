@@ -13,6 +13,7 @@ import (
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/v4/.example/migration"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     bun "github.com/uptrace/bun"
 )
 
@@ -134,6 +135,9 @@ func asIdAlreadyExists(insertErr error) error {
     return ErrIdAlreadyExists
 }
 
+/* ErrIdentifierMintNeedsASecondConnection refuses a create inside a unit of work on a pool capped at one connection when it would mint an identifier or raise the sequence: those statements run on a pool connection beside the one the unit holds. */
+var ErrIdentifierMintNeedsASecondConnection = errors.New("the identifier mint inside a unit of work needs a second pool connection, and the pool holds one")
+
 /* identifierMintLockWait bounds how long a create waits, on the server, for another create of the same table to finish minting and inserting */
 const identifierMintLockWait = 10 * time.Second
 
@@ -146,17 +150,26 @@ type identifierSequence struct {
     identifier func() string
 }
 
-/* insertWithMintedIdentifier mints and inserts under the table's MySQL advisory lock, taken by one create of this process at a time, so two creates never read the same highest identifier: unserialized, every create read the list before any committed, minted the same one, and the primary key refused all but one. GET_LOCK waits on the server and belongs to the session that took it, so the lock is taken and released on one connection pinned for the call, while the mint and the insert run on the handle's pool; a release that cannot be issued ends the session, which releases the lock. A caller-supplied identifier is inserted without the lock.
+/* insertWithMintedIdentifier mints and inserts under the table's MySQL advisory lock, taken by one create of this process at a time, so two creates never read the same highest identifier: unserialized, every create read the list before any committed, minted the same one, and the primary key refused all but one. GET_LOCK waits on the server and belongs to the session that took it, so the lock, the floor read and the sequence raise run on one connection pinned for the call and released after it; outside a unit of work the identifier list and the insert ride that connection too, so a mint needs one connection there, and inside a unit they run on the unit's, so a mint needs one beside it. A release that cannot be issued ends the session, which releases the lock. A caller-supplied identifier is inserted without the lock, its sequence raise on the pool.
 
    The mint is handed the floor the sequence keeps, the highest identifier ever stored under the prefix, and every identifier raises it before it is stored, the seeded ones included: the highest identifier present is not enough, since deleting the newest entity would hand its identifier, and the history and references that still name it, to the next one. */
-func insertWithMintedIdentifier(ctx context.Context, database *bun.DB, lockName string, sequence identifierSequence, mintsIdentifier bool, mint func(floor string) error, insert func() error) error {
-    /* the sequence is raised BEFORE the insert, on both paths: the insert commits in a transaction of its own, so a raise after it could fail over a stored row, answering an error for an entity that exists and leaving the floor below it. Raised first, a failed insert costs one unused number, and GREATEST keeps the floor from going back. */
+func insertWithMintedIdentifier(runtimeInstance melodycontainercontract.Runtime, database *bun.DB, lockName string, sequence identifierSequence, mintsIdentifier bool, mint func(executor bun.IDB, floor string) error, insert func(executor bun.IDB) error) error {
+    ctx := runtimeInstance.Context()
+    executor := melodybunorm.Executor(runtimeInstance, database)
+    joinsAUnit := bun.IDB(database) != executor
+
+    usesThePool := true == mintsIdentifier || 0 != highestIdSuffix([]string{sequence.identifier()}, sequence.prefix)
+    if true == usesThePool && true == joinsAUnit && 1 == database.DB.Stats().MaxOpenConnections {
+        return fmt.Errorf("%w: %s", ErrIdentifierMintNeedsASecondConnection, lockName)
+    }
+
+    /* the sequence is raised BEFORE the insert, on both paths, and commits on its own, inside a unit of work too: a raise after the insert could fail over a stored row, answering an error for an entity that exists and leaving the floor below it. Raised first, a failed insert or a rolled back unit costs one unused number, and GREATEST keeps the floor from going back. */
     if false == mintsIdentifier {
         if recordErr := recordStoredIdentifier(ctx, database, sequence.prefix, sequence.identifier()); nil != recordErr {
             return recordErr
         }
 
-        return asIdAlreadyExists(insert())
+        return asIdAlreadyExists(insert(executor))
     }
 
     /* the creates of this process queue here, holding no connection: waiting in GET_LOCK holds a pooled connection, so twenty waiters on a pool of ten would leave the holder none for its read and its insert */
@@ -170,7 +183,7 @@ func insertWithMintedIdentifier(ctx context.Context, database *bun.DB, lockName 
         <-gate
     }()
 
-    connection, connectionErr := database.DB.Conn(ctx)
+    connection, connectionErr := database.Conn(ctx)
     if nil != connectionErr {
         return connectionErr
     }
@@ -179,7 +192,7 @@ func insertWithMintedIdentifier(ctx context.Context, database *bun.DB, lockName 
     lockErr := connection.QueryRowContext(ctx, "SELECT GET_LOCK(?, ?)", lockName, int64(identifierMintLockWait/time.Second)).Scan(&acquired)
     if nil != lockErr {
         /* GET_LOCK may have taken the lock on the server before the answer was lost */
-        releaseIdentifierMintLock(connection, lockName)
+        releaseIdentifierMintLock(connection.Conn, lockName)
 
         return lockErr
     }
@@ -190,30 +203,83 @@ func insertWithMintedIdentifier(ctx context.Context, database *bun.DB, lockName 
         return fmt.Errorf("the identifier mint lock %s was not taken within %s", lockName, identifierMintLockWait)
     }
 
-    defer releaseIdentifierMintLock(connection, lockName)
+    defer releaseIdentifierMintLock(connection.Conn, lockName)
+
+    if false == joinsAUnit {
+        executor = connection
+    }
 
     /* a supplied identifier is inserted without the lock, so it can take the one the mint chose between the read and the insert; the mint is made again past the floor that create raised */
     for attempt := 0; attempt < identifierMintAttempts; attempt++ {
-        floor, floorErr := mintFloor(ctx, database, sequence.prefix)
+        floor, floorErr := mintFloor(ctx, connection, sequence.prefix)
         if nil != floorErr {
             return floorErr
         }
 
-        if mintErr := mint(floor); nil != mintErr {
+        if mintErr := mint(executor, floor); nil != mintErr {
             return mintErr
         }
 
-        if recordErr := recordStoredIdentifier(ctx, database, sequence.prefix, sequence.identifier()); nil != recordErr {
+        if recordErr := recordStoredIdentifier(ctx, connection, sequence.prefix, sequence.identifier()); nil != recordErr {
             return recordErr
         }
 
-        insertErr := insert()
+        insertErr := insert(executor)
         if false == errors.Is(asIdAlreadyExists(insertErr), ErrIdAlreadyExists) {
             return insertErr
         }
     }
 
     return fmt.Errorf("the identifier mint under %s lost to a supplied identifier %d times", lockName, identifierMintAttempts)
+}
+
+/* identifierListOf answers every identifier the row type's table holds, read through the executor the mint hands it */
+func identifierListOf[Row any](ctx context.Context, executor bun.IDB) ([]string, error) {
+    identifierList := make([]string, 0)
+
+    selectErr := executor.
+        NewSelect().
+        Model((*Row)(nil)).
+        Column("id").
+        Scan(ctx, &identifierList)
+    if nil != selectErr {
+        return nil, selectErr
+    }
+
+    return identifierList, nil
+}
+
+/* auditedInsert writes the row and its audit entry in one transaction: begun on the connection the mint lock pinned when it is handed one, since the tracker would begin its own on a second pool connection, else through the tracker, which joins a unit the context carries */
+func auditedInsert(ctx context.Context, executor bun.IDB, tracker *melodyaudit.Tracker, recorder *melodyaudit.Recorder, auditEntity string, entityId string, row any) error {
+    connection, isPinned := executor.(bun.Conn)
+    if false == isPinned {
+        return tracker.Insert(ctx, auditEntity, entityId, row)
+    }
+
+    var unitErr error
+
+    transactionErr := connection.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+        if _, insertErr := transaction.NewInsert().Model(row).Exec(ctx); nil != insertErr {
+            unitErr = exception.NewError("audited insert failed", map[string]any{"entity": auditEntity}, insertErr)
+
+            return unitErr
+        }
+
+        unitErr = recorder.RecordInsert(melodyaudit.WithDatabase(ctx, transaction), auditEntity, entityId, row)
+
+        return unitErr
+    })
+
+    if nil == transactionErr {
+        return nil
+    }
+
+    /* answered as the tracker answers the same create with a supplied identifier */
+    if nil != unitErr && true == exception.ChainIs(transactionErr, unitErr) {
+        return transactionErr
+    }
+
+    return exception.NewError("audited write transaction failed", map[string]any{"entity": auditEntity, "operation": melodyaudit.OperationInsert}, transactionErr)
 }
 
 /* identifierMintAttempts bounds how many times a create mints again after a supplied identifier took the one it minted */

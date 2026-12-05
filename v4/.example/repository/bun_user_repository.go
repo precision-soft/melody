@@ -18,15 +18,13 @@ import (
     "github.com/uptrace/bun"
 )
 
-/* userRow is the directory as the database holds it. Roles are one comma-separated column: a short fixed vocabulary with no commas in it. */
 type userRow struct {
     bun.BaseModel `bun:"table:melody_example_v4_user,alias:example_user"`
 
     Id       string `bun:"id,pk"`
     Username string `bun:"username,notnull"`
-    /* the name as NormalizedUsername folds it, derived from Username on every write and never read back into the entity */
     UsernameNormalized string `bun:"username_normalized,notnull"`
-    /* the trail records that the password changed and never its values: a history of credentials is what an audit trail must not become */
+    /* the trail records that the password changed and never its values */
     Password string `bun:"password,notnull" audit:"redact"`
     Roles    string `bun:"roles,notnull"`
 }
@@ -60,10 +58,8 @@ func newBunUserRepository(storage *persistence.CatalogStorage) *bunUserRepositor
     return &bunUserRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), seedsAccounts: storage.SeedsAccounts()}
 }
 
-/* userIdentifierMintLockName names the advisory lock the creates of melody_example_v4_user mint their identifiers under */
 const userIdentifierMintLockName = "melody_example_v4_user.id"
 
-/* bunUserRepository keeps the directory in the database and its history beside it. Every write goes through the audit tracker, the password recorded as changed without its value; GrantRole, which runs its own transaction, records through the recorder inside it. */
 type bunUserRepository struct {
     database      *bun.DB
     tracker       *melodyaudit.Tracker
@@ -71,7 +67,6 @@ type bunUserRepository struct {
     seedsAccounts bool
 }
 
-/* seedIfEmpty installs the example's accounts on an empty table, through the trail, when the storage was marked to (see persistence.CatalogStorage.WithAccountSeed); otherwise the directory starts empty and stays so until example:user:create */
 func (instance *bunUserRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
     if false == instance.seedsAccounts {
         return nil
@@ -95,10 +90,17 @@ func (instance *bunUserRepository) seedIfEmpty(runtimeInstance melodycontainerco
     })
 }
 
-func (instance *bunUserRepository) All(ctx context.Context) ([]*entity.User, error) {
+func (instance *bunUserRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.User, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     rowList := make([]*userRow, 0)
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(&rowList).
         Order("id ASC").
@@ -115,8 +117,12 @@ func (instance *bunUserRepository) All(ctx context.Context) ([]*entity.User, err
     return users, nil
 }
 
-func (instance *bunUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
-    row, found, findErr := instance.findRowById(ctx, id)
+func (instance *bunUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
+    row, found, findErr := instance.findRowById(runtimeInstance, id)
     if nil != findErr {
         return nil, false, findErr
     }
@@ -128,7 +134,13 @@ func (instance *bunUserRepository) FindById(ctx context.Context, id string) (*en
     return row.toEntity(), true, nil
 }
 
-func (instance *bunUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *bunUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.FindByUsername"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
     wanted := NormalizedUsername(username)
     if "" == wanted {
         return nil, false, nil
@@ -136,7 +148,7 @@ func (instance *bunUserRepository) FindByUsername(ctx context.Context, username 
 
     row := &userRow{}
 
-    selectErr := instance.userByUsernameQuery(row, wanted).Scan(ctx)
+    selectErr := userByUsernameQuery(melodybunorm.Executor(runtimeInstance, instance.database), row, wanted).Scan(ctx)
     if nil != selectErr {
         if true == errors.Is(selectErr, sql.ErrNoRows) {
             return nil, false, nil
@@ -148,11 +160,13 @@ func (instance *bunUserRepository) FindByUsername(ctx context.Context, username 
     return row.toEntity(), true, nil
 }
 
-/* findRowById separates a row that is not there from a query that could not run: only sql.ErrNoRows is an answer. */
-func (instance *bunUserRepository) findRowById(ctx context.Context, id string) (*userRow, bool, error) {
+func (instance *bunUserRepository) findRowById(runtimeInstance melodycontainercontract.Runtime, id string) (*userRow, bool, error) {
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     row := &userRow{}
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(row).
         Where("id = ?", id).
@@ -169,13 +183,19 @@ func (instance *bunUserRepository) findRowById(ctx context.Context, id string) (
     return row, true, nil
 }
 
-func (instance *bunUserRepository) Create(ctx context.Context, user *entity.User) error {
+func (instance *bunUserRepository) Create(runtimeInstance melodycontainercontract.Runtime, user *entity.User) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
     validationErr := validateUser(user)
     if nil != validationErr {
         return validationErr
     }
 
-    _, usernameExists, usernameErr := instance.FindByUsername(ctx, user.Username)
+    _, usernameExists, usernameErr := instance.FindByUsername(runtimeInstance, user.Username)
     if nil != usernameErr {
         return usernameErr
     }
@@ -190,8 +210,7 @@ func (instance *bunUserRepository) Create(ctx context.Context, user *entity.User
             return ceilingErr
         }
 
-        /* a supplied id that is occupied is answered "id already exists" before the insert, as in the sibling repositories, rather than as the primary key's raw duplicate-key text */
-        _, occupied, occupiedErr := instance.findRowById(ctx, user.Id)
+        _, occupied, occupiedErr := instance.findRowById(runtimeInstance, user.Id)
         if nil != occupiedErr {
             return occupiedErr
         }
@@ -202,13 +221,13 @@ func (instance *bunUserRepository) Create(ctx context.Context, user *entity.User
     }
 
     insertErr := insertWithMintedIdentifier(
-        ctx,
+        runtimeInstance,
         instance.database,
         userIdentifierMintLockName,
         identifierSequence{prefix: "user-", identifier: func() string { return user.Id }},
         mintsIdentifier,
-        func(floor string) error {
-            identifierList, identifierErr := instance.identifierList(ctx)
+        func(executor bun.IDB, floor string) error {
+            identifierList, identifierErr := identifierListOf[userRow](ctx, executor)
             if nil != identifierErr {
                 return identifierErr
             }
@@ -217,15 +236,14 @@ func (instance *bunUserRepository) Create(ctx context.Context, user *entity.User
 
             return nil
         },
-        func() error {
-            return instance.tracker.Insert(auditContext(ctx), persistence.AuditEntityUser, user.Id, newUserRow(user))
+        func(executor bun.IDB) error {
+            return auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityUser, user.Id, newUserRow(user))
         },
     )
 
     return asUsernameAlreadyExists(insertErr)
 }
 
-/* Update reads the row locked FOR UPDATE, asks the guard, and writes the change over what it read in the same transaction, the GrantRole door's shape: an admin update and a grant of the same account serialise on the row, and a field the change leaves out is the one the row holds, never a copy the caller read earlier. The audit entry is recorded through the same transaction. */
 func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change UserChange, guard UserGuard) (*entity.User, *entity.User, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.Update"); nil != refuseErr {
         return nil, nil, refuseErr
@@ -304,7 +322,6 @@ func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontrac
     return beforeAccount, afterAccount, nil
 }
 
-/* lockUserRow reads the account's row FOR UPDATE inside the caller's transaction; an absent row is an answer, not an error. */
 func lockUserRow(ctx context.Context, tx bun.IDB, id string) (*userRow, bool, error) {
     row := &userRow{Id: id}
 
@@ -319,7 +336,6 @@ func lockUserRow(ctx context.Context, tx bun.IDB, id string) (*userRow, bool, er
     return row, true, nil
 }
 
-/* GrantRole reads the row locked FOR UPDATE and writes the widened set in the same transaction, so a grant and an admin update of the same account serialise on the row; the audit entry is recorded through the same transaction. */
 func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, GrantRoleOutcome, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.GrantRole"); nil != refuseErr {
         return nil, GrantRoleAccountAbsent, refuseErr
@@ -372,14 +388,13 @@ func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercont
             return recordErr
         }
 
-        /* the account answered is the one the transaction wrote, not a read after the commit that an admin door may have changed or deleted in between */
+        /* the account the transaction wrote, not a read after the commit an admin door may have changed */
         outcome = GrantRoleGranted
         account = after.toEntity()
 
         return nil
     })
     if nil != txErr {
-        /* the driver answers bare text inside the transaction, so the failure is titled with the account and the write, with the driver error as its cause */
         return nil, GrantRoleAccountAbsent, exception.NewError(
             "granting a role did not complete on the "+persistence.AuditEntityUser+" "+trimmedId,
             exceptioncontract.Context{"entity": persistence.AuditEntityUser, "operation": "grant role", "id": trimmedId, "role": role},
@@ -390,7 +405,6 @@ func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercont
     return account, outcome, nil
 }
 
-/* DeleteById reads the row locked FOR UPDATE, asks the guard, and removes it in the same transaction, the trail keeping the roles it held; a missing account is an answer, not an error. */
 func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard UserGuard) (*entity.User, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.DeleteById"); nil != refuseErr {
         return nil, refuseErr
@@ -446,10 +460,8 @@ func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercon
     return removed, nil
 }
 
-/* ErrUsernameAlreadyExists is the refusal both write doors answer for a name another account holds, whether the preceding read or the unique index caught it, so the http doors answer 400 rather than 500. */
 var ErrUsernameAlreadyExists = errors.New("username already exists")
 
-/* asUsernameAlreadyExists maps the unique index's refusal onto ErrUsernameAlreadyExists: the read before the write cannot stop two concurrent callers, and the index is what holds the name. The refusal is matched on the index's own name, looked for down the whole chain of causes because the audit tracker wraps the driver's error; any other failure is answered untouched. */
 func asUsernameAlreadyExists(writeErr error) error {
     if nil == writeErr {
         return nil
@@ -462,14 +474,12 @@ func asUsernameAlreadyExists(writeErr error) error {
     return ErrUsernameAlreadyExists
 }
 
-/* errorChainNamesKey answers whether any link of the chain, every branch of a joined error included, is the driver's duplicate refusal for the named index, read from the refusal's key clause rather than searched for in the text. The walk visits at most errorChainLinkLimit links across all branches, so a chain that closes on itself ends instead of exhausting the stack. */
 func errorChainNamesKey(err error, indexName string) bool {
     return errorChainHolds(err, func(text string) bool {
         return duplicateRefusalNamesKey(text, indexName)
     })
 }
 
-/* errorChainHolds answers whether any link of the chain, every branch of a joined error included, has a text the predicate accepts, visiting at most errorChainLinkLimit links */
 func errorChainHolds(err error, holds func(text string) bool) bool {
     remainingLinks := errorChainLinkLimit
 
@@ -500,10 +510,9 @@ func errorChainHolds(err error, holds func(text string) bool) bool {
     return walk(err)
 }
 
-/* errorChainLinkLimit is far past any chain a write produces and small enough that a cyclic one ends at once. */
 const errorChainLinkLimit = 64
 
-/* duplicateRefusalNamesKey reads the key clause of a MySQL duplicate refusal, "for key '<table>.<index>'", and answers whether it names the index given, bare or qualified. The clause read is the last one, because the duplicated value is rendered unescaped before it and may spell a clause itself. */
+/* the last clause is read, because the duplicated value is rendered unescaped before it and may spell a clause itself */
 func duplicateRefusalNamesKey(text string, indexName string) bool {
     const keyClause = "for key '"
 
@@ -536,37 +545,21 @@ func usernameTakenByAnother(ctx context.Context, database bun.IDB, username stri
     return 0 < count, nil
 }
 
-/* the lookup compares the column the application folded, under its binary collation, so it admits exactly the spellings NormalizedUsername makes one: the cache keys and the invalidation listeners fold through the same function */
-func (instance *bunUserRepository) userByUsernameQuery(row *userRow, wanted string) *bun.SelectQuery {
-    return instance.database.
+/* the folded column under its binary collation, so it admits exactly the spellings NormalizedUsername makes one */
+func userByUsernameQuery(executor bun.IDB, row *userRow, wanted string) *bun.SelectQuery {
+    return executor.
         NewSelect().
         Model(row).
         Where("username_normalized = ?", wanted).
         Limit(1)
 }
 
-/* the same column as userByUsernameQuery, so the uniqueness door and the lookup door admit the same spellings */
 func usernameTakenByAnotherQuery(database bun.IDB, wanted string, excludedId string) *bun.SelectQuery {
     return database.
         NewSelect().
         Model((*userRow)(nil)).
         Where("username_normalized = ?", wanted).
         Where("id != ?", excludedId)
-}
-
-func (instance *bunUserRepository) identifierList(ctx context.Context) ([]string, error) {
-    identifierList := make([]string, 0)
-
-    selectErr := instance.database.
-        NewSelect().
-        Model((*userRow)(nil)).
-        Column("id").
-        Scan(ctx, &identifierList)
-    if nil != selectErr {
-        return nil, selectErr
-    }
-
-    return identifierList, nil
 }
 
 var _ UserRepository = (*bunUserRepository)(nil)

@@ -1,17 +1,14 @@
 package repository
 
 import (
-    "context"
     "sync"
     "testing"
 
     "github.com/precision-soft/melody/v4/.example/entity"
 )
 
-/* net/http overlaps a listing and a delete; a non-terminal element makes DeleteById compact the array under the reader */
-
 func TestInMemoryCategoryRepositoryConcurrentReadAndDelete(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryCategoryRepository(true)
 
     waitGroup := sync.WaitGroup{}
@@ -21,7 +18,7 @@ func TestInMemoryCategoryRepositoryConcurrentReadAndDelete(t *testing.T) {
         defer waitGroup.Done()
 
         for round := 0; round < concurrentRounds; round++ {
-            categories, allErr := repositoryInstance.All(ctx)
+            categories, allErr := repositoryInstance.All(runtimeInstance)
             if nil != allErr {
                 t.Errorf("all: %v", allErr)
                 return
@@ -41,25 +38,25 @@ func TestInMemoryCategoryRepositoryConcurrentReadAndDelete(t *testing.T) {
         defer waitGroup.Done()
 
         for round := 0; round < concurrentRounds; round++ {
-            createErr := repositoryInstance.Create(ctx, entity.NewCategory("cat-first", "first"))
+            createErr := repositoryInstance.Create(runtimeInstance, entity.NewCategory("cat-first", "first"))
             if nil != createErr {
                 t.Errorf("create first: %v", createErr)
                 return
             }
 
-            createErr = repositoryInstance.Create(ctx, entity.NewCategory("cat-second", "second"))
+            createErr = repositoryInstance.Create(runtimeInstance, entity.NewCategory("cat-second", "second"))
             if nil != createErr {
                 t.Errorf("create second: %v", createErr)
                 return
             }
 
-            _, deleteErr := repositoryInstance.DeleteById(ctx, "cat-first")
+            _, deleteErr := repositoryInstance.DeleteById(runtimeInstance, "cat-first")
             if nil != deleteErr {
                 t.Errorf("delete first: %v", deleteErr)
                 return
             }
 
-            _, deleteErr = repositoryInstance.DeleteById(ctx, "cat-second")
+            _, deleteErr = repositoryInstance.DeleteById(runtimeInstance, "cat-second")
             if nil != deleteErr {
                 t.Errorf("delete second: %v", deleteErr)
                 return
@@ -69,7 +66,7 @@ func TestInMemoryCategoryRepositoryConcurrentReadAndDelete(t *testing.T) {
 
     waitGroup.Wait()
 
-    categories, allErr := repositoryInstance.All(ctx)
+    categories, allErr := repositoryInstance.All(runtimeInstance)
     if nil != allErr {
         t.Fatalf("all: %v", allErr)
     }

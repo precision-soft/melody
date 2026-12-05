@@ -1,18 +1,17 @@
 package repository
 
 import (
-    "context"
     "database/sql"
     "errors"
     "fmt"
     "strings"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     "github.com/precision-soft/melody/v4/.example/entity"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
 )
 
-/* categoryRow is the nomenclature as the database holds it; the entity stays free of storage concerns because it is cached through a gob serializer. */
 type categoryRow struct {
     bun.BaseModel `bun:"table:melody_example_v4_category,alias:category"`
 
@@ -35,7 +34,6 @@ func newBunCategoryRepository(database *bun.DB) *bunCategoryRepository {
     return &bunCategoryRepository{database: database}
 }
 
-/* categoryIdentifierMintLockName names the advisory lock the creates of melody_example_v4_category mint their identifiers under */
 const categoryIdentifierMintLockName = "melody_example_v4_category.id"
 
 type bunCategoryRepository struct {
@@ -59,10 +57,17 @@ func (instance *bunCategoryRepository) seedIfEmpty(runtimeInstance melodycontain
     })
 }
 
-func (instance *bunCategoryRepository) All(ctx context.Context) ([]*entity.Category, error) {
+func (instance *bunCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     rowList := make([]*categoryRow, 0)
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(&rowList).
         Order("id ASC").
@@ -79,8 +84,12 @@ func (instance *bunCategoryRepository) All(ctx context.Context) ([]*entity.Categ
     return categories, nil
 }
 
-func (instance *bunCategoryRepository) FindById(ctx context.Context, id string) (*entity.Category, bool, error) {
-    row, found, findErr := instance.findRowById(ctx, id)
+func (instance *bunCategoryRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Category, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
+    row, found, findErr := instance.findRowById(runtimeInstance, id)
     if nil != findErr {
         return nil, false, findErr
     }
@@ -92,11 +101,13 @@ func (instance *bunCategoryRepository) FindById(ctx context.Context, id string) 
     return row.toEntity(), true, nil
 }
 
-/* findRowById separates a row that is not there from a query that could not run: only sql.ErrNoRows is an answer. */
-func (instance *bunCategoryRepository) findRowById(ctx context.Context, id string) (*categoryRow, bool, error) {
+func (instance *bunCategoryRepository) findRowById(runtimeInstance melodycontainercontract.Runtime, id string) (*categoryRow, bool, error) {
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     row := &categoryRow{}
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(row).
         Where("id = ?", id).
@@ -113,7 +124,13 @@ func (instance *bunCategoryRepository) findRowById(ctx context.Context, id strin
     return row, true, nil
 }
 
-func (instance *bunCategoryRepository) Create(ctx context.Context, category *entity.Category) error {
+func (instance *bunCategoryRepository) Create(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
     validationErr := validateCategory(category)
     if nil != validationErr {
         return validationErr
@@ -125,7 +142,7 @@ func (instance *bunCategoryRepository) Create(ctx context.Context, category *ent
             return ceilingErr
         }
 
-        _, exists, existsErr := instance.findRowById(ctx, category.Id)
+        _, exists, existsErr := instance.findRowById(runtimeInstance, category.Id)
         if nil != existsErr {
             return existsErr
         }
@@ -136,13 +153,13 @@ func (instance *bunCategoryRepository) Create(ctx context.Context, category *ent
     }
 
     return insertWithMintedIdentifier(
-        ctx,
+        runtimeInstance,
         instance.database,
         categoryIdentifierMintLockName,
         identifierSequence{prefix: "cat-", identifier: func() string { return category.Id }},
         mintsIdentifier,
-        func(floor string) error {
-            identifierList, identifierErr := instance.identifierList(ctx)
+        func(executor bun.IDB, floor string) error {
+            identifierList, identifierErr := identifierListOf[categoryRow](ctx, executor)
             if nil != identifierErr {
                 return identifierErr
             }
@@ -151,8 +168,8 @@ func (instance *bunCategoryRepository) Create(ctx context.Context, category *ent
 
             return nil
         },
-        func() error {
-            _, insertErr := instance.database.
+        func(executor bun.IDB) error {
+            _, insertErr := executor.
                 NewInsert().
                 Model(newCategoryRow(category)).
                 Exec(ctx)
@@ -162,7 +179,14 @@ func (instance *bunCategoryRepository) Create(ctx context.Context, category *ent
     )
 }
 
-func (instance *bunCategoryRepository) Update(ctx context.Context, category *entity.Category) (bool, error) {
+func (instance *bunCategoryRepository) Update(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.Update"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     validationErr := validateCategory(category)
     if nil != validationErr {
         return false, validationErr
@@ -173,7 +197,7 @@ func (instance *bunCategoryRepository) Update(ctx context.Context, category *ent
         return false, fmt.Errorf("id is required")
     }
 
-    _, found, findErr := instance.findRowById(ctx, id)
+    _, found, findErr := instance.findRowById(runtimeInstance, id)
     if nil != findErr {
         return false, findErr
     }
@@ -182,7 +206,7 @@ func (instance *bunCategoryRepository) Update(ctx context.Context, category *ent
         return false, nil
     }
 
-    result, updateErr := instance.database.
+    result, updateErr := executor.
         NewUpdate().
         Model(newCategoryRow(category)).
         WherePK().
@@ -195,19 +219,26 @@ func (instance *bunCategoryRepository) Update(ctx context.Context, category *ent
         return true, nil
     }
 
-    /* MySQL answers the rows an update changed, not the rows it matched, so an update writing the values the row already holds reports none: the row is read again, and only a row that is gone by now is answered as absent */
-    _, stillFound, refindErr := instance.findRowById(ctx, id)
+    /* MySQL answers the rows an update changed, not matched, so an unchanged row is read again to tell it from a gone one */
+    _, stillFound, refindErr := instance.findRowById(runtimeInstance, id)
 
     return stillFound, refindErr
 }
 
-func (instance *bunCategoryRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *bunCategoryRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.DeleteById"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
         return false, fmt.Errorf("id is required")
     }
 
-    result, deleteErr := instance.database.
+    result, deleteErr := executor.
         NewDelete().
         Model((*categoryRow)(nil)).
         Where("id = ?", normalizedId).
@@ -217,21 +248,6 @@ func (instance *bunCategoryRepository) DeleteById(ctx context.Context, id string
     }
 
     return affectedAtLeastOneRow(result), nil
-}
-
-func (instance *bunCategoryRepository) identifierList(ctx context.Context) ([]string, error) {
-    identifierList := make([]string, 0)
-
-    selectErr := instance.database.
-        NewSelect().
-        Model((*categoryRow)(nil)).
-        Column("id").
-        Scan(ctx, &identifierList)
-    if nil != selectErr {
-        return nil, selectErr
-    }
-
-    return identifierList, nil
 }
 
 var _ CategoryRepository = (*bunCategoryRepository)(nil)

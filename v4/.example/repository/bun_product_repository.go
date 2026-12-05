@@ -19,7 +19,6 @@ import (
     "github.com/uptrace/bun"
 )
 
-/* productRow is the catalogue as the database holds it; the entity stays free of storage concerns because it is cached through a gob serializer. */
 type productRow struct {
     bun.BaseModel `bun:"table:melody_example_v4_product,alias:product"`
 
@@ -66,17 +65,14 @@ func newBunProductRepository(storage *persistence.CatalogStorage) *bunProductRep
     return &bunProductRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder()}
 }
 
-/* productIdentifierMintLockName names the advisory lock the creates of melody_example_v4_product mint their identifiers under */
 const productIdentifierMintLockName = "melody_example_v4_product.id"
 
-/* bunProductRepository keeps the catalogue in the database and its history beside it. Every write goes through the audit tracker, which performs it and records the field-level change in one transaction, so the catalogue never holds a version of a row the trail cannot account for. */
 type bunProductRepository struct {
     database *bun.DB
     tracker  *melodyaudit.Tracker
     recorder *melodyaudit.Recorder
 }
 
-/* auditContext names whoever is behind the write for the trail; a write with nobody on the context is a scheduled or console one, recorded as the system. */
 func auditContext(ctx context.Context) context.Context {
     actor := persistence.ActorFromContext(ctx)
     if "" == actor {
@@ -109,10 +105,17 @@ func (instance *bunProductRepository) seedIfEmpty(runtimeInstance melodycontaine
     })
 }
 
-func (instance *bunProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+func (instance *bunProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     rowList := make([]*productRow, 0)
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(&rowList).
         Order("created_at ASC", "id ASC").
@@ -129,8 +132,12 @@ func (instance *bunProductRepository) All(ctx context.Context) ([]*entity.Produc
     return products, nil
 }
 
-func (instance *bunProductRepository) FindById(ctx context.Context, id string) (*entity.Product, bool, error) {
-    row, found, findErr := instance.findRowById(ctx, id)
+func (instance *bunProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
+    row, found, findErr := instance.findRowById(runtimeInstance, id)
     if nil != findErr {
         return nil, false, findErr
     }
@@ -142,11 +149,13 @@ func (instance *bunProductRepository) FindById(ctx context.Context, id string) (
     return row.toEntity(), true, nil
 }
 
-/* findRowById separates a row that is not there from a query that could not run: only sql.ErrNoRows is an answer. */
-func (instance *bunProductRepository) findRowById(ctx context.Context, id string) (*productRow, bool, error) {
+func (instance *bunProductRepository) findRowById(runtimeInstance melodycontainercontract.Runtime, id string) (*productRow, bool, error) {
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     row := &productRow{}
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(row).
         Where("id = ?", id).
@@ -163,7 +172,13 @@ func (instance *bunProductRepository) findRowById(ctx context.Context, id string
     return row, true, nil
 }
 
-func (instance *bunProductRepository) Create(ctx context.Context, product *entity.Product) error {
+func (instance *bunProductRepository) Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
     validationErr := validateProduct(product)
     if nil != validationErr {
         return validationErr
@@ -175,7 +190,7 @@ func (instance *bunProductRepository) Create(ctx context.Context, product *entit
             return ceilingErr
         }
 
-        _, exists, existsErr := instance.findRowById(ctx, product.Id)
+        _, exists, existsErr := instance.findRowById(runtimeInstance, product.Id)
         if nil != existsErr {
             return existsErr
         }
@@ -194,13 +209,13 @@ func (instance *bunProductRepository) Create(ctx context.Context, product *entit
     }
 
     return insertWithMintedIdentifier(
-        ctx,
+        runtimeInstance,
         instance.database,
         productIdentifierMintLockName,
         identifierSequence{prefix: "prod-", identifier: func() string { return product.Id }},
         mintsIdentifier,
-        func(floor string) error {
-            identifierList, identifierErr := instance.identifierList(ctx)
+        func(executor bun.IDB, floor string) error {
+            identifierList, identifierErr := identifierListOf[productRow](ctx, executor)
             if nil != identifierErr {
                 return identifierErr
             }
@@ -209,13 +224,19 @@ func (instance *bunProductRepository) Create(ctx context.Context, product *entit
 
             return nil
         },
-        func() error {
-            return asProductReferenceRefusal(instance.tracker.Insert(auditContext(ctx), persistence.AuditEntityProduct, product.Id, newProductRow(product)))
+        func(executor bun.IDB) error {
+            return asProductReferenceRefusal(auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityProduct, product.Id, newProductRow(product)))
         },
     )
 }
 
-func (instance *bunProductRepository) Update(ctx context.Context, product *entity.Product) (bool, error) {
+func (instance *bunProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Update"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
     validationErr := validateProduct(product)
     if nil != validationErr {
         return false, validationErr
@@ -226,7 +247,7 @@ func (instance *bunProductRepository) Update(ctx context.Context, product *entit
         return false, fmt.Errorf("id is required")
     }
 
-    existing, found, findErr := instance.findRowById(ctx, id)
+    existing, found, findErr := instance.findRowById(runtimeInstance, id)
     if nil != findErr {
         return false, findErr
     }
@@ -243,7 +264,6 @@ func (instance *bunProductRepository) Update(ctx context.Context, product *entit
         product.UpdatedAt = time.Now()
     }
 
-    /* the tracker loads the before-image itself, so the trail records the row as the database held it rather than what the caller passed */
     updateErr := instance.tracker.Update(auditContext(ctx), persistence.AuditEntityProduct, id, newProductRow(product))
     if nil != updateErr {
         return false, asProductReferenceRefusal(updateErr)
@@ -262,7 +282,6 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
         return false, fmt.Errorf("id is required")
     }
 
-    /* the row is read FOR UPDATE inside the transaction that deletes it, so two concurrent deletes serialise on it: the second finds no row and answers false, and raises no event. The entry is recorded through the same transaction; a product captures no before-image, as the tracker recorded none. */
     deleted := false
 
     txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
@@ -302,40 +321,39 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
     return deleted, nil
 }
 
-func (instance *bunProductRepository) PricedIn(ctx context.Context, currencyId string) (bool, error) {
-    return instance.database.
+func (instance *bunProductRepository) PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.PricedIn"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    return executor.
         NewSelect().
         Model((*productRow)(nil)).
         Where("currency_id = ?", currencyId).
         Exists(ctx)
 }
 
-func (instance *bunProductRepository) CategorizedIn(ctx context.Context, categoryId string) (bool, error) {
-    return instance.database.
+func (instance *bunProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.CategorizedIn"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    return executor.
         NewSelect().
         Model((*productRow)(nil)).
         Where("category_id = ?", categoryId).
         Exists(ctx)
 }
 
-/* HoldingReferences runs the action as given: the product table's foreign keys hold the references against a concurrent write */
+/* the product table's foreign keys hold the references against a concurrent write */
 func (instance *bunProductRepository) HoldingReferences(action func() error) error {
     return action()
-}
-
-func (instance *bunProductRepository) identifierList(ctx context.Context) ([]string, error) {
-    identifierList := make([]string, 0)
-
-    selectErr := instance.database.
-        NewSelect().
-        Model((*productRow)(nil)).
-        Column("id").
-        Scan(ctx, &identifierList)
-    if nil != selectErr {
-        return nil, selectErr
-    }
-
-    return identifierList, nil
 }
 
 var _ ProductRepository = (*bunProductRepository)(nil)

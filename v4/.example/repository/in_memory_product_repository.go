@@ -1,7 +1,6 @@
 package repository
 
 import (
-    "context"
     "fmt"
     "strings"
     "sync"
@@ -26,23 +25,29 @@ func newInMemoryProductRepository(seedsNomenclature bool) ProductRepository {
 }
 
 type inMemoryProductRepository struct {
-    /* references is the catalogue lock HoldingReferences takes, outside every repository's own mutex */
     references sync.Mutex
     mutex      sync.RWMutex
     products   []*entity.Product
-    /* mintFloor is the highest identifier this repository ever stored, see raisedFloor */
     mintFloor string
 }
 
-/* the slice is a shallow copy: the entity pointers stay shared with the repository, so a caller that mutates an entity in place bypasses the lock */
-func (instance *inMemoryProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+/* a shallow copy: the entity pointers stay shared with the repository */
+func (instance *inMemoryProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
     return append([]*entity.Product{}, instance.products...), nil
 }
 
-func (instance *inMemoryProductRepository) FindById(ctx context.Context, id string) (*entity.Product, bool, error) {
+func (instance *inMemoryProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
@@ -65,7 +70,11 @@ func (instance *inMemoryProductRepository) findByIdLocked(id string) (*entity.Pr
     return nil, false
 }
 
-func (instance *inMemoryProductRepository) Create(ctx context.Context, product *entity.Product) error {
+func (instance *inMemoryProductRepository) Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -100,7 +109,11 @@ func (instance *inMemoryProductRepository) Create(ctx context.Context, product *
     return nil
 }
 
-func (instance *inMemoryProductRepository) Update(ctx context.Context, product *entity.Product) (bool, error) {
+func (instance *inMemoryProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.Update"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -167,7 +180,11 @@ func (instance *inMemoryProductRepository) DeleteById(runtimeInstance melodycont
     return false, nil
 }
 
-func (instance *inMemoryProductRepository) CategorizedIn(ctx context.Context, categoryId string) (bool, error) {
+func (instance *inMemoryProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.CategorizedIn"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
@@ -187,7 +204,11 @@ func (instance *inMemoryProductRepository) HoldingReferences(action func() error
     return action()
 }
 
-func (instance *inMemoryProductRepository) PricedIn(ctx context.Context, currencyId string) (bool, error) {
+func (instance *inMemoryProductRepository) PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.PricedIn"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 

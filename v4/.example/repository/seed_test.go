@@ -67,9 +67,9 @@ func TestInMemoryRepositories_StartEmptyWhenTheSeedIsOff(t *testing.T) {
             t.Fatalf("build the repositories: %v, %v, %v", categoryErr, currencyErr, productErr)
         }
 
-        categories, _ := categoryRepository.All(context.Background())
-        currencies, _ := currencyRepository.All(context.Background())
-        products, _ := productRepository.All(context.Background())
+        categories, _ := categoryRepository.All(exampleTestRuntime())
+        currencies, _ := currencyRepository.All(exampleTestRuntime())
+        products, _ := productRepository.All(exampleTestRuntime())
 
         for name, count := range map[string]int{"categories": len(categories), "currencies": len(currencies), "products": len(products)} {
             if seedsNomenclature != (0 < count) {

@@ -1,7 +1,6 @@
 package repository
 
 import (
-    "context"
     "errors"
     "sync"
     "testing"
@@ -10,10 +9,8 @@ import (
     "github.com/precision-soft/melody/v4/.example/entity"
 )
 
-/* net/http overlaps a listing and a delete; a non-terminal element makes DeleteById compact the array under the reader */
-
 func TestInMemoryProductRepositoryConcurrentReadAndDelete(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
     waitGroup := sync.WaitGroup{}
@@ -23,7 +20,7 @@ func TestInMemoryProductRepositoryConcurrentReadAndDelete(t *testing.T) {
         defer waitGroup.Done()
 
         for round := 0; round < concurrentRounds; round++ {
-            products, allErr := repositoryInstance.All(ctx)
+            products, allErr := repositoryInstance.All(runtimeInstance)
             if nil != allErr {
                 t.Errorf("all: %v", allErr)
                 return
@@ -48,13 +45,13 @@ func TestInMemoryProductRepositoryConcurrentReadAndDelete(t *testing.T) {
             first := entity.NewProduct("prod-first", "first", "black", "cat-1", 1, "cur-eur", 1, now, now)
             second := entity.NewProduct("prod-second", "second", "black", "cat-1", 1, "cur-eur", 1, now, now)
 
-            createErr := repositoryInstance.Create(ctx, first)
+            createErr := repositoryInstance.Create(runtimeInstance, first)
             if nil != createErr {
                 t.Errorf("create first: %v", createErr)
                 return
             }
 
-            createErr = repositoryInstance.Create(ctx, second)
+            createErr = repositoryInstance.Create(runtimeInstance, second)
             if nil != createErr {
                 t.Errorf("create second: %v", createErr)
                 return
@@ -76,7 +73,7 @@ func TestInMemoryProductRepositoryConcurrentReadAndDelete(t *testing.T) {
 
     waitGroup.Wait()
 
-    products, allErr := repositoryInstance.All(ctx)
+    products, allErr := repositoryInstance.All(runtimeInstance)
     if nil != allErr {
         t.Fatalf("all: %v", allErr)
     }
@@ -87,10 +84,10 @@ func TestInMemoryProductRepositoryConcurrentReadAndDelete(t *testing.T) {
 }
 
 func TestInMemoryProductRepositoryAllReturnsCopy(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
-    products, allErr := repositoryInstance.All(ctx)
+    products, allErr := repositoryInstance.All(runtimeInstance)
     if nil != allErr {
         t.Fatalf("all: %v", allErr)
     }
@@ -101,7 +98,7 @@ func TestInMemoryProductRepositoryAllReturnsCopy(t *testing.T) {
 
     products[0] = nil
 
-    reread, rereadErr := repositoryInstance.All(ctx)
+    reread, rereadErr := repositoryInstance.All(runtimeInstance)
     if nil != rereadErr {
         t.Fatalf("all: %v", rereadErr)
     }
@@ -112,11 +109,11 @@ func TestInMemoryProductRepositoryAllReturnsCopy(t *testing.T) {
 }
 
 func TestInMemoryProductRepositoryCreateRefusesAnIncompleteProduct(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
     now := time.Now()
-    createErr := repositoryInstance.Create(ctx, entity.NewProduct("prod-blank", "", "black", "cat-1", 1, "cur-eur", 1, now, now))
+    createErr := repositoryInstance.Create(runtimeInstance, entity.NewProduct("prod-blank", "", "black", "cat-1", 1, "cur-eur", 1, now, now))
     if nil == createErr {
         t.Fatalf("expected a product with no name to be refused")
     }
@@ -127,22 +124,22 @@ func TestInMemoryProductRepositoryCreateRefusesAnIncompleteProduct(t *testing.T)
 }
 
 func TestInMemoryProductRepositoryCreateAnswersATakenIdentifierWithTheSentinel(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
     now := time.Now()
-    if createErr := repositoryInstance.Create(ctx, entity.NewProduct("prod-taken", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)); nil != createErr {
+    if createErr := repositoryInstance.Create(runtimeInstance, entity.NewProduct("prod-taken", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)); nil != createErr {
         t.Fatalf("unexpected create error: %v", createErr)
     }
 
-    createErr := repositoryInstance.Create(ctx, entity.NewProduct("prod-taken", "Second", "black", "cat-1", 1, "cur-eur", 1, now, now))
+    createErr := repositoryInstance.Create(runtimeInstance, entity.NewProduct("prod-taken", "Second", "black", "cat-1", 1, "cur-eur", 1, now, now))
     if false == errors.Is(createErr, ErrIdAlreadyExists) {
         t.Fatalf("expected the taken identifier's refusal, got %v", createErr)
     }
 }
 
 func TestInMemoryProductRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
     if _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-5"); nil != deleteErr {
@@ -150,7 +147,7 @@ func TestInMemoryProductRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *t
     }
 
     product := entity.NewProduct("", "probe", "probe", "cat-1", 1, "cur-eur", 1, time.Now(), time.Now())
-    if createErr := repositoryInstance.Create(ctx, product); nil != createErr {
+    if createErr := repositoryInstance.Create(runtimeInstance, product); nil != createErr {
         t.Fatalf("create: %v", createErr)
     }
 
@@ -160,17 +157,17 @@ func TestInMemoryProductRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *t
 }
 
 func TestInMemoryProductRepositoryCreate_RefusesASuppliedIdentifierAtTheCeiling(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
     now := time.Now()
-    createErr := repositoryInstance.Create(ctx, entity.NewProduct("prod-9223372036854775806", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now))
+    createErr := repositoryInstance.Create(runtimeInstance, entity.NewProduct("prod-9223372036854775806", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now))
     if false == errors.Is(createErr, ErrIdentifierAtCeiling) {
         t.Fatalf("expected the ceiling refused, got %v", createErr)
     }
 
     minted := entity.NewProduct("", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)
-    if mintErr := repositoryInstance.Create(ctx, minted); nil != mintErr {
+    if mintErr := repositoryInstance.Create(runtimeInstance, minted); nil != mintErr {
         t.Fatalf("expected the next mint to land, got %v", mintErr)
     }
 
@@ -180,16 +177,16 @@ func TestInMemoryProductRepositoryCreate_RefusesASuppliedIdentifierAtTheCeiling(
 }
 
 func TestInMemoryProductRepositoryCreate_TheMintsAfterTheHighestAdmittedIdentifierStillLand(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
     now := time.Now()
-    if createErr := repositoryInstance.Create(ctx, entity.NewProduct("prod-9223372032559808510", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)); nil != createErr {
+    if createErr := repositoryInstance.Create(runtimeInstance, entity.NewProduct("prod-9223372032559808510", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)); nil != createErr {
         t.Fatalf("expected the identifier the margin admits stored, got %v", createErr)
     }
 
     for mint := 0; mint < 3; mint++ {
-        if mintErr := repositoryInstance.Create(ctx, entity.NewProduct("", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)); nil != mintErr {
+        if mintErr := repositoryInstance.Create(runtimeInstance, entity.NewProduct("", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)); nil != mintErr {
             t.Fatalf("mint %d: expected it to land, got %v", mint, mintErr)
         }
     }

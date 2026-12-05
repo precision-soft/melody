@@ -14,7 +14,6 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* the impersonation wiring lets a caller holding the switch role act as another account on the token-protected /secure api by sending an X-Switch-User header naming the account id, the identifier every token of the example carries; the resolver reads that account from the user directory the sign-in reads */
 func (instance *Module) buildImpersonation() {
     instance.impersonatedUsers = &directoryImpersonatedUserResolver{roleHierarchy: security.NewRoleHierarchy()}
 }
@@ -23,7 +22,7 @@ type directoryImpersonatedUserResolver struct {
     roleHierarchy *melodysecurity.RoleHierarchy
 }
 
-/* ResolveImpersonatedUser denies, with a nil token, an identifier the sign-in would refuse, an id the directory does not hold, an account its own session would not honour (no password, no role) and an account that could itself administer or switch, read through the role hierarchy: the switch role reaches every identity this resolver answers, so taking on such an account would carry its rights. A directory that cannot answer fails closed as an outage. */
+/* the switch role reaches every account answered here, so one that could administer or switch is denied */
 func (instance *directoryImpersonatedUserResolver) ResolveImpersonatedUser(
     runtimeInstance melodycontainercontract.Runtime,
     identifier string,
@@ -37,7 +36,7 @@ func (instance *directoryImpersonatedUserResolver) ResolveImpersonatedUser(
         return nil, melodyexception.MarkInfrastructureFailure(resolveErr)
     }
 
-    account, found, findErr := userRepository.FindById(runtimeInstance.Context(), identifier)
+    account, found, findErr := userRepository.FindById(runtimeInstance, identifier)
     if nil != findErr {
         return nil, melodyexception.MarkInfrastructureFailure(findErr)
     }

@@ -26,8 +26,8 @@ type paddingCategoryRepository struct {
     repository.CategoryRepository
 }
 
-func (instance *paddingCategoryRepository) FindById(ctx context.Context, id string) (*entity.Category, bool, error) {
-    return instance.CategoryRepository.FindById(ctx, strings.TrimRight(id, " "))
+func (instance *paddingCategoryRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Category, bool, error) {
+    return instance.CategoryRepository.FindById(runtimeInstance, strings.TrimRight(id, " "))
 }
 
 func TestCategoryService_FindByIdAnswersAPaddedIdentifierAsAbsentAndCachesNothingUnderIt(t *testing.T) {
@@ -54,7 +54,7 @@ func TestCategoryService_RefusesToDeleteACategoryAProductSitsIn(t *testing.T) {
         t.Fatalf("build the category repository: %v", categoryErr)
     }
 
-    if createErr := categoryRepository.Create(context.Background(), entity.NewCategory("cat-empty", "Empty")); nil != createErr {
+    if createErr := categoryRepository.Create(exampleTestRuntime(), entity.NewCategory("cat-empty", "Empty")); nil != createErr {
         t.Fatalf("create the empty category: %v", createErr)
     }
 
@@ -64,7 +64,7 @@ func TestCategoryService_RefusesToDeleteACategoryAProductSitsIn(t *testing.T) {
         t.Fatalf("the delete of a used category answered deleted=%v err=%v", deleted, deleteErr)
     }
 
-    if _, found, _ := categoryRepository.FindById(context.Background(), "cat-1"); false == found {
+    if _, found, _ := categoryRepository.FindById(exampleTestRuntime(), "cat-1"); false == found {
         t.Fatalf("a refused delete removed the category")
     }
 
@@ -87,7 +87,7 @@ func TestCategoryService_RefusesToDeleteAPaddedIdentifierOfACategoryAProductSits
         t.Fatalf("the delete of a padded used category answered deleted=%v err=%v", deleted, deleteErr)
     }
 
-    if _, found, _ := categoryRepository.FindById(context.Background(), "cat-1"); false == found {
+    if _, found, _ := categoryRepository.FindById(exampleTestRuntime(), "cat-1"); false == found {
         t.Fatalf("a refused delete removed the category")
     }
 }
@@ -123,7 +123,7 @@ type refusingUpdateCategoryRepository struct {
     repository.CategoryRepository
 }
 
-func (instance *refusingUpdateCategoryRepository) Update(ctx context.Context, category *entity.Category) (bool, error) {
+func (instance *refusingUpdateCategoryRepository) Update(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (bool, error) {
     return false, errors.New("the database refused the update")
 }
 
@@ -143,14 +143,14 @@ func TestCategoryService_ARefusedUpdateLeavesTheStoredEntityUntouched(t *testing
 
     categoryService := NewCategoryService(&refusingUpdateCategoryRepository{CategoryRepository: categoryRepository}, productRepository, catalogue.cache, melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}))
 
-    before, _, _ := categoryRepository.FindById(context.Background(), "cat-1")
+    before, _, _ := categoryRepository.FindById(exampleTestRuntime(), "cat-1")
     name := before.Name
 
     if _, _, updateErr := categoryService.Update(catalogue.runtime, "cat-1", "Renamed"); nil == updateErr {
         t.Fatalf("expected the refused update answered")
     }
 
-    stored, _, _ := categoryRepository.FindById(context.Background(), "cat-1")
+    stored, _, _ := categoryRepository.FindById(exampleTestRuntime(), "cat-1")
     if name != stored.Name {
         t.Fatalf("expected the stored category untouched by the refused update, got %q", stored.Name)
     }
@@ -160,11 +160,15 @@ type slowCategoryRepository struct {
     repository.CategoryRepository
 }
 
-func (instance *slowCategoryRepository) All(ctx context.Context) ([]*entity.Category, error) {
+func (instance *slowCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
-func (instance *slowCategoryRepository) FindById(ctx context.Context, id string) (*entity.Category, bool, error) {
+func (instance *slowCategoryRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Category, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 
@@ -188,22 +192,28 @@ type actorRecordingCategoryRepository struct {
     actorList []string
 }
 
-func (instance *actorRecordingCategoryRepository) Create(ctx context.Context, category *entity.Category) error {
+func (instance *actorRecordingCategoryRepository) Create(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) error {
+    ctx := runtimeInstance.Context()
+
     instance.actorList = append(instance.actorList, persistence.ActorFromContext(ctx))
 
-    return instance.CategoryRepository.Create(ctx, category)
+    return instance.CategoryRepository.Create(runtimeInstance, category)
 }
 
-func (instance *actorRecordingCategoryRepository) Update(ctx context.Context, category *entity.Category) (bool, error) {
+func (instance *actorRecordingCategoryRepository) Update(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (bool, error) {
+    ctx := runtimeInstance.Context()
+
     instance.actorList = append(instance.actorList, persistence.ActorFromContext(ctx))
 
-    return instance.CategoryRepository.Update(ctx, category)
+    return instance.CategoryRepository.Update(runtimeInstance, category)
 }
 
-func (instance *actorRecordingCategoryRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *actorRecordingCategoryRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    ctx := runtimeInstance.Context()
+
     instance.actorList = append(instance.actorList, persistence.ActorFromContext(ctx))
 
-    return instance.CategoryRepository.DeleteById(ctx, id)
+    return instance.CategoryRepository.DeleteById(runtimeInstance, id)
 }
 
 func TestCategoryService_WritesUnderTheWriteContext(t *testing.T) {

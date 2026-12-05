@@ -576,7 +576,7 @@ func TestRateRefreshServiceRefresh_ADatelessReadingAheadDoesNotPinTheCatalogue(t
         t.Fatalf("the first reading failed: %v", err)
     }
 
-    held, _, _ := currencyService.currencyRepository.FindById(context.Background(), "cur-usd")
+    held, _, _ := currencyService.currencyRepository.FindById(exampleTestRuntime(), "cur-usd")
     if false == held.ProviderRateAsOf.Equal(time.Date(2026, time.September, 8, 9, 4, 0, 0, time.UTC)) || false == held.RateAsOf.Equal(time.Date(2026, time.September, 8, 9, 0, 0, 0, time.UTC)) {
         t.Errorf("the reading was stored at %s on this clock and %s as stamped, wanted the arrival and the stamp as it came", held.RateAsOf, held.ProviderRateAsOf)
     }
@@ -608,7 +608,7 @@ func TestRateRefreshServiceRefresh_AdmitsAReplayThatKeptItsDateInsideTheSkew(t *
         t.Fatalf("the replay inside the skew reported %+v, %v; the bound admits it", outcome, err)
     }
 
-    held, _, _ := currencyService.currencyRepository.FindById(context.Background(), "cur-usd")
+    held, _, _ := currencyService.currencyRepository.FindById(exampleTestRuntime(), "cur-usd")
     if 1.3 != held.Rate || false == held.ProviderRateAsOf.Equal(time.Date(2026, time.September, 8, 8, 56, 0, 0, time.UTC)) {
         t.Errorf("the replay left cur-usd at %v stamped %s, wanted 1.3 under its own stamp", held.Rate, held.ProviderRateAsOf)
     }
@@ -630,7 +630,7 @@ func TestRateRefreshServiceRefresh_AdmitsADatelessReplayFromTheLeadWindow(t *tes
         t.Fatalf("the dateless replay from the lead window reported %+v, %v; the arrival order admits it", outcome, err)
     }
 
-    held, _, _ := currencyService.currencyRepository.FindById(context.Background(), "cur-usd")
+    held, _, _ := currencyService.currencyRepository.FindById(exampleTestRuntime(), "cur-usd")
     if 1.3 != held.Rate || false == held.ProviderRateAsOf.Equal(time.Date(2026, time.September, 8, 9, 3, 0, 0, time.UTC)) {
         t.Errorf("the replay left cur-usd at %v stamped %s, wanted 1.3 under its own stamp", held.Rate, held.ProviderRateAsOf)
     }
@@ -764,12 +764,12 @@ type vanishingCurrencyRepository struct {
     vanishedId string
 }
 
-func (instance *vanishingCurrencyRepository) FindById(ctx context.Context, id string) (*entity.Currency, bool, error) {
+func (instance *vanishingCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Currency, bool, error) {
     if id == instance.vanishedId {
         return nil, false, nil
     }
 
-    return instance.CurrencyRepository.FindById(ctx, id)
+    return instance.CurrencyRepository.FindById(runtimeInstance, id)
 }
 
 func TestRateRefreshServiceRefresh_CountsACurrencyDeletedInsideTheRunAsSkipped(t *testing.T) {
@@ -827,15 +827,15 @@ type microsecondCurrencyRepository struct {
     repository.CurrencyRepository
 }
 
-func (instance *microsecondCurrencyRepository) Update(ctx context.Context, currency *entity.Currency) (bool, error) {
+func (instance *microsecondCurrencyRepository) Update(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (bool, error) {
     stored := *currency
     stored.RateAsOf = stored.RateAsOf.Truncate(time.Microsecond)
 
-    return instance.CurrencyRepository.Update(ctx, &stored)
+    return instance.CurrencyRepository.Update(runtimeInstance, &stored)
 }
 
-func (instance *microsecondCurrencyRepository) UpdateQuote(ctx context.Context, id string, quote entity.RateQuote) (bool, error) {
-    return instance.CurrencyRepository.UpdateQuote(ctx, id, entity.NewRateQuote(quote.Rate, quote.AsOf.Truncate(time.Microsecond), quote.ProviderAsOf.Truncate(time.Microsecond)))
+func (instance *microsecondCurrencyRepository) UpdateQuote(runtimeInstance melodycontainercontract.Runtime, id string, quote entity.RateQuote) (bool, error) {
+    return instance.CurrencyRepository.UpdateQuote(runtimeInstance, id, entity.NewRateQuote(quote.Rate, quote.AsOf.Truncate(time.Microsecond), quote.ProviderAsOf.Truncate(time.Microsecond)))
 }
 
 /* time.Now() serialises nine decimals and the column holds six */
@@ -988,7 +988,9 @@ type cancelingCurrencyRepository struct {
     cancel context.CancelFunc
 }
 
-func (instance *cancelingCurrencyRepository) All(ctx context.Context) ([]*entity.Currency, error) {
+func (instance *cancelingCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Currency, error) {
+    ctx := runtimeInstance.Context()
+
     instance.cancel()
 
     return nil, waitForTheCallerContext(ctx)

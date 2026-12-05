@@ -47,7 +47,7 @@ func newRecordingUserRepository(users ...*entity.User) *recordingUserRepository 
     return &recordingUserRepository{users: stored}
 }
 
-func (instance *recordingUserRepository) All(ctx context.Context) ([]*entity.User, error) {
+func (instance *recordingUserRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.User, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -66,7 +66,7 @@ func (instance *recordingUserRepository) All(ctx context.Context) ([]*entity.Use
     return result, nil
 }
 
-func (instance *recordingUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
+func (instance *recordingUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -80,7 +80,7 @@ func (instance *recordingUserRepository) FindById(ctx context.Context, id string
     return &copied, true, nil
 }
 
-func (instance *recordingUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *recordingUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -102,7 +102,7 @@ func (instance *recordingUserRepository) refuseWrites(writeErr error) {
     instance.writeRefusal = writeErr
 }
 
-func (instance *recordingUserRepository) Create(ctx context.Context, user *entity.User) error {
+func (instance *recordingUserRepository) Create(runtimeInstance melodycontainercontract.Runtime, user *entity.User) error {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -202,7 +202,7 @@ func (instance *recordingUserRepository) DeleteById(runtimeInstance melodycontai
 func (instance *recordingUserRepository) storedRoles(t *testing.T, id string) []string {
     t.Helper()
 
-    user, exists, err := instance.FindById(context.Background(), id)
+    user, exists, err := instance.FindById(exampleTestRuntime(), id)
     if nil != err {
         t.Fatalf("the repository refused the read: %v", err)
     }
@@ -574,7 +574,7 @@ func editor(id string) *entity.User {
 func (instance *recordingUserRepository) stored(t *testing.T, id string) *entity.User {
     t.Helper()
 
-    user, exists, err := instance.FindById(context.Background(), id)
+    user, exists, err := instance.FindById(exampleTestRuntime(), id)
     if nil != err || false == exists {
         t.Fatalf("the repository no longer holds %q (err %v)", id, err)
     }
@@ -611,15 +611,21 @@ func waitForTheCallerContext(ctx context.Context) error {
     }
 }
 
-func (instance *slowUserRepository) All(ctx context.Context) ([]*entity.User, error) {
+func (instance *slowUserRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.User, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
-func (instance *slowUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
+func (instance *slowUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 
-func (instance *slowUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *slowUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 

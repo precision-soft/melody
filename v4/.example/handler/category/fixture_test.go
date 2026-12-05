@@ -111,7 +111,6 @@ func newCategoryDoorFixture(t *testing.T) *categoryDoorFixture {
         },
         melodycontainer.RegisterOptions{},
     )
-    /* the dispatcher resolves the logger for every dispatch */
     melodycontainer.MustRegister(
         containerInstance,
         melodylogging.ServiceLogger,
@@ -201,7 +200,7 @@ func (instance *categoryDoorFixture) call(
 func (instance *categoryDoorFixture) stored(t *testing.T, id string) (*entity.Category, bool) {
     t.Helper()
 
-    category, found, findErr := instance.categoryRepository.FindById(context.Background(), id)
+    category, found, findErr := instance.categoryRepository.FindById(instance.runtimeFor(), id)
     if nil != findErr {
         t.Fatalf("read category %s: %v", id, findErr)
     }

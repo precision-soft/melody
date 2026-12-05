@@ -23,7 +23,6 @@ import (
 
 func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) {
     accessControl := melodysecurity.NewAccessControl([]melodysecurity.AccessControlRule{
-        /* MELODY_STATIC_INDEX_FILE makes "/" and "/index.html" one page, opened by exact rules so nothing beside them turns public */
         melodyaccesscontrol.NewExactRule("/", melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
@@ -33,7 +32,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewExactRule(route.LoginPagePattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
-        /* the firewall serves the doors ahead of these rules; they keep a GET on a door's path an ordinary 404 rather than a sign-in redirect */
+        /* the firewall serves the doors ahead of these rules; they keep a GET on a door's path a 404 rather than a sign-in redirect */
         melodyaccesscontrol.NewExactRule(route.LoginDoorPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
@@ -49,7 +48,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewRegexRule("^/favicon", melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
-        /* public for the locales the greeting is served in and nothing else: an unlisted locale matches no route, so it falls to the catch-all rather than to a public not-found */
         melodyaccesscontrol.NewRegexRule(i18nGreetingPublicPattern(), melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
@@ -63,19 +61,16 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewExactRule("/openapi.json", melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
-        /* the platform check holds the distributed lock for its whole timeout and runs three object-storage operations per call, so it carries the reader requirement; public, an anonymous caller could spend the lock and the bucket's request budget with one GET */
+        /* not public: each call holds the distributed lock and spends the bucket's request budget */
         melodyaccesscontrol.NewRegexRule("^/platform/check", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        /* a dispatch sends one mail per call through a backend the process does not own, so it takes the write role */
         melodyaccesscontrol.NewRegexRule("^/messagebus/dispatch", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
-        /* the enrollment door binds a second factor to an account and returns its secret, and the verification door reads the answer back; behind an authenticated role the account is the caller's own token, so nobody can bind a factor to another account */
         melodyaccesscontrol.NewRegexRule("^/twofactor", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        /* the outbox and storage doors write to three backends, behind the write role; the status read shares the prefix and the role */
         melodyaccesscontrol.NewRegexRule("^/outbox", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
@@ -83,7 +78,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
             Attributes: []string{entity.RoleEditor},
         }),
 
-        /* publishing injects a frame into every stream open across the cluster, so it takes the write role; streaming carries the catalog writes, so it takes an authenticated reader; both handlers gate the topic on top */
         melodyaccesscontrol.NewSegmentPrefixRule(route.EventsPublishPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
@@ -91,7 +85,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
             Attributes: []string{entity.RoleUser},
         }),
 
-        /* the websocket door carries the catalogue topic's role, the least any topic of the application takes; a topic that takes more, the user directory's, is gated per connection by StreamTopicGateMiddleware */
         melodyaccesscontrol.NewRegexRule("^/ws", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
@@ -99,7 +92,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewSegmentPrefixRule(route.ProductsPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
-        /* the category writes carry the editor's requirement ahead of the listing's rule, which would otherwise claim them for any user */
+        /* ahead of the listing's rule, which would otherwise claim them for any user */
         melodyaccesscontrol.NewSegmentPrefixRule(route.CategoriesApiCreatePrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
@@ -112,7 +105,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewSegmentPrefixRule(route.CategoriesPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        /* the currency writes are catalogue data, as the products are, so they carry the editor's requirement; they stand before the listing's rule, which would otherwise claim them for any user */
+        /* ahead of the listing's rule, which would otherwise claim them for any user */
         melodyaccesscontrol.NewSegmentPrefixRule(route.CurrenciesApiCreatePrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
@@ -125,7 +118,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewSegmentPrefixRule(route.CurrenciesPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        /* the archive of catalogue readings carries the requirement of the catalogue listings, stated here rather than inherited from the catch-all, which can move */
         melodyaccesscontrol.NewSegmentPrefixRule(route.ReportsPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
@@ -170,7 +162,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         },
     )
 
-    /* internal-auth (HMAC) firewall: stateless and overrideOnly, so the machine door's whole policy is its one rule granting the service role every path under /internal */
     builder.AddFirewall(
         "internal",
         melodysecurity.NewSegmentPrefixMatcher(route.InternalPrefix),
@@ -192,7 +183,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         },
     )
 
-    /* the token firewall's bearer source is decorated with switch-user impersonation: an admin holding ROLE_ALLOWED_TO_SWITCH can act as another user by sending X-Switch-User, and the resulting token authorizes as the target while keeping the admin readable (and auditable) as the impersonator. */
     builder.AddFirewall(
         "token",
         melodysecurity.NewSegmentPrefixMatcher(route.SecurePrefix),
@@ -205,7 +195,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         },
     )
 
-    /* the device firewall honours a token only while the account it names exists, with that account's current roles (see deviceAccountEnricher) */
     builder.AddFirewall(
         "deviceToken",
         melodysecurity.NewSegmentPrefixMatcher(route.DevicePrefix),
@@ -225,7 +214,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodysecurity.NewPathPrefixMatcher("/"),
         melodysecurity.NewResolverTokenSource(security.SessionTokenResolver(sessionUserLookup), melodysecurity.ResolverTokenSourceConfig{}),
         melodysecurityconfig.FirewallConfig{
-            /* the sign-in and the csrf token route spend the same per-address budget as the nomenclature's writes: a password guessed in a loop is refused with 429 once the budget runs out, whichever replica each guess reaches. Both doors are exposed to the route manifest, since the frontend resolves their urls by name. */
             Login: melodysecurityconfig.LoginConfig{
                 Path:          route.LoginDoorPattern,
                 Name:          route.LoginDoorName,
@@ -245,7 +233,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
                 Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic),
                 Handler:    security.NewSessionLogoutHandler(),
             },
-            /* the default origin mode checks every unsafe request riding the session; the token route serves a client that renders no page */
             Csrf: melodysecurityconfig.FirewallCsrfConfig{
                 TokenPath: route.CsrfTokenPattern,
                 TokenName: route.CsrfTokenName,
@@ -256,17 +243,16 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
 
 var _ melodyapplication.SecurityModule = (*Module)(nil)
 
-/* sessionUserLookup reads the account through the repository, under the runtime's context: the user service answers usernames from its cache, and the session's authority must not outlive a change the cache has not dropped yet. */
+/* the repository, not the cache: the session's authority must not outlive a change the cache has not dropped */
 func sessionUserLookup(runtimeInstance melodycontainercontract.Runtime, userId string) (*entity.User, bool, error) {
     userRepository, resolveErr := melodyruntime.FromRuntime[repository.UserRepository](runtimeInstance, repository.ServiceUserRepository)
     if nil != resolveErr {
         return nil, false, resolveErr
     }
 
-    return userRepository.FindById(runtimeInstance.Context(), userId)
+    return userRepository.FindById(runtimeInstance, userId)
 }
 
-/* i18nGreetingPublicPattern opens the i18n prefix under each locale the greeting route serves, spelled from the route's own list so the rule and the route cannot drift apart */
 func i18nGreetingPublicPattern() string {
     quotedLocaleList := make([]string, 0, len(route.I18nGreetingLocaleList()))
     for _, locale := range route.I18nGreetingLocaleList() {
@@ -279,11 +265,9 @@ func i18nGreetingPublicPattern() string {
 const (
     metricsPath = "/metrics"
 
-    /* metricsScraperRole is the one role the metrics credential carries: it reads the exposition and nothing else */
     metricsScraperRole = "ROLE_MONITOR"
 )
 
-/* metricsAccessAttribute is what /metrics requires: the scraper's role when a metrics token is configured, public otherwise */
 func (instance *Module) metricsAccessAttribute() string {
     if "" == instance.metricsToken {
         return melodysecuritycontract.AttributePublicAccess
@@ -294,7 +278,7 @@ func (instance *Module) metricsAccessAttribute() string {
 
 const metricsBearerPrefix = "Bearer "
 
-/* registerMetricsFirewall declares the stateless door the scraper authenticates on: prometheus 2.x presents a credential only as an Authorization header, so the door reads Authorization and accepts exactly Bearer followed by the configured token, as the scraper named prometheus holding the scraper role. It is registered before "main", since matching is first-registered-wins and "main" matches every path; a missing or wrong credential authenticates as nobody and the json entry point answers 401. An empty token leaves the door unwired and /metrics public. */
+/* registered before "main", since matching is first-registered-wins and "main" matches every path */
 func (instance *Module) registerMetricsFirewall(builder *melodysecurityconfig.Builder) {
     if "" == instance.metricsToken {
         return
@@ -322,7 +306,6 @@ func (instance *Module) registerMetricsFirewall(builder *melodysecurityconfig.Bu
     )
 }
 
-/* internalNonceGuard is the replay guard of the internal firewall: on redis every replica remembers the nonces every other one accepted, so an envelope accepted by one is refused by all; without redis the source keeps its in-process guard, which a single process is. The envelope horizon bounds how long a nonce is remembered. */
 func (instance *Module) internalNonceGuard() melodysecuritycontract.NonceGuard {
     if false == instance.redisConfigured() {
         return nil

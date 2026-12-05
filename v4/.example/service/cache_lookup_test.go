@@ -22,11 +22,11 @@ type countingUserRepository struct {
     lookups int
 }
 
-func (instance *countingUserRepository) All(ctx context.Context) ([]*entity.User, error) {
+func (instance *countingUserRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.User, error) {
     return nil, nil
 }
 
-func (instance *countingUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
+func (instance *countingUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -35,7 +35,7 @@ func (instance *countingUserRepository) FindById(ctx context.Context, id string)
     return nil, false, nil
 }
 
-func (instance *countingUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *countingUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -44,7 +44,7 @@ func (instance *countingUserRepository) FindByUsername(ctx context.Context, user
     return nil, false, nil
 }
 
-func (instance *countingUserRepository) Create(ctx context.Context, user *entity.User) error {
+func (instance *countingUserRepository) Create(runtimeInstance melodycontainercontract.Runtime, user *entity.User) error {
     return nil
 }
 

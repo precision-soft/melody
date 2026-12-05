@@ -1,7 +1,6 @@
 package repository
 
 import (
-    "context"
     "fmt"
     "strings"
     "sync"
@@ -10,7 +9,6 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
-/* newInMemoryUserRepository starts from the example's accounts when seedsAccounts says so (see persistence.CatalogStorage.WithAccountSeed) and empty otherwise */
 func newInMemoryUserRepository(seedsAccounts bool) UserRepository {
     if false == seedsAccounts {
         return &inMemoryUserRepository{users: []*entity.User{}}
@@ -29,19 +27,26 @@ func newInMemoryUserRepository(seedsAccounts bool) UserRepository {
 type inMemoryUserRepository struct {
     mutex sync.RWMutex
     users []*entity.User
-    /* mintFloor is the highest identifier this repository ever stored, see raisedFloor */
     mintFloor string
 }
 
-/* the slice is a shallow copy: the entity pointers stay shared with the repository, so a caller that mutates an entity in place bypasses the lock */
-func (instance *inMemoryUserRepository) All(ctx context.Context) ([]*entity.User, error) {
+/* a shallow copy: the entity pointers stay shared with the repository */
+func (instance *inMemoryUserRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.User, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
     return append([]*entity.User{}, instance.users...), nil
 }
 
-func (instance *inMemoryUserRepository) Create(ctx context.Context, user *entity.User) error {
+func (instance *inMemoryUserRepository) Create(runtimeInstance melodycontainercontract.Runtime, user *entity.User) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -63,7 +68,6 @@ func (instance *inMemoryUserRepository) Create(ctx context.Context, user *entity
         user.Id = nextUserId(append(instance.identifierListLocked(), instance.mintFloor))
     }
 
-    /* an occupied id is refused, as in the sibling repositories, since a second row under it could be neither read nor removed by id */
     if _, occupied := instance.findByIdLocked(user.Id); true == occupied {
         return ErrIdAlreadyExists
     }
@@ -74,7 +78,6 @@ func (instance *inMemoryUserRepository) Create(ctx context.Context, user *entity
     return nil
 }
 
-/* Update lays the change over a copy of the stored account under the repository's mutex, the stored value being shared with every reader. */
 func (instance *inMemoryUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change UserChange, guard UserGuard) (*entity.User, *entity.User, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.Update"); nil != refuseErr {
         return nil, nil, refuseErr
@@ -122,7 +125,6 @@ func (instance *inMemoryUserRepository) Update(runtimeInstance melodycontainerco
     return nil, nil, nil
 }
 
-/* GrantRole appends under the repository's mutex onto a copy of the stored account, since the stored value is shared with every reader. */
 func (instance *inMemoryUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, GrantRoleOutcome, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.GrantRole"); nil != refuseErr {
         return nil, GrantRoleAccountAbsent, refuseErr
@@ -195,7 +197,11 @@ func (instance *inMemoryUserRepository) DeleteById(runtimeInstance melodycontain
     return nil, nil
 }
 
-func (instance *inMemoryUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
+func (instance *inMemoryUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
@@ -218,7 +224,11 @@ func (instance *inMemoryUserRepository) findByIdLocked(id string) (*entity.User,
     return nil, false
 }
 
-func (instance *inMemoryUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *inMemoryUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.FindByUsername"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 

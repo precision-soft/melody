@@ -98,7 +98,7 @@ func TestGrantRoleCommandRefusesARoleCarryingAComma(t *testing.T) {
 func storedRoles(t *testing.T, fixture *commandFixture, username string) []string {
     t.Helper()
 
-    user, found, findErr := fixture.userRepository.FindByUsername(context.Background(), username)
+    user, found, findErr := fixture.userRepository.FindByUsername(exampleTestRuntime(), username)
     if nil != findErr {
         t.Fatalf("find %q: %v", username, findErr)
     }
@@ -184,7 +184,7 @@ func TestGrantRoleCommandRefusesARoleTheApplicationDoesNotKnow(t *testing.T) {
 func TestGrantRoleCommandGrantsThroughTheRepositorysAtomicDoor(t *testing.T) {
     fixture := newCommandFixture(t)
 
-    account, _, _ := fixture.userRepository.FindByUsername(context.Background(), "user")
+    account, _, _ := fixture.userRepository.FindByUsername(exampleTestRuntime(), "user")
 
     _, outcome, grantErr := fixture.userRepository.GrantRole(exampleTestRuntime(), account.Id, entity.RoleEditor)
     if nil != grantErr || repository.GrantRoleGranted != outcome {
@@ -215,7 +215,7 @@ func TestGrantRoleCommandGrantsARoleTheCachedReadWronglySaysIsHeld(t *testing.T)
     fixture := newCommandFixture(t)
     userService := fixture.lazyUserService()
 
-    account, _, _ := fixture.userRepository.FindByUsername(context.Background(), "user")
+    account, _, _ := fixture.userRepository.FindByUsername(exampleTestRuntime(), "user")
     if _, _, grantErr := fixture.userRepository.GrantRole(exampleTestRuntime(), account.Id, entity.RoleEditor); nil != grantErr {
         t.Fatalf("seed the editor role: %v", grantErr)
     }
@@ -239,7 +239,7 @@ func TestGrantRoleCommandGrantsARoleTheCachedReadWronglySaysIsHeld(t *testing.T)
 func TestGrantRoleCommandReportsTheRepositorysAlreadyHeld(t *testing.T) {
     fixture := newCommandFixture(t)
 
-    account, _, _ := fixture.userRepository.FindByUsername(context.Background(), "user")
+    account, _, _ := fixture.userRepository.FindByUsername(exampleTestRuntime(), "user")
     if _, _, grantErr := fixture.userRepository.GrantRole(exampleTestRuntime(), account.Id, entity.RoleEditor); nil != grantErr {
         t.Fatalf("seed the editor role: %v", grantErr)
     }

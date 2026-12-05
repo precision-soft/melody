@@ -21,7 +21,7 @@ func renderedUserByUsernameQuery(t *testing.T, wanted string) string {
 
     repositoryInstance := &bunUserRepository{database: newRenderingDatabase()}
 
-    return repositoryInstance.userByUsernameQuery(&userRow{}, wanted).String()
+    return userByUsernameQuery(repositoryInstance.database, &userRow{}, wanted).String()
 }
 
 func renderedUsernameTakenByAnotherQuery(t *testing.T, wanted string, excludedId string) string {

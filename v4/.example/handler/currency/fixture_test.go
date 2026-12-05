@@ -111,7 +111,6 @@ func newCurrencyDoorFixture(t *testing.T) *currencyDoorFixture {
         },
         melodycontainer.RegisterOptions{},
     )
-    /* the dispatcher resolves the logger for every dispatch */
     melodycontainer.MustRegister(
         containerInstance,
         melodylogging.ServiceLogger,
@@ -201,7 +200,7 @@ func (instance *currencyDoorFixture) call(
 func (instance *currencyDoorFixture) stored(t *testing.T, id string) (*entity.Currency, bool) {
     t.Helper()
 
-    currency, found, findErr := instance.currencyRepository.FindById(context.Background(), id)
+    currency, found, findErr := instance.currencyRepository.FindById(instance.runtimeFor(), id)
     if nil != findErr {
         t.Fatalf("read currency %s: %v", id, findErr)
     }
@@ -220,7 +219,7 @@ func decodeBody(t *testing.T, body string, target any) {
 func (instance *currencyDoorFixture) holdingCode(t *testing.T, code string) []string {
     t.Helper()
 
-    currencies, listErr := instance.currencyRepository.All(context.Background())
+    currencies, listErr := instance.currencyRepository.All(instance.runtimeFor())
     if nil != listErr {
         t.Fatalf("list currencies: %v", listErr)
     }

@@ -26,11 +26,11 @@ type stubJournalRepository struct {
     appendErr error
 }
 
-func (instance *stubJournalRepository) Append(ctx context.Context, entry *repository.CatalogJournalEntry) (*repository.CatalogJournalEntry, error) {
+func (instance *stubJournalRepository) Append(runtimeInstance melodycontainercontract.Runtime, entry *repository.CatalogJournalEntry) (*repository.CatalogJournalEntry, error) {
     return entry, instance.appendErr
 }
 
-func (instance *stubJournalRepository) AppendBatch(ctx context.Context, entryList []*repository.CatalogJournalEntry) error {
+func (instance *stubJournalRepository) AppendBatch(runtimeInstance melodycontainercontract.Runtime, entryList []*repository.CatalogJournalEntry) error {
     if nil != instance.appendErr {
         return instance.appendErr
     }
@@ -42,11 +42,11 @@ func (instance *stubJournalRepository) AppendBatch(ctx context.Context, entryLis
     return nil
 }
 
-func (instance *stubJournalRepository) Latest(ctx context.Context, limit int) ([]*repository.CatalogJournalEntry, error) {
+func (instance *stubJournalRepository) Latest(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*repository.CatalogJournalEntry, error) {
     return nil, nil
 }
 
-func (instance *stubJournalRepository) Count(ctx context.Context) (int, error) {
+func (instance *stubJournalRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
     return 0, nil
 }
 
@@ -56,7 +56,9 @@ func newTestTrail(journalRepository repository.CatalogJournalRepository, request
     trail, buildErr := NewRequestReportTrail(
         melodyhttp.NewRequestContext(requestId, time.Unix(0, 0)),
         NewReportFormatter(),
-        func(ctx context.Context) (repository.CatalogJournalRepository, error) { return journalRepository, nil },
+        func(ctx context.Context) (repository.CatalogJournalRepository, melodycontainercontract.Runtime, error) {
+            return journalRepository, exampleTestRuntimeUnder(ctx), nil
+        },
         melodyclock.NewFrozenClock(time.Unix(1700000000, 0).UTC()),
     )
     if nil != buildErr {
@@ -89,7 +91,7 @@ func TestRequestReportTrailFlushesOneBatchStampedWithTheRequest(t *testing.T) {
     trail.Record("editor", repository.CatalogJournalActionCreated, "product", "prod-1")
     trail.Record("editor", repository.CatalogJournalActionDeleted, "product", "prod-2")
 
-    if flushErr := trail.Flush(context.Background()); nil != flushErr {
+    if flushErr := trail.Flush(exampleTestRuntime()); nil != flushErr {
         t.Fatalf("flush: %v", flushErr)
     }
 
@@ -119,10 +121,10 @@ func TestRequestReportTrailFlushIsIdempotent(t *testing.T) {
 
     trail.Record("editor", repository.CatalogJournalActionCreated, "product", "prod-1")
 
-    if flushErr := trail.Flush(context.Background()); nil != flushErr {
+    if flushErr := trail.Flush(exampleTestRuntime()); nil != flushErr {
         t.Fatalf("first flush: %v", flushErr)
     }
-    if flushErr := trail.Flush(context.Background()); nil != flushErr {
+    if flushErr := trail.Flush(exampleTestRuntime()); nil != flushErr {
         t.Fatalf("second flush: %v", flushErr)
     }
     if closeErr := trail.CloseWithContext(t.Context()); nil != closeErr {
@@ -138,7 +140,7 @@ func TestRequestReportTrailFlushOfAnEmptyTrailTouchesNothing(t *testing.T) {
     journalRepository := &stubJournalRepository{}
     trail := newTestTrail(journalRepository, "request-3")
 
-    if flushErr := trail.Flush(context.Background()); nil != flushErr {
+    if flushErr := trail.Flush(exampleTestRuntime()); nil != flushErr {
         t.Fatalf("flush: %v", flushErr)
     }
 
@@ -153,7 +155,7 @@ func TestRequestReportTrailKeepsEntriesStagedWhenTheFlushFails(t *testing.T) {
 
     trail.Record("editor", repository.CatalogJournalActionCreated, "product", "prod-1")
 
-    if flushErr := trail.Flush(context.Background()); nil == flushErr {
+    if flushErr := trail.Flush(exampleTestRuntime()); nil == flushErr {
         t.Fatalf("expected the flush to report the failure")
     }
 
@@ -338,19 +340,19 @@ func assignCachedTestValues(keys []string, target any, values map[string]any) er
 
 type emptyProductRepository struct{}
 
-func (instance *emptyProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+func (instance *emptyProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
     return []*entity.Product{}, nil
 }
 
-func (instance *emptyProductRepository) FindById(ctx context.Context, id string) (*entity.Product, bool, error) {
+func (instance *emptyProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
     return nil, false, nil
 }
 
-func (instance *emptyProductRepository) Create(ctx context.Context, product *entity.Product) error {
+func (instance *emptyProductRepository) Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) error {
     return nil
 }
 
-func (instance *emptyProductRepository) Update(ctx context.Context, product *entity.Product) (bool, error) {
+func (instance *emptyProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
     return false, nil
 }
 
@@ -358,7 +360,7 @@ func (instance *emptyProductRepository) DeleteById(runtimeInstance melodycontain
     return false, nil
 }
 
-func (instance *emptyProductRepository) CategorizedIn(ctx context.Context, categoryId string) (bool, error) {
+func (instance *emptyProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (bool, error) {
     return false, nil
 }
 
@@ -366,7 +368,7 @@ func (instance *emptyProductRepository) HoldingReferences(action func() error) e
     return action()
 }
 
-func (instance *emptyProductRepository) PricedIn(ctx context.Context, currencyId string) (bool, error) {
+func (instance *emptyProductRepository) PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (bool, error) {
     return false, nil
 }
 
@@ -432,7 +434,7 @@ type recordingReadingRepository struct {
     countFail error
 }
 
-func (instance *recordingReadingRepository) Append(ctx context.Context, reading *repository.CatalogReadingRecord) error {
+func (instance *recordingReadingRepository) Append(runtimeInstance melodycontainercontract.Runtime, reading *repository.CatalogReadingRecord) error {
     if nil != instance.failWith {
         return instance.failWith
     }
@@ -449,7 +451,7 @@ func (instance *recordingReadingRepository) Append(ctx context.Context, reading 
     return nil
 }
 
-func (instance *recordingReadingRepository) Recent(ctx context.Context, limit int) ([]*repository.CatalogReadingRecord, error) {
+func (instance *recordingReadingRepository) Recent(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*repository.CatalogReadingRecord, error) {
     if 0 >= limit {
         return []*repository.CatalogReadingRecord{}, nil
     }
@@ -466,7 +468,7 @@ func (instance *recordingReadingRepository) Recent(ctx context.Context, limit in
     return reversed, nil
 }
 
-func (instance *recordingReadingRepository) Count(ctx context.Context) (int, error) {
+func (instance *recordingReadingRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
     if nil != instance.countFail {
         return 0, instance.countFail
     }
@@ -641,7 +643,7 @@ func TestRecentReadingsAnswersTheArchive(t *testing.T) {
     reportService, runtimeInstance := newReportServiceWithArchive(t, clockInstance, cacheInstance, archive)
 
     for index := 0; 3 > index; index++ {
-        _ = archive.Append(context.Background(), &repository.CatalogReadingRecord{
+        _ = archive.Append(exampleTestRuntime(), &repository.CatalogReadingRecord{
             TakenAt:  takenAt.Add(time.Duration(index) * time.Second),
             Headline: "catalog",
             Payload:  "products=1",
@@ -795,10 +797,10 @@ func TestRequestReportTrail_FlushWithNoEntriesResolvesNothing(t *testing.T) {
     trail, buildErr := NewRequestReportTrail(
         melodyhttp.NewRequestContext("request-empty", time.Unix(0, 0)),
         NewReportFormatter(),
-        func(ctx context.Context) (repository.CatalogJournalRepository, error) {
+        func(ctx context.Context) (repository.CatalogJournalRepository, melodycontainercontract.Runtime, error) {
             resolutions++
 
-            return nil, errors.New("the journal cannot be built")
+            return nil, nil, errors.New("the journal cannot be built")
         },
         melodyclock.NewFrozenClock(time.Unix(1700000000, 0).UTC()),
     )
@@ -806,12 +808,12 @@ func TestRequestReportTrail_FlushWithNoEntriesResolvesNothing(t *testing.T) {
         t.Fatalf("build the trail: %v", buildErr)
     }
 
-    if flushErr := trail.Flush(context.Background()); nil != flushErr || 0 != resolutions {
+    if flushErr := trail.Flush(exampleTestRuntime()); nil != flushErr || 0 != resolutions {
         t.Fatalf("expected an empty trail to resolve nothing, got %v after %d resolutions", flushErr, resolutions)
     }
 
     trail.Record("editor", repository.CatalogJournalActionCreated, "product", "prod-1")
-    if flushErr := trail.Flush(context.Background()); nil == flushErr || 1 != resolutions {
+    if flushErr := trail.Flush(exampleTestRuntime()); nil == flushErr || 1 != resolutions {
         t.Fatalf("expected a trail holding an entry to resolve the journal once and answer its failure, got %v after %d", flushErr, resolutions)
     }
 }
@@ -826,7 +828,9 @@ type stalledProductRepository struct {
     emptyProductRepository
 }
 
-func (instance *stalledProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+func (instance *stalledProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    ctx := runtimeInstance.Context()
+
     select {
     case <-ctx.Done():
         return nil, ctx.Err()
@@ -886,7 +890,7 @@ type countedProductRepository struct {
     count int
 }
 
-func (instance *countedProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+func (instance *countedProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
     products := make([]*entity.Product, 0, instance.count)
     for index := 0; index < instance.count; index++ {
         products = append(products, &entity.Product{})

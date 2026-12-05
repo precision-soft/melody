@@ -1,23 +1,27 @@
 package repository
 
 import (
-    "context"
     "sort"
     "sync"
     "time"
+
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 func newInMemoryCatalogReadingRepository() *inMemoryCatalogReadingRepository {
     return &inMemoryCatalogReadingRepository{readingByInstant: map[time.Time]*CatalogReadingRecord{}}
 }
 
-/* inMemoryCatalogReadingRepository is the archive of an environment without an archive connection. It keeps the postgres archive's identity rule, one reading per instant, so a test driving the fallback sees the refusals production does. */
 type inMemoryCatalogReadingRepository struct {
     mutex            sync.RWMutex
     readingByInstant map[time.Time]*CatalogReadingRecord
 }
 
-func (instance *inMemoryCatalogReadingRepository) Append(ctx context.Context, reading *CatalogReadingRecord) error {
+func (instance *inMemoryCatalogReadingRepository) Append(runtimeInstance melodycontainercontract.Runtime, reading *CatalogReadingRecord) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCatalogReadingRepository.Append"); nil != refuseErr {
+        return refuseErr
+    }
+
     if validateErr := validateCatalogReading(reading); nil != validateErr {
         return validateErr
     }
@@ -25,7 +29,7 @@ func (instance *inMemoryCatalogReadingRepository) Append(ctx context.Context, re
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
-    /* the instant is keyed in UTC, which also strips the monotonic reading: a time.Time map key compares location and monotonic clock too, so one instant spelled in two zones would otherwise be two readings, where the postgres sister's key column holds one */
+    /* keyed in UTC, which also strips the monotonic reading a time.Time map key compares */
     instant := reading.TakenAt.UTC()
     if _, recorded := instance.readingByInstant[instant]; true == recorded {
         return ErrReadingAlreadyRecorded
@@ -36,14 +40,17 @@ func (instance *inMemoryCatalogReadingRepository) Append(ctx context.Context, re
     return nil
 }
 
-/* copyOfReading hands a caller a record without handing it the archive. */
 func copyOfReading(reading *CatalogReadingRecord) *CatalogReadingRecord {
     copied := *reading
 
     return &copied
 }
 
-func (instance *inMemoryCatalogReadingRepository) Recent(ctx context.Context, limit int) ([]*CatalogReadingRecord, error) {
+func (instance *inMemoryCatalogReadingRepository) Recent(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*CatalogReadingRecord, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCatalogReadingRepository.Recent"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     if 0 >= limit {
         return []*CatalogReadingRecord{}, nil
     }
@@ -56,7 +63,6 @@ func (instance *inMemoryCatalogReadingRepository) Recent(ctx context.Context, li
         orderedList = append(orderedList, copyOfReading(reading))
     }
 
-    /* newest first, the order of the postgres archive's ORDER BY taken_at DESC */
     sort.Slice(orderedList, func(first int, second int) bool {
         return orderedList[first].TakenAt.After(orderedList[second].TakenAt)
     })
@@ -68,7 +74,11 @@ func (instance *inMemoryCatalogReadingRepository) Recent(ctx context.Context, li
     return orderedList, nil
 }
 
-func (instance *inMemoryCatalogReadingRepository) Count(ctx context.Context) (int, error) {
+func (instance *inMemoryCatalogReadingRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCatalogReadingRepository.Count"); nil != refuseErr {
+        return 0, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 

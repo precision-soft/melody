@@ -1,7 +1,6 @@
 package category
 
 import (
-    "context"
     "encoding/json"
     nethttp "net/http"
     "testing"
@@ -30,7 +29,7 @@ func TestApiReadAllHandler_ReadsTheCachedList(t *testing.T) {
 
     first := countOf()
 
-    if createErr := fixture.categoryRepository.Create(context.Background(), entity.NewCategory("cat-past", "Past the cache")); nil != createErr {
+    if createErr := fixture.categoryRepository.Create(fixture.runtimeFor(), entity.NewCategory("cat-past", "Past the cache")); nil != createErr {
         t.Fatalf("create past the service: %v", createErr)
     }
 

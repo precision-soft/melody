@@ -42,7 +42,6 @@ func NewProductService(
     }
 }
 
-/* ProductService stamps every write with the injected clock rather than the wall, so a frozen clock names the exact instant a product carries. */
 type ProductService struct {
     productRepository repository.ProductRepository
     categoryService   *CategoryService
@@ -54,7 +53,6 @@ type ProductService struct {
     productViewsWindow time.Duration
 }
 
-/* ProductViews is a product's two view counters: Total since the product was first read, Daily since the first read of the current window, which lasts ViewsWindow from that read. */
 type ProductViews struct {
     Total int64
     Daily int64
@@ -68,7 +66,7 @@ func (instance *ProductService) List(runtimeInstance melodycontainercontract.Run
             Ttl: bound.Of(entityCacheTtl),
         },
         func(flightRuntime melodycontainercontract.Runtime, _ *cache.RememberItem) ([]*entity.Product, error) {
-            return instance.productRepository.All(flightRuntime.Context())
+            return instance.productRepository.All(flightRuntime)
         },
     )
     if nil != rememberErr {
@@ -90,12 +88,12 @@ func (instance *ProductService) FindById(runtimeInstance melodycontainercontract
         cache.For(runtimeInstance, instance.cache),
         cacheKey,
         func(flightRuntime melodycontainercontract.Runtime) (*entity.Product, error) {
-            product, found, findErr := instance.productRepository.FindById(flightRuntime.Context(), id)
+            product, found, findErr := instance.productRepository.FindById(flightRuntime, id)
             if nil != findErr {
                 return nil, findErr
             }
 
-            /* the database compares the identifier under its collation, which pads trailing spaces, so a row found for another spelling is answered absent: cached under the spelling asked, it would be a copy no listener drops */
+            /* the collation pads trailing spaces, so a row found for another spelling is answered absent */
             if false == found || id != product.Id {
                 return nil, nil
             }
@@ -114,9 +112,8 @@ func (instance *ProductService) FindById(runtimeInstance melodycontainercontract
     return cached, true, nil
 }
 
-/* refuseUnknownReferences answers the refusal of a write whose category or currency names nothing, read from the repositories rather than the caches. The product table's foreign keys refuse the same write on the database, against a delete that lands between this read and the write; on the configuration without one this read is the check, held with the write under HoldingReferences. */
-func (instance *ProductService) refuseUnknownReferences(ctx context.Context, categoryId string, currencyId string) error {
-    if _, found, findErr := instance.categoryService.categoryRepository.FindById(ctx, categoryId); nil != findErr || false == found {
+func (instance *ProductService) refuseUnknownReferences(runtimeInstance melodycontainercontract.Runtime, categoryId string, currencyId string) error {
+    if _, found, findErr := instance.categoryService.categoryRepository.FindById(runtimeInstance, categoryId); nil != findErr || false == found {
         if nil != findErr {
             return findErr
         }
@@ -124,7 +121,7 @@ func (instance *ProductService) refuseUnknownReferences(ctx context.Context, cat
         return repository.ErrUnknownCategory
     }
 
-    if _, found, findErr := instance.currencyService.currencyRepository.FindById(ctx, currencyId); nil != findErr || false == found {
+    if _, found, findErr := instance.currencyService.currencyRepository.FindById(runtimeInstance, currencyId); nil != findErr || false == found {
         if nil != findErr {
             return findErr
         }
@@ -135,7 +132,6 @@ func (instance *ProductService) refuseUnknownReferences(ctx context.Context, cat
     return nil
 }
 
-/* RecordView counts one read of a product on both counters and answers the counts so far. Each counter is the cache backend's atomic increment, shared by every process on the shared cache; they are hints rather than a ledger, since example:cache:clear and example:db:reset empty the namespace they live in. The window's counter is a fixed window: its expiry is written by the read that creates it and never moved by the later ones. */
 func (instance *ProductService) RecordView(runtimeInstance melodycontainercontract.Runtime, id string) (ProductViews, error) {
     boundCache := cache.For(runtimeInstance, instance.cache)
 
@@ -152,7 +148,6 @@ func (instance *ProductService) RecordView(runtimeInstance melodycontainercontra
     return ProductViews{Total: total, Daily: daily}, nil
 }
 
-/* Views reads both counters without counting a read; a counter never written, or whose window closed, reads 0. */
 func (instance *ProductService) Views(runtimeInstance melodycontainercontract.Runtime, id string) (ProductViews, error) {
     boundCache := cache.For(runtimeInstance, instance.cache)
 
@@ -169,7 +164,6 @@ func (instance *ProductService) Views(runtimeInstance melodycontainercontract.Ru
     return ProductViews{Total: total, Daily: daily}, nil
 }
 
-/* ViewsWindow is the span of the window counter, APP_PRODUCT_VIEWS_WINDOW */
 func (instance *ProductService) ViewsWindow() time.Duration {
     return instance.productViewsWindow
 }
@@ -198,12 +192,13 @@ func (instance *ProductService) Create(
     )
 
     /* the reference check and the write are one step against a concurrent delete of what the product names */
+    writeRuntime := WriteRuntime(runtimeInstance)
     createErr := instance.productRepository.HoldingReferences(func() error {
-        if referenceErr := instance.refuseUnknownReferences(WriteContext(runtimeInstance), categoryId, currencyId); nil != referenceErr {
+        if referenceErr := instance.refuseUnknownReferences(writeRuntime, categoryId, currencyId); nil != referenceErr {
             return referenceErr
         }
 
-        return instance.productRepository.Create(WriteContext(runtimeInstance), product)
+        return instance.productRepository.Create(writeRuntime, product)
     })
     if nil != createErr {
         return nil, createErr
@@ -224,9 +219,9 @@ func (instance *ProductService) Update(
     currencyId string,
     stock int64,
 ) (*entity.Product, bool, error) {
-    ctx := WriteContext(runtimeInstance)
+    writeRuntime := WriteRuntime(runtimeInstance)
 
-    product, found, findErr := instance.productRepository.FindById(ctx, id)
+    product, found, findErr := instance.productRepository.FindById(writeRuntime, id)
     if nil != findErr {
         return nil, false, findErr
     }
@@ -235,7 +230,7 @@ func (instance *ProductService) Update(
         return nil, false, nil
     }
 
-    /* under the in-memory configuration the loaded entity is the repository's stored value, shared with concurrent readers, so the changes land on a copy: a refused update leaves it untouched and no reader sees it half-written */
+    /* the in-memory entity is shared with concurrent readers, so the changes land on a copy */
     modified := *product
     modified.Name = name
     modified.Description = description
@@ -249,12 +244,12 @@ func (instance *ProductService) Update(
 
     /* the reference check and the write are one step against a concurrent delete of what the product names */
     updateErr := instance.productRepository.HoldingReferences(func() error {
-        if referenceErr := instance.refuseUnknownReferences(ctx, categoryId, currencyId); nil != referenceErr {
+        if referenceErr := instance.refuseUnknownReferences(writeRuntime, categoryId, currencyId); nil != referenceErr {
             return referenceErr
         }
 
         var writeErr error
-        updated, writeErr = instance.productRepository.Update(ctx, &modified)
+        updated, writeErr = instance.productRepository.Update(writeRuntime, &modified)
 
         return writeErr
     })

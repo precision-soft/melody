@@ -256,7 +256,7 @@ func TestApiReadDoor_AnswersAMissingProductCurrencyAs500WithoutTheCause(t *testi
     fixture := newProductDoorFixture(t)
 
     orphan := entity.NewProduct("prod-orphan", "Probe", "probe", "cat-1", 10, "cur-missing", 1, time.Now(), time.Now())
-    if createErr := fixture.productRepository.Create(context.Background(), orphan); nil != createErr {
+    if createErr := fixture.productRepository.Create(exampleTestRuntime(), orphan); nil != createErr {
         t.Fatalf("store the orphan: %v", createErr)
     }
 
@@ -309,7 +309,7 @@ func TestApiReadDoorsEndWithTheRequest(t *testing.T) {
         primeProduct(t, fixture, "prod-1")
 
         /* primed, so the currency read cannot answer the cancellation the categories are pinned on */
-        currencyList, currencyListErr := currencies.All(context.Background())
+        currencyList, currencyListErr := currencies.All(exampleTestRuntime())
         if nil != currencyListErr {
             t.Fatalf("read the currencies: %v", currencyListErr)
         }
@@ -333,7 +333,7 @@ func TestApiReadDoorsEndWithTheRequest(t *testing.T) {
         })
         primeProduct(t, fixture, "prod-1")
 
-        categoryList, categoryListErr := categories.All(context.Background())
+        categoryList, categoryListErr := categories.All(exampleTestRuntime())
         if nil != categoryListErr {
             t.Fatalf("read the categories: %v", categoryListErr)
         }

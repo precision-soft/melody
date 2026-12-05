@@ -345,16 +345,16 @@ type updateCountingCurrencyRepository struct {
     updates atomic.Int64
 }
 
-func (instance *updateCountingCurrencyRepository) Update(ctx context.Context, currency *entity.Currency) (bool, error) {
+func (instance *updateCountingCurrencyRepository) Update(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (bool, error) {
     instance.updates.Add(1)
 
-    return instance.CurrencyRepository.Update(ctx, currency)
+    return instance.CurrencyRepository.Update(runtimeInstance, currency)
 }
 
-func (instance *updateCountingCurrencyRepository) UpdateQuote(ctx context.Context, id string, quote entity.RateQuote) (bool, error) {
+func (instance *updateCountingCurrencyRepository) UpdateQuote(runtimeInstance melodycontainercontract.Runtime, id string, quote entity.RateQuote) (bool, error) {
     instance.updates.Add(1)
 
-    return instance.CurrencyRepository.UpdateQuote(ctx, id, quote)
+    return instance.CurrencyRepository.UpdateQuote(runtimeInstance, id, quote)
 }
 
 func newInMemoryProductRepositoryForTest(t *testing.T) repository.ProductRepository {

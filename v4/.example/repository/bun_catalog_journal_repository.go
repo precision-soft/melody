@@ -1,10 +1,11 @@
 package repository
 
 import (
-    "context"
     "strings"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
 )
 
@@ -52,13 +53,20 @@ type bunCatalogJournalRepository struct {
     database *bun.DB
 }
 
-func (instance *bunCatalogJournalRepository) Append(ctx context.Context, entry *CatalogJournalEntry) (*CatalogJournalEntry, error) {
+func (instance *bunCatalogJournalRepository) Append(runtimeInstance melodycontainercontract.Runtime, entry *CatalogJournalEntry) (*CatalogJournalEntry, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.Append"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     row, prepareErr := prepareCatalogJournalRow(entry)
     if nil != prepareErr {
         return nil, prepareErr
     }
 
-    _, insertErr := instance.database.
+    _, insertErr := executor.
         NewInsert().
         Model(row).
         Exec(ctx)
@@ -69,8 +77,14 @@ func (instance *bunCatalogJournalRepository) Append(ctx context.Context, entry *
     return row.toEntry(), nil
 }
 
-/* AppendBatch writes the whole batch in one statement. Every entry is validated before anything is written, so a batch is never half refused and the journal agrees with the changes it describes. */
-func (instance *bunCatalogJournalRepository) AppendBatch(ctx context.Context, entryList []*CatalogJournalEntry) error {
+func (instance *bunCatalogJournalRepository) AppendBatch(runtimeInstance melodycontainercontract.Runtime, entryList []*CatalogJournalEntry) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.AppendBatch"); nil != refuseErr {
+        return refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     if 0 == len(entryList) {
         return nil
     }
@@ -86,7 +100,7 @@ func (instance *bunCatalogJournalRepository) AppendBatch(ctx context.Context, en
         rowList = append(rowList, row)
     }
 
-    _, insertErr := instance.database.
+    _, insertErr := executor.
         NewInsert().
         Model(&rowList).
         Exec(ctx)
@@ -94,14 +108,21 @@ func (instance *bunCatalogJournalRepository) AppendBatch(ctx context.Context, en
     return insertErr
 }
 
-func (instance *bunCatalogJournalRepository) Latest(ctx context.Context, limit int) ([]*CatalogJournalEntry, error) {
+func (instance *bunCatalogJournalRepository) Latest(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*CatalogJournalEntry, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.Latest"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
     if 0 >= limit {
         limit = 10
     }
 
     rowList := make([]*catalogJournalRow, 0, limit)
 
-    selectErr := instance.database.
+    selectErr := executor.
         NewSelect().
         Model(&rowList).
         Order("id DESC").
@@ -119,14 +140,20 @@ func (instance *bunCatalogJournalRepository) Latest(ctx context.Context, limit i
     return entries, nil
 }
 
-func (instance *bunCatalogJournalRepository) Count(ctx context.Context) (int, error) {
-    return instance.database.
+func (instance *bunCatalogJournalRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.Count"); nil != refuseErr {
+        return 0, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    return executor.
         NewSelect().
         Model((*catalogJournalRow)(nil)).
         Count(ctx)
 }
 
-/* prepareCatalogJournalRow validates one entry and fills in what the writer left to the journal, shared by the single and the batch write so both refuse the same entries. */
 func prepareCatalogJournalRow(entry *CatalogJournalEntry) (*catalogJournalRow, error) {
     validationErr := validateCatalogJournalEntry(entry)
     if nil != validationErr {

@@ -34,7 +34,7 @@ type refusingCategoryRepository struct {
     repository.CategoryRepository
 }
 
-func (instance *refusingCategoryRepository) All(ctx context.Context) ([]*entity.Category, error) {
+func (instance *refusingCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error) {
     return nil, errors.New("zz category table unreachable")
 }
 
@@ -99,7 +99,7 @@ type refusingCurrencyRepository struct {
     repository.CurrencyRepository
 }
 
-func (instance *refusingCurrencyRepository) All(ctx context.Context) ([]*entity.Currency, error) {
+func (instance *refusingCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Currency, error) {
     return nil, errors.New("zz currency table unreachable")
 }
 
@@ -164,15 +164,15 @@ func TestProductListCommandReadsThroughItsContext(t *testing.T) {
             })
 
             if "product" != stalled {
-                products, productsErr := seeded.products.All(context.Background())
+                products, productsErr := seeded.products.All(exampleTestRuntime())
                 primeListing(t, cacheInstance, service.CacheKeyProductList, products, productsErr)
             }
             if "category" != stalled {
-                categories, categoriesErr := seeded.categories.All(context.Background())
+                categories, categoriesErr := seeded.categories.All(exampleTestRuntime())
                 primeListing(t, cacheInstance, service.CacheKeyCategoryList, categories, categoriesErr)
             }
             if "currency" != stalled {
-                currencies, currenciesErr := seeded.currencies.All(context.Background())
+                currencies, currenciesErr := seeded.currencies.All(exampleTestRuntime())
                 primeListing(t, cacheInstance, service.CacheKeyCurrencyList, currencies, currenciesErr)
             }
 
@@ -232,7 +232,7 @@ func TestProductListCommand_PrintsTheViewColumnsWithoutCounting(t *testing.T) {
     runtimeInstance, _, stores := productListRuntimeOver(t, context.Background(), &bytes.Buffer{}, func(stores productListStores) productListStores { return stores })
     productService := service.MustGetProductService(runtimeInstance.Context(), runtimeInstance.Scope())
 
-    products, listErr := stores.products.All(context.Background())
+    products, listErr := stores.products.All(exampleTestRuntime())
     if nil != listErr || 0 == len(products) {
         t.Fatalf("expected seeded products, got %d (%v)", len(products), listErr)
     }
@@ -279,7 +279,7 @@ func TestProductListCommand_RendersUnreadableViewsAsDashesAndJournalsOnce(t *tes
     journal := &bytes.Buffer{}
     runtimeInstance, cacheInstance, stores := productListRuntimeOver(t, context.Background(), journal, func(stores productListStores) productListStores { return stores })
 
-    products, listErr := stores.products.All(context.Background())
+    products, listErr := stores.products.All(exampleTestRuntime())
     if nil != listErr || 2 > len(products) {
         t.Fatalf("expected two seeded products, got %d (%v)", len(products), listErr)
     }
@@ -339,7 +339,6 @@ func tableCells(line string) []string {
     return cells
 }
 
-/* splitOnUnescapedPipes splits a table line on the separators only: a backslash and the rune after it are one escape, so a spelled-out \| is cell text */
 func splitOnUnescapedPipes(line string) []string {
     cells := make([]string, 0)
     var cell strings.Builder
@@ -372,7 +371,6 @@ func splitOnUnescapedPipes(line string) []string {
     return append(cells, cell.String())
 }
 
-/* runProductList runs the command through the engine over its declared flags, so a flag left out reads back its declared default */
 func runProductList(runtimeInstance melodycontainercontract.Runtime, writer io.Writer, arguments ...string) error {
     command := NewProductListCommand()
     engineCommand := &melodyclicontract.CommandContext{
@@ -392,7 +390,7 @@ func runProductList(runtimeInstance melodycontainercontract.Runtime, writer io.W
 func TestProductListCommand_RendersThroughTheTableBuilderInTextAndJson(t *testing.T) {
     runtimeInstance, _, stores := productListRuntimeOver(t, context.Background(), &bytes.Buffer{}, func(stores productListStores) productListStores { return stores })
 
-    products, listErr := stores.products.All(context.Background())
+    products, listErr := stores.products.All(exampleTestRuntime())
     if nil != listErr || 3 > len(products) {
         t.Fatalf("expected seeded products, got %d (%v)", len(products), listErr)
     }
@@ -452,14 +450,14 @@ func TestProductListCommand_AWriterThatFailsExitsNonZero(t *testing.T) {
 func TestProductListCommand_EscapesControlCharactersInTheRows(t *testing.T) {
     runtimeInstance, _, stores := productListRuntimeOver(t, context.Background(), &bytes.Buffer{}, func(stores productListStores) productListStores { return stores })
 
-    products, listErr := stores.products.All(context.Background())
+    products, listErr := stores.products.All(exampleTestRuntime())
     if nil != listErr || 0 == len(products) {
         t.Fatalf("expected seeded products, got %d (%v)", len(products), listErr)
     }
 
     forged := *products[0]
     forged.Name = "a\x1b[31mb"
-    if _, updateErr := stores.products.Update(context.Background(), &forged); nil != updateErr {
+    if _, updateErr := stores.products.Update(exampleTestRuntime(), &forged); nil != updateErr {
         t.Fatalf("update: %v", updateErr)
     }
 
@@ -476,7 +474,7 @@ func TestProductListCommand_EscapesControlCharactersInTheRows(t *testing.T) {
 func TestProductListCommand_WithoutALimitPrintsTheDeclaredFive(t *testing.T) {
     runtimeInstance, _, stores := productListRuntimeOver(t, context.Background(), &bytes.Buffer{}, func(stores productListStores) productListStores { return stores })
 
-    products, listErr := stores.products.All(context.Background())
+    products, listErr := stores.products.All(exampleTestRuntime())
     if nil != listErr || 0 == len(products) {
         t.Fatalf("expected seeded products, got %d (%v)", len(products), listErr)
     }
@@ -485,7 +483,7 @@ func TestProductListCommand_WithoutALimitPrintsTheDeclaredFive(t *testing.T) {
         extra := *products[0]
         extra.Id = ""
         extra.Name = "extra product " + strconv.Itoa(index)
-        if createErr := stores.products.Create(context.Background(), &extra); nil != createErr {
+        if createErr := stores.products.Create(exampleTestRuntime(), &extra); nil != createErr {
             t.Fatalf("create: %v", createErr)
         }
     }
@@ -501,11 +499,11 @@ func TestProductListCommand_WithoutALimitPrintsTheDeclaredFive(t *testing.T) {
     }
 }
 
-/* seedTwelveProducts brings the in-memory catalogue to prod-1 … prod-12, so an order by identifier as text (prod-10 before prod-2) cannot pass for the repository's own */
+/* twelve, so an order by identifier as text (prod-10 before prod-2) cannot pass */
 func seedTwelveProducts(t *testing.T, stores productListStores) []string {
     t.Helper()
 
-    products, listErr := stores.products.All(context.Background())
+    products, listErr := stores.products.All(exampleTestRuntime())
     if nil != listErr || 0 == len(products) {
         t.Fatalf("expected seeded products, got %d (%v)", len(products), listErr)
     }
@@ -514,12 +512,12 @@ func seedTwelveProducts(t *testing.T, stores productListStores) []string {
         extra := *products[0]
         extra.Id = ""
         extra.Name = "extra product " + strconv.Itoa(index)
-        if createErr := stores.products.Create(context.Background(), &extra); nil != createErr {
+        if createErr := stores.products.Create(exampleTestRuntime(), &extra); nil != createErr {
             t.Fatalf("create: %v", createErr)
         }
     }
 
-    products, listErr = stores.products.All(context.Background())
+    products, listErr = stores.products.All(exampleTestRuntime())
     if nil != listErr {
         t.Fatalf("list: %v", listErr)
     }
@@ -655,7 +653,7 @@ func TestProductListCommand_NamesWhatItCouldNotReadAndVerbosePrintsTheCause(t *t
         return stores
     })
 
-    products, listErr := stores.products.All(context.Background())
+    products, listErr := stores.products.All(exampleTestRuntime())
     if nil != listErr || 0 == len(products) {
         t.Fatalf("expected seeded products, got %d (%v)", len(products), listErr)
     }
@@ -699,9 +697,8 @@ type forgingProductRepository struct {
     repository.ProductRepository
 }
 
-/* All answers the first product with a pipe, a backslash and a line break in its identifier, name and description, at every offset a wrap at width 60 can fall on */
-func (instance *forgingProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
-    products, listErr := instance.ProductRepository.All(ctx)
+func (instance *forgingProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    products, listErr := instance.ProductRepository.All(runtimeInstance)
     if nil != listErr || 0 == len(products) {
         return products, listErr
     }

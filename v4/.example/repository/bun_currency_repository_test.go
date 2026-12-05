@@ -29,7 +29,7 @@ func TestUpdateQuoteQuery_WritesOverTheRowOnlyUnderTheContract(t *testing.T) {
     repositoryInstance := &bunCurrencyRepository{database: newRenderingDatabase()}
 
     stamped := time.Date(2026, time.September, 8, 9, 4, 0, 0, time.UTC)
-    rendered := repositoryInstance.updateQuoteQuery("cur-usd", entity.NewRateQuote(1.2, stamped.Add(-4*time.Minute), stamped)).String()
+    rendered := updateQuoteQuery(repositoryInstance.database, "cur-usd", entity.NewRateQuote(1.2, stamped.Add(-4*time.Minute), stamped)).String()
 
     for _, wanted := range []string{
         "SET rate = 1.2, rate_as_of = '2026-09-08 09:00:00+00:00', provider_rate_as_of = '2026-09-08 09:04:00+00:00' ",
@@ -44,7 +44,7 @@ func TestUpdateQuoteQuery_WritesOverTheRowOnlyUnderTheContract(t *testing.T) {
 func TestRenameQuery_WritesTheCodeAndTheNameAlone(t *testing.T) {
     repositoryInstance := &bunCurrencyRepository{database: newRenderingDatabase()}
 
-    rendered := repositoryInstance.renameQuery(entity.NewCurrency("cur-usd", "USD", "Dollar", 1.1, time.Date(2026, time.September, 7, 9, 0, 0, 0, time.UTC))).String()
+    rendered := renameQuery(repositoryInstance.database, entity.NewCurrency("cur-usd", "USD", "Dollar", 1.1, time.Date(2026, time.September, 7, 9, 0, 0, 0, time.UTC))).String()
 
     if "UPDATE `melody_example_v4_currency` SET `code` = 'USD', `name` = 'Dollar' WHERE (`id` = 'cur-usd')" != rendered {
         t.Fatalf("expected the rename to set the code and the name alone, got:\n%s", rendered)

@@ -1,12 +1,12 @@
 package repository
 
 import (
-    "context"
     "fmt"
     "strings"
     "sync"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 func newInMemoryCurrencyRepository(seedsNomenclature bool) CurrencyRepository {
@@ -26,19 +26,26 @@ func newInMemoryCurrencyRepository(seedsNomenclature bool) CurrencyRepository {
 type inMemoryCurrencyRepository struct {
     mutex      sync.RWMutex
     currencies []*entity.Currency
-    /* mintFloor is the highest identifier this repository ever stored, see raisedFloor */
     mintFloor string
 }
 
-/* the slice is a shallow copy: the entity pointers stay shared with the repository, so a caller that mutates an entity in place bypasses the lock */
-func (instance *inMemoryCurrencyRepository) All(ctx context.Context) ([]*entity.Currency, error) {
+/* a shallow copy: the entity pointers stay shared with the repository */
+func (instance *inMemoryCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Currency, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCurrencyRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
     return append([]*entity.Currency{}, instance.currencies...), nil
 }
 
-func (instance *inMemoryCurrencyRepository) FindById(ctx context.Context, id string) (*entity.Currency, bool, error) {
+func (instance *inMemoryCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Currency, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCurrencyRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
@@ -61,7 +68,11 @@ func (instance *inMemoryCurrencyRepository) findByIdLocked(id string) (*entity.C
     return nil, false
 }
 
-func (instance *inMemoryCurrencyRepository) Create(ctx context.Context, currency *entity.Currency) error {
+func (instance *inMemoryCurrencyRepository) Create(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCurrencyRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -92,7 +103,11 @@ func (instance *inMemoryCurrencyRepository) Create(ctx context.Context, currency
     return nil
 }
 
-func (instance *inMemoryCurrencyRepository) Update(ctx context.Context, currency *entity.Currency) (bool, error) {
+func (instance *inMemoryCurrencyRepository) Update(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCurrencyRepository.Update"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -130,7 +145,11 @@ func (instance *inMemoryCurrencyRepository) Update(ctx context.Context, currency
     return false, nil
 }
 
-func (instance *inMemoryCurrencyRepository) UpdateQuote(ctx context.Context, id string, quote entity.RateQuote) (bool, error) {
+func (instance *inMemoryCurrencyRepository) UpdateQuote(runtimeInstance melodycontainercontract.Runtime, id string, quote entity.RateQuote) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCurrencyRepository.UpdateQuote"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -166,7 +185,11 @@ func (instance *inMemoryCurrencyRepository) UpdateQuote(ctx context.Context, id 
     return false, nil
 }
 
-func (instance *inMemoryCurrencyRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *inMemoryCurrencyRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCurrencyRepository.DeleteById"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -191,7 +214,7 @@ func (instance *inMemoryCurrencyRepository) DeleteById(ctx context.Context, id s
     return false, nil
 }
 
-/* codeTakenByAnotherLocked compares codes byte for byte, as the table's binary collation does: the service stores a code in its folded spelling, so both configurations hold one row per code */
+/* byte for byte, as the table's binary collation compares */
 func (instance *inMemoryCurrencyRepository) codeTakenByAnotherLocked(code string, excludedId string) bool {
     for _, existing := range instance.currencies {
         if nil != existing && excludedId != existing.Id && code == existing.Code {

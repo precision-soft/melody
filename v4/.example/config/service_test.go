@@ -17,6 +17,7 @@ import (
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/generated"
+    "github.com/precision-soft/melody/v4/.example/migration"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/reporting"
     "github.com/precision-soft/melody/v4/.example/repository"
@@ -86,7 +87,6 @@ func TestRegisterCatalogStorageService_PublishesAHandlelessStorageWithoutADataba
     }
 }
 
-/* the example's accounts sign in with their names as passwords, so only development seeds them */
 func TestRegisterCatalogStorageService_SeedsTheAccountsInDevelopmentOnly(t *testing.T) {
     for _, environmentCase := range []struct {
         environment   string
@@ -217,6 +217,8 @@ func TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPr
     t.Cleanup(func() { _ = sqlDatabase.Close() })
 
     database := bun.NewDB(sqlDatabase, mysqldialect.New())
+    holdCatalogueLiveTestLock(t, database)
+
     hook := &seedContextHook{}
     database.AddQueryHook(hook)
 
@@ -427,7 +429,7 @@ func TestGeneratedServices_ConcurrentScopesKeepRequestStateSeparate(t *testing.T
     close(start)
     workers.Wait()
 
-    entries, latestErr := journal.Latest(context.Background(), 100)
+    entries, latestErr := journal.Latest(exampleTestRuntime(), 100)
     if nil != latestErr {
         t.Fatalf("read the journal: %v", latestErr)
     }
@@ -618,5 +620,82 @@ func TestRegisterNamespacedCaches_EachServiceWritesUnderItsOwnNamespaceOfTheShar
         if exists, hasErr := backend.Has(runtimeInstance, storedKey); nil != hasErr || false == exists {
             t.Fatalf("expected the entry stored as %s, got %v, %v", storedKey, exists, hasErr)
         }
+    }
+}
+
+func TestGeneratedServices_TheTrailsCloseWritesItsEntriesToTheDatabaseJournalOnMySql(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping the trail's close on the database journal")
+    }
+
+    sqlDatabase, openErr := sql.Open("mysql", dsn+"?parseTime=true")
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    t.Cleanup(func() { _ = sqlDatabase.Close() })
+
+    database := bun.NewDB(sqlDatabase, mysqldialect.New())
+    if migrateErr := migration.EnsureMigrated(t.Context(), database); nil != migrateErr {
+        t.Fatalf("migrate: %v", migrateErr)
+    }
+
+    requestId := fmt.Sprintf("trail-close-probe-%d", time.Now().UnixNano())
+    journalRows := func() int {
+        count, countErr := database.NewSelect().Table("melody_example_v4_catalog_journal").Where("request_id = ?", requestId).Count(context.Background())
+        if nil != countErr {
+            t.Fatalf("count the journal: %v", countErr)
+        }
+
+        return count
+    }
+    t.Cleanup(func() {
+        _, _ = database.NewDelete().Table("melody_example_v4_catalog_journal").Where("request_id = ?", requestId).Exec(context.Background())
+    })
+
+    serviceContainer := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    defer func() {
+        if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+            t.Errorf("close: %v", closeErr)
+        }
+    }()
+
+    generated.RegisterGeneratedServices(serviceContainer)
+    generated.RegisterGeneratedServicesScoped(serviceContainer)
+    registerCatalogJournalSourceService(serviceContainer)
+    melodycontainer.MustRegisterType(serviceContainer, func(melodycontainercontract.Resolver) (*persistence.CatalogStorage, error) {
+        return persistence.NewCatalogStorage(database), nil
+    }, melodycontainer.RegisterOptions{})
+    melodycontainer.MustRegisterType(serviceContainer, func(melodycontainercontract.Resolver) (*persistence.CatalogSchema, error) {
+        return &persistence.CatalogSchema{}, nil
+    }, melodycontainer.RegisterOptions{})
+    melodycontainer.MustRegisterType(serviceContainer, func(melodycontainercontract.Resolver) (melodyclockcontract.Clock, error) {
+        return melodyclock.NewSystemClock(), nil
+    }, melodycontainer.RegisterOptions{})
+    melodycontainer.MustRegister(serviceContainer, "request.context", func(melodycontainercontract.Resolver) (*melodyhttp.RequestContext, error) {
+        return melodyhttp.NewRequestContext("outside-request", time.Now()), nil
+    }, melodycontainer.RegisterOptions{})
+
+    requestScope := serviceContainer.NewScope()
+    requestScope.MustOverrideProtectedInstance("request.context", melodyhttp.NewRequestContext(requestId, time.Now()), melodycontainer.OverrideOptions{})
+
+    trail, resolveErr := melodycontainer.FromResolver[*reporting.RequestReportTrail](t.Context(), requestScope, reporting.ServiceRequestReportTrail)
+    if nil != resolveErr {
+        t.Fatalf("resolve the trail: %v", resolveErr)
+    }
+
+    trail.Record("probe", repository.CatalogJournalActionCreated, "product", "prod-1")
+    trail.Record("probe", repository.CatalogJournalActionDeleted, "product", "prod-2")
+
+    if 0 != journalRows() {
+        t.Fatalf("expected nothing journalled before the scope's close")
+    }
+
+    if closeErr := requestScope.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("close the scope: %v", closeErr)
+    }
+
+    if 2 != journalRows() {
+        t.Fatalf("expected the scope's close to journal the trail's two entries, got %d", journalRows())
     }
 }

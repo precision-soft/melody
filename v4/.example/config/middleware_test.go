@@ -33,11 +33,11 @@ type recordingJournalRepository struct {
     appendErr  error
 }
 
-func (instance *recordingJournalRepository) Append(ctx context.Context, entry *repository.CatalogJournalEntry) (*repository.CatalogJournalEntry, error) {
+func (instance *recordingJournalRepository) Append(runtimeInstance containercontract.Runtime, entry *repository.CatalogJournalEntry) (*repository.CatalogJournalEntry, error) {
     return entry, instance.appendErr
 }
 
-func (instance *recordingJournalRepository) AppendBatch(ctx context.Context, entryList []*repository.CatalogJournalEntry) error {
+func (instance *recordingJournalRepository) AppendBatch(runtimeInstance containercontract.Runtime, entryList []*repository.CatalogJournalEntry) error {
     if nil != instance.appendErr {
         return instance.appendErr
     }
@@ -48,11 +48,11 @@ func (instance *recordingJournalRepository) AppendBatch(ctx context.Context, ent
     return nil
 }
 
-func (instance *recordingJournalRepository) Latest(ctx context.Context, limit int) ([]*repository.CatalogJournalEntry, error) {
+func (instance *recordingJournalRepository) Latest(runtimeInstance containercontract.Runtime, limit int) ([]*repository.CatalogJournalEntry, error) {
     return nil, nil
 }
 
-func (instance *recordingJournalRepository) Count(ctx context.Context) (int, error) {
+func (instance *recordingJournalRepository) Count(runtimeInstance containercontract.Runtime) (int, error) {
     return 0, nil
 }
 
@@ -61,7 +61,9 @@ var _ repository.CatalogJournalRepository = (*recordingJournalRepository)(nil)
 func newTrailRuntime(t *testing.T, journalRepository repository.CatalogJournalRepository, requestId string) containercontract.Runtime {
     t.Helper()
 
-    return newTrailRuntimeOver(t, func(ctx context.Context) (repository.CatalogJournalRepository, error) { return journalRepository, nil }, requestId)
+    return newTrailRuntimeOver(t, func(ctx context.Context) (repository.CatalogJournalRepository, containercontract.Runtime, error) {
+        return journalRepository, exampleTestRuntimeUnder(ctx), nil
+    }, requestId)
 }
 
 func newTrailRuntimeOver(t *testing.T, journalSource reporting.CatalogJournalSource, requestId string) containercontract.Runtime {
@@ -283,8 +285,8 @@ func trailErrorLogger(serviceContainer containercontract.Container) *trailErrorR
 
 var errJournalUnavailable = errors.New("the catalogue journal migration was refused")
 
-func refusedJournalSource(ctx context.Context) (repository.CatalogJournalRepository, error) {
-    return nil, errJournalUnavailable
+func refusedJournalSource(ctx context.Context) (repository.CatalogJournalRepository, containercontract.Runtime, error) {
+    return nil, nil, errJournalUnavailable
 }
 
 func TestCatalogJournalFlushMiddleware_LeavesAnUnchangedRequestAloneWhenTheJournalIsRefused(t *testing.T) {

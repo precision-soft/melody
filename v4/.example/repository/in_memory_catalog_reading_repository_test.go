@@ -1,7 +1,6 @@
 package repository
 
 import (
-    "context"
     "errors"
     "testing"
     "time"
@@ -12,12 +11,12 @@ func TestInMemoryCatalogReadingRepositoryRefusesASecondReadingAtTheSameInstant(t
     takenAt := time.Date(2026, time.September, 7, 10, 0, 0, 0, time.UTC)
 
     first := &CatalogReadingRecord{TakenAt: takenAt, Headline: "catalog", Payload: "products=1", ProductCount: 1, JournalCount: 0}
-    if appendErr := repositoryInstance.Append(context.Background(), first); nil != appendErr {
+    if appendErr := repositoryInstance.Append(exampleTestRuntime(), first); nil != appendErr {
         t.Fatalf("expected the first reading to be recorded, got %v", appendErr)
     }
 
     second := &CatalogReadingRecord{TakenAt: takenAt, Headline: "catalog", Payload: "products=99", ProductCount: 99, JournalCount: 0}
-    appendErr := repositoryInstance.Append(context.Background(), second)
+    appendErr := repositoryInstance.Append(exampleTestRuntime(), second)
     if nil == appendErr {
         t.Fatal("expected a second reading at the same instant to be refused")
     }
@@ -26,7 +25,7 @@ func TestInMemoryCatalogReadingRepositoryRefusesASecondReadingAtTheSameInstant(t
         t.Fatalf("expected the refusal the postgres sister answers, got %q", appendErr.Error())
     }
 
-    count, countErr := repositoryInstance.Count(context.Background())
+    count, countErr := repositoryInstance.Count(exampleTestRuntime())
     if nil != countErr {
         t.Fatalf("count: %v", countErr)
     }
@@ -41,12 +40,12 @@ func TestInMemoryCatalogReadingRepositoryRefusesOneInstantSpelledInAnotherZone(t
     takenAt := time.Date(2026, time.September, 7, 10, 0, 0, 0, time.UTC)
 
     first := &CatalogReadingRecord{TakenAt: takenAt, Headline: "catalog", Payload: "products=1", ProductCount: 1, JournalCount: 0}
-    if appendErr := repositoryInstance.Append(context.Background(), first); nil != appendErr {
+    if appendErr := repositoryInstance.Append(exampleTestRuntime(), first); nil != appendErr {
         t.Fatalf("expected the first reading to be recorded, got %v", appendErr)
     }
 
     second := &CatalogReadingRecord{TakenAt: takenAt.In(time.FixedZone("EEST", 3*60*60)), Headline: "catalog", Payload: "products=99", ProductCount: 99, JournalCount: 0}
-    if appendErr := repositoryInstance.Append(context.Background(), second); false == errors.Is(appendErr, ErrReadingAlreadyRecorded) {
+    if appendErr := repositoryInstance.Append(exampleTestRuntime(), second); false == errors.Is(appendErr, ErrReadingAlreadyRecorded) {
         t.Fatalf("expected the same instant in another zone to be refused as a duplicate, got %v", appendErr)
     }
 }
@@ -63,12 +62,12 @@ func TestInMemoryCatalogReadingRepositoryKeepsReadingsOneSecondApart(t *testing.
             Payload:  "products=1",
         }
 
-        if appendErr := repositoryInstance.Append(context.Background(), reading); nil != appendErr {
+        if appendErr := repositoryInstance.Append(exampleTestRuntime(), reading); nil != appendErr {
             t.Fatalf("expected reading %d to be recorded, got %v", index, appendErr)
         }
     }
 
-    count, _ := repositoryInstance.Count(context.Background())
+    count, _ := repositoryInstance.Count(exampleTestRuntime())
     if 3 != count {
         t.Fatalf("expected three readings, got %d", count)
     }
@@ -78,16 +77,15 @@ func TestInMemoryCatalogReadingRepositoryListsNewestFirstAndHonoursTheLimit(t *t
     repositoryInstance := newInMemoryCatalogReadingRepository()
     takenAt := time.Date(2026, time.September, 7, 10, 0, 0, 0, time.UTC)
 
-    /* appended OLDEST first, so a repository that simply handed its slice back in insertion order would fail the first assertion */
     for index := 0; 3 > index; index++ {
-        _ = repositoryInstance.Append(context.Background(), &CatalogReadingRecord{
+        _ = repositoryInstance.Append(exampleTestRuntime(), &CatalogReadingRecord{
             TakenAt:  takenAt.Add(time.Duration(index) * time.Second),
             Headline: "catalog",
             Payload:  "products=1",
         })
     }
 
-    readingList, readErr := repositoryInstance.Recent(context.Background(), 2)
+    readingList, readErr := repositoryInstance.Recent(exampleTestRuntime(), 2)
     if nil != readErr {
         t.Fatalf("recent: %v", readErr)
     }
@@ -107,14 +105,14 @@ func TestInMemoryCatalogReadingRepositoryListsNewestFirstAndHonoursTheLimit(t *t
 
 func TestInMemoryCatalogReadingRepositoryAnswersNothingForANonPositiveLimit(t *testing.T) {
     repositoryInstance := newInMemoryCatalogReadingRepository()
-    _ = repositoryInstance.Append(context.Background(), &CatalogReadingRecord{
+    _ = repositoryInstance.Append(exampleTestRuntime(), &CatalogReadingRecord{
         TakenAt:  time.Date(2026, time.September, 7, 10, 0, 0, 0, time.UTC),
         Headline: "catalog",
         Payload:  "products=1",
     })
 
     for _, limit := range []int{0, -1} {
-        readingList, readErr := repositoryInstance.Recent(context.Background(), limit)
+        readingList, readErr := repositoryInstance.Recent(exampleTestRuntime(), limit)
         if nil != readErr {
             t.Fatalf("recent(%d): %v", limit, readErr)
         }
@@ -129,12 +127,12 @@ func TestInMemoryCatalogReadingRepositoryDoesNotHandBackItsOwnRecords(t *testing
     repositoryInstance := newInMemoryCatalogReadingRepository()
     takenAt := time.Date(2026, time.September, 7, 10, 0, 0, 0, time.UTC)
 
-    _ = repositoryInstance.Append(context.Background(), &CatalogReadingRecord{TakenAt: takenAt, Headline: "catalog", Payload: "products=1"})
+    _ = repositoryInstance.Append(exampleTestRuntime(), &CatalogReadingRecord{TakenAt: takenAt, Headline: "catalog", Payload: "products=1"})
 
-    readingList, _ := repositoryInstance.Recent(context.Background(), 1)
+    readingList, _ := repositoryInstance.Recent(exampleTestRuntime(), 1)
     readingList[0].Headline = "rewritten"
 
-    readAgain, _ := repositoryInstance.Recent(context.Background(), 1)
+    readAgain, _ := repositoryInstance.Recent(exampleTestRuntime(), 1)
     if "catalog" != readAgain[0].Headline {
         t.Fatalf("the caller's mutation reached the archive: headline is now %q", readAgain[0].Headline)
     }
@@ -145,13 +143,13 @@ func TestInMemoryCatalogReadingRepositoryDoesNotKeepTheCallersRecord(t *testing.
     takenAt := time.Date(2026, time.September, 7, 10, 0, 0, 0, time.UTC)
 
     handed := &CatalogReadingRecord{TakenAt: takenAt, Headline: "catalog", Payload: "products=1"}
-    if appendErr := repositoryInstance.Append(context.Background(), handed); nil != appendErr {
+    if appendErr := repositoryInstance.Append(exampleTestRuntime(), handed); nil != appendErr {
         t.Fatalf("append: %v", appendErr)
     }
 
     handed.Headline = "rewritten"
 
-    readBack, _ := repositoryInstance.Recent(context.Background(), 1)
+    readBack, _ := repositoryInstance.Recent(exampleTestRuntime(), 1)
     if "catalog" != readBack[0].Headline {
         t.Fatalf("the caller's later mutation reached the archive: headline is now %q", readBack[0].Headline)
     }

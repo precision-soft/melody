@@ -1,7 +1,6 @@
 package user
 
 import (
-    "context"
     "errors"
     "fmt"
     nethttp "net/http"
@@ -35,7 +34,7 @@ func TestApiCreateHandlerRefusesARoleCarryingAComma(t *testing.T) {
         t.Fatalf("the refusal did not name the reason: %s", body)
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), "smuggled"); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "smuggled"); true == exists {
         t.Fatal("the refused account reached the directory anyway")
     }
 }
@@ -65,7 +64,7 @@ func TestApiCreateHandlerRefusesAUsernameTheTableCannotHold(t *testing.T) {
         t.Fatalf("the refusal did not name the reason: %s", body)
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), longUsername); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), longUsername); true == exists {
         t.Fatal("the refused account reached the directory anyway")
     }
 }
@@ -88,7 +87,7 @@ func TestApiCreateHandlerAcceptsAPlainRoleList(t *testing.T) {
         t.Fatalf("a plain role list answered %d: %s", statusCode, body)
     }
 
-    created, exists, err := userRepository.FindByUsername(context.Background(), "plain")
+    created, exists, err := userRepository.FindByUsername(exampleTestRuntime(), "plain")
     if nil != err || false == exists {
         t.Fatalf("the accepted account did not reach the directory: %v", err)
     }
@@ -156,12 +155,12 @@ func TestApiCreateHandlerRefusesARoleTheApplicationDoesNotKnow(t *testing.T) {
         t.Fatalf("the misspelt role answered %d: %s", statusCode, body)
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), "misspelt"); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "misspelt"); true == exists {
         t.Fatal("the refused account was created anyway")
     }
 }
 
-/* bcrypt reads 72 bytes of the plaintext: the 72nd is the last a sign-in can tell apart, so the door takes it and refuses the 73rd */
+/* bcrypt reads 72 bytes of the plaintext, so the door takes the 72nd and refuses the 73rd */
 func TestApiCreateDoor_AcceptsA72BytePasswordAndRefuses73(t *testing.T) {
     userRepository := newRecordingUserRepository(administrator("admin-1"))
     runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
@@ -178,7 +177,7 @@ func TestApiCreateDoor_AcceptsA72BytePasswordAndRefuses73(t *testing.T) {
         t.Fatalf("the 72-byte password answered %d: %s", statusCode, body)
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), "refused-73"); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "refused-73"); true == exists {
         t.Fatal("the refused account reached the directory anyway")
     }
 }
@@ -194,7 +193,7 @@ func TestApiCreateDoor_AcceptsA255ByteUsername(t *testing.T) {
         t.Fatalf("the 255-byte username answered %d: %s", statusCode, body)
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), username); false == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), username); false == exists {
         t.Fatal("the accepted account is not in the directory")
     }
 }
@@ -208,7 +207,7 @@ func TestApiCreateDoor_AnswersABodyPastTheLimit413(t *testing.T) {
         t.Fatalf("expected 413, got %d: %s", statusCode, body)
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), "bounded-account"); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "bounded-account"); true == exists {
         t.Fatal("expected nothing stored from a body never read")
     }
 }
@@ -230,7 +229,7 @@ func TestApiCreateHandlerEndsWithTheRequest(t *testing.T) {
         t.Fatalf("the create answered %d for a request that had ended: %s", statusCode, body)
     }
 
-    if _, exists, _ := userRepository.recordingUserRepository.FindByUsername(context.Background(), "late"); true == exists {
+    if _, exists, _ := userRepository.recordingUserRepository.FindByUsername(exampleTestRuntime(), "late"); true == exists {
         t.Fatal("the account reached the directory after its request had ended")
     }
 }
@@ -260,7 +259,7 @@ func TestApiCreateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
         }
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), "typed-account"); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "typed-account"); true == exists {
         t.Fatal("expected nothing stored from a refused body")
     }
 }

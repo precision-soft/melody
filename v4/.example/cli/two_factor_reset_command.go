@@ -11,7 +11,6 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
-/* TwoFactorResetCommand removes the second factor of the account named as its argument, secret and recovery codes together. The enrollment door replaces a factor only for a request carrying a current one, so an account whose authenticator and recovery codes are both lost — the last code spent at a sign-in — comes back through an operator here, never through a session alone; after the reset the account signs in with its password and enrolls again. */
 type TwoFactorResetCommand struct {
     userService *melodycontainer.LazyService[*service.UserService]
     storeSource twofactor.StoreSource
@@ -48,7 +47,7 @@ func (instance *TwoFactorResetCommand) Run(runtimeInstance melodycontainercontra
         return resolveErr
     }
 
-    account, known, findErr := userService.FindByUsernameInDirectory(runtimeInstance.Context(), username)
+    account, known, findErr := userService.FindByUsernameInDirectory(runtimeInstance, username)
     if nil != findErr {
         return findErr
     }

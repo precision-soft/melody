@@ -1,7 +1,6 @@
 package user
 
 import (
-    "context"
     "errors"
     "fmt"
     nethttp "net/http"
@@ -340,7 +339,7 @@ func TestApiUpdateDoor_AnswersABodyPastTheLimit413(t *testing.T) {
         t.Fatalf("expected 413, got %d: %s", statusCode, body)
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), "bounded-account"); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "bounded-account"); true == exists {
         t.Fatal("expected nothing stored from a body never read")
     }
 }
@@ -368,7 +367,7 @@ func TestApiUpdateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
         }
     }
 
-    if _, exists, _ := userRepository.FindByUsername(context.Background(), "renamed"); true == exists {
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "renamed"); true == exists {
         t.Fatal("expected no rename from a refused body")
     }
 

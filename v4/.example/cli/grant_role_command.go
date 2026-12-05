@@ -12,7 +12,6 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
-/* GrantRoleCommand grants an application role to the account named as its argument. Its own --role flag shows that an application command may reuse a name the runtime understands, since the runtime's --mode/--role are recognized only before the command name; the flag is required, so the framework refuses an invocation without it before the command runs, and -r is its short spelling. It holds the user service through a container.Lazy handle, resolved at the first run rather than when the command is constructed. */
 type GrantRoleCommand struct {
     userService *melodycontainer.LazyService[*service.UserService]
 }
@@ -43,7 +42,7 @@ func (instance *GrantRoleCommand) Flags() []melodyclicontract.Flag {
 func (instance *GrantRoleCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
     writer := commandContext.Writer
 
-    /* the flag is trimmed and judged against the roles the application knows before anything is read, as the two admin doors normalise what they store: an untrimmed role would never match the no-op check and be appended on every re-run, and a misspelt one would be reported as granted while the voter, which compares exactly, grants nothing */
+    /* the voter compares exactly, so an untrimmed or unknown role would be stored and grant nothing */
     role := strings.TrimSpace(commandContext.String("role"))
 
     arguments := commandContext.Args().Slice()
@@ -54,7 +53,7 @@ func (instance *GrantRoleCommand) Run(runtimeInstance melodycontainercontract.Ru
     user := arguments[0]
 
     if true == strings.Contains(role, ",") {
-        /* the roles column is one comma-joined value, so a role carrying a comma comes back as several on the next read — the same refusal the two admin doors make, at the only other door that writes roles */
+        /* the roles column is comma-joined, so a comma would split the role on the next read */
         return fmt.Errorf("role %q must not contain commas", role)
     }
 
@@ -62,13 +61,12 @@ func (instance *GrantRoleCommand) Run(runtimeInstance melodycontainercontract.Ru
         return fmt.Errorf("role %q is not one this application knows (%s)", role, strings.Join(entity.KnownRoleList(), ", "))
     }
 
-    /* first use: the lazy handle resolves the user service now and memoizes the success for later runs in the same process. */
     userService, resolveErr := instance.userService.Resolve(runtimeInstance)
     if nil != resolveErr {
         return resolveErr
     }
 
-    account, known, findErr := userService.FindByUsernameInDirectory(runtimeInstance.Context(), user)
+    account, known, findErr := userService.FindByUsernameInDirectory(runtimeInstance, user)
     if nil != findErr {
         return findErr
     }
@@ -79,10 +77,10 @@ func (instance *GrantRoleCommand) Run(runtimeInstance melodycontainercontract.Ru
         return fmt.Errorf("user %q does not exist", user)
     }
 
-    /* the role is added through the repository's atomic door, which reads and writes the account under one lock, so a grant beside an admin update of the same account cannot lose either change. The repository alone decides whether the role is already held, because the read above may come from a cache. */
+    /* the repository decides whether the role is held, because the read above may come from a cache */
     granted, outcome, grantErr := userService.GrantRole(runtimeInstance, account.Id, role)
     if nil != grantErr {
-        /* a grant whose write committed and whose listeners then refused is not a failed grant: the role is in the directory and the account's cache entries are not dropped, and the operator reads both rather than re-running a grant the re-run would find held */
+        /* the write committed: a refusing listener is reported, not answered as a failed grant */
         if nil != granted && repository.GrantRoleGranted == outcome {
             _, _ = fmt.Fprintf(writer, "granted role %q to user %q, but the listeners that drop the account's cache entries were not told: %v\n", role, user, grantErr)
 
@@ -103,7 +101,6 @@ func (instance *GrantRoleCommand) Run(runtimeInstance melodycontainercontract.Ru
 
     _, _ = fmt.Fprintf(writer, "granted role %q to user %q\n", role, user)
 
-    /* the listeners that drop the account's cache entries ran in THIS process: on the shared cache that is the server's view too, on the in-process fallback it is not, and a session opened against the server keeps the roles it cached until that server restarts */
     if true == cacheIsProcessLocal(runtimeInstance) {
         _, _ = fmt.Fprintln(writer, processLocalCacheNotice)
     }

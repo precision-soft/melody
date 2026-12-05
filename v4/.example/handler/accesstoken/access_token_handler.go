@@ -47,7 +47,6 @@ type RevokeUserRequest struct {
     UserIdentifier string `json:"userIdentifier"`
 }
 
-/* Issue is the json handle of the issue route, registered through HandleJson so the boot verifies IssueRequest */
 func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, body IssueRequest) (melodyhttpcontract.Response, error) {
     return func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, body IssueRequest) (melodyhttpcontract.Response, error) {
         principal, exists := examplesecurity.TokenFromRuntime(runtimeInstance)
@@ -81,7 +80,7 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
         }
 
         /* a deletion between the session's resolution and the write released the tokens before this one existed */
-        account, accountFound, accountErr := repository.MustGetUserRepository(runtimeInstance.Context(), runtimeInstance.Scope()).FindById(runtimeInstance.Context(), principal.UserIdentifier())
+        account, accountFound, accountErr := repository.MustGetUserRepository(runtimeInstance.Context(), runtimeInstance.Scope()).FindById(runtimeInstance, principal.UserIdentifier())
         if nil != accountErr {
             withdrawMintedToken(store, tokenString)
 
@@ -115,7 +114,7 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
     }
 }
 
-/* the revoke-device door holds the identifier to the ceiling rather than the configured bound, so a token issued before the bound was lowered stays revocable per device */
+/* held to the ceiling rather than the configured bound, so a token issued before the bound was lowered stays revocable */
 func RevokeDevice(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, body RevokeDeviceRequest) (melodyhttpcontract.Response, error) {
     token, exists := examplesecurity.TokenFromRuntime(runtimeInstance)
     if false == exists {
@@ -148,7 +147,7 @@ func publishBoundary(
     userIdentifier string,
     deviceIdentifier string,
 ) (melodyhttpcontract.Response, error) {
-    /* the boundary is published over a runtime detached from the request's cancellation, as the withdraw and the release are: a client that hangs up cannot leave the revocation it asked for undone, and the store's CallTimeout still bounds the round trip */
+    /* detached from the request's cancellation, so a client that hangs up cannot leave the revocation undone */
     store, bindErr := examplesecurity.TokenStoreFromRuntime(examplesecurity.DetachedRuntime(runtimeInstance))
     if nil != bindErr {
         return nil, bindErr
@@ -174,7 +173,7 @@ func publishBoundary(
     })
 }
 
-/* the withdraw binds the store again over a runtime detached from the request's cancellation, so a client that hung up cannot leave the minted token live */
+/* detached from the request's cancellation, so a client that hung up cannot leave the minted token live */
 func withdrawMintedToken(
     store melodysecurity.BoundTokenStore,
     tokenString string,

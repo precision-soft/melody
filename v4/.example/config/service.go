@@ -35,12 +35,10 @@ import (
 )
 
 func (instance *Module) RegisterServices(registrar melodyapplicationcontract.ServiceRegistrar) {
-    /* the outbox transport is container-owned (see outbox.go): registered here so its CloseWithContext joins the ordered teardown, gated like the outbox module itself on a configured database */
     if true == instance.catalogueWired {
         instance.registerOutboxTransportService(registrar)
     }
 
-    /* the framework registers its validator only when the application has not: this one carries the application's own rules, so every process that binds a request knows them */
     registrar.RegisterService(
         melodyvalidation.ServiceValidator,
         func(resolver melodycontainercontract.Resolver) (*melodyvalidation.Validator, error) {
@@ -55,7 +53,6 @@ func (instance *Module) RegisterServices(registrar melodyapplicationcontract.Ser
     registerCatalogJournalSourceService(registrar)
     repository.RegisterSeeders(registrar)
 
-    /* the two outbound clients, each env-gated on the endpoint it points at: an application configured with neither registers no client and opens no pool */
     instance.registerRatesHttpClientService(registrar)
     instance.registerReportExportHttpClientService(registrar)
 
@@ -65,7 +62,6 @@ func (instance *Module) RegisterServices(registrar melodyapplicationcontract.Ser
 
     instance.registerSessionStorage(registrar)
 
-    /* the token store's namespace on redis, which example:db:reset empties, the limiters and the nonce guards; without redis the store is the server process's own memory and has none */
     instance.registerRedisServices(registrar)
 
     if false == instance.redisConfigured() {
@@ -137,15 +133,12 @@ func (instance *Module) RegisterServices(registrar melodyapplicationcontract.Ser
     instance.registerDatabaseServices(registrar)
     instance.registerTwoFactorStoreService(registrar)
 
-    /* the repositories and the domain and reporting services are registered by the generated wiring, rendered by `go generate ./generated` */
     generated.RegisterGeneratedServices(registrar)
 }
 
 var _ melodyapplicationcontract.ServiceModule = (*Module)(nil)
 
-/* registerServerSentEventHubService registers the hub so the event listeners and the stream handlers, which are handed a runtime rather than this module, reach it through the container. */
 func (instance *Module) registerServerSentEventHubService(registrar melodyapplicationcontract.ServiceRegistrar) {
-    /* built at boot: the stream handlers and the nomenclature listener resolve it on a request, and the http shutdown hook closes the hub the boot built */
     registrar.RegisterService(
         subscriber.ServiceCatalogNotificationHub,
         instance.newServerSentEventHub,
@@ -153,7 +146,6 @@ func (instance *Module) registerServerSentEventHubService(registrar melodyapplic
     )
 }
 
-/* registerMessageBusServices publishes the two buses: the dispatch bus, which sends a routed message to its transport and handles the rest in process, and the consume bus the worker hands what it received. */
 func (instance *Module) registerMessageBusServices(registrar melodyapplicationcontract.ServiceRegistrar) {
     registrar.RegisterService(
         melodymessagebus.ServiceBus,
@@ -168,7 +160,7 @@ func (instance *Module) registerMessageBusServices(registrar melodyapplicationco
         func(resolver melodycontainercontract.Resolver) (melodymessagebuscontract.Bus, error) {
             return instance.messageBusConsume, nil
         },
-        /* the dispatch bus already claims the contract.Bus type; the consume bus is resolved by name only, so it must not also register under the shared type. */
+        /* the dispatch bus already claims the contract.Bus type, so the consume bus is registered by name only */
         melodycontainer.RegisterOptions{TypeRegistrationDisabled: true},
     )
 }
@@ -179,7 +171,6 @@ const (
     sessionStorageRedis  = "redis"
 )
 
-/* sessionStorageKind refuses the file storage without APP_SESSION_FILE and the redis storage without REDIS_ADDRESS */
 func (instance *Module) sessionStorageKind() string {
     kind := instance.parameterValue(parameterSessionStorage)
 
@@ -236,7 +227,7 @@ func (instance *Module) registerSessionStorage(registrar melodyapplicationcontra
     )
 }
 
-/* registerCatalogStorageService publishes the handle every repository is built on, registered with or without a connection because the generated wiring resolves the repository constructors' arguments by type. The handle is resolved rather than captured, so the container records the edge that teardown reads (storage, handle, registry, journal). */
+/* resolved rather than captured, so the container records the edge teardown reads */
 func (instance *Module) registerCatalogStorageService(registrar melodyapplicationcontract.ServiceRegistrar) {
     hasDatabase := instance.catalogueWired
     seedsAccounts := instance.isDevelopment()
@@ -260,7 +251,6 @@ func (instance *Module) registerCatalogStorageService(registrar melodyapplicatio
     )
 }
 
-/* registerCatalogSchemaService publishes the proof that the catalogue is ready: the migration set, the trail's tables and the seeds, under the runtime of whoever resolves it. Every repository over the catalogue takes it, so it sits on the path of every catalogue read and write. An http process builds it at boot, a cli process at the first command that reads the catalogue; when the database does not answer, the http boot goes on with a boot warning, requests answer 503 and the first one after the database is back prepares the catalogue. */
 func (instance *Module) registerCatalogSchemaService(registrar melodyapplicationcontract.ServiceRegistrar) {
     registrar.RegisterService(
         persistence.ServiceCatalogSchema,
@@ -280,7 +270,6 @@ func (instance *Module) registerCatalogSchemaService(registrar melodyapplication
     )
 }
 
-/* catalogStorageSeeding marks the two seeds: the accounts are the development-only seed, their public passwords accepted there alone; the nomenclature is seeded in every environment unless APP_CATALOGUE_SEED turns it off */
 func catalogStorageSeeding(storage *persistence.CatalogStorage, seedsAccounts bool, seedsNomenclature bool) *persistence.CatalogStorage {
     if true == seedsAccounts {
         storage = storage.WithAccountSeed()
@@ -293,7 +282,6 @@ func catalogStorageSeeding(storage *persistence.CatalogStorage, seedsAccounts bo
     return storage
 }
 
-/* registerArchiveStorageService publishes the reading archive's handle in the catalogue handle's shape, registered with or without a connection. The handle is opened here, at the first resolution, so a process that never takes a reading pays no postgres handshake. */
 func (instance *Module) registerArchiveStorageService(registrar melodyapplicationcontract.ServiceRegistrar) {
     hasArchive := instance.archiveWired
 
@@ -309,21 +297,18 @@ func (instance *Module) registerArchiveStorageService(registrar melodyapplicatio
                 return nil, resolveErr
             }
 
-            /* the process context travels with the handle: the repository built over it applies the archive's migration set at its first resolution, a wait of up to the lock window on a held migration lock, and that wait ends with the process's signal the way the dial does */
             return persistence.NewArchiveStorageAt(database, instance.archiveLocation).WithContext(instance.processContext), nil
         },
         melodycontainer.RegisterOptions{},
     )
 }
 
-/* RegisterScopedServices declares the services that belong to one scope, one http request here: built on the first resolution through the scope, shared inside that request and closed when it ends. The generator emits them into their own function because the scoped and the container registrars share no method; regenerate with the command the container services use. */
 func (instance *Module) RegisterScopedServices(registrar melodyapplicationcontract.ScopedServiceRegistrar) {
     generated.RegisterGeneratedServicesScoped(registrar)
 }
 
 var _ melodyapplicationcontract.ScopedServiceModule = (*Module)(nil)
 
-/* registerCatalogJournalSourceService hands the request report trail the catalogue journal behind a lazy handle: the trail is built for every request, and the journal it writes to is resolved only when a request recorded a change */
 func registerCatalogJournalSourceService(registrar melodycontainercontract.Registrar) {
     melodycontainer.MustRegister(
         registrar,
@@ -331,9 +316,11 @@ func registerCatalogJournalSourceService(registrar melodycontainercontract.Regis
         func(resolver melodycontainercontract.Resolver) (reporting.CatalogJournalSource, error) {
             journal := melodycontainer.Lazy[repository.CatalogJournalRepository](resolver, repository.ServiceCatalogJournalRepository)
 
-            /* the trail flushes from its scope's close as well, where no runtime is held, so the journal is created detached over the flush's context */
-            return func(ctx context.Context) (repository.CatalogJournalRepository, error) {
-                return journal.Resolve(melodyruntime.WithContext(resolver.Runtime(), ctx))
+            return func(ctx context.Context) (repository.CatalogJournalRepository, melodycontainercontract.Runtime, error) {
+                sourceRuntime := melodyruntime.WithContext(resolver.Runtime(), ctx)
+                journalRepository, resolveErr := journal.Resolve(sourceRuntime)
+
+                return journalRepository, sourceRuntime, resolveErr
             }, nil
         },
         melodycontainer.RegisterOptions{},

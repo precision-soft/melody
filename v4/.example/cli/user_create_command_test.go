@@ -22,7 +22,7 @@ func TestUserCreateCommand_CreatesAnAccountThatSignsInWithThePasswordReadFromIts
         t.Fatalf("expected the account created, got %v", runErr)
     }
 
-    account, authenticated, authenticateErr := fixture.userService.AuthenticateByUsernameAndPassword(context.Background(), "operator", "a-first-admin-password")
+    account, authenticated, authenticateErr := fixture.userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "operator", "a-first-admin-password")
     if nil != authenticateErr || false == authenticated || nil == account {
         t.Fatalf("expected the created account to sign in with the password read from the input, got %v %v %v", account, authenticated, authenticateErr)
     }
@@ -68,7 +68,7 @@ func TestUserCreateCommand_RefusesAnEmptyPasswordAnUnknownRoleAndATakenName(t *t
         }
     }
 
-    users, _ := fixture.userRepository.All(context.Background())
+    users, _ := fixture.userRepository.All(exampleTestRuntime())
     if 3 != len(users) {
         t.Fatalf("expected the directory to keep its three accounts, got %d", len(users))
     }
@@ -83,7 +83,7 @@ func TestUserCreateCommand_RefusesWithoutTheCatalogueDatabase(t *testing.T) {
         t.Fatalf("expected the refusal naming the database, got %v", runErr)
     }
 
-    if _, found, _ := fixture.userRepository.FindByUsername(context.Background(), "operator"); true == found {
+    if _, found, _ := fixture.userRepository.FindByUsername(exampleTestRuntime(), "operator"); true == found {
         t.Fatalf("a refused create wrote the account")
     }
 }

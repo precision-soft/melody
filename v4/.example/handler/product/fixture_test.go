@@ -144,7 +144,6 @@ func newProductDoorFixtureOver(t *testing.T, wrap func(stores productDoorStores)
         },
         melodycontainer.RegisterOptions{},
     )
-    /* the dispatcher resolves the logger for every dispatch */
     melodycontainer.MustRegister(
         containerInstance,
         melodylogging.ServiceLogger,
@@ -247,7 +246,7 @@ func (instance *productDoorFixture) callAt(t *testing.T, handler melodyhttpcontr
 func (instance *productDoorFixture) stored(t *testing.T, id string) (*entity.Product, bool) {
     t.Helper()
 
-    product, found, findErr := instance.productRepository.FindById(context.Background(), id)
+    product, found, findErr := instance.productRepository.FindById(exampleTestRuntime(), id)
     if nil != findErr {
         t.Fatalf("read product %s: %v", id, findErr)
     }
@@ -259,11 +258,15 @@ type stalledProductRepository struct {
     repository.ProductRepository
 }
 
-func (instance *stalledProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+func (instance *stalledProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
-func (instance *stalledProductRepository) FindById(ctx context.Context, id string) (*entity.Product, bool, error) {
+func (instance *stalledProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 
@@ -271,7 +274,9 @@ type stalledCategoryRepository struct {
     repository.CategoryRepository
 }
 
-func (instance *stalledCategoryRepository) All(ctx context.Context) ([]*entity.Category, error) {
+func (instance *stalledCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
@@ -279,7 +284,9 @@ type stalledCurrencyRepository struct {
     repository.CurrencyRepository
 }
 
-func (instance *stalledCurrencyRepository) All(ctx context.Context) ([]*entity.Currency, error) {
+func (instance *stalledCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Currency, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 

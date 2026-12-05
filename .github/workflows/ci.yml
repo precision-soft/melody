@@ -236,7 +236,16 @@ jobs:
                         TestOutboxSchema_ACreatedTableHoldsALongBlobPayloadAndAnExistingOneIsLeftOnMySql \
                         TestAuditSchema_EnsureSchemaIndexesTheTrailByRowAndByTransactionOnMySql \
                         TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql \
-                        TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue)
+                        TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue \
+                        TestGeneratedServices_TheTrailsCloseWritesItsEntriesToTheDatabaseJournalOnMySql)
+                    echo "::endgroup::"
+                    # the same names in the same order as LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING in all.sh
+                    echo "::group::live v4/.example repository on mysql"
+                    (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./repository \
+                        TestBunCategoryRepository_AReadInsideAUnitOfWorkSeesItsUncommittedWriteOnMySql \
+                        TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql \
+                        TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnMySql \
+                        TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCompletesOnMySql)
                     echo "::endgroup::"
 
     # govulncheck over every module, gated on the REACHABLE findings against

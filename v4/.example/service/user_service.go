@@ -36,7 +36,7 @@ func NewUserService(
     }
 }
 
-/* UserService answers a write whose event fails after it committed with that failure, unlike the catalogue services, which answer the stored row: the listeners of an account's events release its access tokens and its second-factor enrollment, and a teardown that did not run must reach the caller as a failure rather than as a deleted account. */
+/* unlike the catalogue services, a failed event after the commit is answered: its listeners release tokens and enrollment */
 type UserService struct {
     userRepository  repository.UserRepository
     cache           melodycachecontract.Cache
@@ -51,7 +51,7 @@ func (instance *UserService) List(runtimeInstance melodycontainercontract.Runtim
             Ttl: melodybound.Of(entityCacheTtl),
         },
         func(flightRuntime melodycontainercontract.Runtime, _ *melodycache.RememberItem) ([]*entity.UserProfile, error) {
-            users, allErr := instance.userRepository.All(flightRuntime.Context())
+            users, allErr := instance.userRepository.All(flightRuntime)
             if nil != allErr {
                 return nil, allErr
             }
@@ -85,12 +85,12 @@ func (instance *UserService) FindById(runtimeInstance melodycontainercontract.Ru
         melodycache.For(runtimeInstance, instance.cache),
         cacheKey,
         func(flightRuntime melodycontainercontract.Runtime) (*entity.UserProfile, error) {
-            user, found, findErr := instance.userRepository.FindById(flightRuntime.Context(), id)
+            user, found, findErr := instance.userRepository.FindById(flightRuntime, id)
             if nil != findErr {
                 return nil, findErr
             }
 
-            /* the database compares the identifier under its collation, which pads trailing spaces, so a row found for another spelling is answered absent: cached under the spelling asked, it would be a copy no listener drops */
+            /* the collation pads trailing spaces, so a row found for another spelling is answered absent */
             if false == found || id != user.Id {
                 return nil, nil
             }
@@ -109,17 +109,17 @@ func (instance *UserService) FindById(runtimeInstance melodycontainercontract.Ru
     return cached, true, nil
 }
 
-func (instance *UserService) findByUsernameUncached(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *UserService) findByUsernameUncached(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     normalizedUsername := repository.NormalizedUsername(username)
     if false == CacheSafeIdentifier(normalizedUsername) {
         return nil, false, nil
     }
 
-    return instance.userRepository.FindByUsername(ctx, normalizedUsername)
+    return instance.userRepository.FindByUsername(runtimeInstance, normalizedUsername)
 }
 
 func (instance *UserService) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.UserProfile, bool, error) {
-    /* CacheSafeIdentifier also refuses the empty spelling, and a name longer than the user table holds is answered as absent on the anonymous login door */
+    /* CacheSafeIdentifier also refuses the empty spelling; a name longer than the table holds is answered absent */
     normalizedUsername := repository.NormalizedUsername(username)
     if false == CacheSafeIdentifier(normalizedUsername) {
         return nil, false, nil
@@ -131,7 +131,7 @@ func (instance *UserService) FindByUsername(runtimeInstance melodycontainercontr
         melodycache.For(runtimeInstance, instance.cache),
         cacheKey,
         func(flightRuntime melodycontainercontract.Runtime) (*entity.UserProfile, error) {
-            user, found, findErr := instance.userRepository.FindByUsername(flightRuntime.Context(), normalizedUsername)
+            user, found, findErr := instance.userRepository.FindByUsername(flightRuntime, normalizedUsername)
             if nil != findErr {
                 return nil, findErr
             }
@@ -163,7 +163,7 @@ func (instance *UserService) Create(
 ) (*entity.User, error) {
     user := entity.NewUser(userId, username, passwordHash, roles)
 
-    createErr := instance.userRepository.Create(WriteContext(runtimeInstance), user)
+    createErr := instance.userRepository.Create(WriteRuntime(runtimeInstance), user)
     if nil != createErr {
         return nil, createErr
     }
@@ -183,7 +183,6 @@ func (instance *UserService) Create(
     return user, nil
 }
 
-/* GrantRole adds one role to an account through the repository's atomic door, so the console grant and the admin update door serialise on the account; the event carries the account the door wrote. A role already held is answered as held without an event, the account's cache entries dropped all the same. A dispatch that fails after the write is answered with the account, so a caller can say the grant is in the directory. */
 func (instance *UserService) GrantRole(
     runtimeInstance melodycontainercontract.Runtime,
     userId string,
@@ -227,7 +226,6 @@ func (instance *UserService) GrantRole(
     return account, outcome, nil
 }
 
-/* dropCachedAccount drops the entries an account is served from — by id, the list and by each name given — once the write committed and before its event runs, so a failing listener cannot leave them standing; every key is attempted and the failures are answered joined */
 func (instance *UserService) dropCachedAccount(runtimeInstance melodycontainercontract.Runtime, id string, usernameList ...string) error {
     keyList := []string{CacheKeyUserById(id), CacheKeyUserList}
     for _, username := range usernameList {
@@ -252,7 +250,6 @@ func (instance *UserService) dropCachedAccount(runtimeInstance melodycontainerco
     return errors.Join(dropErrList...)
 }
 
-/* Update writes the change through the repository's locked door: the account is read from the directory, never from the cache, the guard decides on it under the lock, and a field the change leaves out is not written. The event carries the account the door wrote and the name it held before. */
 func (instance *UserService) Update(
     runtimeInstance melodycontainercontract.Runtime,
     userId string,
@@ -283,7 +280,6 @@ func (instance *UserService) Update(
     return after, true, nil
 }
 
-/* DeleteById removes the account through the repository's locked door, the guard deciding on the account the delete removes. */
 func (instance *UserService) DeleteById(
     runtimeInstance melodycontainercontract.Runtime,
     userId string,
@@ -313,19 +309,17 @@ func (instance *UserService) DeleteById(
     return true, nil
 }
 
-/* FindByUsernameInDirectory reads the account through the repository, past the cache, for a caller that acts on the account as it is now: an operator's reset must not act on an account the cache still holds after a deletion or a rename */
-func (instance *UserService) FindByUsernameInDirectory(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *UserService) FindByUsernameInDirectory(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     normalizedUsername := strings.TrimSpace(username)
     if "" == normalizedUsername {
         return nil, false, nil
     }
 
-    return instance.findByUsernameUncached(ctx, normalizedUsername)
+    return instance.findByUsernameUncached(runtimeInstance, normalizedUsername)
 }
 
-/* AuthenticateByUsernameAndPassword reads the account through the repository rather than the cache, so a password change or a deletion the cache has not dropped yet cannot authenticate the replaced credential. The name is still refused as FindByUsername refuses it before any backend is asked. */
 func (instance *UserService) AuthenticateByUsernameAndPassword(
-    ctx context.Context,
+    runtimeInstance melodycontainercontract.Runtime,
     username string,
     password string,
 ) (*entity.User, bool, error) {
@@ -338,12 +332,12 @@ func (instance *UserService) AuthenticateByUsernameAndPassword(
         return nil, false, nil
     }
 
-    user, found, findErr := instance.findByUsernameUncached(ctx, normalizedUsername)
+    user, found, findErr := instance.findByUsernameUncached(runtimeInstance, normalizedUsername)
     if nil != findErr {
         return nil, false, findErr
     }
     if false == found {
-        /* an absent username spends a bcrypt comparison too, so it is not answered faster than a wrong password: the timing would reveal which usernames exist */
+        /* an absent username spends a bcrypt comparison too, so the timing does not reveal which usernames exist */
         security.DummyPasswordMatch(password)
 
         return nil, false, nil

@@ -15,24 +15,22 @@ const (
     ServiceCategoryRepository = "service.example.category_repository"
 )
 
-/* CategoryRepository carries a context and an error on every method, so a listing that cannot reach mysql says so rather than answering an empty nomenclature, and a cancelled request stops its query. */
 type CategoryRepository interface {
-    All(ctx context.Context) ([]*entity.Category, error)
+    All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error)
 
-    FindById(ctx context.Context, id string) (*entity.Category, bool, error)
+    FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Category, bool, error)
 
-    Create(ctx context.Context, category *entity.Category) error
+    Create(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) error
 
-    Update(ctx context.Context, category *entity.Category) (bool, error)
+    Update(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (bool, error)
 
-    DeleteById(ctx context.Context, id string) (bool, error)
+    DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error)
 }
 
 func MustGetCategoryRepository(ctx context.Context, resolver melodycontainercontract.Resolver) CategoryRepository {
     return melodycontainer.MustFromResolver[CategoryRepository](ctx, resolver, ServiceCategoryRepository)
 }
 
-/* NewCategoryRepository answers the database-backed repository when a connection is configured and the in-memory one otherwise; the generated wiring fills it from the container, and the storage handle carries the choice. It performs no query: the catalogue schema it takes is the proof that the migration set, the trail's tables and the seeds are in. */
 //melody:service ServiceCategoryRepository
 func NewCategoryRepository(storage *persistence.CatalogStorage, catalogSchema *persistence.CatalogSchema) (CategoryRepository, error) {
     if false == storage.IsPersistent() {
@@ -42,7 +40,6 @@ func NewCategoryRepository(storage *persistence.CatalogStorage, catalogSchema *p
     return newBunCategoryRepository(storage.Database()), nil
 }
 
-/* validateCategory reports the first field the category fails on, shared by both implementations so they refuse with the same words. */
 func validateCategory(category *entity.Category) error {
     if nil == category {
         return fmt.Errorf("category is required")

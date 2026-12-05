@@ -477,7 +477,9 @@ type stalledUserRepository struct {
     repository.UserRepository
 }
 
-func (instance *stalledUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *stalledUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 
@@ -496,7 +498,9 @@ type stalledProductRepository struct {
     repository.ProductRepository
 }
 
-func (instance *stalledProductRepository) All(ctx context.Context) ([]*entity.Product, error) {
+func (instance *stalledProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
@@ -504,7 +508,9 @@ type stalledCategoryRepository struct {
     repository.CategoryRepository
 }
 
-func (instance *stalledCategoryRepository) All(ctx context.Context) ([]*entity.Category, error) {
+func (instance *stalledCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
@@ -512,7 +518,9 @@ type stalledCurrencyRepository struct {
     repository.CurrencyRepository
 }
 
-func (instance *stalledCurrencyRepository) All(ctx context.Context) ([]*entity.Currency, error) {
+func (instance *stalledCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Currency, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 

@@ -50,7 +50,7 @@ func (instance *CategoryService) List(runtimeInstance melodycontainercontract.Ru
             Ttl: melodybound.Of(entityCacheTtl),
         },
         func(flightRuntime melodycontainercontract.Runtime, _ *melodycache.RememberItem) ([]*entity.Category, error) {
-            return instance.categoryRepository.All(flightRuntime.Context())
+            return instance.categoryRepository.All(flightRuntime)
         },
     )
     if nil != rememberErr {
@@ -72,12 +72,12 @@ func (instance *CategoryService) FindById(runtimeInstance melodycontainercontrac
         melodycache.For(runtimeInstance, instance.cache),
         cacheKey,
         func(flightRuntime melodycontainercontract.Runtime) (*entity.Category, error) {
-            category, found, findErr := instance.categoryRepository.FindById(flightRuntime.Context(), id)
+            category, found, findErr := instance.categoryRepository.FindById(flightRuntime, id)
             if nil != findErr {
                 return nil, findErr
             }
 
-            /* the database compares the identifier under its collation, which pads trailing spaces, so a row found for another spelling is answered absent: cached under the spelling asked, it would be a copy no listener drops */
+            /* the collation pads trailing spaces, so a row found for another spelling is answered absent */
             if false == found || id != category.Id {
                 return nil, nil
             }
@@ -103,7 +103,7 @@ func (instance *CategoryService) Create(
 ) (*entity.Category, error) {
     category := entity.NewCategory(categoryId, name)
 
-    createErr := instance.categoryRepository.Create(WriteContext(runtimeInstance), category)
+    createErr := instance.categoryRepository.Create(WriteRuntime(runtimeInstance), category)
     if nil != createErr {
         return nil, createErr
     }
@@ -118,9 +118,9 @@ func (instance *CategoryService) Update(
     categoryId string,
     name string,
 ) (*entity.Category, bool, error) {
-    ctx := WriteContext(runtimeInstance)
+    writeRuntime := WriteRuntime(runtimeInstance)
 
-    category, found, findErr := instance.categoryRepository.FindById(ctx, categoryId)
+    category, found, findErr := instance.categoryRepository.FindById(writeRuntime, categoryId)
     if nil != findErr {
         return nil, false, findErr
     }
@@ -129,11 +129,11 @@ func (instance *CategoryService) Update(
         return nil, false, nil
     }
 
-    /* under the in-memory configuration the loaded entity is the repository's stored value, shared with concurrent readers, so the change lands on a copy and a refused update leaves the stored entity untouched */
+    /* the in-memory entity is shared with concurrent readers, so the change lands on a copy */
     modified := *category
     modified.Name = name
 
-    updated, updateErr := instance.categoryRepository.Update(ctx, &modified)
+    updated, updateErr := instance.categoryRepository.Update(writeRuntime, &modified)
     if nil != updateErr {
         return nil, false, updateErr
     }
@@ -152,12 +152,12 @@ func (instance *CategoryService) DeleteById(
 ) (bool, error) {
     /* the repositories trim the identifier they delete, so the in-use read takes the same one */
     categoryId = strings.TrimSpace(categoryId)
-    ctx := WriteContext(runtimeInstance)
+    writeRuntime := WriteRuntime(runtimeInstance)
     deleted := false
 
-    /* the product table's foreign key refuses the delete on the database; the read answers the same refusal on the configuration without one, held with the delete against a concurrent product write naming the category */
+    /* the foreign key refuses this on the database; the read refuses it on the configuration without one */
     deleteErr := instance.productRepository.HoldingReferences(func() error {
-        categorizedIn, categorizedInErr := instance.productRepository.CategorizedIn(ctx, categoryId)
+        categorizedIn, categorizedInErr := instance.productRepository.CategorizedIn(writeRuntime, categoryId)
         if nil != categorizedInErr {
             return categorizedInErr
         }
@@ -167,7 +167,7 @@ func (instance *CategoryService) DeleteById(
         }
 
         var removeErr error
-        deleted, removeErr = instance.categoryRepository.DeleteById(ctx, categoryId)
+        deleted, removeErr = instance.categoryRepository.DeleteById(writeRuntime, categoryId)
 
         return removeErr
     })

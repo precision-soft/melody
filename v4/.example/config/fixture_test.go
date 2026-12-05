@@ -24,7 +24,14 @@ import (
     "github.com/redis/rueidis"
 )
 
-/* the compose balancer as the shipped .env names it, handed already resolved */
+func exampleTestRuntime() melodycontainercontract.Runtime {
+    return exampleTestRuntimeUnder(context.Background())
+}
+
+func exampleTestRuntimeUnder(ctx context.Context) melodycontainercontract.Runtime {
+    return melodyruntime.NewRun(ctx, melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
 const balancerAddress = "172.18.0.9"
 
 func requestForwardedBy(t *testing.T, peer string, forwardedFor string) melodyhttpcontract.Request {
@@ -168,4 +175,27 @@ func subscribeTestTopic(t *testing.T, hub *melodyhttp.ServerSentEventHub, topic 
     }
 
     return subscriber
+}
+
+/* catalogueLiveTestLockName is taken, under the same name, by the repository package's live pins while this package's test empties the catalogue: go test runs the two packages as parallel processes on one database */
+const catalogueLiveTestLockName = "melody_example_v4.catalogue_live_test"
+
+func holdCatalogueLiveTestLock(t *testing.T, database *bun.DB) {
+    t.Helper()
+
+    connection, connectionErr := database.DB.Conn(t.Context())
+    if nil != connectionErr {
+        t.Fatalf("pin a connection for the catalogue live test lock: %v", connectionErr)
+    }
+
+    var acquired sql.NullInt64
+    if lockErr := connection.QueryRowContext(t.Context(), "SELECT GET_LOCK(?, ?)", catalogueLiveTestLockName, 120).Scan(&acquired); nil != lockErr || false == acquired.Valid || 1 != acquired.Int64 {
+        _ = connection.Close()
+        t.Fatalf("take the catalogue live test lock: acquired=%v err=%v", acquired, lockErr)
+    }
+
+    t.Cleanup(func() {
+        _, _ = connection.ExecContext(context.Background(), "DO RELEASE_LOCK(?)", catalogueLiveTestLockName)
+        _ = connection.Close()
+    })
 }

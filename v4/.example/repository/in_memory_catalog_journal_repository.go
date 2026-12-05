@@ -1,21 +1,20 @@
 package repository
 
 import (
-    "context"
     "fmt"
     "strings"
     "sync"
     "time"
+
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
-/* inMemoryJournalCapacity bounds the process-local journal, since nothing removes an entry. */
 const inMemoryJournalCapacity = 200
 
 func newInMemoryCatalogJournalRepository() CatalogJournalRepository {
     return &inMemoryCatalogJournalRepository{}
 }
 
-/* inMemoryCatalogJournalRepository keeps the journal inside the process, for an application booted without a database. */
 type inMemoryCatalogJournalRepository struct {
     mutex      sync.RWMutex
     entries    []*CatalogJournalEntry
@@ -23,7 +22,11 @@ type inMemoryCatalogJournalRepository struct {
     totalCount int
 }
 
-func (instance *inMemoryCatalogJournalRepository) Append(ctx context.Context, entry *CatalogJournalEntry) (*CatalogJournalEntry, error) {
+func (instance *inMemoryCatalogJournalRepository) Append(runtimeInstance melodycontainercontract.Runtime, entry *CatalogJournalEntry) (*CatalogJournalEntry, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCatalogJournalRepository.Append"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     validationErr := validateCatalogJournalEntry(entry)
     if nil != validationErr {
         return nil, validationErr
@@ -35,8 +38,11 @@ func (instance *inMemoryCatalogJournalRepository) Append(ctx context.Context, en
     return instance.appendLocked(entry), nil
 }
 
-/* AppendBatch stores the whole batch under one lock, so a request's entries are not interleaved with another's; every entry is validated before anything is stored. */
-func (instance *inMemoryCatalogJournalRepository) AppendBatch(ctx context.Context, entryList []*CatalogJournalEntry) error {
+func (instance *inMemoryCatalogJournalRepository) AppendBatch(runtimeInstance melodycontainercontract.Runtime, entryList []*CatalogJournalEntry) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCatalogJournalRepository.AppendBatch"); nil != refuseErr {
+        return refuseErr
+    }
+
     if 0 == len(entryList) {
         return nil
     }
@@ -58,7 +64,6 @@ func (instance *inMemoryCatalogJournalRepository) AppendBatch(ctx context.Contex
     return nil
 }
 
-/* appendLocked stores one validated entry. The caller holds the lock. */
 func (instance *inMemoryCatalogJournalRepository) appendLocked(entry *CatalogJournalEntry) *CatalogJournalEntry {
     instance.nextId = instance.nextId + 1
 
@@ -107,7 +112,11 @@ func validateCatalogJournalEntry(entry *CatalogJournalEntry) error {
     return nil
 }
 
-func (instance *inMemoryCatalogJournalRepository) Latest(ctx context.Context, limit int) ([]*CatalogJournalEntry, error) {
+func (instance *inMemoryCatalogJournalRepository) Latest(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*CatalogJournalEntry, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCatalogJournalRepository.Latest"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     if 0 >= limit {
         limit = 10
     }
@@ -128,8 +137,11 @@ func (instance *inMemoryCatalogJournalRepository) Latest(ctx context.Context, li
     return entries, nil
 }
 
-/* Count reports every entry the process has recorded, including the ones the bound has dropped. */
-func (instance *inMemoryCatalogJournalRepository) Count(ctx context.Context) (int, error) {
+func (instance *inMemoryCatalogJournalRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryCatalogJournalRepository.Count"); nil != refuseErr {
+        return 0, refuseErr
+    }
+
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 

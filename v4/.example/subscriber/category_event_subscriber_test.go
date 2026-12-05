@@ -88,7 +88,7 @@ func assertCategoryChangeHandled(t *testing.T, eventName string, payload any, ac
 
     assertNoNotification(t, fixture.userDirectoryPage, eventName+" on the user directory topic")
 
-    entryList, latestErr := journalRepository.Latest(context.Background(), 10)
+    entryList, latestErr := journalRepository.Latest(exampleTestRuntime(), 10)
     if nil != latestErr {
         t.Fatalf("%s: read the journal: %v", eventName, latestErr)
     }

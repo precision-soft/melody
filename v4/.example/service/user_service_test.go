@@ -68,18 +68,18 @@ func TestUserService_AuthenticateAdmitsTheRightPasswordRefusesAWrongOneAndPaysFo
 
     userService := NewUserService(userRepository, manager, nil)
 
-    user, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(context.Background(), "admin", "admin")
+    user, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "admin", "admin")
     if nil != authenticateErr || false == authenticated || nil == user || "admin" != user.Username {
         t.Fatalf("expected the seeded administrator to sign in with its password, got authenticated=%v user=%v err=%v", authenticated, user, authenticateErr)
     }
 
-    user, authenticated, authenticateErr = userService.AuthenticateByUsernameAndPassword(context.Background(), "admin", "not-the-password")
+    user, authenticated, authenticateErr = userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "admin", "not-the-password")
     if nil != authenticateErr || true == authenticated || nil != user {
         t.Fatalf("expected a wrong password to be refused without an error, got authenticated=%v user=%v err=%v", authenticated, user, authenticateErr)
     }
 
     startedAt := time.Now()
-    user, authenticated, authenticateErr = userService.AuthenticateByUsernameAndPassword(context.Background(), "nobody-of-that-name", "anything")
+    user, authenticated, authenticateErr = userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "nobody-of-that-name", "anything")
     absentCost := time.Since(startedAt)
     if nil != authenticateErr || true == authenticated || nil != user {
         t.Fatalf("expected an absent username to be refused without an error, got authenticated=%v user=%v err=%v", authenticated, user, authenticateErr)
@@ -111,11 +111,11 @@ func TestUserService_AuthenticateReadsTheAccountPastTheCache(t *testing.T) {
         t.Fatalf("expected the password change to land, got before=%v err=%v", before, updateErr)
     }
 
-    if _, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(context.Background(), "editor", "editor"); nil != authenticateErr || true == authenticated {
+    if _, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "editor", "editor"); nil != authenticateErr || true == authenticated {
         t.Fatalf("expected the password the cache still holds to be refused, got authenticated=%v err=%v", authenticated, authenticateErr)
     }
 
-    if _, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(context.Background(), "editor", "replacement-password"); nil != authenticateErr || false == authenticated {
+    if _, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "editor", "replacement-password"); nil != authenticateErr || false == authenticated {
         t.Fatalf("expected the current password to sign in, got authenticated=%v err=%v", authenticated, authenticateErr)
     }
 
@@ -123,7 +123,7 @@ func TestUserService_AuthenticateReadsTheAccountPastTheCache(t *testing.T) {
         t.Fatalf("expected the deletion to land, got removed=%v err=%v", removed, deleteErr)
     }
 
-    if _, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(context.Background(), "editor", "replacement-password"); nil != authenticateErr || true == authenticated {
+    if _, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "editor", "replacement-password"); nil != authenticateErr || true == authenticated {
         t.Fatalf("expected a deleted account to be refused, got authenticated=%v err=%v", authenticated, authenticateErr)
     }
 }
@@ -132,14 +132,14 @@ type failingUsernameRepository struct {
     repository.UserRepository
 }
 
-func (instance *failingUsernameRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *failingUsernameRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
     return nil, false, errors.New("the repository was asked")
 }
 
 func TestUserService_AuthenticateAnswersANameTheTableCannotHoldBeforeTheRepository(t *testing.T) {
     userService := NewUserService(&failingUsernameRepository{}, nil, nil)
 
-    user, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(context.Background(), strings.Repeat("a", 256), "anything")
+    user, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), strings.Repeat("a", 256), "anything")
     if nil != authenticateErr || true == authenticated || nil != user {
         t.Fatalf("expected the name to be answered as absent without asking the repository, got authenticated=%v err=%v", authenticated, authenticateErr)
     }
@@ -168,7 +168,7 @@ func TestUserService_GrantRoleTellsTheListeners(t *testing.T) {
 
     userService := NewUserService(userRepository, newTtlRecordingCache(), dispatcher.dispatcher)
 
-    account, found, findErr := userRepository.FindByUsername(context.Background(), "user")
+    account, found, findErr := userRepository.FindByUsername(exampleTestRuntime(), "user")
     if nil != findErr || false == found {
         t.Fatalf("expected the seeded account, got found=%v err=%v", found, findErr)
     }
@@ -315,7 +315,7 @@ func TestUserService_UpdateStoresACopyOfTheCallersRoleList(t *testing.T) {
 
     userService := NewUserService(userRepository, newTtlRecordingCache(), dispatcher.dispatcher)
 
-    target, found, findErr := userRepository.FindByUsername(context.Background(), "editor")
+    target, found, findErr := userRepository.FindByUsername(exampleTestRuntime(), "editor")
     if nil != findErr || false == found {
         t.Fatalf("expected the seeded editor, got found=%v err=%v", found, findErr)
     }
@@ -327,7 +327,7 @@ func TestUserService_UpdateStoresACopyOfTheCallersRoleList(t *testing.T) {
 
     roles[1] = "ROLE_ADMIN"
 
-    stored, found, findErr := userRepository.FindById(context.Background(), target.Id)
+    stored, found, findErr := userRepository.FindById(exampleTestRuntime(), target.Id)
     if nil != findErr || false == found || "ROLE_EDITOR" != stored.Roles[1] {
         t.Fatalf("the caller's slice reached the stored account: %v", stored.Roles)
     }
@@ -337,8 +337,8 @@ type paddingUserRepository struct {
     repository.UserRepository
 }
 
-func (instance *paddingUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
-    return instance.UserRepository.FindById(ctx, strings.TrimRight(id, " "))
+func (instance *paddingUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
+    return instance.UserRepository.FindById(runtimeInstance, strings.TrimRight(id, " "))
 }
 
 func TestFindByIdAnswersARowFoundForAnotherSpellingAsAbsentAndCachesNothing(t *testing.T) {
@@ -347,7 +347,7 @@ func TestFindByIdAnswersARowFoundForAnotherSpellingAsAbsentAndCachesNothing(t *t
         t.Fatalf("unexpected repository error: %v", repositoryErr)
     }
 
-    editor, found, findErr := inMemory.FindByUsername(context.Background(), "editor")
+    editor, found, findErr := inMemory.FindByUsername(exampleTestRuntime(), "editor")
     if nil != findErr || false == found {
         t.Fatalf("expected the seeded editor, got found=%v err=%v", found, findErr)
     }
@@ -382,15 +382,21 @@ type slowUserRepository struct {
     repository.UserRepository
 }
 
-func (instance *slowUserRepository) All(ctx context.Context) ([]*entity.User, error) {
+func (instance *slowUserRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.User, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, waitForTheCallerContext(ctx)
 }
 
-func (instance *slowUserRepository) FindById(ctx context.Context, id string) (*entity.User, bool, error) {
+func (instance *slowUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 
-func (instance *slowUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
+func (instance *slowUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
+    ctx := runtimeInstance.Context()
+
     return nil, false, waitForTheCallerContext(ctx)
 }
 
@@ -496,7 +502,7 @@ func TestUserService_CreateAnswersTheDropFailureWhenTheCacheIsDown(t *testing.T)
         t.Fatalf("expected the failed drop answered, got %v", createErr)
     }
 
-    if _, stored, _ := underTest.service.FindByUsernameInDirectory(context.Background(), "operator"); false == stored {
+    if _, stored, _ := underTest.service.FindByUsernameInDirectory(exampleTestRuntime(), "operator"); false == stored {
         t.Fatal("expected the committed row stored")
     }
 }
@@ -504,7 +510,7 @@ func TestUserService_CreateAnswersTheDropFailureWhenTheCacheIsDown(t *testing.T)
 func TestUserService_CachedEntriesCarryNoPasswordDigest(t *testing.T) {
     underTest := newUserServiceUnderTest(t, nil, nil)
 
-    stored, found, findErr := underTest.userRepository.FindByUsername(context.Background(), "admin")
+    stored, found, findErr := underTest.userRepository.FindByUsername(exampleTestRuntime(), "admin")
     if nil != findErr || false == found || "" == stored.Password {
         t.Fatalf("expected the seeded admin with a digest, got %v, %v", stored, findErr)
     }
