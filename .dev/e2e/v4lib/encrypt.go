@@ -1,6 +1,7 @@
 package main
 
 import (
+    "context"
     "database/sql/driver"
     "encoding/json"
     "fmt"
@@ -9,6 +10,7 @@ import (
     "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/uptrace/bun"
 )
 
 /* the markers bind a column type to a key compartment, each naming a cipher the module installs under that name */
@@ -149,4 +151,123 @@ func driverValueString(value driver.Value, valueErr error) string {
     fail("v4 encrypt: column Value returned %T, wanted a string or bytes", value)
 
     return ""
+}
+
+func readEncryptMigrateProbe(database *bun.DB, table string) []string {
+    rows, queryErr := database.DB.QueryContext(context.Background(), "SELECT secret FROM "+table+" ORDER BY id")
+    if nil != queryErr {
+        fail("v4 encrypt on postgresql: read the probe table: %v", queryErr)
+    }
+    defer rows.Close()
+
+    var values []string
+    for rows.Next() {
+        var value []byte
+        if scanErr := rows.Scan(&value); nil != scanErr {
+            fail("v4 encrypt on postgresql: scan the probe table: %v", scanErr)
+        }
+
+        values = append(values, string(value))
+    }
+
+    return values
+}
+
+type encryptMigrateRow struct {
+    bun.BaseModel `bun:"table:e2e_v4_encrypt_migrate"`
+
+    Id     int64                                  `bun:"id,pk"`
+    Secret encrypt.EncryptedStringFor[crmCipherRef] `bun:"secret"`
+}
+
+func assertEncryptMigrateRowsRead(database *bun.DB, plaintexts []string, stage string) {
+    var rows []encryptMigrateRow
+    if selectErr := database.NewSelect().Model(&rows).Order("id").Scan(context.Background()); nil != selectErr {
+        fail("v4 encrypt on postgresql: the column type read %s: %v", stage, selectErr)
+    }
+
+    if len(plaintexts) != len(rows) {
+        fail("v4 encrypt on postgresql: the column type read %d rows %s, wanted %d", len(rows), stage, len(plaintexts))
+    }
+
+    for index, row := range rows {
+        if plaintexts[index] != string(row.Secret) {
+            fail("v4 encrypt on postgresql: the column type read row %d as %q %s, wanted %q", index+1, string(row.Secret), stage, plaintexts[index])
+        }
+    }
+}
+
+func runEncryptMigratePostgresCheck(dsn string) {
+    database := openPostgres(dsn)
+    defer database.Close()
+
+    table := "e2e_v4_encrypt_migrate"
+    plaintexts := []string{"RO49 AAAA 1B31 0075 9384 0000", "o'neil", "ünïcödé ✓"}
+
+    for _, statement := range []string{"DROP TABLE IF EXISTS " + table, "CREATE TABLE " + table + " (id bigint PRIMARY KEY, secret bytea NOT NULL)"} {
+        if _, execErr := database.ExecContext(context.Background(), statement); nil != execErr {
+            fail("v4 encrypt on postgresql: %s: %v", statement, execErr)
+        }
+    }
+    defer database.ExecContext(context.Background(), "DROP TABLE IF EXISTS "+table)
+
+    for index, plaintext := range plaintexts {
+        if _, insertErr := database.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (?, ?)", index+1, []byte(plaintext)); nil != insertErr {
+            fail("v4 encrypt on postgresql: insert: %v", insertErr)
+        }
+    }
+
+    keys := map[string][]byte{"v1": []byte("0123456789abcdef0123456789abcdef"), "v2": []byte("fedcba9876543210fedcba9876543210")}
+    cipherInstance := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "v1", Keys: keys}))
+    encrypt.NewModule(encrypt.ModuleConfig{
+        Contexts: []encrypt.CommandContextConfig{{Name: "crm", Cipher: cipherInstance}},
+    }).RegisterServices(harnessRegistrar{Container: container.NewContainer(container.ContainerConfig{})})
+    migrator := encrypt.NewMigrator(database, cipherInstance)
+    specification := encrypt.TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}}
+
+    if _, encryptErr := migrator.MigrateEncrypt(newRuntime(), specification); nil != encryptErr {
+        fail("v4 encrypt on postgresql: encrypt: %v", encryptErr)
+    }
+
+    rotatedOnly := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": keys["v2"]}}))
+    for index, stored := range readEncryptMigrateProbe(database, table) {
+        if true == strings.Contains(stored, plaintexts[index]) {
+            fail("v4 encrypt on postgresql: row %d still holds its plaintext", index+1)
+        }
+
+        if _, rotatedErr := rotatedOnly.Decrypt(stored); nil == rotatedErr {
+            fail("v4 encrypt on postgresql: row %d opens under the key it was not sealed with", index+1)
+        }
+    }
+    assertEncryptMigrateRowsRead(database, plaintexts, "after the encrypt")
+    pass("v4 encrypt on postgresql: every row of a bytea column sealed in place, and the column type reads it")
+
+    if _, rotateErr := migrator.MigrateReencrypt(newRuntime(), specification, "v2"); nil != rotateErr {
+        fail("v4 encrypt on postgresql: reencrypt: %v", rotateErr)
+    }
+
+    for index, stored := range readEncryptMigrateProbe(database, table) {
+        if opened, openErr := rotatedOnly.Decrypt(stored); nil != openErr || plaintexts[index] != opened {
+            fail("v4 encrypt on postgresql: row %d does not open under the rotated key alone: %q %v", index+1, opened, openErr)
+        }
+    }
+    assertEncryptMigrateRowsRead(database, plaintexts, "after the rotation")
+
+    written := "written through the column type"
+    if _, insertErr := database.NewInsert().Model(&encryptMigrateRow{Id: int64(len(plaintexts) + 1), Secret: encrypt.EncryptedStringFor[crmCipherRef](written)}).Exec(context.Background()); nil != insertErr {
+        fail("v4 encrypt on postgresql: write through the column type: %v", insertErr)
+    }
+    plaintexts = append(plaintexts, written)
+    pass("v4 encrypt on postgresql: the rotation reseals every row under the target key, and the column type reads and writes beside it")
+
+    if _, decryptErr := migrator.MigrateDecrypt(newRuntime(), specification); nil != decryptErr {
+        fail("v4 encrypt on postgresql: decrypt: %v", decryptErr)
+    }
+
+    for index, stored := range readEncryptMigrateProbe(database, table) {
+        if plaintexts[index] != stored {
+            fail("v4 encrypt on postgresql: row %d decrypted to %q, wanted %q", index+1, stored, plaintexts[index])
+        }
+    }
+    pass("v4 encrypt on postgresql: the decrypt restores every plaintext byte for byte")
 }

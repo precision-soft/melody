@@ -327,6 +327,21 @@ func TestNewEncryptDatabaseCommand_BuildsEagerlyFromADatabaseAndLazilyFromAResol
     }
 }
 
+func TestNewEncryptDatabaseCommand_BuildsItsMigratorOverAPostgreSqlDatabase(t *testing.T) {
+    command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newPgSqlDatabase()})
+    if nil == command.migrator {
+        t.Fatalf("expected the migrator built over a postgresql database")
+    }
+
+    if _, isPgSql := command.migrator.migrationDialect().(pgSqlMigrationDialect); false == isPgSql {
+        t.Fatalf("expected the postgresql dialect, got %T", command.migrator.migrationDialect())
+    }
+
+    assertPanicsWithMessage(t, "migrator requires a mysql or pgsql dialect", func() {
+        NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newForeignDatabase()})
+    })
+}
+
 func TestBatchSizeOf_ReadsZeroAsAbsent(t *testing.T) {
     if false == batchSizeOf(0).IsAbsent() {
         t.Fatalf("expected zero to leave the size out")
@@ -583,6 +598,44 @@ func TestEncryptDatabaseCommand_TheErrorStreamOfARefusedDecryptWriteHoldsTheNumb
 
     if true == strings.Contains(errorOutput.String(), "secret plaintext") || false == strings.Contains(errorOutput.String(), "1062 (23000)") {
         t.Fatalf("expected the error stream to hold the number and not the value, got %q", errorOutput.String())
+    }
+}
+
+func TestEncryptDatabaseCommand_OnPostgreSqlTheErrorStreamOfARefusedDecryptWriteHoldsTheSqlStateNotTheValue(t *testing.T) {
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    sealed, sealErr := cipherInstance.Encrypt("secret plaintext", EncryptOptions{})
+    if nil != sealErr {
+        t.Fatalf("seal: %v", sealErr)
+    }
+
+    migrator, stub := newScriptedMigrator(t, nil)
+    onPgSql(migrator)
+    responses := pgSqlGoldenResponses(sealed)
+    for index, response := range responses {
+        if "ORDER BY" == response.fragment {
+            responses[index] = scriptedSqlResponse{fragment: "ORDER BY", columns: []string{"id", "notes"}, rows: [][]driver.Value{{int64(1), sealed}}}
+        }
+    }
+    stub.responses = responses
+    stub.execErr = fieldedServerError{fields: map[byte]string{'C': "23514", 'M': "new row violates check constraint with 'secret plaintext'"}}
+
+    command := NewEncryptDatabaseCommand(cipherInstance, EncryptDatabaseCommandConfig{Database: migrator.database})
+    errorOutput := &bytes.Buffer{}
+    engineCommand := &clicontract.CommandContext{
+        Name:      command.Name(),
+        Flags:     command.Flags(),
+        Writer:    &bytes.Buffer{},
+        ErrWriter: errorOutput,
+        ExitErrHandler: func(context.Context, *clicontract.CommandContext, error) {
+        },
+        Action: func(_ context.Context, actionCommand *clicontract.CommandContext) error {
+            return command.Run(fakeRuntime{}, actionCommand)
+        },
+    }
+    _ = engineCommand.Run(context.Background(), []string{command.Name(), "--table", "accounts", "--column", "notes", "--mode", "decrypt"})
+
+    if true == strings.Contains(errorOutput.String(), "secret plaintext") || false == strings.Contains(errorOutput.String(), "SQLSTATE 23514") {
+        t.Fatalf("expected the error stream to hold the SQLSTATE and not the value, got %q", errorOutput.String())
     }
 }
 

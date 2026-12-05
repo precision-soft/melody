@@ -34,7 +34,7 @@ type EncryptDatabaseCommandConfig struct {
     SealBindings []SealBindingConfig
 }
 
-/* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; a nil or typed-nil cipher, a cipher whose Unwrap chain cycles or runs past eight links, and a config with both or neither database field panic, and so does a Database that is not a MySQL dialect, at construction. */
+/* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; a nil or typed-nil cipher, a cipher whose Unwrap chain cycles or runs past eight links, and a config with both or neither database field panic, and so does a Database of neither the MySQL nor the PostgreSQL dialect, at construction. */
 func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfig) *EncryptDatabaseCommand {
     if true == exception.IsNil(cipher) {
         exception.Panic(exception.NewError("encrypt database command cipher is nil", map[string]any{"argument": "cipher"}, nil))

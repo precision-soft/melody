@@ -207,8 +207,10 @@ melody melody:encrypt:database --table=users --primary-key=id --column=email --c
 melody melody:encrypt:database --table=users --column=email --mode=reencrypt --target-key=v2
 ```
 
-Before the first row, on the one connection the whole run uses, every run judges its specification against the schema: each `--column` and the `--primary-key` are matched to the table's columns letter case aside and the run uses the table's own spelling, a name the table does not have or two names for one column refused; the key must be the only column of the primary key, or of a unique index of its own over a `NOT NULL` column, since the run pages by `primary key > last seen` and a key two rows share, or a NULL it never visits, would skip rows, refused as `the paging key is not unique` naming what was found; and `--mode=decrypt` into a character column that is not `utf8mb4` is refused unless the session's `sql_mode` holds `STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`, since a non-strict server stores `?` over the only copy of a plaintext the character set cannot hold, where a strict one refuses the write and the row keeps its seal. Every write the server refuses is reported with its
-error number and SQLSTATE in the message, the table, the columns and the row's key in the journal, and a `*mysql.MySQLError` carrying the number in the chain, the server's message withheld: a duplicate entry, an invalid string, a truncation or a trigger's `SIGNAL` quote the statement's values, the plaintext written by a decrypt or guarded by an encrypt. The standalone `EnsureColumnCapacity` doors resolve the columns' spelling the same way, without the run's other checks. A run that succeeds writes `encrypt database migration finished: table <table>, mode <mode>, <n> rows` on the command's output stream, beside the journal's record; a refused one writes its cause chain on the error stream.
+Before the first row, on the one connection the whole run uses, every run judges its specification against the schema (the PostgreSQL differences are listed under [On PostgreSQL](#on-postgresql)): each `--column` and the `--primary-key` are matched to the table's columns letter case aside and the run uses the table's own spelling, a name the table does not have or two names for one column refused; the key must be the only column of the primary key, or of a unique index of its own over a `NOT NULL` column, since the run pages by `primary key > last seen` and a key two rows share, or a NULL it never visits, would skip rows, refused as `the paging key is not unique` naming what was found; and `--mode=decrypt` into a character column that is not `utf8mb4` is refused unless the session's `sql_mode` holds `STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`, since a non-strict server stores `?` over the only copy of a plaintext the character set cannot hold, where a strict one refuses the write and the
+row keeps its seal. Every write the server refuses is reported with its error number and SQLSTATE in the message, the table, the columns and the row's key in the journal, and a `*mysql.MySQLError` carrying the number in the chain, the server's message withheld: a duplicate entry, an invalid string, a truncation or a trigger's `SIGNAL` quote the statement's values, the plaintext written by a decrypt or guarded by an encrypt. The standalone `EnsureColumnCapacity` doors resolve the columns' spelling the same way, without the run's other checks. A run that succeeds writes `encrypt database migration finished: table <table>, mode <mode>, <n> rows` on the command's output stream, beside the journal's record; a refused one writes its cause chain on the error stream.
+
+On MySQL the server converts a string argument from `character_set_client` to `character_set_connection`, so a cursor read back from a character or binary paging key compares as another value when the two differ. A run over such a key reads both on its connection at its first page and, when they differ, refuses before any row is decrypted or written, naming the key, both values and the fix: align them in the DSN. On either engine a page that answers the row its cursor names stops the run, naming the table and the key, rather than paging over it again.
 
 `decrypt` **stops** on a row whose decrypted value is itself a seal of this cipher — an application stored a ciphertext as data — and names the row in the error's `id`, leaving it sealed: written bare, the value would be read as a seal by a column type that still decrypts, and would hand back another row's secret. Rewrite or clear that value through the application, then re-run. With a `Cipher` implemented outside this package, `reencrypt` and a deterministic `encrypt` stop on such a row the same way, since its own doors may pass the seal through. The column types over such a cipher refuse the write of a marker-shaped value for the same reason. `encrypt` over a column that still holds plaintext cannot tell a ciphertext an application stored there before the column was encrypted from one it wrote itself, and skips both as already sealed: run it before untrusted writers can reach the column. Over a bound column it re-seals such a `gcm1` seal under the binding instead, the window [Binding
 a seal to its column](#binding-a-seal-to-its-column) describes.
@@ -226,6 +228,24 @@ melody melody:encrypt:database --table=customer_archive --column=iban --seal-bin
 > already carries without the flag. Over a bound column, a `gcm1` seal under that key is first re-sealed
 > bound with its mode kept, so the conversion takes a second run.
 
+### On PostgreSQL
+
+The `Migrator`, the bulk command and the module run on a `*bun.DB` of the PostgreSQL dialect as on MySQL, with the same modes, batches, refusals and exit codes; only the statements and the schema judgements differ.
+
+- **A migrated column is `bytea`.** A seal carries NUL bytes, which `text`, `character varying` and `character` cannot hold, so every run and both capacity doors refuse such a column after the session and schema judgements and before the first row is read or anything is written, naming it and its type. Convert it first, and back after a `decrypt` if the plaintext should be text again:
+
+```sql
+ALTER TABLE users ALTER COLUMN email TYPE bytea USING convert_to(email, 'UTF8');
+ALTER TABLE users ALTER COLUMN email TYPE text USING convert_from(email, 'UTF8');
+```
+
+- The column types read and write a `bytea` column as they do a MySQL one: their `Value()` is `[]byte`. A `bytea` column has no declared width, so the capacity check stops at the column type and runs no aggregate over the table.
+- The table is resolved once, as the server resolves its quoted name through the session's `search_path`, and every lookup and statement of the run names it schema-qualified. A view or another relation that is not a table is refused, and so is a table with inheritance children, whose key is not unique across them; a partitioned table is migrated as one table. The paging key must be the primary key, or the only key column of a unique index over a `NOT NULL` column; a partial unique index, one not yet valid and an expression index do not count, and the columns an index `INCLUDE`s are not parts of its key. A `bytea` key pages by its bytes.
+- A column is matched as spelled, else letter case aside; when the table stores two columns that differ only by letter case, a name that spells neither exactly is refused, naming both.
+- The session must have `standard_conforming_strings` on, and a table, key or column name holding `$`, `'` or a NUL is refused by name, as is a schema holding one: the bun driver writes the arguments into the statement, reads `$<digit>` as a placeholder even inside a quoted name and `'` as the start of a string.
+- A write the server refuses is reported with its SQLSTATE in the message and the error's context, the server's message withheld from the error and the journal. A cancelled run stops before its next statement.
+- **Keep the server's log away from the run's values.** Because the bun driver writes every argument into the statement text, the statement PostgreSQL logs or shows carries the plaintext and the seal of each row: `log_min_error_statement` (`error` by default) logs a refused write whole, `log_statement` and `log_min_duration_statement` log every write they cover, and `pg_stat_activity.query` shows the write in flight. A refused write also logs a `DETAIL` line: a CHECK or NOT NULL violation quotes the whole new row (`Failing row contains (…)`) and a unique violation the key it repeats. Run the migration with `log_min_error_statement = panic` (no `STATEMENT` line), `log_statement = none`, `log_min_duration_statement = -1` (no statement logged by duration) and `log_error_verbosity = terse` (no `DETAIL`, `HINT`, `QUERY` or `CONTEXT` line), and with `log_min_messages = fatal` as well when a trigger or a function on the table puts a value into its own error message, which only dropping the `ERROR` line keeps out, for its role or database (`ALTER ROLE … SET`, which takes a superuser or, from PostgreSQL 15, a `GRANT SET ON PARAMETER`), and restrict `pg_stat_activity` to that role, or run it on a driver that sends the parameters out of band. The migrator does not set them itself: a role that is not a superuser may not.
+
 ## Register as a module
 
 The module installs the ciphers and wires the `melody:encrypt:database` command, which like every Melody command has to be registered with the application:
@@ -233,7 +253,7 @@ The module installs the ciphers and wires the `melody:encrypt:database` command,
 ```go
 app.RegisterModule(encrypt.NewModule(encrypt.ModuleConfig{
     Cipher:   cipher,
-    Database: database, // *bun.DB (MySQL dialect)
+    Database: database, // *bun.DB (MySQL or PostgreSQL dialect)
 }))
 ```
 
@@ -244,7 +264,7 @@ A config the module cannot wire **panics** at registration, naming the field ([`
 - no `Cipher` and no `Contexts` — `encrypt module needs a cipher or at least one context`;
 - a `Database` (or `DatabaseFactory`) with no `Cipher` — `encrypt module database needs a cipher`, judged first;
 - both `Database` and `DatabaseFactory` set — `encrypt module received both a database and a database factory - set exactly one`;
-- a prebuilt `Database`, the module's or a context's, not of the MySQL dialect — `encrypt module database requires a mysql dialect`; a factory's database is judged at the first command run;
+- a prebuilt `Database`, the module's or a context's, of neither the MySQL nor the PostgreSQL dialect — `encrypt module database requires a mysql or pgsql dialect`; a factory's database is judged at the first command run;
 - a context with an empty or repeated `Name`, with no `Cipher`, or with both a `Database` and a `DatabaseFactory`, each naming the context's index.
 - a cipher whose `Unwrap` chain cycles or runs past eight links — `encrypt cipher chain unwraps back to a cipher already in the chain` / `encrypt cipher chain unwraps past the maximum depth` (see "Decorating a cipher").
 

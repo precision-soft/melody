@@ -101,14 +101,14 @@ type foreignDialect struct {
 }
 
 func (instance foreignDialect) Name() dialect.Name {
-    return dialect.PG
+    return dialect.SQLite
 }
 
 func newForeignDatabase() *bun.DB {
     return bun.NewDB(sql.OpenDB(fakeConnector{}), foreignDialect{Dialect: mysqldialect.New()})
 }
 
-func TestModule_RefusesAForeignDialectBeforeInstallingAnything(t *testing.T) {
+func TestModule_StillRefusesADialectThatIsNeither(t *testing.T) {
     preserveRegistries(t)
     previousDefault := NewFakeCipher()
     previousNamed := NewFakeCipher()
@@ -120,7 +120,7 @@ func TestModule_RefusesAForeignDialectBeforeInstallingAnything(t *testing.T) {
         "context": {Contexts: []CommandContextConfig{{Name: "crm", Cipher: NewFakeCipher()}, {Name: "billing", Cipher: NewFakeCipher(), Database: newForeignDatabase()}}},
     } {
         t.Run(name, func(t *testing.T) {
-            assertPanicsWithMessage(t, "encrypt module database requires a mysql dialect", func() {
+            assertPanicsWithMessage(t, "encrypt module database requires a mysql or pgsql dialect", func() {
                 NewModule(config).RegisterServices(newModuleRegistrar())
             })
 
@@ -130,6 +130,24 @@ func TestModule_RefusesAForeignDialectBeforeInstallingAnything(t *testing.T) {
                 t.Fatalf("expected the refused registration to leave the table as it was")
             }
         })
+    }
+}
+
+func newPgSqlDatabase() *bun.DB {
+    return bun.NewDB(sql.OpenDB(fakeConnector{}), pgSqlNamedDialect{Dialect: mysqldialect.New()})
+}
+
+func TestModule_AdmitsAPostgreSqlDatabase(t *testing.T) {
+    preserveRegistries(t)
+
+    NewModule(ModuleConfig{
+        Cipher:   NewFakeCipher(),
+        Database: newPgSqlDatabase(),
+        Contexts: []CommandContextConfig{{Name: "crm", Cipher: NewFakeCipher(), Database: newPgSqlDatabase()}},
+    }).RegisterServices(newModuleRegistrar())
+
+    if _, resolveErr := cipherByName("crm"); nil != resolveErr {
+        t.Fatalf("expected the context installed, got %v", resolveErr)
     }
 }
 

@@ -3,6 +3,7 @@ package encrypt
 import (
     "context"
     "database/sql"
+    "encoding/hex"
     "errors"
     "fmt"
     "strconv"
@@ -12,7 +13,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect"
 )
 
 const defaultMigrateBatchSize = 500
@@ -73,7 +73,7 @@ func (instance *Migrator) resolveSpecificationBindings(specification TableSpecif
 
     bindings := make(map[string]sealBinding, len(specification.SealBindings))
     for column, columnBinding := range specification.SealBindings {
-        /* MySQL names a column letter case aside, so a binding is judged once the schema has resolved both */
+        /* a binding may spell its column in another letter case; it is judged once the schema has resolved both */
         if false == listed[column] && false == listed[strings.ToLower(column)] {
             return nil, exception.NewError(
                 "migrate seal binding names a column the specification does not list",
@@ -97,9 +97,11 @@ func (instance *Migrator) resolveSpecificationBindings(specification TableSpecif
 }
 
 type Migrator struct {
-    database *bun.DB
-    cipher   Cipher
-    session sqlSession
+    database  *bun.DB
+    cipher    Cipher
+    session   sqlSession
+    relation  string
+    binaryKey bool
 }
 
 func NewMigrator(database *bun.DB, cipher Cipher) *Migrator {
@@ -113,13 +115,7 @@ func NewMigrator(database *bun.DB, cipher Cipher) *Migrator {
 
     refuseMalformedCipherChain(cipher, map[string]any{"argument": "cipher"})
 
-    if dialect.MySQL != database.Dialect().Name() {
-        exception.Panic(exception.NewError(
-            "migrator requires a mysql dialect",
-            map[string]any{"dialect": database.Dialect().Name().String()},
-            nil,
-        ))
-    }
+    refuseUnsupportedMigrationDialect(database, "migrator requires a mysql or pgsql dialect", map[string]any{})
 
     return &Migrator{database: database, cipher: cipher}
 }
@@ -623,12 +619,13 @@ func (instance *Migrator) EnsureColumnCapacity(runtimeInstance containercontract
     }
 
     ctx := runtimeInstance.Context()
-    resolved, resolveErr := instance.resolveColumnSpelling(ctx, specification)
+    scoped := *instance
+    resolved, resolveErr := scoped.resolveColumnSpelling(ctx, specification)
     if nil != resolveErr {
         return resolveErr
     }
 
-    return instance.ensureColumnCapacity(ctx, resolved, "")
+    return scoped.ensureColumnCapacity(ctx, resolved, "")
 }
 
 /* EnsureColumnCapacityForReencrypt is EnsureColumnCapacity for a key rotation, which rewrites values already sealed: re-sealing under another key id changes each stored length by the difference between the two ids. The widest result comes from one aggregate over the column, and the plaintext still in it is sized under the target key id. */
@@ -642,17 +639,22 @@ func (instance *Migrator) EnsureColumnCapacityForReencrypt(runtimeInstance conta
         return exception.NewError("migrate reencrypt needs the key id it will rotate to", map[string]any{"table": specification.Table}, nil)
     }
 
-    resolved, resolveErr := instance.resolveColumnSpelling(ctx, specification)
+    scoped := *instance
+    resolved, resolveErr := scoped.resolveColumnSpelling(ctx, specification)
     if nil != resolveErr {
         return resolveErr
     }
 
-    return instance.ensureColumnCapacity(ctx, resolved, targetKeyId)
+    return scoped.ensureColumnCapacity(ctx, resolved, targetKeyId)
 }
 
 func (instance *Migrator) ensureColumnCapacity(ctx context.Context, specification TableSpecification, targetKeyId string) error {
     if "" == specification.Table || 0 == len(specification.Columns) {
         return exception.NewError("migrate specification needs a table and at least one column", nil, nil)
+    }
+
+    if unbounded, columnsErr := instance.migrationDialect().judgeCapacityColumns(ctx, instance, specification); nil != columnsErr || true == unbounded {
+        return columnsErr
     }
 
     charsetByColumn, charsetErr := instance.columnCharsets(ctx, specification.Table)
@@ -725,17 +727,19 @@ func (instance *Migrator) ensureColumnCapacity(ctx context.Context, specificatio
 }
 
 func (instance *Migrator) longestUnsealedLength(ctx context.Context, table string, column string, charset string) (int, bool, error) {
-    /* the cast keeps a case-insensitive collation from reading a marker look-alike as sealed */
+    migrationDialect := instance.migrationDialect()
+
+    /* the byte comparison keeps a case-insensitive collation from reading a marker look-alike as sealed */
     probeSql := fmt.Sprintf(
-        "SELECT MAX(LENGTH(%s)) FROM %s WHERE %s NOT LIKE ?",
-        columnBytes(column, charset),
-        quoteIdentifier(table),
-        binaryComparison(column, charset),
+        "SELECT MAX(%s) FROM %s WHERE %s NOT LIKE ?",
+        migrationDialect.byteLength(migrationDialect.columnBytes(column, charset)),
+        instance.relationOf(table),
+        migrationDialect.binaryComparison(column, charset),
     )
 
     var longest sql.NullInt64
 
-    scanErr := instance.queries().QueryRowContext(ctx, probeSql, markerFamily+"%").Scan(&longest)
+    scanErr := scanRow(ctx, instance.queries(), probeSql, []any{migrationDialect.valueArgument(markerFamily + "%")}, &longest)
     if nil != scanErr {
         return 0, false, exception.NewError(
             "migrate could not measure the widest value of the target column",
@@ -752,18 +756,12 @@ func (instance *Migrator) longestUnsealedLength(ctx context.Context, table strin
 }
 
 func (instance *Migrator) longestSealedLengthWithoutKeyId(ctx context.Context, table string, column string, charset string) (int, bool, error) {
-    probeSql := fmt.Sprintf(
-        "SELECT MAX(LENGTH(%s) - LENGTH(SUBSTRING_INDEX(SUBSTRING(%s, ?), ':', 1))) FROM %s WHERE %s LIKE ? OR %s LIKE ?",
-        columnBytes(column, charset),
-        binaryComparison(column, charset),
-        quoteIdentifier(table),
-        binaryComparison(column, charset),
-        binaryComparison(column, charset),
-    )
+    migrationDialect := instance.migrationDialect()
+    probeSql := migrationDialect.sealedLengthWithoutKeyIdQuery(instance.relationOf(table), column, charset)
 
     var longest sql.NullInt64
 
-    scanErr := instance.queries().QueryRowContext(ctx, probeSql, len(markerPrefix)+1, markerPrefix+"%", boundMarkerPrefix+"%").Scan(&longest)
+    scanErr := scanRow(ctx, instance.queries(), probeSql, []any{len(markerPrefix) + 1, migrationDialect.valueArgument(markerPrefix + "%"), migrationDialect.valueArgument(boundMarkerPrefix + "%")}, &longest)
     if nil != scanErr {
         return 0, false, exception.NewError(
             "migrate could not measure the widest encrypted value of the target column",
@@ -779,18 +777,22 @@ func (instance *Migrator) longestSealedLengthWithoutKeyId(ctx context.Context, t
     return int(longest.Int64), true, nil
 }
 
-/* VARCHAR(n) limits characters and the TEXT family bytes; a seal is ASCII */
 func (instance *Migrator) columnWidth(ctx context.Context, table string, column string) (int, error) {
     var dataType sql.NullString
     var width sql.NullInt64
     var octetWidth sql.NullInt64
 
-    scanErr := instance.queries().QueryRowContext(
+    migrationDialect := instance.migrationDialect()
+
+    scanErr := scanRow(
         ctx,
-        "SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
-        table,
-        column,
-    ).Scan(&dataType, &width, &octetWidth)
+        instance.queries(),
+        migrationDialect.columnWidthQuery(),
+        []any{migrationDialect.relationArgument(table, instance.relationOf(table)), column},
+        &dataType,
+        &width,
+        &octetWidth,
+    )
 
     if nil != scanErr {
         if true == errors.Is(scanErr, sql.ErrNoRows) {
@@ -800,18 +802,12 @@ func (instance *Migrator) columnWidth(ctx context.Context, table string, column 
         return 0, exception.NewError("migrate column width lookup failed", map[string]any{"table": table, "column": column}, scanErr)
     }
 
-    if false == width.Valid {
+    characterWidth, isCharacterColumn := migrationDialect.characterWidth(dataType, width, octetWidth)
+    if false == isCharacterColumn {
         return 0, exception.NewError("migrate target column is not a character column", map[string]any{"table": table, "column": column}, nil)
     }
 
-    switch strings.ToLower(dataType.String) {
-    case "tinytext", "text", "mediumtext", "longtext":
-        if true == octetWidth.Valid {
-            return clampWidthToInt(octetWidth.Int64), nil
-        }
-    }
-
-    return clampWidthToInt(width.Int64), nil
+    return characterWidth, nil
 }
 
 /* a LONGTEXT's 4GiB-1 octets would overflow a 32-bit int */
@@ -864,20 +860,26 @@ func (instance *Migrator) run(ctx context.Context, specification TableSpecificat
         return migrateStats{}, exception.NewError("migrate specification needs a table, primary key and at least one column", nil, nil)
     }
 
-    selectColumns := append([]string{specification.PrimaryKey}, specification.Columns...)
-    selectClause := strings.Join(quoteIdentifiers(selectColumns), ", ")
+    migrationDialect := instance.migrationDialect()
+
+    selectColumns := make([]string, 0, len(specification.Columns)+1)
+    for _, column := range append([]string{specification.PrimaryKey}, specification.Columns...) {
+        selectColumns = append(selectColumns, migrationDialect.quoteIdentifier(column))
+    }
+
+    selectClause := strings.Join(selectColumns, ", ")
     firstSelectSql := fmt.Sprintf(
         "SELECT %s FROM %s ORDER BY %s ASC LIMIT ?",
         selectClause,
-        quoteIdentifier(specification.Table),
-        quoteIdentifier(specification.PrimaryKey),
+        instance.relationOf(specification.Table),
+        migrationDialect.quoteIdentifier(specification.PrimaryKey),
     )
     nextSelectSql := fmt.Sprintf(
         "SELECT %s FROM %s WHERE %s > ? ORDER BY %s ASC LIMIT ?",
         selectClause,
-        quoteIdentifier(specification.Table),
-        quoteIdentifier(specification.PrimaryKey),
-        quoteIdentifier(specification.PrimaryKey),
+        instance.relationOf(specification.Table),
+        migrationDialect.quoteIdentifier(specification.PrimaryKey),
+        migrationDialect.quoteIdentifier(specification.PrimaryKey),
     )
 
     charsetByColumn, charsetErr := instance.columnCharsets(ctx, specification.Table)
@@ -887,11 +889,13 @@ func (instance *Migrator) run(ctx context.Context, specification TableSpecificat
 
     guardByColumn := make([]string, 0, len(specification.Columns))
     for _, column := range specification.Columns {
-        guardByColumn = append(guardByColumn, binaryComparison(column, charsetByColumn[column])+" = ?")
+        guardByColumn = append(guardByColumn, migrationDialect.binaryComparison(column, charsetByColumn[column])+" = ?")
     }
 
     var cursor any
+    cursorKey := ""
     hasCursor := false
+    pagingKeyJudged := false
     stats := migrateStats{}
     skippedCount := 0
     skippedSample := make([]string, 0, skippedSampleSize)
@@ -910,7 +914,7 @@ func (instance *Migrator) run(ctx context.Context, specification TableSpecificat
             return stats, instance.classifyRunError(specification, stats.rows, "migrate select failed", queryErr)
         }
 
-        batch, scanErr := scanMigrateRows(rows, len(specification.Columns))
+        batch, primaryKeyTypeName, scanErr := scanMigrateRows(rows, len(specification.Columns), instance.binaryKey)
         rows.Close()
         if nil != scanErr {
             return stats, instance.classifyRunError(specification, stats.rows, "", scanErr)
@@ -920,8 +924,25 @@ func (instance *Migrator) run(ctx context.Context, specification TableSpecificat
             break
         }
 
+        if false == pagingKeyJudged {
+            pagingKeyJudged = true
+            if keyErr := migrationDialect.judgePagingKeyType(ctx, instance.queries(), specification, primaryKeyTypeName); nil != keyErr {
+                return stats, instance.classifyRunError(specification, stats.rows, "", keyErr)
+            }
+        }
+
         for _, row := range batch {
+            /* a key equal to the cursor is not past it under any ordering, so the server compared the cursor as another value and the run would page forever */
+            if true == hasCursor && cursorKey == row.primaryKey {
+                return stats, exception.NewError(
+                    "migrate paging did not advance: the server answered the row the cursor names, so it compares the cursor as another value; the run stopped",
+                    map[string]any{"table": specification.Table, "primaryKey": specification.PrimaryKey, "processed": stats.rows},
+                    nil,
+                )
+            }
+
             cursor = row.primaryKeyArgument
+            cursorKey = row.primaryKey
             hasCursor = true
 
             applied, changes, updateErr := instance.applyRow(ctx, specification, guardByColumn, row, transform)
@@ -986,6 +1007,7 @@ func (instance *Migrator) applyRow(ctx context.Context, specification TableSpeci
     valuePredicates := make([]string, 0, len(specification.Columns))
     valueArguments := make([]any, 0, len(specification.Columns))
     changes := migrateStats{}
+    migrationDialect := instance.migrationDialect()
 
     for index, column := range specification.Columns {
         value := row.values[index]
@@ -1009,10 +1031,10 @@ func (instance *Migrator) applyRow(ctx context.Context, specification TableSpeci
             changes.boundFromUnbound++
         }
 
-        assignments = append(assignments, quoteIdentifier(column)+" = ?")
-        setArguments = append(setArguments, transformed)
+        assignments = append(assignments, migrationDialect.quoteIdentifier(column)+" = ?")
+        setArguments = append(setArguments, migrationDialect.valueArgument(transformed))
         valuePredicates = append(valuePredicates, guardByColumn[index])
-        valueArguments = append(valueArguments, value.String)
+        valueArguments = append(valueArguments, migrationDialect.valueArgument(value.String))
     }
 
     if 0 == len(assignments) {
@@ -1025,14 +1047,14 @@ func (instance *Migrator) applyRow(ctx context.Context, specification TableSpeci
     arguments = append(arguments, valueArguments...)
 
     /* guarded on the value read, byte-exact, so a concurrent write is not reverted */
-    whereClause := quoteIdentifier(specification.PrimaryKey) + " = ?"
+    whereClause := migrationDialect.quoteIdentifier(specification.PrimaryKey) + " = ?"
     for _, predicate := range valuePredicates {
         whereClause += " AND " + predicate
     }
 
     updateSql := fmt.Sprintf(
         "UPDATE %s SET %s WHERE %s",
-        quoteIdentifier(specification.Table),
+        instance.relationOf(specification.Table),
         strings.Join(assignments, ", "),
         whereClause,
     )
@@ -1040,7 +1062,7 @@ func (instance *Migrator) applyRow(ctx context.Context, specification TableSpeci
     result, execErr := instance.queries().ExecContext(ctx, updateSql, arguments...)
     if nil != execErr {
         /* the server quotes the value, a plaintext under a decrypt, so the message stays out of the journal */
-        if withheld, isWithheld := withholdQuotedValue(execErr); true == isWithheld {
+        if withheld, isWithheld := migrationDialect.withholdQuotedValue(execErr); true == isWithheld {
             return false, migrateStats{}, exception.NewError("migrate update failed", map[string]any{"table": specification.Table, "columns": specification.Columns, "id": row.primaryKey}, withheld)
         }
 
@@ -1063,7 +1085,7 @@ type migrateRow struct {
     values             []sql.NullString
 }
 
-func scanMigrateRows(rows *sql.Rows, columnCount int) ([]migrateRow, error) {
+func scanMigrateRows(rows *sql.Rows, columnCount int, binaryKey bool) ([]migrateRow, string, error) {
     var batch []migrateRow
 
     primaryKeyTypeName := ""
@@ -1082,12 +1104,23 @@ func scanMigrateRows(rows *sql.Rows, columnCount int) ([]migrateRow, error) {
         }
 
         if scanErr := rows.Scan(targets...); nil != scanErr {
-            return nil, exception.NewError("migrate row scan failed", nil, scanErr)
+            return nil, "", exception.NewError("migrate row scan failed", nil, scanErr)
         }
 
         /* a NULL cursor renders as '' and the next page would skip keys at or below zero */
         if false == primaryKey.Valid {
-            return nil, exception.NewError("migrate read a NULL primary key value; the --primary-key column cannot serve as the pagination cursor", nil, nil)
+            return nil, "", exception.NewError("migrate read a NULL primary key value; the --primary-key column cannot serve as the pagination cursor", nil, nil)
+        }
+
+        /* a binary key travels as its bytes, a text form would lose a NUL or a byte above 0x7f */
+        if true == binaryKey {
+            batch = append(batch, migrateRow{
+                primaryKey:         "0x" + hex.EncodeToString([]byte(primaryKey.String)),
+                primaryKeyArgument: []byte(primaryKey.String),
+                values:             values,
+            })
+
+            continue
         }
 
         batch = append(batch, migrateRow{
@@ -1098,10 +1131,10 @@ func scanMigrateRows(rows *sql.Rows, columnCount int) ([]migrateRow, error) {
     }
 
     if rowsErr := rows.Err(); nil != rowsErr {
-        return nil, exception.NewError("migrate row iteration failed", nil, rowsErr)
+        return nil, "", exception.NewError("migrate row iteration failed", nil, rowsErr)
     }
 
-    return batch, nil
+    return batch, primaryKeyTypeName, nil
 }
 
 func typedPrimaryKeyArgument(primaryKey string, databaseTypeName string) any {
@@ -1133,57 +1166,6 @@ func isIntegerDatabaseType(databaseTypeName string) bool {
     }
 }
 
-/* CAST, since COLLATE utf8mb4_bin fails on a latin1 column and BINARY is deprecated */
-func binaryComparison(column string, charset string) string {
-    return "CAST(" + columnBytes(column, charset) + " AS BINARY)"
-}
-
-func columnBytes(column string, charset string) string {
-    if "" == charset || "utf8mb4" == strings.ToLower(charset) || "binary" == strings.ToLower(charset) {
-        return quoteIdentifier(column)
-    }
-
-    return "CONVERT(" + quoteIdentifier(column) + " USING utf8mb4)"
-}
-
 func (instance *Migrator) columnCharsets(ctx context.Context, table string) (map[string]string, error) {
-    rows, queryErr := instance.queries().QueryContext(
-        ctx,
-        "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
-        table,
-    )
-    if nil != queryErr {
-        return nil, exception.NewError("migrate column charset lookup failed", map[string]any{"table": table}, queryErr)
-    }
-    defer rows.Close()
-
-    charsetByColumn := map[string]string{}
-    for rows.Next() {
-        var column string
-        var charset sql.NullString
-        if scanErr := rows.Scan(&column, &charset); nil != scanErr {
-            return nil, exception.NewError("migrate column charset lookup failed", map[string]any{"table": table}, scanErr)
-        }
-
-        charsetByColumn[column] = charset.String
-    }
-
-    if rowsErr := rows.Err(); nil != rowsErr {
-        return nil, exception.NewError("migrate column charset lookup failed", map[string]any{"table": table}, rowsErr)
-    }
-
-    return charsetByColumn, nil
-}
-
-func quoteIdentifier(identifier string) string {
-    return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
-}
-
-func quoteIdentifiers(identifiers []string) []string {
-    quoted := make([]string, 0, len(identifiers))
-    for _, identifier := range identifiers {
-        quoted = append(quoted, quoteIdentifier(identifier))
-    }
-
-    return quoted
+    return instance.migrationDialect().columnCharsets(ctx, instance.queries(), table)
 }

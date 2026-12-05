@@ -7,7 +7,9 @@ import (
     "database/sql/driver"
     "errors"
     "fmt"
+    "encoding/json"
     "io"
+    "os"
     "reflect"
     "slices"
     "strings"
@@ -15,9 +17,11 @@ import (
     "sync/atomic"
     "testing"
 
+    "github.com/go-sql-driver/mysql"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 
+    "github.com/precision-soft/melody/v4/bound"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -235,6 +239,7 @@ type scriptedSqlDriver struct {
     connectionOf   []int
     opened         int
     failFirstPing  bool
+    contextBlind   bool
     queryArguments []recordedScriptedQuery
 }
 
@@ -243,6 +248,10 @@ func (instance *scriptedSqlDriver) Open(name string) (driver.Conn, error) {
     defer instance.mutex.Unlock()
 
     instance.opened++
+
+    if true == instance.contextBlind {
+        return &contextBlindScriptedSqlConnection{scriptedSqlConnection: &scriptedSqlConnection{shared: instance, number: instance.opened}}, nil
+    }
 
     return &scriptedSqlConnection{shared: instance, number: instance.opened}, nil
 }
@@ -778,4 +787,196 @@ func newScriptedNotesCommand(t *testing.T, cipherInstance Cipher, rows [][]drive
     migrator, stub := newScriptedMigrator(t, scriptedNotesTable(rows))
 
     return NewEncryptDatabaseCommand(cipherInstance, EncryptDatabaseCommandConfig{Database: migrator.database, SealBindings: sealBindings}), stub
+}
+
+func goldenScriptedMigrator(t *testing.T, responses func(sealed string) []scriptedSqlResponse) (*Migrator, *scriptedSqlDriver) {
+    t.Helper()
+
+    migrator, stub := newScriptedMigrator(t, nil)
+
+    sealed, sealErr := migrator.cipher.Encrypt("beta", EncryptOptions{})
+    if nil != sealErr {
+        t.Fatalf("seal: %v", sealErr)
+    }
+
+    stub.responses = responses(sealed)
+
+    return migrator, stub
+}
+
+func goldenStatements(t *testing.T, prepare func(migrator *Migrator), responses func(sealed string) []scriptedSqlResponse, run func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error) []string {
+    t.Helper()
+
+    migrator, stub := goldenScriptedMigrator(t, responses)
+    prepare(migrator)
+    if runErr := run(t, migrator, stub); nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    lines := make([]string, 0)
+    for _, recorded := range stub.recordedArguments() {
+        if "SELECT version()" == recorded.query {
+            continue
+        }
+
+        if true == strings.HasPrefix(recorded.query, "UPDATE ") {
+            lines = append(lines, recorded.query+" "+goldenWrittenArguments(recorded.arguments))
+            continue
+        }
+
+        lines = append(lines, fmt.Sprintf("%s %v", recorded.query, recorded.arguments))
+    }
+
+    return lines
+}
+
+/* a seal is random, so a written argument is rendered by its type and, unless it is a seal, its value */
+func goldenWrittenArguments(arguments []driver.Value) string {
+    rendered := make([]string, 0, len(arguments))
+    for _, argument := range arguments {
+        text := fmt.Sprint(argument)
+        if raw, isRaw := argument.([]byte); true == isRaw {
+            text = string(raw)
+        }
+
+        if true == strings.HasPrefix(text, "<ENC>") {
+            text = "<sealed>"
+        }
+
+        rendered = append(rendered, fmt.Sprintf("%T:%q", argument, text))
+    }
+
+    return "{" + strings.Join(rendered, " ") + "}"
+}
+
+type goldenServerError struct{}
+
+func (instance goldenServerError) Error() string {
+    return "the server quotes alpha"
+}
+
+func (instance goldenServerError) Field(field byte) string {
+    if 'C' == field {
+        return "23514"
+    }
+
+    return "the server quotes alpha"
+}
+
+func (instance goldenServerError) SQLState() string {
+    return "23514"
+}
+
+var goldenSpecification = TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes", "email"}}
+
+func goldenRefusal(runErr error, expected string) error {
+    if nil == runErr || false == strings.Contains(runErr.Error(), expected) {
+        return fmt.Errorf("expected %q, got %v", expected, runErr)
+    }
+
+    return nil
+}
+
+var goldenRuns = map[string]func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error{
+    "capacity": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        return migrator.EnsureColumnCapacity(testRuntime(), goldenSpecification)
+    },
+    "capacityForReencrypt": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        return migrator.EnsureColumnCapacityForReencrypt(testRuntime(), goldenSpecification, "v1")
+    },
+    "encrypt": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), goldenSpecification)
+        return runErr
+    },
+    "encryptPaged": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        specification := goldenSpecification
+        specification.BatchSize = bound.Of(2)
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), specification)
+        return runErr
+    },
+    "encryptBound": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        specification := goldenSpecification
+        specification.SealBindings = map[string]ColumnSealBinding{"notes": {Label: "accounts.notes", UnboundAdmitted: true}}
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), specification)
+        return runErr
+    },
+    "encryptDeterministic": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        specification := goldenSpecification
+        specification.Deterministic = true
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), specification)
+        return runErr
+    },
+    "encryptRefusedWrite": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        stub.execErr = goldenServerError{}
+        if "mysql" == migrator.database.Dialect().Name().String() {
+            stub.execErr = &mysql.MySQLError{Number: 3819, SQLState: [5]byte{'H', 'Y', '0', '0', '0'}, Message: "the server quotes alpha"}
+        }
+
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), goldenSpecification)
+        return goldenRefusal(runErr, "migrate update failed")
+    },
+    "encryptRefusedKey": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        stub.responses = append([]scriptedSqlResponse{
+            {fragment: "STATISTICS", columns: []string{"INDEX_NAME", "COLUMN_NAME", "NON_UNIQUE"}, rows: [][]driver.Value{{"accounts_id", "id", int64(1)}}},
+            {fragment: "pg_index", columns: []string{"relname", "attname", "unique", "indisprimary"}, rows: [][]driver.Value{{"accounts_id", "id", false, false}}},
+        }, stub.responses...)
+
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), goldenSpecification)
+        return goldenRefusal(runErr, "the paging key is not unique")
+    },
+    "reencrypt": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        _, runErr := migrator.MigrateReencrypt(testRuntime(), goldenSpecification, "v1")
+        return runErr
+    },
+    "decrypt": func(t *testing.T, migrator *Migrator, stub *scriptedSqlDriver) error {
+        _, runErr := migrator.MigrateDecrypt(testRuntime(), goldenSpecification)
+        return runErr
+    },
+}
+
+func assertGoldenStatements(t *testing.T, golden map[string][]string, prepare func(migrator *Migrator), responses func(sealed string) []scriptedSqlResponse) {
+    t.Helper()
+
+    for name, run := range goldenRuns {
+        statements := goldenStatements(t, prepare, responses, run)
+        if "" != os.Getenv("MELODY_GOLDEN_RECORD") {
+            t.Logf("GOLDEN %s %s", name, goldenRecord(statements))
+            continue
+        }
+
+        expected, known := golden[name]
+        if false == known {
+            t.Errorf("no golden list for %s; recorded:\n%s", name, "GOLDEN "+name+" "+strings.Join(statements, "\nGOLDEN "+name+" "))
+            continue
+        }
+
+        if strings.Join(expected, "\n") != strings.Join(statements, "\n") {
+            t.Errorf("%s statements differ from the golden list:\nexpected:\n%s\ngot:\n%s", name, strings.Join(expected, "\n"), strings.Join(statements, "\n"))
+        }
+    }
+}
+
+func goldenRecord(statements []string) string {
+    encoded, _ := json.Marshal(statements)
+
+    return string(encoded)
+}
+
+/* contextBlindScriptedSqlConnection runs a query whatever its context, as pgdriver does on a pinned connection */
+type contextBlindScriptedSqlConnection struct {
+    *scriptedSqlConnection
+}
+
+func (instance *contextBlindScriptedSqlConnection) QueryContext(ctx context.Context, query string, arguments []driver.NamedValue) (driver.Rows, error) {
+    statement, prepareErr := instance.Prepare(query)
+    if nil != prepareErr {
+        return nil, prepareErr
+    }
+
+    values := make([]driver.Value, 0, len(arguments))
+    for _, argument := range arguments {
+        values = append(values, argument.Value)
+    }
+
+    return statement.Query(values)
 }

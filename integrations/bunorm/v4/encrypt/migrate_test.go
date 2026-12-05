@@ -853,6 +853,86 @@ func TestMigrateRun_BindsAnIntegerPrimaryKeyCursorAsAnInteger(t *testing.T) {
     }
 }
 
+func TestMigrateRun_RefusesAPageWhoseCursorDidNotAdvance(t *testing.T) {
+    migrator, stub := newScriptedMigrator(t, []scriptedSqlResponse{
+        {fragment: "NOT LIKE", columns: []string{"longest"}, rows: [][]driver.Value{{int64(10)}}},
+        {fragment: "information_schema.COLUMNS", columns: []string{"DATA_TYPE", "CHARACTER_MAXIMUM_LENGTH", "CHARACTER_OCTET_LENGTH"}, rows: [][]driver.Value{{"varchar", int64(4096), int64(16384)}}},
+        {fragment: " > ?", columns: []string{"id", "iban"}, columnTypes: []string{"BIGINT", "VARCHAR"}, rows: [][]driver.Value{{int64(7), "plaintext"}}},
+        {fragment: "ORDER BY", columns: []string{"id", "iban"}, columnTypes: []string{"BIGINT", "VARCHAR"}, rows: [][]driver.Value{{int64(7), "plaintext"}}},
+    })
+
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+
+    _, runErr := migrator.MigrateEncrypt(testRuntimeUnder(ctx), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"iban"}, BatchSize: bound.Of(1)})
+    if nil == runErr || false == strings.Contains(runErr.Error(), "migrate paging did not advance") {
+        t.Fatalf("expected the run stopped at the page that did not advance, got %v", runErr)
+    }
+
+    updates := 0
+    for _, query := range stub.recorded() {
+        if true == strings.HasPrefix(query, "UPDATE") {
+            updates++
+        }
+    }
+
+    if 1 != updates {
+        t.Fatalf("expected the first row written once and the repeated row not written, got %d updates", updates)
+    }
+}
+
+func TestMigrateRun_OnMySqlRefusesABinaryPagingKeyWhenTheClientAndConnectionCharacterSetsDifferBeforeAnyWrite(t *testing.T) {
+    for _, keyType := range []string{"VARBINARY", "BINARY", "BLOB", "VARCHAR", "CHAR", "TEXT"} {
+        migrator, stub := newScriptedMigrator(t, []scriptedSqlResponse{
+            {fragment: "NOT LIKE", columns: []string{"longest"}, rows: [][]driver.Value{{int64(10)}}},
+            {fragment: "information_schema.COLUMNS", columns: []string{"DATA_TYPE", "CHARACTER_MAXIMUM_LENGTH", "CHARACTER_OCTET_LENGTH"}, rows: [][]driver.Value{{"varchar", int64(4096), int64(16384)}}},
+            {fragment: "character_set_client", columns: []string{"client", "connection"}, rows: [][]driver.Value{{"latin1", "utf8mb4"}}},
+            {fragment: " > ?", columns: []string{"id", "iban"}, columnTypes: []string{keyType, "VARCHAR"}},
+            {fragment: "ORDER BY", columns: []string{"id", "iban"}, columnTypes: []string{keyType, "VARCHAR"}, rows: [][]driver.Value{{[]byte{0x80}, "plaintext"}}},
+        })
+
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"iban"}, BatchSize: bound.Of(1)})
+        if nil == runErr || false == strings.Contains(runErr.Error(), "character_set_client (latin1) differs from character_set_connection (utf8mb4)") {
+            t.Fatalf("%s: expected the split character sets refused, got %v", keyType, runErr)
+        }
+
+        for _, query := range stub.recorded() {
+            if true == strings.HasPrefix(query, "UPDATE") {
+                t.Fatalf("%s: expected no write before the refusal, got %q", keyType, query)
+            }
+        }
+    }
+}
+
+func TestMigrateRun_OnMySqlAdmitsAPagingKeyWhenTheCharacterSetsAgreeAndReadsThemNotForAnIntegerKey(t *testing.T) {
+    for _, testCase := range []struct {
+        keyType string
+        reads   int
+    }{{keyType: "VARBINARY", reads: 1}, {keyType: "BIGINT", reads: 0}} {
+        migrator, stub := newScriptedMigrator(t, []scriptedSqlResponse{
+            {fragment: "NOT LIKE", columns: []string{"longest"}, rows: [][]driver.Value{{int64(10)}}},
+            {fragment: "information_schema.COLUMNS", columns: []string{"DATA_TYPE", "CHARACTER_MAXIMUM_LENGTH", "CHARACTER_OCTET_LENGTH"}, rows: [][]driver.Value{{"varchar", int64(4096), int64(16384)}}},
+            {fragment: "character_set_client", columns: []string{"client", "connection"}, rows: [][]driver.Value{{"utf8mb4", "UTF8MB4"}}},
+            {fragment: "ORDER BY", columns: []string{"id", "iban"}, columnTypes: []string{testCase.keyType, "VARCHAR"}, rows: [][]driver.Value{{int64(1), "plaintext"}}},
+        })
+
+        if _, runErr := migrator.MigrateEncrypt(testRuntime(), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"iban"}, BatchSize: bound.Of(2)}); nil != runErr {
+            t.Fatalf("%s: unexpected run error: %v", testCase.keyType, runErr)
+        }
+
+        reads := 0
+        for _, query := range stub.recorded() {
+            if true == strings.Contains(query, "character_set_client") {
+                reads++
+            }
+        }
+
+        if testCase.reads != reads {
+            t.Fatalf("%s: expected %d character set reads, got %d", testCase.keyType, testCase.reads, reads)
+        }
+    }
+}
+
 func TestTypedPrimaryKeyArgument_ConvertsByTheColumnType(t *testing.T) {
     if int64(42) != typedPrimaryKeyArgument("42", "BIGINT") {
         t.Fatalf("expected a signed integer column bound as int64")
@@ -2778,6 +2858,278 @@ func TestMigrator_ASealWhoseModeCannotBeReadIsRefusedNamingItsKey(t *testing.T) 
             if false == errors.As(migrateErr, &melodyErr) || "v1" != melodyErr.Context()["keyId"] {
                 t.Fatalf("%s, %s: expected the refusal to name the key id v1, got %v", name, transformName, migrateErr)
             }
+        }
+    }
+}
+
+type cancellingCipher struct {
+    Cipher
+    remaining *int
+    cancel    context.CancelFunc
+}
+
+func (instance cancellingCipher) Encrypt(plaintext string, options EncryptOptions) (string, error) {
+    *instance.remaining--
+    if 0 == *instance.remaining {
+        instance.cancel()
+    }
+
+    return instance.Cipher.Encrypt(plaintext, options)
+}
+
+func (instance cancellingCipher) Unwrap() Cipher {
+    return instance.Cipher
+}
+
+func liveMySqlProbeTable(t *testing.T, table string, createSql string, plaintexts []string) *bun.DB {
+    t.Helper()
+
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping bunorm encrypt migrate integration test")
+    }
+
+    sqlDb, openErr := sql.Open("mysql", dsn)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+
+    database := bun.NewDB(sqlDb, mysqldialect.New())
+    drop := "DROP TABLE IF EXISTS " + table
+    t.Cleanup(func() {
+        _, _ = database.ExecContext(context.Background(), drop)
+        _ = sqlDb.Close()
+    })
+
+    for _, statement := range []string{drop, createSql} {
+        if _, execErr := database.ExecContext(context.Background(), statement); nil != execErr {
+            t.Fatalf("%s: %v", statement, execErr)
+        }
+    }
+
+    for index, plaintext := range plaintexts {
+        if _, insertErr := database.DB.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (?, ?)", index+1, plaintext); nil != insertErr {
+            t.Fatalf("insert %d: %v", index+1, insertErr)
+        }
+    }
+
+    return database
+}
+
+func liveMySqlProbeValues(t *testing.T, database *bun.DB, table string) []string {
+    t.Helper()
+
+    rows, queryErr := database.DB.QueryContext(context.Background(), "SELECT secret FROM "+table+" ORDER BY id")
+    if nil != queryErr {
+        t.Fatalf("read %s: %v", table, queryErr)
+    }
+    defer rows.Close()
+
+    var values []string
+    for rows.Next() {
+        var value string
+        if scanErr := rows.Scan(&value); nil != scanErr {
+            t.Fatalf("scan: %v", scanErr)
+        }
+
+        values = append(values, value)
+    }
+
+    return values
+}
+
+func errorChainText(err error) string {
+    var messages []string
+    for nil != err {
+        messages = append(messages, err.Error())
+        err = errors.Unwrap(err)
+    }
+
+    return strings.Join(messages, " <- ")
+}
+
+func TestMigrator_OnMySql_ResumesFromTheCursorAfterAnInterruptedRun(t *testing.T) {
+    table := "migrate_resume_probe"
+    plaintexts := []string{"alpha", "o'neil", `back\slash`, "ünïcödé ✓", "omega", "last"}
+    database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id BIGINT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)", plaintexts)
+
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    remaining := 4
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(2)}
+    processed, runErr := NewMigrator(database, cancellingCipher{Cipher: packageCipher, remaining: &remaining, cancel: cancel}).MigrateEncrypt(testRuntimeUnder(ctx), specification)
+    if nil == runErr || false == strings.Contains(runErr.Error(), "interrupted") {
+        t.Fatalf("expected the run interrupted, got %d %v", processed, runErr)
+    }
+
+    partial := liveMySqlProbeValues(t, database, table)
+    sealedCount := 0
+    for index, value := range partial {
+        if true == strings.HasPrefix(value, markerFamily) {
+            sealedCount++
+            continue
+        }
+
+        if plaintexts[index] != value {
+            t.Fatalf("expected the untouched row %d kept as it was, got %q", index+1, value)
+        }
+    }
+
+    if 2 != sealedCount || processed != sealedCount {
+        t.Fatalf("expected the two rows before the interruption sealed and counted, got %d sealed, %d processed", sealedCount, processed)
+    }
+
+    if _, resumeErr := NewMigrator(database, packageCipher).MigrateEncrypt(testRuntime(), specification); nil != resumeErr {
+        t.Fatalf("resume: %v", resumeErr)
+    }
+
+    resumed := liveMySqlProbeValues(t, database, table)
+    for index, plaintext := range plaintexts {
+        opened, decryptErr := packageCipher.Decrypt(resumed[index])
+        if false == strings.HasPrefix(resumed[index], markerFamily) || nil != decryptErr || plaintext != opened {
+            t.Fatalf("expected row %d sealed to %q, got %q %v", index+1, plaintext, opened, decryptErr)
+        }
+
+        if index < 2 && partial[index] != resumed[index] {
+            t.Fatalf("expected the re-run to leave the already sealed row %d as it was", index+1)
+        }
+    }
+}
+
+func TestMigrator_OnMySql_AWriteTheServerRefusesLeavesItsRowAndTheRestSealedAndWithholdsTheMessage(t *testing.T) {
+    table := "migrate_refused_write_probe"
+    database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id BIGINT NOT NULL PRIMARY KEY, secret TEXT NOT NULL, CONSTRAINT "+table+"_forbidden CHECK (secret <> 'forbidden'))", []string{"alpha", "forbidden-not", "omega"})
+
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    migrator := NewMigrator(database, cipherInstance)
+    specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}}
+
+    if _, encryptErr := migrator.MigrateEncrypt(testRuntime(), specification); nil != encryptErr {
+        t.Fatalf("encrypt: %v", encryptErr)
+    }
+
+    forbidden, sealErr := cipherInstance.Encrypt("forbidden", EncryptOptions{})
+    if nil != sealErr {
+        t.Fatalf("seal: %v", sealErr)
+    }
+
+    if _, updateErr := database.DB.ExecContext(context.Background(), "UPDATE "+table+" SET secret = ? WHERE id = 2", forbidden); nil != updateErr {
+        t.Fatalf("store the forbidden seal: %v", updateErr)
+    }
+
+    sealed := liveMySqlProbeValues(t, database, table)
+
+    _, decryptErr := migrator.MigrateDecrypt(testRuntime(), specification)
+    chain := errorChainText(decryptErr)
+    if nil == decryptErr || false == strings.Contains(chain, "the server refused the write") || true == strings.Contains(chain, "violated") {
+        t.Fatalf("expected the refusal with the server's message withheld, got %s", chain)
+    }
+
+    after := liveMySqlProbeValues(t, database, table)
+    if "alpha" != after[0] || sealed[1] != after[1] || sealed[2] != after[2] {
+        t.Fatalf("expected the row before the refusal decrypted and the rest left sealed, got %q", after)
+    }
+
+    if _, dropErr := database.ExecContext(context.Background(), "ALTER TABLE "+table+" DROP CHECK "+table+"_forbidden"); nil != dropErr {
+        t.Fatalf("drop the constraint: %v", dropErr)
+    }
+
+    if _, rerunErr := migrator.MigrateDecrypt(testRuntime(), specification); nil != rerunErr {
+        t.Fatalf("re-run: %v", rerunErr)
+    }
+
+    if restored := liveMySqlProbeValues(t, database, table); "alpha" != restored[0] || "forbidden" != restored[1] || "omega" != restored[2] {
+        t.Fatalf("expected every row restored, got %q", restored)
+    }
+}
+
+func TestMigrator_OnMySql_PagesABinaryKeyByItsBytes(t *testing.T) {
+    table := "migrate_binary_key_probe"
+    database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id VARBINARY(16) NOT NULL PRIMARY KEY, secret TEXT NULL)", nil)
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+
+    keys := [][]byte{[]byte(`\377`), []byte(`\\`), []byte(`\\a`), []byte("]"), []byte("a"), []byte("a\x00"), {0x01}, {0x80}, {0x81}, {0xc3, 0x28}, {0xff, 0xfe}}
+    for index, key := range keys {
+        var secret any = "plain-" + strconv.Itoa(index)
+        if 0 == index {
+            secret = nil
+        }
+
+        if _, insertErr := database.DB.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (?, ?)", key, secret); nil != insertErr {
+            t.Fatalf("insert %x: %v", key, insertErr)
+        }
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+
+    specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(1)}
+    if _, encryptErr := NewMigrator(database, packageCipher).MigrateEncrypt(testRuntimeUnder(ctx), specification); nil != encryptErr {
+        t.Fatalf("encrypt: %v", encryptErr)
+    }
+
+    rows, queryErr := database.DB.QueryContext(context.Background(), "SELECT id, secret FROM "+table)
+    if nil != queryErr {
+        t.Fatalf("read: %v", queryErr)
+    }
+    defer rows.Close()
+
+    for rows.Next() {
+        var key []byte
+        var value sql.NullString
+        if scanErr := rows.Scan(&key, &value); nil != scanErr {
+            t.Fatalf("scan: %v", scanErr)
+        }
+
+        if true == value.Valid && false == strings.HasPrefix(value.String, markerFamily) {
+            t.Fatalf("expected the row %x sealed, got %q", key, value.String)
+        }
+    }
+}
+
+func TestMigrator_OnMySql_RefusesABinaryPagingKeyWhenTheClientAndConnectionCharacterSetsDiffer(t *testing.T) {
+    table := "migrate_binary_key_charset_probe"
+    database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id VARBINARY(16) NOT NULL PRIMARY KEY, secret TEXT NULL)", nil)
+    if _, insertErr := database.DB.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (UNHEX('01'), 'plain-0'), (UNHEX('80'), 'plain-1'), (UNHEX('c3a9'), 'plain-2'), (UNHEX('ff'), 'plain-3')"); nil != insertErr {
+        t.Fatalf("insert: %v", insertErr)
+    }
+
+    separator := "?"
+    if true == strings.Contains(os.Getenv("MYSQL_DSN"), "?") {
+        separator = "&"
+    }
+
+    splitDb, openErr := sql.Open("mysql", os.Getenv("MYSQL_DSN")+separator+"character_set_client=latin1")
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer splitDb.Close()
+
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(1)}
+    _, encryptErr := NewMigrator(bun.NewDB(splitDb, mysqldialect.New()), packageCipher).MigrateEncrypt(testRuntimeUnder(ctx), specification)
+    if nil == encryptErr {
+        t.Fatal("expected the split character sets refused")
+    }
+
+    for _, expected := range []string{"varbinary paging key id", "character_set_client (latin1)", "character_set_connection (utf8mb4)", "align the two in the DSN"} {
+        if false == strings.Contains(encryptErr.Error(), expected) {
+            t.Fatalf("expected %q in the refusal, got %v", expected, encryptErr)
+        }
+    }
+
+    if true == exception.ChainIs(encryptErr, context.DeadlineExceeded) {
+        t.Fatalf("expected a refusal, not the deadline: %v", encryptErr)
+    }
+
+    for index, value := range liveMySqlProbeValues(t, database, table) {
+        if "plain-"+strconv.Itoa(index) != value {
+            t.Fatalf("expected row %d untouched, got %q", index, value)
         }
     }
 }

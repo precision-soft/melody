@@ -10,19 +10,18 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect"
 )
 
 /* ServiceCipher is the service the module publishes its default cipher under, for a component that takes the cipher by injection; a compartment's cipher is reached through its CipherReference only. */
 const ServiceCipher = "service.encrypt.cipher"
 
-/* ModuleConfig wires the encrypt module. Cipher is the cipher every EncryptedString and EncryptedDeterministicString column seals and opens through, installed when the module registers its services. Database or DatabaseFactory, at most one, is the database of the melody:encrypt:database bulk command; with neither, no unsuffixed command is registered, and either one needs the Cipher; a prebuilt Database not of the MySQL dialect is refused. Contexts adds one key compartment each. A module with no Cipher and no Contexts is refused at registration, naming the two fields. A later application in the same process replaces the whole cipher and binding tables of the earlier one. */
+/* ModuleConfig wires the encrypt module. Cipher is the cipher every EncryptedString and EncryptedDeterministicString column seals and opens through, installed when the module registers its services. Database or DatabaseFactory, at most one, is the database of the melody:encrypt:database bulk command; with neither, no unsuffixed command is registered, and either one needs the Cipher; a prebuilt Database of neither the MySQL nor the PostgreSQL dialect is refused. Contexts adds one key compartment each. A module with no Cipher and no Contexts is refused at registration, naming the two fields. A later application in the same process replaces the whole cipher and binding tables of the earlier one. */
 type ModuleConfig struct {
     Cipher Cipher
 
     Database *bun.DB
 
-    /* DatabaseFactory resolves the database for the unsuffixed command at the first command run, after Boot, under the run's runtime, and a success is memoized. A database it opens is not closed by the container, and a non-MySQL dialect panics at that first run. */
+    /* DatabaseFactory resolves the database for the unsuffixed command at the first command run, after Boot, under the run's runtime, and a success is memoized. A database it opens is not closed by the container, and a dialect that is neither MySQL nor PostgreSQL panics at that first run. */
     DatabaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
 
     Contexts []CommandContextConfig
@@ -340,12 +339,7 @@ type sealBindingLabelKey struct {
 }
 
 func refuseForeignDialect(database *bun.DB, refusalContext map[string]any) {
-    if nil == database || dialect.MySQL == database.Dialect().Name() {
-        return
-    }
-
-    refusalContext["dialect"] = database.Dialect().Name().String()
-    exception.Panic(exception.NewError("encrypt module database requires a mysql dialect", refusalContext, nil))
+    refuseUnsupportedMigrationDialect(database, "encrypt module database requires a mysql or pgsql dialect", refusalContext)
 }
 
 func (instance *Module) buildCommand(

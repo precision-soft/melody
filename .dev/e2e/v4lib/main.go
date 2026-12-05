@@ -82,8 +82,12 @@ func main() {
         section("V4 UNIT OF WORK")
         runUnitOfWorkCheck(dsn)
         ran++
+
+        section("V4 ENCRYPT MIGRATE ON POSTGRESQL")
+        runEncryptMigratePostgresCheck(dsn)
+        ran++
     } else {
-        fmt.Println("\nSKIPPED: V4 PGSQL ADVISORY LOCK, V4 MIGRATE, V4 OUTBOX and V4 UNIT OF WORK need POSTGRES_DSN")
+        fmt.Println("\nSKIPPED: V4 PGSQL ADVISORY LOCK, V4 MIGRATE, V4 OUTBOX, V4 UNIT OF WORK and V4 ENCRYPT MIGRATE ON POSTGRESQL need POSTGRES_DSN")
     }
 
     if dsn := os.Getenv("AMQP_DSN"); "" != dsn {

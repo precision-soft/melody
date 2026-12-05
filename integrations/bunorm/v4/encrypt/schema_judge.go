@@ -3,11 +3,8 @@ package encrypt
 import (
     "context"
     "database/sql"
-    "errors"
     "sort"
     "strings"
-
-    "github.com/go-sql-driver/mysql"
 
     "github.com/precision-soft/melody/v4/exception"
 )
@@ -15,16 +12,38 @@ import (
 /* sqlSession is what the run asks the database through: the pool, or one connection pinned for a whole run, so the sql_mode the judge reads is the one the writes run under */
 type sqlSession interface {
     QueryContext(ctx context.Context, query string, arguments ...any) (*sql.Rows, error)
-    QueryRowContext(ctx context.Context, query string, arguments ...any) *sql.Row
     ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error)
+}
+
+/* scanRow reads the first row through QueryContext, so a session's context guard covers a single-row read as well */
+func scanRow(ctx context.Context, queries sqlSession, query string, arguments []any, targets ...any) error {
+    rows, queryErr := queries.QueryContext(ctx, query, arguments...)
+    if nil != queryErr {
+        return queryErr
+    }
+    defer rows.Close()
+
+    if false == rows.Next() {
+        if rowsErr := rows.Err(); nil != rowsErr {
+            return rowsErr
+        }
+
+        return sql.ErrNoRows
+    }
+
+    if scanErr := rows.Scan(targets...); nil != scanErr {
+        return scanErr
+    }
+
+    return rows.Close()
 }
 
 func (instance *Migrator) queries() sqlSession {
     if nil != instance.session {
-        return instance.session
+        return instance.migrationDialect().session(instance.session)
     }
 
-    return instance.database.DB
+    return instance.migrationDialect().session(instance.database.DB)
 }
 
 /* pinSession answers a copy of the migrator whose every query runs on one connection of the pool, and the release that hands it back */
@@ -50,29 +69,36 @@ func (instance *Migrator) pinSession(ctx context.Context) (*Migrator, func(), er
     return &pinned, func() { _ = connection.Close() }, nil
 }
 
-/* judgeSpecificationAgainstTheSchema runs before the capacity check and the first row: it answers the specification with every column and the key in the spelling the table stores, the key proved unique and never NULL, and, for a decrypt, a session that refuses a lossy write. A column name is matched as MySQL matches it, letter case aside. */
+/* judgeSpecificationAgainstTheSchema runs before the capacity check and the first row: it answers the specification in the spelling the table stores, the key proved unique and never NULL, and the session the dialect requires. */
 func (instance *Migrator) judgeSpecificationAgainstTheSchema(ctx context.Context, specification TableSpecification, mode string) (TableSpecification, error) {
     if "" == specification.Table || "" == specification.PrimaryKey || 0 == len(specification.Columns) {
         return specification, exception.NewError("migrate specification needs a table, primary key and at least one column", nil, nil)
     }
+
+    migrationDialect := instance.migrationDialect()
+    if identifierErr := migrationDialect.judgeIdentifiers(specification); nil != identifierErr {
+        return specification, identifierErr
+    }
+
+    if connectionErr := migrationDialect.judgeConnection(ctx, instance.queries(), specification); nil != connectionErr {
+        return specification, connectionErr
+    }
+
+    relation, relationErr := migrationDialect.resolveRelation(ctx, instance.queries(), specification.Table)
+    if nil != relationErr {
+        return specification, relationErr
+    }
+    instance.relation = relation
 
     nullableByColumn, columnsErr := instance.tableColumns(ctx, specification.Table)
     if nil != columnsErr {
         return specification, columnsErr
     }
 
-    storedByLower := make(map[string]string, len(nullableByColumn))
-    for column := range nullableByColumn {
-        storedByLower[strings.ToLower(column)] = column
-    }
+    spelling := newStoredSpelling(nullableByColumn)
 
     resolve := func(column string, field string) (string, error) {
-        stored, known := storedByLower[strings.ToLower(column)]
-        if false == known {
-            return "", exception.NewError("migrate names a column the table "+specification.Table+" does not have: "+column, map[string]any{"table": specification.Table, "column": column, "field": field}, nil)
-        }
-
-        return stored, nil
+        return spelling.resolve(specification.Table, column, field)
     }
 
     resolved := specification
@@ -121,11 +147,11 @@ func (instance *Migrator) judgeSpecificationAgainstTheSchema(ctx context.Context
         return specification, keyErr
     }
 
-    if EncryptDatabaseModeDecrypt == mode {
-        if modeErr := instance.judgeTheDecryptSession(ctx, resolved); nil != modeErr {
-            return specification, modeErr
-        }
+    binaryKey, sessionErr := migrationDialect.judgeSession(ctx, instance, resolved, mode)
+    if nil != sessionErr {
+        return specification, sessionErr
     }
+    instance.binaryKey = binaryKey
 
     return resolved, nil
 }
@@ -134,8 +160,8 @@ func (instance *Migrator) judgeSpecificationAgainstTheSchema(ctx context.Context
 func (instance *Migrator) tableColumns(ctx context.Context, table string) (map[string]bool, error) {
     rows, queryErr := instance.queries().QueryContext(
         ctx,
-        "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
-        table,
+        instance.migrationDialect().tableColumnsQuery(),
+        instance.migrationDialect().relationArgument(table, instance.relationOf(table)),
     )
     if nil != queryErr {
         return nil, exception.NewError("migrate column lookup failed", map[string]any{"table": table}, queryErr)
@@ -166,40 +192,25 @@ func (instance *Migrator) tableColumns(ctx context.Context, table string) (map[s
 
 /* judgeTheKey refuses a paging key that is not the only column of a unique index, or, for a unique index that is not the primary key, a key that admits NULL: `key > ?` never visits a NULL row, and a key two rows share skips one of them */
 func (instance *Migrator) judgeTheKey(ctx context.Context, table string, key string, nullable bool) error {
-    rows, queryErr := instance.queries().QueryContext(
-        ctx,
-        "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
-        table,
-    )
-    if nil != queryErr {
-        return exception.NewError("migrate index lookup failed", map[string]any{"table": table}, queryErr)
+    parts, partsErr := instance.migrationDialect().indexParts(ctx, instance.queries(), table, instance.relationOf(table))
+    if nil != partsErr {
+        return partsErr
     }
-    defer rows.Close()
 
     type index struct {
         columns []string
         unique  bool
+        primary bool
     }
 
     indexes := map[string]*index{}
-    for rows.Next() {
-        var name string
-        var column sql.NullString
-        var nonUnique int64
-        if scanErr := rows.Scan(&name, &column, &nonUnique); nil != scanErr {
-            return exception.NewError("migrate index lookup failed", map[string]any{"table": table}, scanErr)
-        }
-
-        if _, known := indexes[name]; false == known {
-            indexes[name] = &index{unique: 0 == nonUnique}
+    for _, part := range parts {
+        if _, known := indexes[part.name]; false == known {
+            indexes[part.name] = &index{unique: false == part.nonUnique, primary: part.primary}
         }
 
         /* a functional key part has no column name: it is a part that is not the key */
-        indexes[name].columns = append(indexes[name].columns, column.String)
-    }
-
-    if rowsErr := rows.Err(); nil != rowsErr {
-        return exception.NewError("migrate index lookup failed", map[string]any{"table": table}, rowsErr)
+        indexes[part.name].columns = append(indexes[part.name].columns, part.column.String)
     }
 
     found := "no unique index"
@@ -229,7 +240,7 @@ func (instance *Migrator) judgeTheKey(ctx context.Context, table string, key str
             continue
         }
 
-        if "PRIMARY" == name || false == nullable {
+        if true == candidate.primary || false == nullable {
             return nil
         }
 
@@ -269,7 +280,7 @@ func (instance *Migrator) judgeTheDecryptSession(ctx context.Context, specificat
     }
 
     var sqlMode string
-    if scanErr := instance.queries().QueryRowContext(ctx, "SELECT @@SESSION.sql_mode").Scan(&sqlMode); nil != scanErr {
+    if scanErr := scanRow(ctx, instance.queries(), "SELECT @@SESSION.sql_mode", nil, &sqlMode); nil != scanErr {
         return exception.NewError("migrate sql_mode lookup failed", map[string]any{"table": specification.Table}, scanErr)
     }
 
@@ -289,44 +300,99 @@ func (instance *Migrator) judgeTheDecryptSession(ctx context.Context, specificat
 /* serverMessageWithheld is the message a withheld server refusal carries in place of the server's own */
 const serverMessageWithheld = "the server's message is withheld: it may quote the value"
 
-/* withholdQuotedValue replaces a server refusal of the run's write by one that keeps its number and SQLSTATE and drops the server's message: a duplicate entry, an incorrect or invalid string, a truncation or a trigger's SIGNAL quote the statement's values, the written plaintext under a decrypt and the guarded plaintext under an encrypt. The replacement stays a *mysql.MySQLError, so a caller matching the number through errors.As still matches. */
-func withholdQuotedValue(execErr error) (error, bool) {
-    var serverErr *mysql.MySQLError
-    if false == errors.As(execErr, &serverErr) {
-        return execErr, false
-    }
-
-    withheld := &mysql.MySQLError{Number: serverErr.Number, SQLState: serverErr.SQLState, Message: serverMessageWithheld}
-
-    return exception.NewError("the server refused the write", map[string]any{"mysqlErrorNumber": serverErr.Number}, withheld), true
-}
-
-/* resolveColumnSpelling answers the specification with its columns in the table's spelling, for the capacity doors called on their own, outside a run */
+/* resolveColumnSpelling answers the specification with its columns in the table's spelling, for the capacity doors called on their own, outside a run; it resolves the relation on the migrator it is called on, a copy */
 func (instance *Migrator) resolveColumnSpelling(ctx context.Context, specification TableSpecification) (TableSpecification, error) {
     if "" == specification.Table || 0 == len(specification.Columns) {
         return specification, nil
     }
+
+    if identifierErr := instance.migrationDialect().judgeIdentifiers(specification); nil != identifierErr {
+        return specification, identifierErr
+    }
+
+    if connectionErr := instance.migrationDialect().judgeConnection(ctx, instance.queries(), specification); nil != connectionErr {
+        return specification, connectionErr
+    }
+
+    relation, relationErr := instance.migrationDialect().resolveRelation(ctx, instance.queries(), specification.Table)
+    if nil != relationErr {
+        return specification, relationErr
+    }
+    instance.relation = relation
 
     nullableByColumn, columnsErr := instance.tableColumns(ctx, specification.Table)
     if nil != columnsErr {
         return specification, columnsErr
     }
 
-    storedByLower := make(map[string]string, len(nullableByColumn))
-    for column := range nullableByColumn {
-        storedByLower[strings.ToLower(column)] = column
-    }
+    spelling := newStoredSpelling(nullableByColumn)
 
     resolved := specification
     resolved.Columns = make([]string, 0, len(specification.Columns))
     for _, column := range specification.Columns {
-        stored, known := storedByLower[strings.ToLower(column)]
-        if false == known {
-            return specification, exception.NewError("migrate names a column the table "+specification.Table+" does not have: "+column, map[string]any{"table": specification.Table, "column": column, "field": "TableSpecification.Columns"}, nil)
+        stored, resolveErr := spelling.resolve(specification.Table, column, "TableSpecification.Columns")
+        if nil != resolveErr {
+            return specification, resolveErr
         }
 
         resolved.Columns = append(resolved.Columns, stored)
     }
 
     return resolved, nil
+}
+
+/* PostgreSQL may store two columns that differ only by letter case: such a name is refused rather than guessed */
+type storedSpelling struct {
+    stored    map[string]bool
+    byLower   map[string]string
+    ambiguous map[string][]string
+}
+
+func newStoredSpelling(nullableByColumn map[string]bool) storedSpelling {
+    spelling := storedSpelling{
+        stored:    make(map[string]bool, len(nullableByColumn)),
+        byLower:   make(map[string]string, len(nullableByColumn)),
+        ambiguous: map[string][]string{},
+    }
+
+    for column := range nullableByColumn {
+        spelling.stored[column] = true
+
+        lower := strings.ToLower(column)
+        if first, taken := spelling.byLower[lower]; true == taken {
+            if 0 == len(spelling.ambiguous[lower]) {
+                spelling.ambiguous[lower] = []string{first}
+            }
+
+            spelling.ambiguous[lower] = append(spelling.ambiguous[lower], column)
+
+            continue
+        }
+
+        spelling.byLower[lower] = column
+    }
+
+    for lower := range spelling.ambiguous {
+        sort.Strings(spelling.ambiguous[lower])
+    }
+
+    return spelling
+}
+
+func (instance storedSpelling) resolve(table string, column string, field string) (string, error) {
+    if true == instance.stored[column] {
+        return column, nil
+    }
+
+    lower := strings.ToLower(column)
+    if candidates := instance.ambiguous[lower]; 0 < len(candidates) {
+        return "", exception.NewError("migrate names a column the table "+table+" stores in more than one letter case: "+column, map[string]any{"table": table, "column": column, "field": field, "candidates": candidates}, nil)
+    }
+
+    stored, known := instance.byLower[lower]
+    if false == known {
+        return "", exception.NewError("migrate names a column the table "+table+" does not have: "+column, map[string]any{"table": table, "column": column, "field": field}, nil)
+    }
+
+    return stored, nil
 }
