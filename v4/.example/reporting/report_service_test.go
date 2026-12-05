@@ -354,7 +354,7 @@ func (instance *emptyProductRepository) Update(ctx context.Context, product *ent
     return false, nil
 }
 
-func (instance *emptyProductRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *emptyProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
     return false, nil
 }
 

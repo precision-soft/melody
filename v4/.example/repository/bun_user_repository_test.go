@@ -1,17 +1,19 @@
 package repository
 
 import (
-    "context"
     "database/sql/driver"
     "errors"
     "fmt"
     "strings"
     "testing"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/migration"
     "github.com/precision-soft/melody/v4/.example/persistence"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/uptrace/bun"
 )
 
 func renderedUserByUsernameQuery(t *testing.T, wanted string) string {
@@ -198,7 +200,7 @@ func TestBunUserRepositoryUpdate_WritesTheChangeOverTheRowItLockedAndNothingElse
     repositoryInstance := newBunUserRepository(persistence.NewCatalogStorage(database))
 
     renamed := "alice-renamed"
-    before, after, updateErr := repositoryInstance.Update(context.Background(), "user-7", UserChange{Username: &renamed}, nil)
+    before, after, updateErr := repositoryInstance.Update(exampleTestRuntime(), "user-7", UserChange{Username: &renamed}, nil)
     if nil != updateErr || nil == before {
         t.Fatalf("the update answered before=%v err=%v", before, updateErr)
     }
@@ -239,7 +241,7 @@ func TestBunUserRepositoryUpdate_AGuardRefusalWritesNothing(t *testing.T) {
     var guarded *entity.User
 
     renamed := "taken-over"
-    _, _, updateErr := repositoryInstance.Update(context.Background(), "admin-2", UserChange{Username: &renamed}, func(current *entity.User) error {
+    _, _, updateErr := repositoryInstance.Update(exampleTestRuntime(), "admin-2", UserChange{Username: &renamed}, func(current *entity.User) error {
         guarded = current
 
         return refusal
@@ -264,7 +266,7 @@ func TestBunUserRepositoryDeleteById_AGuardRefusalRemovesNothing(t *testing.T) {
 
     refusal := errors.New("refused by the guard")
 
-    _, deleteErr := repositoryInstance.DeleteById(context.Background(), "admin-2", func(current *entity.User) error {
+    _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "admin-2", func(current *entity.User) error {
         return refusal
     })
     if false == errors.Is(deleteErr, refusal) {
@@ -279,12 +281,98 @@ func TestBunUserRepositoryDeleteById_AGuardRefusalRemovesNothing(t *testing.T) {
     }
 
     recorder.queryHook = lockedUserRows("user-7", "alice", "H2", "ROLE_USER")
-    removed, deleteErr := repositoryInstance.DeleteById(context.Background(), "user-7", nil)
+    removed, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "user-7", nil)
     if nil != deleteErr || nil == removed || "alice" != removed.Username {
         t.Fatalf("the admitted delete answered removed=%+v err=%v", removed, deleteErr)
     }
 
     if 1 != recorder.countMatching(isDelete) {
         t.Fatalf("the admitted delete issued %d deletes: %q", recorder.countMatching(isDelete), recorder.recordedQueries())
+    }
+}
+
+func TestBunUserRepository_TheTransactionalWritesUnderAUnitOfWorkJoinItsTransaction(t *testing.T) {
+    renamed := "alice-renamed"
+    for name, write := range map[string]func(repositoryInstance *bunUserRepository, transactionRuntime melodycontainercontract.Runtime) error{
+        "update": func(repositoryInstance *bunUserRepository, transactionRuntime melodycontainercontract.Runtime) error {
+            _, _, updateErr := repositoryInstance.Update(transactionRuntime, "user-7", UserChange{Username: &renamed}, nil)
+
+            return updateErr
+        },
+        "grant role": func(repositoryInstance *bunUserRepository, transactionRuntime melodycontainercontract.Runtime) error {
+            _, _, grantErr := repositoryInstance.GrantRole(transactionRuntime, "user-7", entity.RoleEditor)
+
+            return grantErr
+        },
+        "delete": func(repositoryInstance *bunUserRepository, transactionRuntime melodycontainercontract.Runtime) error {
+            _, deleteErr := repositoryInstance.DeleteById(transactionRuntime, "user-7", nil)
+
+            return deleteErr
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            database, recorder := newFakeBunDatabase()
+            recorder.queryHook = lockedUserRows("user-7", "alice", "H2", "ROLE_USER")
+            repositoryInstance := newBunUserRepository(persistence.NewCatalogStorage(database))
+
+            unitErr := melodybunorm.RunInTransaction(exampleTestRuntime(), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+                return write(repositoryInstance, transactionRuntime)
+            })
+            if nil != unitErr {
+                t.Fatalf("unit: %v", unitErr)
+            }
+
+            queries := recorder.recordedQueries()
+            if 1 != countEqual(queries, "BEGIN") || 1 != countEqual(queries, "COMMIT") || 0 == countContaining(queries, "FOR UPDATE") {
+                t.Fatalf("expected the locked read and the write inside the caller's one transaction, got %q", queries)
+            }
+        })
+    }
+}
+
+func countContaining(queries []string, fragment string) int {
+    count := 0
+    for _, query := range queries {
+        if true == strings.Contains(query, fragment) {
+            count++
+        }
+    }
+
+    return count
+}
+
+func TestBunUserRepository_TheTransactionalWritesOnAPoolOfOneRunInTheirUnitAndNameTheActor(t *testing.T) {
+    renamed := "alice-renamed"
+    for name, write := range map[string]func(repositoryInstance *bunUserRepository, runtimeInstance melodycontainercontract.Runtime) error{
+        "update": func(repositoryInstance *bunUserRepository, runtimeInstance melodycontainercontract.Runtime) error {
+            _, _, updateErr := repositoryInstance.Update(runtimeInstance, "user-7", UserChange{Username: &renamed}, nil)
+
+            return updateErr
+        },
+        "grant role": func(repositoryInstance *bunUserRepository, runtimeInstance melodycontainercontract.Runtime) error {
+            _, _, grantErr := repositoryInstance.GrantRole(runtimeInstance, "user-7", entity.RoleEditor)
+
+            return grantErr
+        },
+        "delete": func(repositoryInstance *bunUserRepository, runtimeInstance melodycontainercontract.Runtime) error {
+            _, deleteErr := repositoryInstance.DeleteById(runtimeInstance, "user-7", nil)
+
+            return deleteErr
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            runAloneAndJoined(
+                t,
+                func(recorder *queryRecorder) {
+                    recorder.queryHook = lockedUserRows("user-7", "alice", "H2", "ROLE_USER")
+                },
+                func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
+                    return write(newBunUserRepository(persistence.NewCatalogStorage(database)), runtimeInstance)
+                },
+                func(t *testing.T, recorder *queryRecorder) {
+                    assertAuditInsertsNameTheActor(t, recorder, 1)
+                },
+            )
+        })
     }
 }

@@ -235,10 +235,13 @@ const (
 )
 
 /* ConfirmEnrollment moves the user's pending enrollment into the active table in one transaction holding the pending row and the active one; the caller verified a code against the pending secret first. A pending enrollment started without presenting a factor replaces none: when a factor became active since, the move is refused, so a session alone never displaces a factor it did not present. */
-func (instance *Store) ConfirmEnrollment(ctx context.Context, userIdentifier string, verifiedSecret string) (ConfirmOutcome, error) {
+func (instance *Store) ConfirmEnrollment(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, verifiedSecret string) (ConfirmOutcome, error) {
     outcome := ConfirmNothingPending
 
-    txErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+    txErr := melodybunorm.RunInTransaction(runtimeInstance, instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
         cutoff := instance.pendingCutoff()
         if purgeErr := deleteExpiredPending(ctx, tx, userIdentifier, cutoff); nil != purgeErr {
             return purgeErr

@@ -71,10 +71,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewRegexRule("^/messagebus/dispatch", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
-        /* each probe draws a GCM nonce from the key ring that seals the second factor columns and hands out a ciphertext of a known plaintext, so it carries the reader requirement as the platform check does */
-        melodyaccesscontrol.NewExactRule("/encrypt/roundtrip", melodyaccesscontrol.RuleConfig{
-            Attributes: []string{entity.RoleUser},
-        }),
         /* the enrollment door binds a second factor to an account and returns its secret, and the verification door reads the answer back; behind an authenticated role the account is the caller's own token, so nobody can bind a factor to another account */
         melodyaccesscontrol.NewRegexRule("^/twofactor", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},

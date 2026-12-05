@@ -630,6 +630,28 @@ func TestTablePrinter_WrapsByDisplayCellsNotRunes(t *testing.T) {
     }
 }
 
+func TestTablePrinter_WrapNeverEndsALineInsideABackslashEscape(t *testing.T) {
+    printer := NewTablePrinter(TablePrinterConfig{})
+
+    for _, scenario := range []struct {
+        value    string
+        width    int
+        expected []string
+    }{
+        {value: `abc\|def`, width: 4, expected: []string{`abc`, `\|de`, `f`}},
+        {value: `ab\\cd`, width: 3, expected: []string{`ab`, `\\c`, `d`}},
+        {value: `ab\x1bcd`, width: 5, expected: []string{`ab`, `\x1bc`, `d`}},
+        {value: `a\u2028b`, width: 6, expected: []string{`a`, `\u2028`, `b`}},
+        {value: `a\x1b`, width: 3, expected: []string{`a\x`, `1b`}},
+        {value: `a\xzzb`, width: 3, expected: []string{`a\x`, `zzb`}},
+    } {
+        lines := printer.wrapCellValue(scenario.value, scenario.width)
+        if strings.Join(scenario.expected, "\x00") != strings.Join(lines, "\x00") {
+            t.Fatalf("%q at %d: expected %#v, got %#v", scenario.value, scenario.width, scenario.expected, lines)
+        }
+    }
+}
+
 func TestTablePrinter_MeasuresAMultiLineCellByItsWidestLine(t *testing.T) {
     printer := NewTablePrinter(TablePrinterConfig{})
 

@@ -5,10 +5,11 @@ import (
 )
 
 const exampleProductListingSample = `product list: limit=5 views_window=24h0m0s
-ID      |  NAME                         |  VIEWS  |  VIEWS_WINDOW  |  CREATED_AT
---------+-------------------------------+---------+----------------+---------------------
-prod-1  |  DDR5 32GB Dual Kit 6000MT/s  |  12     |  3             |  2026-11-12 08:55:25
-prod-10 |  Mechanical Keyboard TKL      |  7      |  7             |  2026-11-14 00:55:25
+
+| ID      | NAME                        | VIEWS | VIEWS_WINDOW | CREATED_AT          |
+| ------- | --------------------------- | ----- | ------------ | ------------------- |
+| prod-1  | DDR5 32GB Dual Kit 6000MT/s | 12    | 3            | 2026-11-12 08:55:25 |
+| prod-10 | Mechanical Keyboard TKL     | 7     | 7            | 2026-11-14 00:55:25 |
 `
 
 func TestExampleProductListColumns_ReadsTheRowByTheHeadersNames(t *testing.T) {
@@ -35,9 +36,18 @@ func TestExampleProductListColumns_MatchesTheWholeIdentifier(t *testing.T) {
 }
 
 func TestExampleProductListColumns_AnswersNothingWithoutAViewColumn(t *testing.T) {
-    listing := "ID      |  NAME\n--------+------\nprod-1  |  DDR5\n"
+    listing := "| ID     | NAME |\n| ------ | ---- |\n| prod-1 | DDR5 |\n"
 
     if nil != exampleProductListColumns(listing, "prod-1") {
         t.Fatal("a listing without the view columns was answered a row")
+    }
+}
+
+func TestExampleProductListColumns_ReadsARowHoldingAnEscapedPipe(t *testing.T) {
+    listing := "| ID     | NAME         | VIEWS | VIEWS_WINDOW |\n| ------ | ------------ | ----- | ------------ |\n| prod-1 | a \\| b \\\\ c | 4     | 2            |\n"
+
+    columns := exampleProductListColumns(listing, "prod-1")
+    if nil == columns || `a \| b \\ c` != columns["NAME"] || "4" != columns["VIEWS"] || "2" != columns["VIEWS_WINDOW"] {
+        t.Fatalf("expected the escaped pipe read as cell text, got %v", columns)
     }
 }

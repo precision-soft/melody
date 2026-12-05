@@ -9,6 +9,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
 )
 
@@ -51,17 +52,13 @@ type bunCurrencyRepository struct {
     database *bun.DB
 }
 
-func (instance *bunCurrencyRepository) seedIfEmpty(ctx context.Context) error {
+func (instance *bunCurrencyRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
     identifierList := make([]string, 0)
     for _, currency := range seedCurrencyList() {
         identifierList = append(identifierList, currency.Id)
     }
 
-    if raiseErr := raiseSequenceOverSeeds(ctx, instance.database, "cur-", identifierList); nil != raiseErr {
-        return raiseErr
-    }
-
-    return seedIfEmptyRows(ctx, instance.database, func() []*currencyRow {
+    return seedIfEmptyRows(runtimeInstance, instance.database, "cur-", identifierList, func() []*currencyRow {
         seedList := seedCurrencyList()
         rowList := make([]*currencyRow, 0, len(seedList))
         for _, currency := range seedList {

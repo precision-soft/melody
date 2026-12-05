@@ -252,3 +252,41 @@ func exampleLastLineMatching(output string, pattern *regexp.Regexp) string {
 
     return found
 }
+
+const exampleAmqpClosedPortDsn = "amqp://guest:e2e-closed-port-secret@127.0.0.1:1/"
+
+/* assertExampleAmqpCheck runs example:amqp:check against the dev broker, which answers its product and a line per queue and dead-letter queue, then against a closed port through a .env.local written beside the mint binary for that run alone, which exits non-zero naming the unreachable broker without printing the password */
+func assertExampleAmqpCheck(target supervisedExample) {
+    const label = "example amqp check"
+
+    if 4 != target.major {
+        return
+    }
+
+    output, _ := runExampleMintCommand(target, label, "example:amqp:check")
+    for _, expected := range []string{"connected in", "queue welcome_email ", "queue welcome_email.dlq ", "queue outbox_notice ", "queue outbox_notice.dlq "} {
+        if false == strings.Contains(output, expected) {
+            fail("%s: the report against the dev broker carries no %q:\n%s", label, expected, exampleTail(output, 10))
+        }
+    }
+
+    localPath := filepath.Join(exampleMintWorkspacePath(target), ".env.local")
+    if writeErr := os.WriteFile(localPath, []byte("AMQP_DSN="+exampleAmqpClosedPortDsn+"\n"), 0o644); nil != writeErr {
+        fail("%s: write the closed-port .env.local: %v", label, writeErr)
+    }
+    removeLocal := pushFailureCleanup(func() {
+        _ = os.Remove(localPath)
+    })
+    refused := runExampleMintCommandExpectingRefusal(target, label, "", "example:amqp:check")
+    _ = os.Remove(localPath)
+    removeLocal()
+
+    if false == strings.Contains(refused, "could not be reached") {
+        fail("%s: a closed port did not refuse naming the unreachable broker:\n%s", label, exampleTail(refused, 10))
+    }
+    if true == strings.Contains(refused, "e2e-closed-port-secret") {
+        fail("%s: the closed-port refusal printed the dsn password:\n%s", label, exampleTail(refused, 10))
+    }
+
+    pass("example:amqp:check reported the dev broker with every queue and dead-letter queue, and a closed port exited non-zero naming the unreachable broker without the password")
+}

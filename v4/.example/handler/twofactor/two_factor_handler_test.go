@@ -12,6 +12,7 @@ import (
     "testing"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     store2fa "github.com/precision-soft/melody/v4/.example/twofactor"
     "github.com/precision-soft/melody/v4/bound"
@@ -614,7 +615,7 @@ func TestStatusHandlerAnswersBothStates(t *testing.T) {
 func TestConfirmEnrollmentRefusesAPendingSecretReplacedSinceTheCodeWasVerified(t *testing.T) {
     store, connector, _ := pendingFixture(t)
 
-    outcome, confirmErr := store.ConfirmEnrollment(context.Background(), "alice", "ANOTHERSECRETTHANTHEPENDINGONE22")
+    outcome, confirmErr := store.ConfirmEnrollment(exampleTestRuntime(), "alice", "ANOTHERSECRETTHANTHEPENDINGONE22")
     if nil != confirmErr || store2fa.ConfirmReplaced != outcome {
         t.Fatalf("expected the move refused as replaced, got %v, %v", outcome, confirmErr)
     }
@@ -627,6 +628,61 @@ func TestConfirmEnrollmentRefusesAPendingSecretReplacedSinceTheCodeWasVerified(t
         if true == strings.HasPrefix(statement, "INSERT") || true == strings.HasPrefix(statement, "DELETE") {
             t.Fatalf("expected nothing written, got %q", statement)
         }
+    }
+}
+
+func TestConfirmEnrollmentUnderAUnitOfWorkJoinsItsTransaction(t *testing.T) {
+    store, connector, secret := pendingFixture(t)
+
+    unitErr := melodybunorm.RunInTransaction(exampleTestRuntime(), connector.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        outcome, confirmErr := store.ConfirmEnrollment(transactionRuntime, "alice", secret)
+        if nil == confirmErr && store2fa.ConfirmMoved != outcome {
+            return errors.New("the pending enrollment was not moved")
+        }
+
+        return confirmErr
+    })
+    if nil != unitErr {
+        t.Fatalf("unit: %v", unitErr)
+    }
+
+    connector.mutex.Lock()
+    defer connector.mutex.Unlock()
+    if 1 != connector.begins {
+        t.Fatalf("expected the confirmation inside the caller's one transaction, got %d begins", connector.begins)
+    }
+}
+
+func TestConfirmEnrollmentOnAPoolOfOneRunsEveryStatementInItsUnitAloneAndJoined(t *testing.T) {
+    for name, confirm := range map[string]func(store *store2fa.Store, connector *enrollmentConnector, secret string, runtimeInstance melodycontainercontract.Runtime) (store2fa.ConfirmOutcome, error){
+        "alone": func(store *store2fa.Store, connector *enrollmentConnector, secret string, runtimeInstance melodycontainercontract.Runtime) (store2fa.ConfirmOutcome, error) {
+            return store.ConfirmEnrollment(runtimeInstance, "alice", secret)
+        },
+        "joined": func(store *store2fa.Store, connector *enrollmentConnector, secret string, runtimeInstance melodycontainercontract.Runtime) (store2fa.ConfirmOutcome, error) {
+            var outcome store2fa.ConfirmOutcome
+            unitErr := melodybunorm.RunInTransaction(runtimeInstance, connector.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+                var confirmErr error
+                outcome, confirmErr = store.ConfirmEnrollment(transactionRuntime, "alice", secret)
+
+                return confirmErr
+            })
+
+            return outcome, unitErr
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            store, connector, secret := pendingFixture(t)
+            connector.database.DB.SetMaxOpenConns(1)
+
+            outcome, confirmErr := confirm(store, connector, secret, deadlineTestRuntime(t))
+            if nil != confirmErr || store2fa.ConfirmMoved != outcome {
+                t.Fatalf("expected the enrollment moved on the unit's one connection, got %v, %v", outcome, confirmErr)
+            }
+
+            if 0 == len(insertStatements(connector.recorded())) {
+                t.Fatalf("expected the active enrollment written, got %q", connector.recorded())
+            }
+        })
     }
 }
 
@@ -696,7 +752,7 @@ func TestPendingReadsAskForARowWithinItsLifetime(t *testing.T) {
     store, connector, secret := pendingFixture(t)
 
     _, _, _ = store.FindPendingSecret(context.Background(), "alice")
-    _, _ = store.ConfirmEnrollment(context.Background(), "alice", secret)
+    _, _ = store.ConfirmEnrollment(exampleTestRuntime(), "alice", secret)
     _, _, _ = store.EnrollmentState(context.Background(), "alice")
 
     cutoffPattern := regexp.MustCompile(`created_at > '([0-9-]+ [0-9:.]+)'`)
@@ -767,7 +823,7 @@ func TestPendingReadsDeleteTheAccountsExpiredSetUpAndJudgeItOnTheStoresClockAndL
 
     _, _, _ = store.FindPendingSecret(context.Background(), "alice")
     _, _, _ = store.EnrollmentState(context.Background(), "alice")
-    _, _ = store.ConfirmEnrollment(context.Background(), "alice", "unused")
+    _, _ = store.ConfirmEnrollment(exampleTestRuntime(), "alice", "unused")
 
     cutoff := storeClockInstant.Add(-time.Hour).Format("2006-01-02 15:04:05")
     deletes, reads := 0, 0

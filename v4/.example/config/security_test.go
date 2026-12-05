@@ -70,16 +70,6 @@ func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) 
     }
 }
 
-func TestRegisterSecurity_TheCipherProbeCarriesTheReaderRole(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
-
-    attributes, matched := control.Match("/encrypt/roundtrip")
-
-    if false == matched || 1 != len(attributes) || entity.RoleUser != attributes[0] {
-        t.Fatalf("expected the cipher probe to require %s, got matched=%v attributes=%v", entity.RoleUser, matched, attributes)
-    }
-}
-
 func TestRegisterSecurity_TheCurrencyWritesRequireTheEditor(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
@@ -170,16 +160,15 @@ func TestRegisterSecurity_TheOnePathDoorsArePublicForTheirOwnSpellingOnly(t *tes
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
     expectations := map[string]string{
-        "/health":              melodysecuritycontract.AttributePublicAccess,
-        "/health/":             melodysecuritycontract.AttributePublicAccess,
-        "/openapi.json":        melodysecuritycontract.AttributePublicAccess,
-        "/login/":              melodysecuritycontract.AttributePublicAccess,
-        "/healthz":             entity.RoleUser,
-        "/health/extra":        entity.RoleUser,
-        "/openapiXjson":        entity.RoleUser,
-        "/login-admin":         entity.RoleUser,
-        "/metrics2":            entity.RoleUser,
-        "/encrypt/roundtrip/x": entity.RoleUser,
+        "/health":       melodysecuritycontract.AttributePublicAccess,
+        "/health/":      melodysecuritycontract.AttributePublicAccess,
+        "/openapi.json": melodysecuritycontract.AttributePublicAccess,
+        "/login/":       melodysecuritycontract.AttributePublicAccess,
+        "/healthz":      entity.RoleUser,
+        "/health/extra": entity.RoleUser,
+        "/openapiXjson": entity.RoleUser,
+        "/login-admin":  entity.RoleUser,
+        "/metrics2":     entity.RoleUser,
     }
 
     for path, attribute := range expectations {

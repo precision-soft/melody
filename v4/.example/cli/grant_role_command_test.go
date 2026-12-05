@@ -186,7 +186,7 @@ func TestGrantRoleCommandGrantsThroughTheRepositorysAtomicDoor(t *testing.T) {
 
     account, _, _ := fixture.userRepository.FindByUsername(context.Background(), "user")
 
-    _, outcome, grantErr := fixture.userRepository.GrantRole(context.Background(), account.Id, entity.RoleEditor)
+    _, outcome, grantErr := fixture.userRepository.GrantRole(exampleTestRuntime(), account.Id, entity.RoleEditor)
     if nil != grantErr || repository.GrantRoleGranted != outcome {
         t.Fatalf("the first grant answered %d, %v", outcome, grantErr)
     }
@@ -201,7 +201,7 @@ func TestGrantRoleCommandGrantsThroughTheRepositorysAtomicDoor(t *testing.T) {
         t.Fatalf("the role was appended a second time: %v", stored)
     }
 
-    if _, _, grantErr := fixture.userRepository.GrantRole(context.Background(), account.Id, entity.RoleAdmin); nil != grantErr {
+    if _, _, grantErr := fixture.userRepository.GrantRole(exampleTestRuntime(), account.Id, entity.RoleAdmin); nil != grantErr {
         t.Fatalf("the admin grant failed: %v", grantErr)
     }
 
@@ -216,14 +216,14 @@ func TestGrantRoleCommandGrantsARoleTheCachedReadWronglySaysIsHeld(t *testing.T)
     userService := fixture.lazyUserService()
 
     account, _, _ := fixture.userRepository.FindByUsername(context.Background(), "user")
-    if _, _, grantErr := fixture.userRepository.GrantRole(context.Background(), account.Id, entity.RoleEditor); nil != grantErr {
+    if _, _, grantErr := fixture.userRepository.GrantRole(exampleTestRuntime(), account.Id, entity.RoleEditor); nil != grantErr {
         t.Fatalf("seed the editor role: %v", grantErr)
     }
     if _, _, findErr := userService.Get(melodyruntime.NewRun(t.Context(), fixture.container.NewScope())).FindByUsername(exampleTestRuntime(), "user"); nil != findErr {
         t.Fatalf("warm the memo: %v", findErr)
     }
 
-    if _, _, updateErr := fixture.userRepository.Update(context.Background(), account.Id, repository.UserChange{Roles: []string{entity.RoleUser}}, nil); nil != updateErr {
+    if _, _, updateErr := fixture.userRepository.Update(exampleTestRuntime(), account.Id, repository.UserChange{Roles: []string{entity.RoleUser}}, nil); nil != updateErr {
         t.Fatalf("remove the role in the directory: %v", updateErr)
     }
 
@@ -240,7 +240,7 @@ func TestGrantRoleCommandReportsTheRepositorysAlreadyHeld(t *testing.T) {
     fixture := newCommandFixture(t)
 
     account, _, _ := fixture.userRepository.FindByUsername(context.Background(), "user")
-    if _, _, grantErr := fixture.userRepository.GrantRole(context.Background(), account.Id, entity.RoleEditor); nil != grantErr {
+    if _, _, grantErr := fixture.userRepository.GrantRole(exampleTestRuntime(), account.Id, entity.RoleEditor); nil != grantErr {
         t.Fatalf("seed the editor role: %v", grantErr)
     }
 

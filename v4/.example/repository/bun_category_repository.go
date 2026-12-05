@@ -8,6 +8,7 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
 )
 
@@ -41,17 +42,13 @@ type bunCategoryRepository struct {
     database *bun.DB
 }
 
-func (instance *bunCategoryRepository) seedIfEmpty(ctx context.Context) error {
+func (instance *bunCategoryRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
     identifierList := make([]string, 0)
     for _, category := range seedCategoryList() {
         identifierList = append(identifierList, category.Id)
     }
 
-    if raiseErr := raiseSequenceOverSeeds(ctx, instance.database, "cat-", identifierList); nil != raiseErr {
-        return raiseErr
-    }
-
-    return seedIfEmptyRows(ctx, instance.database, func() []*categoryRow {
+    return seedIfEmptyRows(runtimeInstance, instance.database, "cat-", identifierList, func() []*categoryRow {
         seedList := seedCategoryList()
         rowList := make([]*categoryRow, 0, len(seedList))
         for _, category := range seedList {

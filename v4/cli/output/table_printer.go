@@ -417,20 +417,24 @@ func (instance *TablePrinter) wrapCellValue(value string, width int) []string {
             continue
         }
 
-        /* the wrap slices by the same display-cell measure as the widths; the first rune of a line is always taken, so a rune wider than the column cannot wrap forever */
+        /* the wrap slices by the same display-cell measure as the widths; the first unit of a line is always taken, so a unit wider than the column cannot wrap forever */
         splitRunes := []rune(splitLine)
         for 0 < len(splitRunes) {
             lineWidth := 0
             takeCount := 0
 
             for takeCount < len(splitRunes) {
-                runeWidth := internal.RuneDisplayWidth(splitRunes[takeCount])
-                if 0 < takeCount && width < lineWidth+runeWidth {
+                unitLength := escapeUnitLength(splitRunes[takeCount:], width)
+                unitWidth := 0
+                for _, unitRune := range splitRunes[takeCount : takeCount+unitLength] {
+                    unitWidth = unitWidth + internal.RuneDisplayWidth(unitRune)
+                }
+                if 0 < takeCount && width < lineWidth+unitWidth {
                     break
                 }
 
-                lineWidth = lineWidth + runeWidth
-                takeCount = takeCount + 1
+                lineWidth = lineWidth + unitWidth
+                takeCount = takeCount + unitLength
             }
 
             lines = append(lines, string(splitRunes[:takeCount]))
@@ -443,6 +447,39 @@ func (instance *TablePrinter) wrapCellValue(value string, width int) []string {
     }
 
     return lines
+}
+
+/* escapeUnitLength answers how many runes the wrap keeps together from the start of runes: a backslash with the rune after it, the hexadecimal digits of a \x, \u or \U spelling included while the whole spelling fits the width, so a wrapped line never ends inside an escape a reader would split on */
+func escapeUnitLength(runes []rune, width int) int {
+    if '\\' != runes[0] || 2 > len(runes) {
+        return 1
+    }
+
+    digitCount := 0
+    switch runes[1] {
+    case 'x':
+        digitCount = 2
+    case 'u':
+        digitCount = 4
+    case 'U':
+        digitCount = 8
+    }
+
+    if 0 == digitCount || width < 2+digitCount || len(runes) < 2+digitCount {
+        return 2
+    }
+
+    for _, digit := range runes[2 : 2+digitCount] {
+        if false == isHexadecimalDigit(digit) {
+            return 2
+        }
+    }
+
+    return 2 + digitCount
+}
+
+func isHexadecimalDigit(value rune) bool {
+    return ('0' <= value && '9' >= value) || ('a' <= value && 'f' >= value) || ('A' <= value && 'F' >= value)
 }
 
 var _ Printer = (*TablePrinter)(nil)

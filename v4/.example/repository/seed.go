@@ -1,7 +1,7 @@
 package repository
 
 import (
-    "context"
+    "sync"
     "time"
 
     "github.com/precision-soft/melody/v4/.example/entity"
@@ -96,16 +96,27 @@ func seedCurrencyList() []*entity.Currency {
 
 /* every account holds the one role that names its position; the role hierarchy config/security.go declares (admin above editor above user) is what lets the admin edit and the editor read, so a role added later is one line of the hierarchy rather than an edit of every bundle */
 func seedUserList() []*entity.User {
+    passwordHashList := seedPasswordHashList()
+
     return []*entity.User{
-        entity.NewUser("user-1", "user", security.MustHashPassword("user"), []string{entity.RoleUser}),
-        entity.NewUser("user-2", "editor", security.MustHashPassword("editor"), []string{entity.RoleEditor}),
-        entity.NewUser("user-3", "admin", security.MustHashPassword("admin"), []string{entity.RoleAdmin}),
+        entity.NewUser("user-1", "user", passwordHashList[0], []string{entity.RoleUser}),
+        entity.NewUser("user-2", "editor", passwordHashList[1], []string{entity.RoleEditor}),
+        entity.NewUser("user-3", "admin", passwordHashList[2], []string{entity.RoleAdmin}),
     }
 }
 
+/* the seed passwords are hashed once per process: a hash is the seed's only costly step, and every seed of a process may share one salt since the accounts are the same */
+var seedPasswordHashList = sync.OnceValue(func() []string {
+    return []string{
+        security.MustHashPassword("user"),
+        security.MustHashPassword("editor"),
+        security.MustHashPassword("admin"),
+    }
+})
+
 /* Seeder writes the opening state of one nomenclature into its table when the table is empty and leaves a table holding rows unchanged. Every seeder is registered in the container under a collection priority, and example:db:reset collects them in that order, so a nomenclature another one refers to is seeded first and a new nomenclature joins the reset by registering its seeder rather than by editing a list. */
 type Seeder interface {
-    SeedIfEmpty(ctx context.Context) error
+    SeedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error
 }
 
 /* the seeder services and their collection priorities: a product names its category and its currency, so those two are seeded first and a reset reads in the order the rows refer to each other. The product table refers to the category and the currency by foreign key, so a product seeded ahead of them is refused by the database */
@@ -121,10 +132,10 @@ const (
     UserSeederPriority     = 10
 )
 
-type seederFunc func(ctx context.Context) error
+type seederFunc func(runtimeInstance melodycontainercontract.Runtime) error
 
-func (instance seederFunc) SeedIfEmpty(ctx context.Context) error {
-    return instance(ctx)
+func (instance seederFunc) SeedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
+    return instance(runtimeInstance)
 }
 
 /* the four seeders run the same seedIfEmpty as the catalogue schema's PrepareCatalog, over the database of a persistent storage, so a reset leaves the state of a fresh volume */
@@ -153,7 +164,7 @@ func newProductSeeder(storage *persistence.CatalogStorage) Seeder {
 }
 
 /* seedNothing is the seeder of a nomenclature the storage was marked to leave empty (see persistence.CatalogStorage.WithoutNomenclatureSeed) */
-func seedNothing(ctx context.Context) error {
+func seedNothing(runtimeInstance melodycontainercontract.Runtime) error {
     return nil
 }
 
@@ -200,14 +211,12 @@ func SeedAll(runtimeInstance melodycontainercontract.Runtime) error {
         return collectErr
     }
 
-    ctx := runtimeInstance.Context()
-
     if 0 == len(seederList) {
         return exception.NewError("no nomenclature seeder is registered", nil, nil)
     }
 
     for _, seeder := range seederList {
-        if seedErr := seeder.SeedIfEmpty(ctx); nil != seedErr {
+        if seedErr := seeder.SeedIfEmpty(runtimeInstance); nil != seedErr {
             return seedErr
         }
     }

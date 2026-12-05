@@ -10,8 +10,11 @@ import (
     "testing"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/persistence"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyexception "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
 )
 
@@ -261,7 +264,7 @@ func TestAsIdAlreadyExists_LeavesEveryOtherFailureAlone(t *testing.T) {
 }
 
 func seedOver(recorder *queryRecorder, database *bun.DB) error {
-    return seedIfEmptyAudited(context.Background(), database, persistence.NewCatalogStorage(database).Recorder(), persistence.AuditEntityProduct, func() []*productRow {
+    return seedIfEmptyAudited(exampleTestRuntime(), database, persistence.NewCatalogStorage(database).Recorder(), persistence.AuditEntityProduct, "prod-", nil, func() []*productRow {
         return []*productRow{{Id: "prod-1"}, {Id: "prod-2"}, {Id: "prod-3"}}
     }, func(row *productRow) string {
         return row.Id
@@ -447,7 +450,7 @@ func TestBunProductRepositorySeed_RaisesTheSequenceOverTheSeed(t *testing.T) {
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = countingRows(0)
 
-    if seedErr := newBunProductRepository(persistence.NewCatalogStorage(database)).seedIfEmpty(context.Background()); nil != seedErr {
+    if seedErr := newBunProductRepository(persistence.NewCatalogStorage(database)).seedIfEmpty(exampleTestRuntime()); nil != seedErr {
         t.Fatalf("seed: %v", seedErr)
     }
 
@@ -566,7 +569,7 @@ func TestBunProductRepository_DeleteLocksTheRowAndRecordsInTheSameTransaction(t 
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = productRowAnswering(true)
 
-    deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(context.Background(), "prod-7")
+    deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(exampleTestRuntime(), "prod-7")
     if nil != deleteErr || false == deleted {
         t.Fatalf("expected the product deleted, got %v (%v)", deleted, deleteErr)
     }
@@ -586,7 +589,7 @@ func TestBunProductRepository_DeleteOfAnAbsentRowAnswersFalseAndWritesNothing(t 
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = productRowAnswering(false)
 
-    deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(context.Background(), "prod-7")
+    deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(exampleTestRuntime(), "prod-7")
     if nil != deleteErr || true == deleted {
         t.Fatalf("expected an absent product answered false, got %v (%v)", deleted, deleteErr)
     }
@@ -595,5 +598,219 @@ func TestBunProductRepository_DeleteOfAnAbsentRowAnswersFalseAndWritesNothing(t 
         if true == strings.HasPrefix(query, "DELETE") || true == strings.HasPrefix(query, "INSERT") {
             t.Fatalf("expected nothing written for an absent product, got %q", recorder.recordedQueries())
         }
+    }
+}
+
+func TestBunProductRepository_ADeleteUnderAUnitOfWorkJoinsItsTransaction(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = productRowAnswering(true)
+    repositoryInstance := newBunProductRepository(persistence.NewCatalogStorage(database))
+
+    unitErr := melodybunorm.RunInTransaction(exampleTestRuntime(), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        deleted, deleteErr := repositoryInstance.DeleteById(transactionRuntime, "prod-7")
+        if nil == deleteErr && false == deleted {
+            return errors.New("the product was not deleted")
+        }
+
+        return deleteErr
+    })
+    if nil != unitErr {
+        t.Fatalf("unit: %v", unitErr)
+    }
+
+    queries := recorder.recordedQueries()
+    if 1 != countEqual(queries, "BEGIN") || 1 != countEqual(queries, "COMMIT") {
+        t.Fatalf("expected the delete and its audit entry inside the caller's one transaction, got %q", queries)
+    }
+}
+
+func TestSeedIfEmptyAudited_UnderAUnitOfWorkJoinsItsTransaction(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = countingRows(0)
+
+    unitErr := melodybunorm.RunInTransaction(exampleTestRuntime(), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        return seedIfEmptyAudited(transactionRuntime, database, persistence.NewCatalogStorage(database).Recorder(), persistence.AuditEntityProduct, "prod-", nil, func() []*productRow {
+            return []*productRow{{Id: "prod-1"}, {Id: "prod-2"}}
+        }, func(row *productRow) string {
+            return row.Id
+        })
+    })
+    if nil != unitErr {
+        t.Fatalf("unit: %v", unitErr)
+    }
+
+    queries := recorder.recordedQueries()
+    if 1 != countEqual(queries, "BEGIN") || 1 != countEqual(queries, "COMMIT") || 2 != recorder.countMatching(isProductInsert) {
+        t.Fatalf("expected the seed inside the caller's one transaction, got %q", queries)
+    }
+}
+
+func TestSeeders_OnAPoolOfOneRunEveryStatementInTheirUnitAndJoinAnOuterOne(t *testing.T) {
+    storageOf := func(database *bun.DB) *persistence.CatalogStorage {
+        return persistence.NewCatalogStorage(database).WithAccountSeed()
+    }
+
+    for name, seeder := range map[string]struct {
+        build        func(storage *persistence.CatalogStorage) Seeder
+        auditEntries int
+    }{
+        "category": {build: newCategorySeeder},
+        "currency": {build: newCurrencySeeder},
+        "product":  {build: newProductSeeder, auditEntries: len(seedProductList(time.Now()))},
+        "user":     {build: newUserSeeder, auditEntries: len(seedUserList())},
+    } {
+        t.Run(name, func(t *testing.T) {
+            runAloneAndJoined(
+                t,
+                func(recorder *queryRecorder) {
+                    recorder.queryHook = countingRows(0)
+                },
+                func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
+                    return seeder.build(storageOf(database)).SeedIfEmpty(runtimeInstance)
+                },
+                func(t *testing.T, recorder *queryRecorder) {
+                    if 0 == recorder.countMatching(func(query string) bool { return true == strings.Contains(query, "count(*)") }) {
+                        t.Fatalf("expected the count read inside the unit, got %q", recorder.recordedQueries())
+                    }
+
+                    if 0 == recorder.countMatching(func(query string) bool { return true == strings.HasPrefix(query, "INSERT INTO") && false == isAuditInsert(query) }) {
+                        t.Fatalf("expected the seeded rows inserted inside the unit, got %q", recorder.recordedQueries())
+                    }
+
+                    assertAuditInsertsNameTheActor(t, recorder, seeder.auditEntries)
+                },
+            )
+        })
+    }
+}
+
+func TestBunProductRepository_ADeleteOnAPoolOfOneRunsInItsUnitAndNamesTheActor(t *testing.T) {
+    runAloneAndJoined(
+        t,
+        func(recorder *queryRecorder) {
+            recorder.queryHook = productRowAnswering(true)
+        },
+        func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
+            deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(runtimeInstance, "prod-7")
+            if nil == deleteErr && false == deleted {
+                return errors.New("the product was not deleted")
+            }
+
+            return deleteErr
+        },
+        func(t *testing.T, recorder *queryRecorder) {
+            assertAuditInsertsNameTheActor(t, recorder, 1)
+        },
+    )
+}
+
+func TestRuntimeDoors_RefuseANilRuntimeByNameOnBothTwins(t *testing.T) {
+    database, _ := newFakeBunDatabase()
+    storage := persistence.NewCatalogStorage(database).WithAccountSeed()
+    renamed := "renamed"
+
+    for name, door := range map[string]func() error{
+        "bun product delete": func() error {
+            _, deleteErr := newBunProductRepository(storage).DeleteById(nil, "prod-1")
+            return deleteErr
+        },
+        "in-memory product delete": func() error {
+            _, deleteErr := newInMemoryProductRepository(true).DeleteById(nil, "prod-1")
+            return deleteErr
+        },
+        "bun user update": func() error {
+            _, _, updateErr := newBunUserRepository(storage).Update(nil, "user-1", UserChange{Username: &renamed}, nil)
+            return updateErr
+        },
+        "in-memory user update": func() error {
+            _, _, updateErr := newInMemoryUserRepository(true).Update(nil, "user-1", UserChange{Username: &renamed}, nil)
+            return updateErr
+        },
+        "bun user grant role": func() error {
+            _, _, grantErr := newBunUserRepository(storage).GrantRole(nil, "user-1", entity.RoleEditor)
+            return grantErr
+        },
+        "in-memory user grant role": func() error {
+            _, _, grantErr := newInMemoryUserRepository(true).GrantRole(nil, "user-1", entity.RoleEditor)
+            return grantErr
+        },
+        "bun user delete": func() error {
+            _, deleteErr := newBunUserRepository(storage).DeleteById(nil, "user-1", nil)
+            return deleteErr
+        },
+        "in-memory user delete": func() error {
+            _, deleteErr := newInMemoryUserRepository(true).DeleteById(nil, "user-1", nil)
+            return deleteErr
+        },
+        "bun product seed": func() error {
+            return newProductSeeder(storage).SeedIfEmpty(nil)
+        },
+        "bun category seed": func() error {
+            return newCategorySeeder(storage).SeedIfEmpty(nil)
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            doorErr := door()
+            if nil == doorErr || false == strings.Contains(doorErr.Error(), "runtime") {
+                t.Fatalf("expected the nil runtime refused by name, got %v", doorErr)
+            }
+        })
+    }
+}
+
+func TestSeedHelpers_RefuseANilRuntimeUnderTheirOwnDoorBeforeAnyStatement(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    for door, seed := range map[string]func() error{
+        "repository.seedIfEmptyRows": func() error {
+            return seedIfEmptyRows(nil, database, "cat-", []string{"cat-1"}, func() []*categoryRow {
+                return []*categoryRow{{Id: "cat-1"}}
+            })
+        },
+        "repository.seedIfEmptyAudited": func() error {
+            return seedIfEmptyAudited(nil, database, persistence.NewCatalogStorage(database).Recorder(), persistence.AuditEntityProduct, "prod-", []string{"prod-1"}, func() []*productRow {
+                return []*productRow{{Id: "prod-1"}}
+            }, func(row *productRow) string {
+                return row.Id
+            })
+        },
+    } {
+        seedErr := seed()
+
+        var refusal *melodyexception.Error
+        if false == errors.As(seedErr, &refusal) || door != refusal.Context()["door"] {
+            t.Fatalf("expected the nil runtime refused by %s, got %v", door, seedErr)
+        }
+    }
+
+    if 0 != len(recorder.recordedQueries()) {
+        t.Fatalf("expected no statement sent, got %q", recorder.recordedQueries())
+    }
+}
+
+func TestSeedIfEmptyAudited_UnderAUnitItJoinedAnswersThePrimaryKeyRefusalWithoutRetrying(t *testing.T) {
+    database, recorder := newPoolOfOneBunDatabase()
+    recorder.queryHook = countingRows(0)
+    recorder.execErr = func(query string) error {
+        if true == isProductInsert(query) {
+            return fmt.Errorf("Error 1062 (23000): Duplicate entry 'prod-1' for key 'melody_example_v4_product.PRIMARY'")
+        }
+
+        return nil
+    }
+
+    unitErr := melodybunorm.RunInTransaction(actorRuntimeWithDeadline(t), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        return seedIfEmptyAudited(transactionRuntime, database, persistence.NewCatalogStorage(database).Recorder(), persistence.AuditEntityProduct, "prod-", nil, func() []*productRow {
+            return []*productRow{{Id: "prod-1"}}
+        }, func(row *productRow) string {
+            return row.Id
+        })
+    })
+    if false == errors.Is(asIdAlreadyExists(unitErr), ErrIdAlreadyExists) {
+        t.Fatalf("expected the refusal answered to the caller's unit, got %v", unitErr)
+    }
+
+    if 1 != recorder.countMatching(isProductInsert) || 1 != countEqual(recorder.recordedQueries(), "ROLLBACK") {
+        t.Fatalf("expected one insert and the caller's unit rolled back, got %q", recorder.recordedQueries())
     }
 }

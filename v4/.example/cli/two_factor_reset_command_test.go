@@ -87,7 +87,7 @@ func TestTwoFactorResetCommand_ReadsTheDirectoryPastTheCache(t *testing.T) {
         t.Fatalf("expected the seeded editor cached, got %v %v", known, findErr)
     }
 
-    if _, deleteErr := fixture.userRepository.DeleteById(context.Background(), account.Id, nil); nil != deleteErr {
+    if _, deleteErr := fixture.userRepository.DeleteById(exampleTestRuntime(), account.Id, nil); nil != deleteErr {
         t.Fatalf("delete behind the cache: %v", deleteErr)
     }
 

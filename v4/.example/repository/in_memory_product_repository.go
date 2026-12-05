@@ -8,6 +8,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 func newInMemoryProductRepository(seedsNomenclature bool) ProductRepository {
@@ -137,7 +138,11 @@ func (instance *inMemoryProductRepository) Update(ctx context.Context, product *
     return false, nil
 }
 
-func (instance *inMemoryProductRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *inMemoryProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.DeleteById"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

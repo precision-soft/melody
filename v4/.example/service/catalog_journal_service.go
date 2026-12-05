@@ -11,6 +11,7 @@ import (
     melodyclockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
 )
 
 const (
@@ -87,4 +88,9 @@ func MustGetCatalogJournalService(ctx context.Context, resolver melodycontainerc
 /* WriteContext is the context a change to the nomenclature is made under, carrying who makes it, so a repository that receives a context rather than a runtime can still name a person in the audit trail. The actor travels as a plain string under a key the persistence package owns, which keeps the ORM's actor helper out of the service layer. */
 func WriteContext(runtimeInstance melodycontainercontract.Runtime) context.Context {
     return persistence.WithActor(runtimeInstance.Context(), ActorFromRuntime(runtimeInstance))
+}
+
+/* WriteRuntime is the runtime a transactional write to the nomenclature runs under, its context the WriteContext */
+func WriteRuntime(runtimeInstance melodycontainercontract.Runtime) melodycontainercontract.Runtime {
+    return melodyruntime.WithContext(runtimeInstance, WriteContext(runtimeInstance))
 }

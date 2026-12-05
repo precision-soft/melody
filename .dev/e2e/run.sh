@@ -28,9 +28,10 @@
 # OVER HTTP calls it over the loopback on purpose: 127.0.0.1 sits outside the example's trusted proxy list, which
 # is what proves a spoofed X-Forwarded-For cannot mint a fresh rate limit budget.
 #
-# Twelve further sections drive that same supervised application: OPAQUE TOKEN REVOCATION (a revocation refuses a
+# Thirteen further sections drive that same supervised application: OPAQUE TOKEN REVOCATION (a revocation refuses a
 #   token while its entry is still in redis, and an entry written after the revocation but stamped before it is
-#   refused too — the case an index walk could never cover), OPENAPI SERVED (the document the serving process
+#   refused too — the case an index walk could never cover), AMQP CHECK (example:amqp:check against the dev broker
+# and a closed port, the password never printed), OPENAPI SERVED (the document the serving process
 # builds), TRANSLATION (catalogues, ICU plurals, the fallback chain and the token firewall's json entry point),
 # SCOPED SERVICE (the request-scoped journal trail: the entry a write leaves is proof the event listener and
 # the flush middleware held one instance, and its request id is proof no instance was carried between requests),

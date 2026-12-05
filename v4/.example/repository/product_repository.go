@@ -15,7 +15,7 @@ const (
     ServiceProductRepository = "service.example.product_repository"
 )
 
-/* ProductRepository carries a context and an error on every method, so a listing that cannot reach mysql says so rather than answering an empty catalogue, and a cancelled request stops its query. */
+/* ProductRepository carries a context, or the runtime on a write that runs in a transaction, and an error on every method, so a listing that cannot reach mysql says so rather than answering an empty catalogue, and a cancelled request stops its query. */
 type ProductRepository interface {
     All(ctx context.Context) ([]*entity.Product, error)
 
@@ -25,7 +25,7 @@ type ProductRepository interface {
 
     Update(ctx context.Context, product *entity.Product) (bool, error)
 
-    DeleteById(ctx context.Context, id string) (bool, error)
+    DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error)
 
     /* PricedIn answers whether any product is priced in the currency, the question a currency delete asks before the foreign key would refuse it */
     PricedIn(ctx context.Context, currencyId string) (bool, error)

@@ -9,8 +9,10 @@ import (
     "sync"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/v4/.example/migration"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     bun "github.com/uptrace/bun"
 )
 
@@ -28,35 +30,21 @@ func affectedAtLeastOneRow(result sql.Result) bool {
     return 0 < affected
 }
 
-/* seedIfEmptyRows fills an empty table the catalogue's migration set has already created, from the rows the caller builds. The table is read through the row type itself, so a caller cannot count one table and insert into another, and the insert ignores duplicate keys because several applications may reach an empty table at once. */
-func seedIfEmptyRows[Row any](ctx context.Context, database *bun.DB, buildRows func() []*Row) error {
-    count, countErr := database.
-        NewSelect().
-        Model((*Row)(nil)).
-        Count(ctx)
-    if nil != countErr {
-        return countErr
+/* seedIfEmptyRows fills an empty table the catalogue's migration set has already created, from the rows the caller builds, in one unit of work that joins a transaction the runtime carries: the sequence raise, the count and the insert ride its connection. The table is read through the row type itself, so a caller cannot count one table and insert into another, and the insert ignores duplicate keys because several applications may reach an empty table at once. */
+func seedIfEmptyRows[Row any](runtimeInstance melodycontainercontract.Runtime, database *bun.DB, prefix string, identifierList []string, buildRows func() []*Row) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.seedIfEmptyRows"); nil != refuseErr {
+        return refuseErr
     }
 
-    if 0 < count {
-        return nil
-    }
+    return melodybunorm.RunInTransaction(runtimeInstance, database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        executor := melodybunorm.Executor(transactionRuntime, database)
 
-    rowList := buildRows()
+        if raiseErr := raiseSequenceOverSeeds(ctx, executor, prefix, identifierList); nil != raiseErr {
+            return raiseErr
+        }
 
-    _, insertErr := database.
-        NewInsert().
-        Model(&rowList).
-        Ignore().
-        Exec(ctx)
-
-    return insertErr
-}
-
-/* seedIfEmptyAudited fills an empty table of an audited entity in one transaction, each row inserted and its insert entry recorded through it, so a seed that fails half way leaves no partial nomenclature and no entry behind; the entries keep the audit transaction the context names when a reset opened one. Several processes may reach an empty table at once: the one whose insert the primary key refuses lost to another seed, so it rolls back whole and reads the count again, and a table another process seeded is left as it is. */
-func seedIfEmptyAudited[Row any](ctx context.Context, database *bun.DB, recorder *melodyaudit.Recorder, auditEntity string, buildRows func() []*Row, idOf func(row *Row) string) error {
-    for attempt := 0; ; attempt++ {
-        count, countErr := database.
+        count, countErr := executor.
             NewSelect().
             Model((*Row)(nil)).
             Count(ctx)
@@ -68,13 +56,53 @@ func seedIfEmptyAudited[Row any](ctx context.Context, database *bun.DB, recorder
             return nil
         }
 
-        seedErr := database.RunInTx(auditContext(ctx), nil, func(ctx context.Context, tx bun.Tx) error {
+        rowList := buildRows()
+
+        _, insertErr := executor.
+            NewInsert().
+            Model(&rowList).
+            Ignore().
+            Exec(ctx)
+
+        return insertErr
+    })
+}
+
+/* several processes may reach an empty table at once: the one whose insert the primary key refuses lost to another seed, so a unit it began rolls back whole and reads the count again, while under a unit it joined the refusal is answered and the caller's unit decides */
+func seedIfEmptyAudited[Row any](runtimeInstance melodycontainercontract.Runtime, database *bun.DB, recorder *melodyaudit.Recorder, auditEntity string, prefix string, identifierList []string, buildRows func() []*Row, idOf func(row *Row) string) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.seedIfEmptyAudited"); nil != refuseErr {
+        return refuseErr
+    }
+
+    joinsAUnit := bun.IDB(database) != melodybunorm.Executor(runtimeInstance, database)
+
+    for attempt := 0; ; attempt++ {
+        seedErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+            ctx := transactionRuntime.Context()
+            executor := melodybunorm.Executor(transactionRuntime, database)
+
+            if raiseErr := raiseSequenceOverSeeds(ctx, executor, prefix, identifierList); nil != raiseErr {
+                return raiseErr
+            }
+
+            count, countErr := executor.
+                NewSelect().
+                Model((*Row)(nil)).
+                Count(ctx)
+            if nil != countErr {
+                return countErr
+            }
+
+            if 0 < count {
+                return nil
+            }
+
             for _, row := range buildRows() {
-                if _, insertErr := tx.NewInsert().Model(row).Exec(ctx); nil != insertErr {
+                if _, insertErr := executor.NewInsert().Model(row).Exec(ctx); nil != insertErr {
                     return insertErr
                 }
 
-                if recordErr := recorder.RecordInsert(melodyaudit.WithDatabase(ctx, tx), auditEntity, idOf(row), row); nil != recordErr {
+                if recordErr := recorder.RecordInsert(ctx, auditEntity, idOf(row), row); nil != recordErr {
                     return recordErr
                 }
             }
@@ -82,7 +110,7 @@ func seedIfEmptyAudited[Row any](ctx context.Context, database *bun.DB, recorder
             return nil
         })
 
-        if 0 == attempt && true == errors.Is(asIdAlreadyExists(seedErr), ErrIdAlreadyExists) {
+        if false == joinsAUnit && 0 == attempt && true == errors.Is(asIdAlreadyExists(seedErr), ErrIdAlreadyExists) {
             continue
         }
 

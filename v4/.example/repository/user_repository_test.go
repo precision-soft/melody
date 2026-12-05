@@ -71,7 +71,7 @@ func TestNewUserRepository_SeedsTheAccountsOnlyOnAMarkedStorage(t *testing.T) {
     }
 
     database, recorder := newFakeBunDatabase()
-    if seedErr := newBunUserRepository(persistence.NewCatalogStorage(database)).seedIfEmpty(context.Background()); nil != seedErr {
+    if seedErr := newBunUserRepository(persistence.NewCatalogStorage(database)).seedIfEmpty(exampleTestRuntime()); nil != seedErr {
         t.Fatalf("seed an unmarked table: %v", seedErr)
     }
 

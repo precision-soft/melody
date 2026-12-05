@@ -60,13 +60,13 @@ func TestInMemoryProductRepositoryConcurrentReadAndDelete(t *testing.T) {
                 return
             }
 
-            _, deleteErr := repositoryInstance.DeleteById(ctx, "prod-first")
+            _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-first")
             if nil != deleteErr {
                 t.Errorf("delete first: %v", deleteErr)
                 return
             }
 
-            _, deleteErr = repositoryInstance.DeleteById(ctx, "prod-second")
+            _, deleteErr = repositoryInstance.DeleteById(exampleTestRuntime(), "prod-second")
             if nil != deleteErr {
                 t.Errorf("delete second: %v", deleteErr)
                 return
@@ -145,7 +145,7 @@ func TestInMemoryProductRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *t
     ctx := context.Background()
     repositoryInstance := newInMemoryProductRepository(true)
 
-    if _, deleteErr := repositoryInstance.DeleteById(ctx, "prod-5"); nil != deleteErr {
+    if _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-5"); nil != deleteErr {
         t.Fatalf("delete: %v", deleteErr)
     }
 

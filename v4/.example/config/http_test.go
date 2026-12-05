@@ -385,7 +385,6 @@ func TestRegisterHttpRoutes_RegistersEachNamedDoorUnderItsPatternAndMethod(t *te
     }{
         {name: "example.platform.check", method: "GET", pattern: "/platform/check"},
         {name: "example.messagebus.dispatch", method: "POST", pattern: "/messagebus/dispatch"},
-        {name: "example.encrypt.roundtrip", method: "GET", pattern: "/encrypt/roundtrip"},
         {name: route.AccessTokenIssueName, method: "POST", pattern: route.AccessTokenIssuePattern},
         {name: route.AccessTokenRevokeDeviceName, method: "POST", pattern: route.AccessTokenRevokeDevicePattern},
         {name: route.AccessTokenRevokeUserName, method: "POST", pattern: route.AccessTokenRevokeUserPattern},

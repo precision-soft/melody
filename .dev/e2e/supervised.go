@@ -48,8 +48,6 @@ type supervisedExample struct {
     errorBodyCarriesObject bool
     /* plainTextStructured: the fourth major's text/plain serializer renders the envelope field by field, the third's prints it with %v */
     plainTextStructured bool
-    /* encryptRoundTripBehindRole: the fourth major puts the cipher probe behind the reader role, the third serves it to anyone */
-    encryptRoundTripBehindRole bool
     /* prometheusJob is the scrape job the development prometheus reads the target's /metrics under (.dev/docker/prometheus/prometheus.yml) */
     prometheusJob string
 
@@ -101,7 +99,6 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         switchTarget:     "user-2",
         loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",
         prometheusJob:    "melody-example-v4",
-        encryptRoundTripBehindRole: true,
         plainTextStructured:        true,
         errorBodyCarriesObject:     true,
         writesNeedCsrf:             true,

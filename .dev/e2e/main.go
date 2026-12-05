@@ -45,7 +45,7 @@ Sections:
   - MULTIPART              (example)  — a multipart body reaches the handler unread and byte-identical; the urlencoded twin is drained and restored
   - SERVER-SENT EVENTS     (example + redis) — preamble and headers, in-process and cross-replica delivery, id/retry framing, id sanitisation, origin suppression, topic isolation, malformed payloads
   - METRICS                (example + prometheus) — the counter and the histogram grow by EXACTLY the requests issued, a control route stays put, and a real prometheus scrapes the endpoint
-  - V4 GROUP               (dev-v4)   — the supervised v4 example at EXAMPLE_V4_BASE_URL, after its seed and rate-limit counters are reset: reachable, EXAMPLE OVER HTTP, OPENAPI SERVED, ENCRYPT ROUND TRIP, SCOPED SERVICE, CATALOG NOTIFICATION, TRANSLATION, TOKEN AUTHENTICATION, OPAQUE TOKEN REVOCATION, SWITCH-USER IMPERSONATION, HMAC OVER HTTP, TWO-FACTOR, MYSQL AND AUDIT, MULTIPART, SERVER-SENT EVENTS and METRICS (last, as in the third major's group), each with the fourth major's doors and keys
+  - V4 GROUP               (dev-v4)   — the supervised v4 example at EXAMPLE_V4_BASE_URL, after its seed and rate-limit counters are reset: reachable, EXAMPLE OVER HTTP, OPENAPI SERVED, SCOPED SERVICE, CATALOG NOTIFICATION, TRANSLATION, TOKEN AUTHENTICATION, OPAQUE TOKEN REVOCATION, SWITCH-USER IMPERSONATION, HMAC OVER HTTP, TWO-FACTOR, MYSQL AND AUDIT, MULTIPART, SERVER-SENT EVENTS and METRICS (last, as in the third major's group), each with the fourth major's doors and keys
   - EXAMPLE APPLICATION v1 (example)  — the .example application of major 1, built and booted by the harness
   - EXAMPLE APPLICATION v2 (example)  — the same, for major 2
   - EXAMPLE APPLICATION v3 (example)  — the same, for major 3
@@ -217,7 +217,7 @@ func main() {
         sections++
 
         section("ENCRYPT ROUND TRIP (live example application)")
-        runEncryptRoundTripOverHttp(target, redisAddress)
+        runEncryptRoundTripOverHttp(target)
         sections++
 
         section("SCOPED SERVICE (live example application)")
@@ -309,10 +309,6 @@ func main() {
         runOpenApiCheck(target)
         sections++
 
-        section("V4 ENCRYPT ROUND TRIP (live example application)")
-        runEncryptRoundTripOverHttp(target, redisAddress)
-        sections++
-
         section("V4 SCOPED SERVICE (live example application)")
         runScopedServiceCheck(target, target.mysqlDsn(), redisAddress)
         sections++
@@ -336,6 +332,10 @@ func main() {
             runOpaqueTokenRevocationCheck(target, redisAddress)
             sections++
         }
+
+        section("V4 AMQP CHECK (live example application + broker)")
+        assertExampleAmqpCheck(target)
+        sections++
 
         section("V4 SWITCH-USER IMPERSONATION (live example application)")
         runImpersonationCheck(target)

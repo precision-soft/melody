@@ -39,6 +39,7 @@ func (instance *Module) RegisterCliCommands(kernelInstance melodykernelcontract.
         cli.NewMailSendCommand(instance.mailer),
         cli.NewDatabaseResetCommand(),
         cli.NewCacheClearCommand(),
+        cli.NewAmqpCheckCommand(instance.amqpProvider(), instance.parameterValue(parameterAmqpDsn), []string{messageBusQueue, outboxNoticeQueue}),
         /* a container.Lazy handle, so the boot-phase composition never races the container */
         cli.NewGrantRoleCommand(
             melodycontainer.Lazy[*service.UserService](kernelInstance.ServiceContainer(), service.ServiceUserService),

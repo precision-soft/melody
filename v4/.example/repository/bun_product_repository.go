@@ -8,9 +8,12 @@ import (
     "strings"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/persistence"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/uptrace/bun"
@@ -83,17 +86,17 @@ func auditContext(ctx context.Context) context.Context {
     return melodyaudit.WithActor(ctx, actor)
 }
 
-func (instance *bunProductRepository) seedIfEmpty(ctx context.Context) error {
+func auditRuntime(runtimeInstance melodycontainercontract.Runtime) melodycontainercontract.Runtime {
+    return melodyruntime.WithContext(runtimeInstance, auditContext(runtimeInstance.Context()))
+}
+
+func (instance *bunProductRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
     identifierList := make([]string, 0)
     for _, product := range seedProductList(time.Now()) {
         identifierList = append(identifierList, product.Id)
     }
 
-    if raiseErr := raiseSequenceOverSeeds(ctx, instance.database, "prod-", identifierList); nil != raiseErr {
-        return raiseErr
-    }
-
-    return seedIfEmptyAudited(ctx, instance.database, instance.recorder, persistence.AuditEntityProduct, func() []*productRow {
+    return seedIfEmptyAudited(runtimeInstance, instance.database, instance.recorder, persistence.AuditEntityProduct, "prod-", identifierList, func() []*productRow {
         seedList := seedProductList(time.Now())
         rowList := make([]*productRow, 0, len(seedList))
         for _, product := range seedList {
@@ -249,7 +252,11 @@ func (instance *bunProductRepository) Update(ctx context.Context, product *entit
     return true, nil
 }
 
-func (instance *bunProductRepository) DeleteById(ctx context.Context, id string) (bool, error) {
+func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.DeleteById"); nil != refuseErr {
+        return false, refuseErr
+    }
+
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
         return false, fmt.Errorf("id is required")
@@ -258,7 +265,10 @@ func (instance *bunProductRepository) DeleteById(ctx context.Context, id string)
     /* the row is read FOR UPDATE inside the transaction that deletes it, so two concurrent deletes serialise on it: the second finds no row and answers false, and raises no event. The entry is recorded through the same transaction; a product captures no before-image, as the tracker recorded none. */
     deleted := false
 
-    txErr := instance.database.RunInTx(auditContext(ctx), nil, func(ctx context.Context, tx bun.Tx) error {
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
         row := &productRow{Id: normalizedId}
 
         selectErr := tx.NewSelect().Model(row).WherePK().For("UPDATE").Scan(ctx)
@@ -273,7 +283,7 @@ func (instance *bunProductRepository) DeleteById(ctx context.Context, id string)
             return deleteErr
         }
 
-        if recordErr := instance.recorder.RecordDelete(melodyaudit.WithDatabase(ctx, tx), persistence.AuditEntityProduct, normalizedId, nil); nil != recordErr {
+        if recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityProduct, normalizedId, nil); nil != recordErr {
             return recordErr
         }
 

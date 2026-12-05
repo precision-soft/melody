@@ -7,10 +7,12 @@ import (
     "fmt"
     "strings"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/migration"
     "github.com/precision-soft/melody/v4/.example/persistence"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/uptrace/bun"
@@ -70,7 +72,7 @@ type bunUserRepository struct {
 }
 
 /* seedIfEmpty installs the example's accounts on an empty table, through the trail, when the storage was marked to (see persistence.CatalogStorage.WithAccountSeed); otherwise the directory starts empty and stays so until example:user:create */
-func (instance *bunUserRepository) seedIfEmpty(ctx context.Context) error {
+func (instance *bunUserRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
     if false == instance.seedsAccounts {
         return nil
     }
@@ -80,11 +82,7 @@ func (instance *bunUserRepository) seedIfEmpty(ctx context.Context) error {
         identifierList = append(identifierList, user.Id)
     }
 
-    if raiseErr := raiseSequenceOverSeeds(ctx, instance.database, "user-", identifierList); nil != raiseErr {
-        return raiseErr
-    }
-
-    return seedIfEmptyAudited(ctx, instance.database, instance.recorder, persistence.AuditEntityUser, func() []*userRow {
+    return seedIfEmptyAudited(runtimeInstance, instance.database, instance.recorder, persistence.AuditEntityUser, "user-", identifierList, func() []*userRow {
         seedList := seedUserList()
         rowList := make([]*userRow, 0, len(seedList))
         for _, user := range seedList {
@@ -228,7 +226,11 @@ func (instance *bunUserRepository) Create(ctx context.Context, user *entity.User
 }
 
 /* Update reads the row locked FOR UPDATE, asks the guard, and writes the change over what it read in the same transaction, the GrantRole door's shape: an admin update and a grant of the same account serialise on the row, and a field the change leaves out is the one the row holds, never a copy the caller read earlier. The audit entry is recorded through the same transaction. */
-func (instance *bunUserRepository) Update(ctx context.Context, id string, change UserChange, guard UserGuard) (*entity.User, *entity.User, error) {
+func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change UserChange, guard UserGuard) (*entity.User, *entity.User, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.Update"); nil != refuseErr {
+        return nil, nil, refuseErr
+    }
+
     trimmedId := strings.TrimSpace(id)
     if "" == trimmedId {
         return nil, nil, fmt.Errorf("id is required")
@@ -238,7 +240,10 @@ func (instance *bunUserRepository) Update(ctx context.Context, id string, change
     var afterAccount *entity.User
     var refusal error
 
-    txErr := instance.database.RunInTx(auditContext(ctx), nil, func(ctx context.Context, tx bun.Tx) error {
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
         before, found, lockErr := lockUserRow(ctx, tx, trimmedId)
         if nil != lockErr || false == found {
             return lockErr
@@ -270,7 +275,7 @@ func (instance *bunUserRepository) Update(ctx context.Context, id string, change
             return updateErr
         }
 
-        recordErr := instance.recorder.RecordUpdate(melodyaudit.WithDatabase(ctx, tx), persistence.AuditEntityUser, trimmedId, before, after)
+        recordErr := instance.recorder.RecordUpdate(ctx, persistence.AuditEntityUser, trimmedId, before, after)
         if nil != recordErr {
             return recordErr
         }
@@ -300,7 +305,7 @@ func (instance *bunUserRepository) Update(ctx context.Context, id string, change
 }
 
 /* lockUserRow reads the account's row FOR UPDATE inside the caller's transaction; an absent row is an answer, not an error. */
-func lockUserRow(ctx context.Context, tx bun.Tx, id string) (*userRow, bool, error) {
+func lockUserRow(ctx context.Context, tx bun.IDB, id string) (*userRow, bool, error) {
     row := &userRow{Id: id}
 
     selectErr := tx.NewSelect().Model(row).WherePK().For("UPDATE").Scan(ctx)
@@ -315,7 +320,11 @@ func lockUserRow(ctx context.Context, tx bun.Tx, id string) (*userRow, bool, err
 }
 
 /* GrantRole reads the row locked FOR UPDATE and writes the widened set in the same transaction, so a grant and an admin update of the same account serialise on the row; the audit entry is recorded through the same transaction. */
-func (instance *bunUserRepository) GrantRole(ctx context.Context, id string, role string) (*entity.User, GrantRoleOutcome, error) {
+func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, GrantRoleOutcome, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.GrantRole"); nil != refuseErr {
+        return nil, GrantRoleAccountAbsent, refuseErr
+    }
+
     trimmedId := strings.TrimSpace(id)
     if "" == trimmedId {
         return nil, GrantRoleAccountAbsent, fmt.Errorf("id is required")
@@ -324,7 +333,10 @@ func (instance *bunUserRepository) GrantRole(ctx context.Context, id string, rol
     outcome := GrantRoleAccountAbsent
     var account *entity.User
 
-    txErr := instance.database.RunInTx(auditContext(ctx), nil, func(ctx context.Context, tx bun.Tx) error {
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
         before, found, lockErr := lockUserRow(ctx, tx, trimmedId)
         if nil != lockErr || false == found {
             return lockErr
@@ -350,7 +362,7 @@ func (instance *bunUserRepository) GrantRole(ctx context.Context, id string, rol
         }
 
         recordErr := instance.recorder.RecordUpdate(
-            melodyaudit.WithDatabase(ctx, tx),
+            ctx,
             persistence.AuditEntityUser,
             trimmedId,
             before,
@@ -379,7 +391,11 @@ func (instance *bunUserRepository) GrantRole(ctx context.Context, id string, rol
 }
 
 /* DeleteById reads the row locked FOR UPDATE, asks the guard, and removes it in the same transaction, the trail keeping the roles it held; a missing account is an answer, not an error. */
-func (instance *bunUserRepository) DeleteById(ctx context.Context, id string, guard UserGuard) (*entity.User, error) {
+func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard UserGuard) (*entity.User, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.DeleteById"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     trimmedId := strings.TrimSpace(id)
     if "" == trimmedId {
         return nil, fmt.Errorf("id is required")
@@ -388,7 +404,10 @@ func (instance *bunUserRepository) DeleteById(ctx context.Context, id string, gu
     var removed *entity.User
     var refusal error
 
-    txErr := instance.database.RunInTx(auditContext(ctx), nil, func(ctx context.Context, tx bun.Tx) error {
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
         before, found, lockErr := lockUserRow(ctx, tx, trimmedId)
         if nil != lockErr || false == found {
             return lockErr
@@ -403,7 +422,7 @@ func (instance *bunUserRepository) DeleteById(ctx context.Context, id string, gu
             return deleteErr
         }
 
-        recordErr := instance.recorder.RecordDelete(melodyaudit.WithDatabase(ctx, tx), persistence.AuditEntityUser, trimmedId, before)
+        recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityUser, trimmedId, before)
         if nil != recordErr {
             return recordErr
         }

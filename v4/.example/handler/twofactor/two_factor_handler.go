@@ -155,7 +155,7 @@ func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecurity
             return refusal, nil
         }
 
-        outcome, confirmErr := store.ConfirmEnrollment(runtimeInstance.Context(), user, secret)
+        outcome, confirmErr := store.ConfirmEnrollment(runtimeInstance, user, secret)
         if nil != confirmErr {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not confirm the enrollment", confirmErr), nil
         }

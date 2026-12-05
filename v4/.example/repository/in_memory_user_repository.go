@@ -7,6 +7,7 @@ import (
     "sync"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 /* newInMemoryUserRepository starts from the example's accounts when seedsAccounts says so (see persistence.CatalogStorage.WithAccountSeed) and empty otherwise */
@@ -74,7 +75,11 @@ func (instance *inMemoryUserRepository) Create(ctx context.Context, user *entity
 }
 
 /* Update lays the change over a copy of the stored account under the repository's mutex, the stored value being shared with every reader. */
-func (instance *inMemoryUserRepository) Update(ctx context.Context, id string, change UserChange, guard UserGuard) (*entity.User, *entity.User, error) {
+func (instance *inMemoryUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change UserChange, guard UserGuard) (*entity.User, *entity.User, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.Update"); nil != refuseErr {
+        return nil, nil, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -118,7 +123,11 @@ func (instance *inMemoryUserRepository) Update(ctx context.Context, id string, c
 }
 
 /* GrantRole appends under the repository's mutex onto a copy of the stored account, since the stored value is shared with every reader. */
-func (instance *inMemoryUserRepository) GrantRole(ctx context.Context, id string, role string) (*entity.User, GrantRoleOutcome, error) {
+func (instance *inMemoryUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, GrantRoleOutcome, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.GrantRole"); nil != refuseErr {
+        return nil, GrantRoleAccountAbsent, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -153,7 +162,11 @@ func (instance *inMemoryUserRepository) GrantRole(ctx context.Context, id string
     return nil, GrantRoleAccountAbsent, nil
 }
 
-func (instance *inMemoryUserRepository) DeleteById(ctx context.Context, id string, guard UserGuard) (*entity.User, error) {
+func (instance *inMemoryUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard UserGuard) (*entity.User, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.DeleteById"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

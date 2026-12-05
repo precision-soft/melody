@@ -48,15 +48,15 @@ func (instance *countingUserRepository) Create(ctx context.Context, user *entity
     return nil
 }
 
-func (instance *countingUserRepository) Update(ctx context.Context, id string, change repository.UserChange, guard repository.UserGuard) (*entity.User, *entity.User, error) {
+func (instance *countingUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change repository.UserChange, guard repository.UserGuard) (*entity.User, *entity.User, error) {
     return nil, nil, nil
 }
 
-func (instance *countingUserRepository) GrantRole(ctx context.Context, id string, role string) (*entity.User, repository.GrantRoleOutcome, error) {
+func (instance *countingUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, repository.GrantRoleOutcome, error) {
     return nil, repository.GrantRoleAccountAbsent, nil
 }
 
-func (instance *countingUserRepository) DeleteById(ctx context.Context, id string, guard repository.UserGuard) (*entity.User, error) {
+func (instance *countingUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard repository.UserGuard) (*entity.User, error) {
     return nil, nil
 }
 

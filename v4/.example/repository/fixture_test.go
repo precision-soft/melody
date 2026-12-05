@@ -8,7 +8,14 @@ import (
     "io"
     "strings"
     "sync"
+    "testing"
+    "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    melodycontainer "github.com/precision-soft/melody/v4/container"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/feature"
@@ -257,4 +264,96 @@ const concurrentRounds = 500
 
 func everySessionLive(sessionId string) (bool, error) {
     return true, nil
+}
+
+func exampleTestRuntime() melodycontainercontract.Runtime {
+    return melodyruntime.NewRun(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+/* a statement a write sends to the plain handle inside its own unit waits on a pool of one for a second connection and ends in the deadline */
+func newPoolOfOneBunDatabase() (*bun.DB, *queryRecorder) {
+    database, recorder := newFakeBunDatabase()
+    database.DB.SetMaxOpenConns(1)
+
+    return database, recorder
+}
+
+const poolOfOneDeadline = 3 * time.Second
+
+const poolOfOneActor = "probe-actor"
+
+func actorRuntimeWithDeadline(t *testing.T) melodycontainercontract.Runtime {
+    /* the seed passwords are hashed before the deadline starts, so it measures a wait on the pool and not bcrypt under the race detector */
+    seedPasswordHashList()
+
+    ctx, cancel := context.WithTimeout(persistence.WithActor(context.Background(), poolOfOneActor), poolOfOneDeadline)
+    t.Cleanup(cancel)
+
+    return melodyruntime.NewRun(ctx, melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+func isAuditInsert(query string) bool {
+    return true == strings.HasPrefix(query, "INSERT INTO") && true == strings.Contains(query, "audit")
+}
+
+func assertAuditInsertsNameTheActor(t *testing.T, recorder *queryRecorder, expectedCount int) {
+    t.Helper()
+
+    auditCount := 0
+    for _, query := range recorder.recordedQueries() {
+        if false == isAuditInsert(query) {
+            continue
+        }
+
+        auditCount++
+        if false == strings.Contains(query, "'"+poolOfOneActor+"'") {
+            t.Fatalf("expected the audit entry to name %s, got %q", poolOfOneActor, query)
+        }
+    }
+
+    if expectedCount != auditCount {
+        t.Fatalf("expected %d audit entries, got %d: %q", expectedCount, auditCount, recorder.recordedQueries())
+    }
+}
+
+func runAloneAndJoined(t *testing.T, prepare func(recorder *queryRecorder), write func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error, check func(t *testing.T, recorder *queryRecorder)) {
+    t.Run("alone", func(t *testing.T) {
+        database, recorder := newPoolOfOneBunDatabase()
+        prepare(recorder)
+
+        if writeErr := write(database, actorRuntimeWithDeadline(t)); nil != writeErr {
+            t.Fatalf("expected the write to complete on a pool of one, got %v (%q)", writeErr, recorder.recordedQueries())
+        }
+
+        queries := recorder.recordedQueries()
+        if 0 == len(queries) || "BEGIN" != queries[0] || "COMMIT" != queries[len(queries)-1] {
+            t.Fatalf("expected every statement between BEGIN and COMMIT, got %q", queries)
+        }
+
+        check(t, recorder)
+    })
+
+    t.Run("under an outer unit rolled back", func(t *testing.T) {
+        database, recorder := newPoolOfOneBunDatabase()
+        prepare(recorder)
+        outerRefusal := errors.New("the outer unit refuses")
+
+        unitErr := melodybunorm.RunInTransaction(actorRuntimeWithDeadline(t), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+            if writeErr := write(database, transactionRuntime); nil != writeErr {
+                return writeErr
+            }
+
+            return outerRefusal
+        })
+        if false == errors.Is(unitErr, outerRefusal) {
+            t.Fatalf("expected the write to complete inside the outer unit and the unit to answer its refusal, got %v (%q)", unitErr, recorder.recordedQueries())
+        }
+
+        queries := recorder.recordedQueries()
+        if 1 != countEqual(queries, "BEGIN") || 0 != countEqual(queries, "COMMIT") || "ROLLBACK" != queries[len(queries)-1] {
+            t.Fatalf("expected every statement inside the outer unit and its rollback, got %q", queries)
+        }
+
+        check(t, recorder)
+    })
 }

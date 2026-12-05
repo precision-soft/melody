@@ -21,6 +21,7 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -106,7 +107,7 @@ func TestUserService_AuthenticateReadsTheAccountPastTheCache(t *testing.T) {
     }
 
     replacementHash := security.MustHashPassword("replacement-password")
-    if before, _, updateErr := userRepository.Update(context.Background(), cached.Id, repository.UserChange{PasswordHash: &replacementHash}, nil); nil != updateErr || nil == before {
+    if before, _, updateErr := userRepository.Update(exampleTestRuntime(), cached.Id, repository.UserChange{PasswordHash: &replacementHash}, nil); nil != updateErr || nil == before {
         t.Fatalf("expected the password change to land, got before=%v err=%v", before, updateErr)
     }
 
@@ -118,7 +119,7 @@ func TestUserService_AuthenticateReadsTheAccountPastTheCache(t *testing.T) {
         t.Fatalf("expected the current password to sign in, got authenticated=%v err=%v", authenticated, authenticateErr)
     }
 
-    if removed, deleteErr := userRepository.DeleteById(context.Background(), cached.Id, nil); nil != deleteErr || nil == removed {
+    if removed, deleteErr := userRepository.DeleteById(exampleTestRuntime(), cached.Id, nil); nil != deleteErr || nil == removed {
         t.Fatalf("expected the deletion to land, got removed=%v err=%v", removed, deleteErr)
     }
 
@@ -530,5 +531,31 @@ func TestUserService_CachedEntriesCarryNoPasswordDigest(t *testing.T) {
         if true == strings.Contains(string(payload), stored.Password) {
             t.Fatalf("expected no cached payload to carry the password digest")
         }
+    }
+}
+
+func TestUserService_TheTransactionalWritesHandTheRepositoryTheCallersActor(t *testing.T) {
+    userRepository, userRepositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
+    if nil != userRepositoryErr {
+        t.Fatalf("build the user repository: %v", userRepositoryErr)
+    }
+
+    recording := &actorRecordingUserRepository{UserRepository: userRepository}
+    userService := NewUserService(recording, newTtlRecordingCache(), melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}))
+    runtimeInstance := editorRuntime(t, "editor-7")
+
+    renamed := "renamed-user"
+    if _, _, updateErr := userService.Update(runtimeInstance, "user-1", repository.UserChange{Username: &renamed}, nil); nil != updateErr {
+        t.Fatalf("update: %v", updateErr)
+    }
+    if _, _, grantErr := userService.GrantRole(runtimeInstance, "user-1", entity.RoleEditor); nil != grantErr {
+        t.Fatalf("grant role: %v", grantErr)
+    }
+    if _, deleteErr := userService.DeleteById(runtimeInstance, "user-1", nil); nil != deleteErr {
+        t.Fatalf("delete: %v", deleteErr)
+    }
+
+    if false == slices.Equal([]string{"editor-7", "editor-7", "editor-7"}, recording.actorList) {
+        t.Fatalf("expected the three writes under the caller's actor, got %v", recording.actorList)
     }
 }

@@ -80,8 +80,6 @@ func (instance *CurrencyRefreshRatesCommand) Run(runtimeInstance melodycontainer
         },
     }
 
-    /* the same table helper product:list prints through, rendered into the command's own writer so the
-       section that drives this command can read what it printed without capturing a process stream */
     tableErr := fprintTable(writer, headers, rows)
 
     /* the refresh writes through the service so the listeners drop the cached currencies in this process: on the shared cache the server rereads the new rate, and on the in-process fallback it keeps the rate it cached until it restarts */

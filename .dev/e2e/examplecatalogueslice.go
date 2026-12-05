@@ -226,7 +226,7 @@ func assertExampleViewsPerWindow(label string, major exampleMajor, workspace str
 func exampleProductListColumns(listing string, productId string) map[string]string {
     var header []string
     for _, line := range strings.Split(listing, "\n") {
-        cells := strings.Split(line, "|")
+        cells := exampleTableCells(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(line), "|"), "|"))
         for index := range cells {
             cells[index] = strings.TrimSpace(cells[index])
         }
@@ -487,4 +487,28 @@ func removeExampleRowsOf(label string, database *bun.DB, table string, subjectCo
     if nil != deleteErr {
         fail("%s: remove the rows of %s %s from %s: %v", label, subject, subjectId, table, deleteErr)
     }
+}
+
+/* exampleTableCells splits a table line on its separators only: the listing spells a backslash and a pipe inside a cell as \\ and \|, so a backslash and the rune after it are cell text */
+func exampleTableCells(line string) []string {
+    cells := make([]string, 0)
+    var cell strings.Builder
+    escaped := false
+    for _, character := range line {
+        switch {
+        case true == escaped:
+            escaped = false
+        case '\\' == character:
+            escaped = true
+        case '|' == character:
+            cells = append(cells, cell.String())
+            cell.Reset()
+
+            continue
+        }
+
+        cell.WriteRune(character)
+    }
+
+    return append(cells, cell.String())
 }

@@ -58,6 +58,9 @@ type enrollmentConnector struct {
     pendingSealedSecret  string
     pendingSealedCodes   string
     pendingReplaces      bool
+
+    begins   int
+    database *bun.DB
 }
 
 func (instance *enrollmentConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -95,6 +98,11 @@ func (instance *enrollmentConnection) Close() error {
 }
 
 func (instance *enrollmentConnection) Begin() (driver.Tx, error) {
+    instance.connector.mutex.Lock()
+    defer instance.connector.mutex.Unlock()
+
+    instance.connector.begins++
+
     return enrollmentTransaction{}, nil
 }
 
@@ -227,6 +235,8 @@ func enrolledStoreWith(t *testing.T, enrolledIdentifier string, secret string, c
         _ = database.Close()
     })
 
+    connector.database = database
+
     return store2fa.NewStore(database, config), connector
 }
 
@@ -308,4 +318,15 @@ func insertStatements(statements []string) []string {
     }
 
     return insertList
+}
+
+func exampleTestRuntime() melodycontainercontract.Runtime {
+    return melodyruntime.NewRun(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+func deadlineTestRuntime(t *testing.T) melodycontainercontract.Runtime {
+    ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+    t.Cleanup(cancel)
+
+    return melodyruntime.NewRun(ctx, melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
 }

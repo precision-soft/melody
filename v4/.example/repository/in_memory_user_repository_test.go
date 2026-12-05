@@ -53,13 +53,13 @@ func TestInMemoryUserRepositoryConcurrentReadAndDelete(t *testing.T) {
                 return
             }
 
-            _, deleteErr := repositoryInstance.DeleteById(ctx, "user-first", nil)
+            _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "user-first", nil)
             if nil != deleteErr {
                 t.Errorf("delete first: %v", deleteErr)
                 return
             }
 
-            _, deleteErr = repositoryInstance.DeleteById(ctx, "user-second", nil)
+            _, deleteErr = repositoryInstance.DeleteById(exampleTestRuntime(), "user-second", nil)
             if nil != deleteErr {
                 t.Errorf("delete second: %v", deleteErr)
                 return
@@ -147,7 +147,7 @@ func TestInMemoryUserRepositoryGrantRoleAppendsOnceOntoACopy(t *testing.T) {
 
     before, _, _ := repositoryInstance.FindByUsername(ctx, "user")
 
-    granted, outcome, grantErr := repositoryInstance.GrantRole(ctx, before.Id, entity.RoleEditor)
+    granted, outcome, grantErr := repositoryInstance.GrantRole(exampleTestRuntime(), before.Id, entity.RoleEditor)
     if nil != grantErr || GrantRoleGranted != outcome {
         t.Fatalf("the grant answered %d, %v; wanted GrantRoleGranted", outcome, grantErr)
     }
@@ -164,7 +164,7 @@ func TestInMemoryUserRepositoryGrantRoleAppendsOnceOntoACopy(t *testing.T) {
         t.Fatal("the account handed back is the stored value")
     }
 
-    _, outcome, grantErr = repositoryInstance.GrantRole(ctx, before.Id, entity.RoleEditor)
+    _, outcome, grantErr = repositoryInstance.GrantRole(exampleTestRuntime(), before.Id, entity.RoleEditor)
     if nil != grantErr || GrantRoleAlreadyHeld != outcome {
         t.Fatalf("a second grant answered %d, %v; wanted GrantRoleAlreadyHeld", outcome, grantErr)
     }
@@ -174,7 +174,7 @@ func TestInMemoryUserRepositoryGrantRoleAppendsOnceOntoACopy(t *testing.T) {
         t.Fatalf("two grants of one role stored %v, wanted it once", after.Roles)
     }
 
-    _, outcome, grantErr = repositoryInstance.GrantRole(ctx, "user-none", entity.RoleEditor)
+    _, outcome, grantErr = repositoryInstance.GrantRole(exampleTestRuntime(), "user-none", entity.RoleEditor)
     if nil != grantErr || GrantRoleAccountAbsent != outcome {
         t.Fatalf("a grant on a missing account answered %d, %v; wanted GrantRoleAccountAbsent", outcome, grantErr)
     }
@@ -184,7 +184,7 @@ func TestInMemoryUserRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *test
     ctx := context.Background()
     repositoryInstance := newInMemoryUserRepository(true)
 
-    if _, deleteErr := repositoryInstance.DeleteById(ctx, "user-3", nil); nil != deleteErr {
+    if _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "user-3", nil); nil != deleteErr {
         t.Fatalf("delete: %v", deleteErr)
     }
 

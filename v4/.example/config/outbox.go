@@ -21,6 +21,8 @@ import (
 
 const outboxNoticeType = "outbox_notice"
 
+const outboxNoticeQueue = "outbox_notice"
+
 /* the transactional outbox: a message enqueued in the same transaction as a business write is drained to the transport by the relay with a stable id, so a consumer can deduplicate the at-least-once delivery. */
 
 /* outboxModuleConfig builds the store at boot with the warning mode, as the catalogue schema is, so the schema is ensured under the boot runtime and a database that does not answer leaves a boot warning, the first resolution trying again; the relay is built at its first use. */
@@ -100,7 +102,7 @@ func (instance *Module) buildOutboxTransport() (melodymessagebuscontract.Transpo
     registry := amqp.NewMessageRegistry()
     amqp.RegisterMessage[message.OutboxNotice](registry, outboxNoticeType)
 
-    return amqp.NewTransport("outbox_notice", registry, amqp.FromDialer(instance.amqpProvider().Dialer(dsn)), amqp.TransportConfig{}), nil
+    return amqp.NewTransport(outboxNoticeQueue, registry, amqp.FromDialer(instance.amqpProvider().Dialer(dsn)), amqp.TransportConfig{}), nil
 }
 
 type outboxNoticeCodec struct{}

@@ -25,7 +25,7 @@ func PrepareCatalog(runtimeInstance melodycontainercontract.Runtime, storage *pe
     }
 
     for _, seeder := range []Seeder{newCategorySeeder(storage), newCurrencySeeder(storage), newProductSeeder(storage), newUserSeeder(storage)} {
-        if seedErr := seeder.SeedIfEmpty(runtimeInstance.Context()); nil != seedErr {
+        if seedErr := seeder.SeedIfEmpty(runtimeInstance); nil != seedErr {
             return seedErr
         }
     }

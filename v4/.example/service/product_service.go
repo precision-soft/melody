@@ -274,7 +274,7 @@ func (instance *ProductService) DeleteById(
     runtimeInstance melodycontainercontract.Runtime,
     productId string,
 ) (bool, error) {
-    deleted, deleteErr := instance.productRepository.DeleteById(WriteContext(runtimeInstance), productId)
+    deleted, deleteErr := instance.productRepository.DeleteById(WriteRuntime(runtimeInstance), productId)
     if nil != deleteErr {
         return false, deleteErr
     }

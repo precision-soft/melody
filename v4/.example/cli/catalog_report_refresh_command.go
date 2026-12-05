@@ -147,9 +147,7 @@ func (instance *CatalogReportRefreshCommand) refresh(
         },
     }
 
-    /* the same table helper product:list prints through, rendered into the command's own writer so the
-       section that drives this command can read what it printed; printed BEFORE the sink's refusal is
-       returned, so the operator reads that the archive holds the reading the sink did not receive */
+    /* printed BEFORE the sink's refusal is returned, so the operator reads that the archive holds the reading the sink did not receive */
     tableErr := fprintTable(writer, headers, rows)
 
     /* the export's and the archive's failures stay first; a table the writer refused is joined after them */

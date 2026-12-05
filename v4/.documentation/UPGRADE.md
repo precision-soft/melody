@@ -4161,13 +4161,29 @@ debug.NewMiddlewareCommand(
 
 **Remedy.** Close abandoned streams, share one stream per client where you can, and reconnect after a 429 with a delay rather than at once.
 
-### Example: the cipher probe carries the reader role
+### Example: the cipher probe is removed
 
-**What changed.** `GET /encrypt/roundtrip` requires `ROLE_USER`, as `/platform/check` does: each call draws a GCM nonce from the key ring that seals the two-factor columns and hands out a ciphertext of a known plaintext.
+**What changed.** `GET /encrypt/roundtrip` is gone: the example's cipher is shown where it protects a stored value, the two-factor enrollment's secret and recovery codes, sealed at rest by `POST /twofactor/enroll`.
 
-**Symptom.** An anonymous `GET /encrypt/roundtrip` is answered 401.
+**Symptom.** `GET /encrypt/roundtrip` is answered 401 to an anonymous request, as any unknown path is, and 404 to a signed-in one.
 
-**Remedy.** Call it with a signed-in session's cookie.
+**Remedy.** Read the cipher's work in the `melody_example_v4_two_factor` columns, or run `melody:encrypt:database` against them.
+
+### Example: product:list takes the framework's table and standard flags
+
+**What changed.** `product:list` renders through `output.TableBuilder` and `output.Render` and declares `output.StandardFlags()`: the table is the framework's (`| ID | NAME |` over `| -- |`, a blank line after the summary, a backslash, a line break and a `|` in a cell spelled out as `\\`, `\n` and `\|`, never cut in two by the wrap), `--format json` prints a list payload whose counters are numbers or `null` and whose dates are RFC 3339, the listing keeps the repository's creation order and `--order=desc` reverses it before the window, `--offset` windows the listing, `--verbose` prints each warning's cause, and `--limit=0` prints no product. The summary line `product list: limit=N views_window=W` is unchanged.
+
+**Symptom.** A script reading the old `ID  |  NAME` layout or its `--+--` separator finds no row; `--limit=0` prints the summary and no product.
+
+**Remedy.** Read `--format json`, or split the table's lines on the `|` no backslash precedes, past the outer pipes, reading a backslash and the character after it as cell text; leave `--limit` out for the declared five, or pass the number of products wanted.
+
+### Example: the catalogue's transactional writes take the runtime
+
+**What changed.** `UserRepository.Update`, `GrantRole` and `DeleteById`, `ProductRepository.DeleteById`, `Seeder.SeedIfEmpty` and `twofactor.Store.ConfirmEnrollment` take a `container/contract.Runtime` where they took a `context.Context`, run every statement through `bunorm.RunInTransaction` and `bunorm.Executor`, join a transaction the runtime carries, and refuse a nil runtime by name; `service.WriteRuntime` hands a write its actor.
+
+**Symptom.** A call passing a context does not compile.
+
+**Remedy.** Pass the request's or the command's runtime, `service.WriteRuntime(runtime)` for a write that names its caller in the audit trail; to make two writes one unit, call them inside `bunorm.RunInTransaction` with the runtime it hands the unit.
 
 ### Example: the database reset empties the outbox
 

@@ -1,17 +1,15 @@
 package cli
 
 import (
-    "fmt"
-    "io"
+    "slices"
     "strconv"
     "strings"
     "time"
-    "unicode"
-    "unicode/utf8"
 
     "github.com/precision-soft/melody/v4/.example/entity"
     examplejournal "github.com/precision-soft/melody/v4/.example/journal"
     "github.com/precision-soft/melody/v4/.example/service"
+    melodybound "github.com/precision-soft/melody/v4/bound"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodyclioutput "github.com/precision-soft/melody/v4/cli/output"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -20,9 +18,16 @@ import (
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-const productListFlagLimit = "limit"
-
 const productListDefaultLimit = 5
+
+/* ProductListWarningNomenclatureUnreadable and ProductListWarningViewsUnreadable are the warning codes of a listing that rendered a nomenclature or the view counters it could not read */
+const (
+    ProductListWarningNomenclatureUnreadable = "nomenclature_unreadable"
+    ProductListWarningViewsUnreadable        = "views_unreadable"
+)
+
+/* productListDefaultTableWidth keeps a seeded row of the nine columns on one line */
+const productListDefaultTableWidth = 240
 
 type ProductListCommand struct{}
 
@@ -38,25 +43,59 @@ func (instance *ProductListCommand) Description() string {
     return "prints products in a table"
 }
 
-/* Flags declares --limit with a non-zero default: an unset flag reads back the declared value both under the cli entry point and under melody:cron:run, whose dispatcher hands every scheduled command its declared flags — the printed "product list: limit=…" line makes the honored default observable on a scheduled tick. A non-positive value prints every product, the same convention the framework's own melody:outbox:relay --limit follows. */
+/* Flags declares the framework's standard set with --limit defaulting to five and --table-width to 240: an unset flag reads back the declared value both under the cli entry point and under melody:cron:run, whose dispatcher hands every scheduled command its declared flags, and the summary line "product list: limit=…" makes the honored default observable on a scheduled tick. --order keeps the repository's creation order or reverses it before the window, --verbose prints each warning's details, and a zero limit prints no product, as the standard set reads it. */
 func (instance *ProductListCommand) Flags() []melodyclicontract.Flag {
-    return []melodyclicontract.Flag{
-        &melodyclicontract.IntFlag{
-            Name:   productListFlagLimit,
-            Usage:  "maximum number of products to print; 0 prints them all (the declared default applies when the flag is not passed)",
-            Value:  productListDefaultLimit,
-            Config: melodyclioutput.DecimalIntegerConfig,
-        },
+    flags := melodyclioutput.StandardFlags()
+
+    for _, flag := range flags {
+        intFlag, isIntFlag := flag.(*melodyclicontract.IntFlag)
+        if false == isIntFlag {
+            continue
+        }
+
+        switch intFlag.Name {
+        case melodyclioutput.FlagNameLimit:
+            intFlag.Usage = "maximum number of products to print, at least 0 (left out = " + strconv.Itoa(productListDefaultLimit) + ")"
+            intFlag.Value = productListDefaultLimit
+        case melodyclioutput.FlagNameTableMaxWidth:
+            intFlag.Usage = "max table width in characters, at least 1 (left out = " + strconv.Itoa(productListDefaultTableWidth) + ")"
+            intFlag.Value = productListDefaultTableWidth
+        }
     }
+
+    return flags
+}
+
+type productListItem struct {
+    Id           string `json:"id"`
+    Name         string `json:"name"`
+    Description  string `json:"description"`
+    CategoryId   string `json:"categoryId"`
+    CategoryName string `json:"categoryName"`
+    CurrencyId   string `json:"currencyId"`
+    CurrencyName string `json:"currencyName"`
+    Views        *int64 `json:"views"`
+    ViewsWindow  *int64 `json:"viewsWindow"`
+    CreatedAt    string `json:"createdAt"`
+    UpdatedAt    string `json:"updatedAt"`
 }
 
 func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
-    writer := commandContext.Writer
+    startedAt := time.Now()
+
+    parsedOption := melodyclioutput.ParseOptionsFromCommand(commandContext)
+    /* the parser reads a width only when it was passed, so the command's own declared default is handed over here */
+    parsedOption.TableMaxWidth = melodybound.Of(int(commandContext.Int(melodyclioutput.FlagNameTableMaxWidth)))
+
+    option, normalizeOptionErr := melodyclioutput.NormalizeOptions(parsedOption)
+    if nil != normalizeOptionErr {
+        return normalizeOptionErr
+    }
 
     productService := service.MustGetProductService(runtimeInstance.Context(), runtimeInstance.Scope())
 
-    limit := int(commandContext.Int(productListFlagLimit))
-    _, _ = fmt.Fprintf(writer, "product list: limit=%d views_window=%s\n", limit, productService.ViewsWindow())
+    limit := int(commandContext.Int(melodyclioutput.FlagNameLimit))
+    limitCount := melodybound.Of(limit)
     categoryService := service.MustGetCategoryService(runtimeInstance.Context(), runtimeInstance.Scope())
     currencyService := service.MustGetCurrencyService(runtimeInstance.Context(), runtimeInstance.Scope())
 
@@ -65,8 +104,14 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
         return listErr
     }
 
-    if 0 < limit && limit < len(products) {
-        products = products[:limit]
+    totalProducts := len(products)
+    /* the listing keeps the repository's order, by creation; desc reverses the whole listing before the window, so --limit takes the newest */
+    products = slices.Clone(products)
+    melodyclioutput.ApplySortOrder(products, option.Order)
+
+    products, windowErr := melodyclioutput.WindowItems(products, limitCount, option.Offset)
+    if nil != windowErr {
+        return windowErr
     }
 
     headers := []string{
@@ -98,7 +143,15 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
     }
     journalLostNomenclature(runtimeInstance, "currency", currencyListErr)
 
-    rows := make([][]string, 0, len(products))
+    warningList := make([]productListWarning, 0)
+    warningList = appendLostNomenclature(warningList, "category", categoryListErr)
+    warningList = appendLostNomenclature(warningList, "currency", currencyListErr)
+
+    builder := melodyclioutput.NewTableBuilder()
+    builder.AddSummaryLine("product list: limit=" + strconv.Itoa(limit) + " views_window=" + productService.ViewsWindow().String())
+    block := builder.AddBlock("", headers)
+
+    items := make([]productListItem, 0, len(products))
     viewsLost := false
 
     for _, product := range products {
@@ -114,29 +167,75 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
 
         /* the listing reads the counters without counting, so printing a product is no view of it */
         views, viewsErr := productService.Views(runtimeInstance, product.Id)
-        totalViews, windowViews := strconv.FormatInt(views.Total, 10), strconv.FormatInt(views.Daily, 10)
-        if nil != viewsErr {
-            totalViews, windowViews = "-", "-"
-            if false == viewsLost {
-                viewsLost = true
-                journalLostViews(runtimeInstance, product.Id, viewsErr)
-            }
+        var totalViews, windowViews *int64
+        if nil == viewsErr {
+            totalViews, windowViews = &views.Total, &views.Daily
+        } else if false == viewsLost {
+            viewsLost = true
+            journalLostViews(runtimeInstance, product.Id, viewsErr)
+            warningList = append(warningList, productListWarning{
+                code:    ProductListWarningViewsUnreadable,
+                message: "view counters rendered as dashes: they could not be read",
+                details: map[string]any{"productId": product.Id, "cause": viewsErr.Error()},
+            })
         }
 
-        rows = append(rows, []string{
-            product.Id,
-            product.Name,
-            product.Description,
-            categoryName + "(" + categoryId + ")",
-            currencyName + "(" + currencyId + ")",
-            totalViews,
-            windowViews,
+        item := productListItem{
+            Id:           product.Id,
+            Name:         product.Name,
+            Description:  product.Description,
+            CategoryId:   categoryId,
+            CategoryName: categoryName,
+            CurrencyId:   currencyId,
+            CurrencyName: currencyName,
+            Views:        totalViews,
+            ViewsWindow:  windowViews,
+            CreatedAt:    product.CreatedAt.Format(time.RFC3339),
+            UpdatedAt:    product.UpdatedAt.Format(time.RFC3339),
+        }
+        items = append(items, item)
+
+        block.AddRow([]string{
+            productListCell(item.Id),
+            productListCell(item.Name),
+            productListCell(item.Description),
+            productListCell(item.CategoryName + "(" + item.CategoryId + ")"),
+            productListCell(item.CurrencyName + "(" + item.CurrencyId + ")"),
+            countOrDash(item.Views),
+            countOrDash(item.ViewsWindow),
             product.CreatedAt.Format(time.DateTime),
             product.UpdatedAt.Format(time.DateTime),
         })
     }
 
-    return fprintTable(writer, headers, rows)
+    /* meta.flags reports the limit and the width the listing applied, declared defaults included */
+    option.Limit = limitCount
+
+    envelope := melodyclioutput.NewEnvelope(
+        melodyclioutput.NewMeta(
+            instance.Name(),
+            melodyclioutput.MetaConfig{
+                Arguments: commandContext.Args().Slice(),
+                Options:   option,
+                StartedAt: startedAt,
+            },
+        ),
+    )
+    for _, warning := range warningList {
+        envelope.AddWarning(warning.code, warning.message, warning.details)
+    }
+    envelope.Table = builder.Build()
+    envelope.Data = melodyclioutput.NewListPayload(
+        items,
+        melodyclioutput.ListPayloadConfig{
+            Total:  totalProducts,
+            Limit:  limitCount,
+            Offset: option.Offset,
+        },
+    )
+    envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+
+    return melodyclioutput.Render(commandContext.Writer, envelope, option)
 }
 
 /* nameById reads a whole nomenclature once and keys its names by identifier. A read that fails answers an empty map beside its error, so every name renders as a dash, the listing keeps rendering, and the caller journals the loss. */
@@ -174,6 +273,37 @@ func journalLostNomenclature(runtimeInstance melodycontainercontract.Runtime, no
     )
 }
 
+type productListWarning struct {
+    code    string
+    message string
+    details map[string]any
+}
+
+func appendLostNomenclature(warningList []productListWarning, nomenclature string, listErr error) []productListWarning {
+    if nil == listErr {
+        return warningList
+    }
+
+    return append(warningList, productListWarning{
+        code:    ProductListWarningNomenclatureUnreadable,
+        message: nomenclature + " names rendered as dashes: the nomenclature could not be read",
+        details: map[string]any{"nomenclature": nomenclature, "cause": listErr.Error()},
+    })
+}
+
+/* productListCell spells a backslash, a line break and the column separator out, the backslash first so a stored "\\n" stays apart from a line break, and an editor-written value cannot add a row or a column to the table */
+func productListCell(value string) string {
+    return strings.ReplaceAll(escapeControl(strings.ReplaceAll(value, "\\", "\\\\")), "|", "\\|")
+}
+
+func countOrDash(count *int64) string {
+    if nil == count {
+        return "-"
+    }
+
+    return strconv.FormatInt(*count, 10)
+}
+
 /* journalLostViews records, once per run, view counters the listing rendered as dashes */
 func journalLostViews(runtimeInstance melodycontainercontract.Runtime, productId string, viewsErr error) {
     examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
@@ -194,93 +324,6 @@ func nameOrDash(nameById map[string]string, identifier string) string {
     }
 
     return name
-}
-
-/* fprintTable renders into the command's own writer and answers the first write that failed, so a table the operator never received does not exit zero. Every cell is written with its control characters escaped, since a name is editor-supplied text and a newline or a terminal escape in it would forge a row or repaint the operator's terminal. The widths are counted in runes of the escaped text, not bytes: a multi-byte name padded by its byte length shifts every separator to its right and misaligns the table. */
-func fprintTable(writer io.Writer, headers []string, rows [][]string) error {
-    headers = escapeControlCells(headers)
-    escapedRows := make([][]string, 0, len(rows))
-    for _, row := range rows {
-        escapedRows = append(escapedRows, escapeControlCells(row))
-    }
-    rows = escapedRows
-
-    widths := make([]int, len(headers))
-    for i, header := range headers {
-        widths[i] = utf8.RuneCountInString(header)
-    }
-
-    for _, row := range rows {
-        for i, col := range row {
-            if utf8.RuneCountInString(col) > widths[i] {
-                widths[i] = utf8.RuneCountInString(col)
-            }
-        }
-    }
-
-    if rowErr := printRow(writer, headers, widths); nil != rowErr {
-        return rowErr
-    }
-    if separatorErr := printSeparator(writer, widths); nil != separatorErr {
-        return separatorErr
-    }
-
-    for _, row := range rows {
-        if rowErr := printRow(writer, row, widths); nil != rowErr {
-            return rowErr
-        }
-    }
-
-    return nil
-}
-
-func escapeControlCells(cells []string) []string {
-    escaped := make([]string, 0, len(cells))
-    for _, cell := range cells {
-        escaped = append(escaped, escapeControl(cell))
-    }
-
-    return escaped
-}
-
-/* escapeControl spells every control character as its Go escape, "\n", "\x1b", and leaves the rest of the text as it is */
-func escapeControl(text string) string {
-    var builder strings.Builder
-    for _, character := range text {
-        if true == unicode.IsControl(character) {
-            quoted := strconv.QuoteRune(character)
-            builder.WriteString(quoted[1 : len(quoted)-1])
-
-            continue
-        }
-
-        builder.WriteRune(character)
-    }
-
-    return builder.String()
-}
-
-func printRow(writer io.Writer, columns []string, widths []int) error {
-    parts := make([]string, 0, len(columns))
-    for i, column := range columns {
-        padding := widths[i] - utf8.RuneCountInString(column)
-        parts = append(parts, column+strings.Repeat(" ", padding))
-    }
-
-    _, writeErr := fmt.Fprintln(writer, strings.Join(parts, "  |  "))
-
-    return writeErr
-}
-
-func printSeparator(writer io.Writer, widths []int) error {
-    parts := make([]string, 0, len(widths))
-    for _, width := range widths {
-        parts = append(parts, strings.Repeat("-", width))
-    }
-
-    _, writeErr := fmt.Fprintln(writer, strings.Join(parts, "--+--"))
-
-    return writeErr
 }
 
 var _ melodyclicontract.Command = (*ProductListCommand)(nil)

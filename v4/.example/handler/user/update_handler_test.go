@@ -230,7 +230,7 @@ func TestApiUpdateHandlerWritesOnlyWhatTheBodyNamesOverTheDirectorysAccount(t *t
 
             wantedRoles := []string{entity.RoleUser}
             if true == granted {
-                if _, _, grantErr := userRepository.GrantRole(context.Background(), "user-7", entity.RoleEditor); nil != grantErr {
+                if _, _, grantErr := userRepository.GrantRole(exampleTestRuntime(), "user-7", entity.RoleEditor); nil != grantErr {
                     t.Fatalf("grant: %v", grantErr)
                 }
 

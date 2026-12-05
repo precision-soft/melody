@@ -3,6 +3,7 @@ package service
 import (
     "context"
     "errors"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -337,5 +338,19 @@ func TestTheCatalogueListIsAnsweredTypedFromACacheWrittenByAnotherProcess(t *tes
     products, listErr := NewProductService(nil, nil, nil, reader, nil, nil, time.Hour).List(exampleTestRuntime())
     if nil != listErr || 1 != len(products) || *stored[0] != *products[0] {
         t.Fatalf("expected the stored list answered typed, got %#v (%v)", products, listErr)
+    }
+}
+
+func TestProductService_TheDeleteHandsTheRepositoryTheCallersActor(t *testing.T) {
+    recording := &actorRecordingProductRepository{ProductRepository: newInMemoryProductRepositoryForTest(t)}
+    dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
+    productService := NewProductService(recording, nil, nil, newTtlRecordingCache(), dispatcher, melodyclock.NewSystemClock(), time.Hour)
+
+    if _, deleteErr := productService.DeleteById(editorRuntime(t, "editor-7"), "prod-1"); nil != deleteErr {
+        t.Fatalf("delete: %v", deleteErr)
+    }
+
+    if false == slices.Equal([]string{"editor-7"}, recording.actorList) {
+        t.Fatalf("expected the delete under the caller's actor, got %v", recording.actorList)
     }
 }

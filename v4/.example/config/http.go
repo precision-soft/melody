@@ -75,8 +75,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
 
     /* the /ws route is contributed by the websocket module (see configure.go). */
 
-    router.Handle("/encrypt/roundtrip", handler.EncryptRoundTripHandler(instance.cipher), melodyhttp.RouteOptions{Name: "example.encrypt.roundtrip", Methods: []string{"GET"}})
-
     deviceIdentifierMaximumBytes := instance.deviceIdentifierMaximumBytes()
     melodyhttp.HandleJson(router, route.AccessTokenIssuePattern, accesstoken.Issue(deviceIdentifierMaximumBytes), melodyhttp.RouteOptions{Name: route.AccessTokenIssueName, Methods: []string{"POST"}}, melodyhttp.JsonHandlerConfig{})
     melodyhttp.HandleJson(router, route.AccessTokenRevokeDevicePattern, accesstoken.RevokeDevice, melodyhttp.RouteOptions{Name: route.AccessTokenRevokeDeviceName, Methods: []string{"POST"}}, melodyhttp.JsonHandlerConfig{})

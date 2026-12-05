@@ -24,6 +24,9 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
@@ -665,4 +668,64 @@ func exampleTestRuntime() melodycontainercontract.Runtime {
 
 func exampleTestRuntimeUnder(ctx context.Context) melodycontainercontract.Runtime {
     return melodyruntime.NewRun(ctx, melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+func editorRuntime(t *testing.T, editorIdentifier string) melodycontainercontract.Runtime {
+    t.Helper()
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodylogging.ServiceLogger,
+        func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+            return melodylogging.NewNopLogger(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+    melodysecurity.SecurityContextSetOnRuntime(
+        runtimeInstance,
+        melodysecurity.NewSecurityContext(
+            melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{TokenSource: melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}), Name: "main", Matcher: melodysecurity.NewPathPrefixMatcher("/"), MatcherDescription: "prefix /"}),
+            melodysecurity.NewAuthenticatedToken(editorIdentifier, []string{entity.RoleEditor}, nil),
+        ),
+    )
+
+    return runtimeInstance
+}
+
+type actorRecordingUserRepository struct {
+    repository.UserRepository
+    actorList []string
+}
+
+func (instance *actorRecordingUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change repository.UserChange, guard repository.UserGuard) (*entity.User, *entity.User, error) {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.UserRepository.Update(runtimeInstance, id, change, guard)
+}
+
+func (instance *actorRecordingUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, repository.GrantRoleOutcome, error) {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.UserRepository.GrantRole(runtimeInstance, id, role)
+}
+
+func (instance *actorRecordingUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard repository.UserGuard) (*entity.User, error) {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.UserRepository.DeleteById(runtimeInstance, id, guard)
+}
+
+type actorRecordingProductRepository struct {
+    repository.ProductRepository
+    actorList []string
+}
+
+func (instance *actorRecordingProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.ProductRepository.DeleteById(runtimeInstance, id)
 }

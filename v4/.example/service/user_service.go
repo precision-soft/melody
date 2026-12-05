@@ -191,7 +191,7 @@ func (instance *UserService) GrantRole(
 ) (*entity.User, repository.GrantRoleOutcome, error) {
     ctx := WriteContext(runtimeInstance)
 
-    account, outcome, grantErr := instance.userRepository.GrantRole(ctx, userId, role)
+    account, outcome, grantErr := instance.userRepository.GrantRole(WriteRuntime(runtimeInstance), userId, role)
     if nil != grantErr {
         return nil, outcome, grantErr
     }
@@ -259,7 +259,7 @@ func (instance *UserService) Update(
     change repository.UserChange,
     guard repository.UserGuard,
 ) (*entity.User, bool, error) {
-    before, after, updateErr := instance.userRepository.Update(WriteContext(runtimeInstance), userId, change, guard)
+    before, after, updateErr := instance.userRepository.Update(WriteRuntime(runtimeInstance), userId, change, guard)
     if nil != updateErr {
         return nil, false, updateErr
     }
@@ -289,7 +289,7 @@ func (instance *UserService) DeleteById(
     userId string,
     guard repository.UserGuard,
 ) (bool, error) {
-    removed, deleteErr := instance.userRepository.DeleteById(WriteContext(runtimeInstance), userId, guard)
+    removed, deleteErr := instance.userRepository.DeleteById(WriteRuntime(runtimeInstance), userId, guard)
     if nil != deleteErr {
         return false, deleteErr
     }

@@ -120,7 +120,7 @@ func (instance *recordingUserRepository) Create(ctx context.Context, user *entit
     return nil
 }
 
-func (instance *recordingUserRepository) Update(ctx context.Context, id string, change repository.UserChange, guard repository.UserGuard) (*entity.User, *entity.User, error) {
+func (instance *recordingUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change repository.UserChange, guard repository.UserGuard) (*entity.User, *entity.User, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -157,7 +157,7 @@ func (instance *recordingUserRepository) Update(ctx context.Context, id string, 
     return &before, &after, nil
 }
 
-func (instance *recordingUserRepository) GrantRole(ctx context.Context, id string, role string) (*entity.User, repository.GrantRoleOutcome, error) {
+func (instance *recordingUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, repository.GrantRoleOutcome, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -179,7 +179,7 @@ func (instance *recordingUserRepository) GrantRole(ctx context.Context, id strin
     return &granted, repository.GrantRoleGranted, nil
 }
 
-func (instance *recordingUserRepository) DeleteById(ctx context.Context, id string, guard repository.UserGuard) (*entity.User, error) {
+func (instance *recordingUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard repository.UserGuard) (*entity.User, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
@@ -621,4 +621,8 @@ func (instance *slowUserRepository) FindById(ctx context.Context, id string) (*e
 
 func (instance *slowUserRepository) FindByUsername(ctx context.Context, username string) (*entity.User, bool, error) {
     return nil, false, waitForTheCallerContext(ctx)
+}
+
+func exampleTestRuntime() melodycontainercontract.Runtime {
+    return melodyruntime.NewRun(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
 }
