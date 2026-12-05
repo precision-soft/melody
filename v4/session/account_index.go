@@ -134,7 +134,7 @@ func oldestPastLimit(live []heldAdmission, admittedId string, keep int) []string
 /* refuseAdmission answers the entries an account keeps, 0 for no bound */
 func refuseAdmission(sessionId string, account string, limit bound.Count) (int, error) {
     if "" == sessionId {
-        return 0, exception.NewError("session id is required in admit session", nil, nil)
+        return 0, exception.NewError("session id is required in admit session", nil, ErrSessionIdRequired)
     }
 
     if "" == account {
@@ -148,7 +148,7 @@ func errSessionNotStoredForAdmission(sessionId string) error {
     return exception.NewError(
         "the session admitted is not stored",
         exceptioncontract.Context{"sessionReference": sessionIdLogReference(sessionId)},
-        nil,
+        ErrAdmittedSessionNotStored,
     )
 }
 

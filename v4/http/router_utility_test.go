@@ -3622,3 +3622,66 @@ func TestWriteResponse_AnOwnTtlCookieCarriesWhatIsLeftOfTheAbsoluteLifetime(t *t
         t.Fatalf("expected the cookie to carry the day left of the absolute lifetime, got %+v", cookies)
     }
 }
+
+func rotatedSessionOfACappedStorage(t *testing.T) (*session.Manager, contract.Session) {
+    t.Helper()
+
+    manager := session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{MaxSessions: bound.Of(1)}), session.ManagerConfig{OwnsStorage: true})
+
+    stored, newErr := manager.NewSession(sessionRuntime())
+    if nil != newErr {
+        t.Fatalf("unexpected new session error: %v", newErr)
+    }
+
+    stored.Set("user", "signed-in")
+    if saveErr := manager.SaveSession(sessionRuntime(), stored); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    rotated, rotateErr := manager.RegenerateSession(sessionRuntime(), stored)
+    if nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    return manager, rotated
+}
+
+func requireVisitorAdmitted(t *testing.T, manager *session.Manager) {
+    t.Helper()
+
+    visitor, newErr := manager.NewSession(sessionRuntime())
+    if nil != newErr {
+        t.Fatalf("unexpected new session error: %v", newErr)
+    }
+
+    visitor.Set("visit", true)
+    if saveErr := manager.SaveSession(sessionRuntime(), visitor); nil != saveErr {
+        t.Fatalf("expected the visitor admitted once the reserved place was freed, got %v", saveErr)
+    }
+}
+
+func TestWriteResponse_AClearedRotationTheRequestDoesNotNameFreesThePlaceReservedForIt(t *testing.T) {
+    manager, rotated := rotatedSessionOfACappedStorage(t)
+    rotated.Clear()
+
+    sessionRequest := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/login", nil), nil, RequestConfig{})
+    sessionRequest.Attributes().Set(requestAttributeSession, rotated)
+
+    writeResponse(sessionRuntime(), sessionRequest, httptest.NewRecorder(), EmptyResponse(nethttp.StatusOK), manager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{Path: "/"}, 0, nil)
+
+    requireVisitorAdmitted(t, manager)
+}
+
+func TestWriteResponse_ARotationTheDiscardedResponseCannotAdvertiseFreesThePlaceReservedForIt(t *testing.T) {
+    manager, rotated := rotatedSessionOfACappedStorage(t)
+
+    sessionRequest := NewRequest(httptest.NewRequest(nethttp.MethodGet, "http://example.com/events", nil), nil, RequestConfig{})
+    sessionRequest.Attributes().Set(requestAttributeSession, rotated)
+
+    writer := newRecordingResponseWriter(httptest.NewRecorder())
+    writer.WriteHeader(nethttp.StatusOK)
+
+    writeResponse(sessionRuntime(), sessionRequest, writer, EmptyResponse(nethttp.StatusOK), manager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{Path: "/"}, 0, nil)
+
+    requireVisitorAdmitted(t, manager)
+}

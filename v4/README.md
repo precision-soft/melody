@@ -283,6 +283,9 @@ Each package below links to its source folder and its package documentation.
 - **SESSION** — [code](./session/) | [docs](.documentation/package/SESSION.md)\
   Session storage contracts and request/session lifecycle integration.
 
+- **SESSION STORAGETEST** — [code](./session/storagetest/) | [docs](.documentation/package/SESSION.md#a-storage-of-your-own)\
+  The conformance table of `sessioncontract.Storage`, run by the tests of a storage.
+
 - **STORAGE** — [code](./storage/) | [docs](.documentation/package/STORAGE.md)\
   Object-storage contracts with a local filesystem backend (S3-compatible backend via integrations).
 

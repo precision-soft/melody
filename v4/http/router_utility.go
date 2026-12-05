@@ -409,6 +409,18 @@ func writeResponse(
             return persistenceRuntime, persistenceRuntimeErr
         }
 
+        /* a rotation's session that will not be saved gives back the place a capped storage reserved for it */
+        releaseReservedPlace := func() {
+            persistenceRuntime, err := openPersistenceRuntime()
+            if nil == err {
+                err = sessionManager.DeleteSession(persistenceRuntime, sessionInstance.Id())
+            }
+
+            if nil != err {
+                logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelWarning, "could not free the place reserved for a rotated session", err, sessionInstance.Id(), request)
+            }
+        }
+
         /* one snapshot decides both branches, so a concurrent Clear cannot land between the flag reads */
         _, sessionModified, sessionCleared := session.Snapshot(sessionInstance)
 
@@ -443,6 +455,8 @@ func writeResponse(
                         }
                     }
                 }
+            } else if true == session.HoldsReservedPlace(sessionInstance) {
+                releaseReservedPlace()
             }
 
             if false == deleteAnsweredUnavailable {
@@ -452,6 +466,10 @@ func writeResponse(
             /* a discarded response carries no Set-Cookie, so nothing could reference a session stored for it */
             if true == responseIsDiscarded && false == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) {
                 sessionPersistFailed = true
+
+                if true == session.HoldsReservedPlace(sessionInstance) {
+                    releaseReservedPlace()
+                }
 
                 logger := logging.LoggerFromRuntime(runtimeInstance)
                 if nil != logger {

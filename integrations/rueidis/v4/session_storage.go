@@ -31,19 +31,30 @@ import (
 const (
     sessionStoragePrefixSuffix = "session"
 
-    sessionStorageAccountSegment   = "account:"
-    sessionStorageTombstoneSegment = "tombstone:"
+    sessionStorageAccountSegment    = "account:"
+    sessionStorageTombstoneSegment  = "tombstone:"
+    sessionStorageLiveSegment       = "live"
+    sessionStorageLiveCursorSegment = "live:cursor"
+
+    sessionLiveAuditBatch = 128
 
     sessionStorageFieldValues = "values"
 
     sessionStorageCauseDeleted = "deleted"
     sessionStorageCauseRotated = "rotated"
+    sessionStorageAnswerFull   = "full"
 
     defaultSessionStorageCallTimeout   = time.Second
     defaultSessionStorageMaxValueBytes = 1 << 20
 )
 
-/* every member is named by its id's digest and counts only while its entry is held under the index's account, so a member a lapse left behind is dropped where it is met; the index lives as long as its longest-lived member */
+/* DefaultSessionStorageMaxSessions is SessionStorageConfig.MaxSessions when left out. */
+const DefaultSessionStorageMaxSessions = 1_000_000
+
+/* DefaultSessionStorageMaxSessionsAuditBatch is SessionStorageConfig.MaxSessionsAuditBatch when left out: about 9ms of the server at 1µs a member. */
+const DefaultSessionStorageMaxSessionsAuditBatch = 8192
+
+/* a member counts only while its entry is held under the index's account; one a lapse left behind is dropped where it is met */
 const sessionIndexFunctions = `
 local function recomputeIndexExpiry(indexKey, account, sessionPrefix)
     local longest = 0
@@ -116,10 +127,134 @@ local function enterIndex(indexKey, account, member, sessionPrefix)
 end
 `
 
-var sessionSaveScript = rueidis.NewLuaScript(sessionIndexFunctions + `
+/* one member per stored session, scored by its expiry on the server's clock, and one "r:" member per place a rotation reserved; a refusal reads a bounded share of a whole pass, and a whole pass that found every member held lets refusals read one batch until its window ends */
+const sessionLiveFunctions = `
+local function liveNow()
+    local now = redis.call("time")
+    return tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+end
+
+local function liveEnter(liveKey, member, remaining)
+    if liveKey == "" or remaining == -2 then
+        return
+    end
+    if remaining == -1 then
+        redis.call("zadd", liveKey, "+inf", member)
+        return
+    end
+    redis.call("zadd", liveKey, liveNow() + remaining, member)
+end
+
+local function liveLeave(liveKey, member)
+    if liveKey ~= "" then
+        redis.call("zrem", liveKey, member)
+    end
+end
+
+local function liveReserve(liveKey, member, lifetime)
+    if liveKey == "" or member == "" or lifetime <= 0 then
+        return
+    end
+    redis.call("zadd", liveKey, liveNow() + lifetime, "r:" .. member)
+end
+
+local function liveTakeReservation(liveKey, member)
+    local reservation = "r:" .. member
+    local expiry = redis.call("zscore", liveKey, reservation)
+    if not expiry then
+        return false
+    end
+    redis.call("zrem", liveKey, reservation)
+    return tonumber(expiry) > liveNow()
+end
+
+local function liveHandOn(liveKey, member, replacedBy)
+    if liveKey == "" then
+        return
+    end
+    local reservation = "r:" .. member
+    local expiry = redis.call("zscore", liveKey, reservation)
+    if not expiry then
+        return
+    end
+    redis.call("zrem", liveKey, reservation)
+    if replacedBy ~= "" and tonumber(expiry) > liveNow() then
+        redis.call("zadd", liveKey, expiry, "r:" .. replacedBy)
+    end
+end
+
+local function liveAudit(liveKey, sessionPrefix, cursor, batch)
+    local total = redis.call("zcard", liveKey)
+    if cursor >= total then
+        cursor = 0
+    end
+    local members = redis.call("zrange", liveKey, cursor, cursor + batch - 1)
+    local removed = 0
+    for _, member in ipairs(members) do
+        if string.sub(member, 1, 2) ~= "r:" and redis.call("exists", sessionPrefix .. member) == 0 then
+            redis.call("zrem", liveKey, member)
+            removed = removed + 1
+        end
+    end
+    cursor = cursor + #members - removed
+    if cursor >= total - removed then
+        cursor = 0
+    end
+    return cursor, #members, removed
+end
+
+local function liveHoldsTheCap(liveKey, cursorKey, sessionPrefix, cap, batch, passBudget)
+    local now = liveNow()
+    redis.call("zremrangebyscore", liveKey, "-inf", "(" .. now)
+    local total = redis.call("zcard", liveKey)
+    if total < cap then
+        return false
+    end
+    local state = redis.call("get", cursorKey) or "0"
+    local cursor = tonumber(string.match(state, "^(%d+)")) or 0
+    local cleanUntil = tonumber(string.match(state, "^%d+:(%d+)")) or 0
+    local clean = tonumber(string.match(state, "^%d+:%d+:(%d+)$")) or 0
+    local budget = passBudget
+    if cleanUntil > now then
+        budget = batch
+    end
+    local read = 0
+    repeat
+        local batchRead, removed
+        cursor, batchRead, removed = liveAudit(liveKey, sessionPrefix, cursor, batch)
+        read = read + batchRead
+        if removed > 0 then
+            clean = 0
+        else
+            clean = clean + batchRead
+        end
+        total = redis.call("zcard", liveKey)
+    until total < cap or read >= budget or batchRead == 0 or clean >= total
+    if total >= cap and clean >= total then
+        cleanUntil = now + math.max(1000, math.floor(total / 100))
+        clean = 0
+    end
+    redis.call("set", cursorKey, string.format("%d:%d:%d", cursor, cleanUntil, clean))
+    return total >= cap
+end
+`
+
+/* the fence answers before the cap is read; the cap refuses a new id only, and a new id a rotation reserved a place for takes it */
+var sessionSaveScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
+local liveKey = ""
+if ARGV[7] ~= "0" then
+    liveKey = KEYS[3]
+elseif ARGV[9] == "1" then
+    redis.call("unlink", KEYS[3], KEYS[4])
+end
 local cause = redis.call("get", KEYS[2])
 if cause then
     return cause
+end
+if liveKey ~= "" and redis.call("exists", KEYS[1]) == 0 and liveTakeReservation(liveKey, ARGV[3]) == false then
+    if liveHoldsTheCap(liveKey, KEYS[4], ARGV[6], tonumber(ARGV[7]), tonumber(ARGV[8]), tonumber(ARGV[10])) then
+        return "full"
+    end
 end
 local previous = redis.call("pttl", KEYS[1])
 redis.call("hset", KEYS[1], "values", ARGV[1])
@@ -136,16 +271,30 @@ elseif ARGV[4] ~= "" then
     redis.call("zrem", ARGV[5] .. ARGV[4], ARGV[3])
     enterIndex(ARGV[5] .. ARGV[4], ARGV[4], ARGV[3], ARGV[6])
 end
+liveEnter(liveKey, ARGV[3], redis.call("pttl", KEYS[1]))
 return ""
 `)
 
-var sessionDeleteScript = rueidis.NewLuaScript(sessionIndexFunctions + `
-if ARGV[6] and redis.call("hget", KEYS[1], "values") ~= ARGV[6] then
+/* a rotation's removal reserves the entry's place for the id it names, for the entry's remaining life or, without an expiry, the retention; the removal of an id with no entry hands the place it holds on to that id, or frees it */
+var sessionDeleteScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
+local liveKey = ""
+if ARGV[6] ~= "0" then
+    liveKey = KEYS[3]
+end
+if ARGV[8] and redis.call("hget", KEYS[1], "values") ~= ARGV[8] then
     return 0
 end
 local previous = redis.call("pttl", KEYS[1])
 local account = redis.call("hget", KEYS[1], "account")
 redis.call("del", KEYS[1])
+liveLeave(liveKey, ARGV[1])
+if previous == -2 then
+    liveHandOn(liveKey, ARGV[1], ARGV[7])
+elseif previous == -1 then
+    liveReserve(liveKey, ARGV[7], tonumber(ARGV[4]))
+elseif previous > 0 then
+    liveReserve(liveKey, ARGV[7], previous)
+end
 if account then
     leaveIndex(ARGV[2] .. account, account, ARGV[1], ARGV[5], previous)
 end
@@ -159,7 +308,11 @@ end
 return 1
 `)
 
-var sessionTouchScript = rueidis.NewLuaScript(sessionIndexFunctions + `
+var sessionTouchScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
+local liveKey = ""
+if ARGV[5] ~= "0" then
+    liveKey = KEYS[2]
+end
 local remaining = redis.call("pttl", KEYS[1])
 if remaining < 0 then
     return 0
@@ -168,6 +321,7 @@ if remaining >= tonumber(ARGV[1]) - tonumber(ARGV[2]) then
     return 0
 end
 redis.call("pexpire", KEYS[1], ARGV[1])
+liveEnter(liveKey, ARGV[6], tonumber(ARGV[1]))
 local account = redis.call("hget", KEYS[1], "account")
 if account then
     followIndexExpiry(ARGV[3] .. account, account, ARGV[4], remaining, tonumber(ARGV[1]))
@@ -175,7 +329,11 @@ end
 return 1
 `)
 
-var sessionShortenScript = rueidis.NewLuaScript(sessionIndexFunctions + `
+var sessionShortenScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
+local liveKey = ""
+if ARGV[4] ~= "0" then
+    liveKey = KEYS[2]
+end
 local remaining = redis.call("pttl", KEYS[1])
 if remaining == -2 then
     return 0
@@ -184,6 +342,7 @@ if remaining ~= -1 and remaining <= tonumber(ARGV[1]) then
     return 0
 end
 redis.call("pexpire", KEYS[1], ARGV[1])
+liveEnter(liveKey, ARGV[5], tonumber(ARGV[1]))
 local account = redis.call("hget", KEYS[1], "account")
 if account then
     followIndexExpiry(ARGV[2] .. account, account, ARGV[3], remaining, tonumber(ARGV[1]))
@@ -191,8 +350,12 @@ end
 return 1
 `)
 
-/* an unlimited cap walks no index; under a cap, an evicted entry is fenced here, since the store holds no id the manager could fence */
-var sessionAdmitScript = rueidis.NewLuaScript(sessionIndexFunctions + `
+/* the store holds no id the manager could fence, so an evicted entry is fenced here */
+var sessionAdmitScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
+local liveKey = ""
+if ARGV[8] ~= "0" then
+    liveKey = KEYS[3]
+end
 if redis.call("exists", KEYS[1]) == 0 then
     return {0, 0}
 end
@@ -224,6 +387,7 @@ local excess = #live - limit
 for _, member in ipairs(live) do
     if excess > 0 and member ~= ARGV[1] then
         redis.call("del", ARGV[5] .. member)
+        liveLeave(liveKey, member)
         redis.call("zrem", KEYS[2], member)
         if ARGV[4] ~= "0" then
             redis.call("set", ARGV[7] .. member, "deleted", "PX", ARGV[4])
@@ -253,10 +417,12 @@ end
 return {1, evicted}
 `)
 
-/* SessionUnboundedTtlBootWarningName is the code of the warning the module's session storage writes when the session ttl is unlimited, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
+/* SessionUnboundedTtlBootWarningName is the boot warning code written when the session ttl is unlimited, listable in MELODY_BOOT_WARNINGS_IGNORED. */
 const SessionUnboundedTtlBootWarningName = "rueidis.sessionUnboundedTtl"
 
 const sessionUnboundedTtlWarningMessage = "the redis session storage is paired with an unbounded session ttl, so every request that arrives without a session cookie and reads the session can leave an entry no expiry removes and the store grows until an operator clears it; set the session ttl to the lifetime this deployment wants"
+
+const sessionUnboundedTtlOnBoundedStorageWarningMessage = "the redis session storage is paired with an unbounded session ttl, so every request that arrives without a session cookie and reads the session can leave an entry no expiry removes, and once the store holds SessionStorageConfig.MaxSessions entries every new session is refused; set the session ttl to the lifetime this deployment wants"
 
 /* UndecodableSessionRemovedMessage is the warning a load writes when it removes a stored value that does not decode. */
 const UndecodableSessionRemovedMessage = "a stored session that does not decode was removed"
@@ -277,6 +443,12 @@ type SessionStorageConfig struct {
 
     /* SupportedFormatVersions is the application's Kernel().SupportedFormatVersions(); nil is the current version and FormatVersion3. */
     SupportedFormatVersions []serializercontract.FormatVersion
+
+    /* MaxSessions bounds the sessions held across every instance sharing the prefix: DefaultSessionStorageMaxSessions when left out, at least 1, bound.UnlimitedCount() for no cap; at the cap a new id is refused with session.ErrStorageFull, marked an infrastructure failure, and nothing is evicted. */
+    MaxSessions bound.Count
+
+    /* MaxSessionsAuditBatch bounds the members one refused save audits for entries gone behind the storage's back: DefaultSessionStorageMaxSessionsAuditBatch when left out, at least 128, unlimited refused; a cap at or under it is refused only at its real count, except inside a clean window for an entry that went after the window began. */
+    MaxSessionsAuditBatch bound.Count
 }
 
 var sessionStorageMaxValueBytesRule = bound.Rule[int]{
@@ -284,6 +456,19 @@ var sessionStorageMaxValueBytesRule = bound.Rule[int]{
     Default:           defaultSessionStorageMaxValueBytes,
     Minimum:           1024,
     UnlimitedAdmitted: true,
+}
+
+var sessionStorageMaxSessionsRule = bound.Rule[int]{
+    Name:              "SessionStorageConfig.MaxSessions",
+    Default:           DefaultSessionStorageMaxSessions,
+    Minimum:           1,
+    UnlimitedAdmitted: true,
+}
+
+var sessionStorageMaxSessionsAuditBatchRule = bound.Rule[int]{
+    Name:    "SessionStorageConfig.MaxSessionsAuditBatch",
+    Default: DefaultSessionStorageMaxSessionsAuditBatch,
+    Minimum: sessionLiveAuditBatch,
 }
 
 var sessionStorageCallTimeoutRule = callTimeoutRule("SessionStorageConfig.CallTimeout", defaultSessionStorageCallTimeout)
@@ -300,6 +485,8 @@ type resolvedSessionStorage struct {
     callTimeout             time.Duration
     logger                  loggingcontract.Logger
     supportedFormatVersions []serializercontract.FormatVersion
+    maxSessions             int
+    maxSessionsAuditBatch   int
 }
 
 func resolveSessionStorageConfig(config SessionStorageConfig) (resolvedSessionStorage, error) {
@@ -324,6 +511,21 @@ func resolveSessionStorageConfig(config SessionStorageConfig) (resolvedSessionSt
         return resolvedSessionStorage{}, supportedErr
     }
 
+    maxSessions, maxSessionsErr := bound.Resolve(config.MaxSessions, sessionStorageMaxSessionsRule)
+    if nil != maxSessionsErr {
+        return resolvedSessionStorage{}, maxSessionsErr
+    }
+
+    maxSessionsAuditBatch, maxSessionsAuditBatchErr := bound.Resolve(config.MaxSessionsAuditBatch, sessionStorageMaxSessionsAuditBatchRule)
+    if nil != maxSessionsAuditBatchErr {
+        return resolvedSessionStorage{}, maxSessionsAuditBatchErr
+    }
+
+    resolvedMaxSessions := 0
+    if false == maxSessions.Unlimited {
+        resolvedMaxSessions = maxSessions.Value
+    }
+
     resolvedMaxValueBytes := 0
     if false == maxValueBytes.Unlimited {
         resolvedMaxValueBytes = maxValueBytes.Value
@@ -335,6 +537,8 @@ func resolveSessionStorageConfig(config SessionStorageConfig) (resolvedSessionSt
         callTimeout:             callTimeout.Value,
         logger:                  config.Logger,
         supportedFormatVersions: supportedFormatVersions,
+        maxSessions:             resolvedMaxSessions,
+        maxSessionsAuditBatch:   maxSessionsAuditBatch.Value,
     }, nil
 }
 
@@ -363,6 +567,8 @@ func newSessionStorageFromResolved(connection *Connection, resolved resolvedSess
         callTimeout:             resolved.callTimeout,
         logger:                  resolved.logger,
         supportedFormatVersions: resolved.supportedFormatVersions,
+        maxSessions:             resolved.maxSessions,
+        maxSessionsAuditBatch:   resolved.maxSessionsAuditBatch,
     }
 }
 
@@ -374,6 +580,9 @@ type SessionStorage struct {
     callTimeout             time.Duration
     logger                  loggingcontract.Logger
     supportedFormatVersions []serializercontract.FormatVersion
+    maxSessions             int
+    maxSessionsAuditBatch   int
+    liveRetired             atomic.Bool
     closed                  atomic.Bool
 }
 
@@ -387,7 +596,7 @@ func (instance *SessionStorage) Load(runtimeInstance containercontract.Runtime, 
     }
 
     if "" == sessionId {
-        return nil, false, exception.NewError("session id is required in load session", nil, nil)
+        return nil, false, exception.NewError("session id is required in load session", nil, session.ErrSessionIdRequired)
     }
 
     if doneErr := runtimeInstance.Context().Err(); nil != doneErr {
@@ -422,13 +631,13 @@ func (instance *SessionStorage) Load(runtimeInstance containercontract.Runtime, 
     return values, true, nil
 }
 
-/* an entry no build can read is removed, so its cookie meets a fresh session rather than a failure for the entry's whole life; a value saved since the read is kept */
+/* removed so its cookie meets a fresh session rather than a failure for the entry's whole life */
 func (instance *SessionStorage) removeUndecodable(runtimeInstance containercontract.Runtime, callContext context.Context, client rueidis.Client, sessionId string, encoded []byte, decodeErr error) error {
     removed, removeErr := sessionDeleteScript.Exec(
         callContext,
         client,
-        []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId)},
-        []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), sessionStorageCauseDeleted, "0", instance.keyPrefix, string(encoded)},
+        []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey()},
+        []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), sessionStorageCauseDeleted, "0", instance.keyPrefix, instance.capArgument(), "", string(encoded)},
     ).AsInt64()
     if nil != removeErr {
         return instance.failure("load", runtimeInstance.Context(), callContext, removeErr)
@@ -455,7 +664,7 @@ func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, 
     }
 
     if "" == sessionId {
-        return exception.NewError("session id is required in save session", nil, nil)
+        return exception.NewError("session id is required in save session", nil, session.ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -484,11 +693,17 @@ func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, 
         )
     }
 
-    keys := []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId)}
+    keys := []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey(), instance.liveCursorKey()}
     accountDigest := ""
     if account := session.SavedAccount(data); "" != account {
         accountDigest = sessionKeyDigest(account)
         keys = append(keys, instance.accountKeyPrefix()+accountDigest)
+    }
+
+    /* an unlimited storage's first save removes the live set and cursor a bounded storage keeps under the prefix */
+    retire := "0"
+    if 0 == instance.maxSessions && false == instance.liveRetired.Load() {
+        retire = "1"
     }
 
     callContext, client, cancel, clientErr := instance.clientWithin(runtimeInstance, "save")
@@ -501,15 +716,39 @@ func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, 
         callContext,
         client,
         keys,
-        []string{string(encoded), sessionScriptMilliseconds(expiry), sessionKeyDigest(sessionId), accountDigest, instance.accountKeyPrefix(), instance.keyPrefix},
+        []string{
+            string(encoded),
+            sessionScriptMilliseconds(expiry),
+            sessionKeyDigest(sessionId),
+            accountDigest,
+            instance.accountKeyPrefix(),
+            instance.keyPrefix,
+            instance.capArgument(),
+            strconv.Itoa(sessionLiveAuditBatch),
+            retire,
+            strconv.Itoa(instance.maxSessionsAuditBatch),
+        },
     ).ToString()
     if nil != saveErr {
         return instance.failure("save", runtimeInstance.Context(), callContext, saveErr)
     }
 
+    if "1" == retire {
+        instance.liveRetired.Store(true)
+    }
+
     switch cause {
     case "":
         return nil
+    case sessionStorageAnswerFull:
+        return exception.NewError(
+            "the redis session storage is full",
+            exceptioncontract.Context{
+                "field":       sessionStorageMaxSessionsRule.Name,
+                "maxSessions": instance.maxSessions,
+            },
+            exception.MarkInfrastructureFailure(session.ErrStorageFull),
+        )
     case sessionStorageCauseRotated:
         return exception.NewError("session was rotated away and cannot be saved again", nil, errors.Join(session.ErrSessionDeleted, session.ErrSessionRotated))
     default:
@@ -528,7 +767,7 @@ func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime
     }
 
     if "" == sessionId {
-        return exception.NewError("session id is required in delete session", nil, nil)
+        return exception.NewError("session id is required in delete session", nil, session.ErrSessionIdRequired)
     }
 
     retention, retentionErr := resolveSessionRetention(options.Retention)
@@ -545,6 +784,11 @@ func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime
         cause = sessionStorageCauseRotated
     }
 
+    replacedDigest := ""
+    if "" != options.ReplacedBy {
+        replacedDigest = sessionKeyDigest(options.ReplacedBy)
+    }
+
     callContext, client, cancel, clientErr := instance.clientWithin(runtimeInstance, "delete")
     if nil != clientErr {
         return clientErr
@@ -554,8 +798,8 @@ func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime
     deleteErr := sessionDeleteScript.Exec(
         callContext,
         client,
-        []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId)},
-        []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), cause, retention, instance.keyPrefix},
+        []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey()},
+        []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), cause, retention, instance.keyPrefix, instance.capArgument(), replacedDigest},
     ).Error()
     if nil != deleteErr {
         return instance.failure("delete", runtimeInstance.Context(), callContext, deleteErr)
@@ -575,7 +819,7 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
     }
 
     if "" == sessionId {
-        return false, exception.NewError("session id is required in touch session", nil, nil)
+        return false, exception.NewError("session id is required in touch session", nil, session.ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -604,8 +848,8 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
     written, touchErr := sessionTouchScript.Exec(
         callContext,
         client,
-        []string{instance.sessionKey(sessionId)},
-        []string{sessionScriptMilliseconds(expiry), strconv.FormatInt(interval.Milliseconds(), 10), instance.accountKeyPrefix(), instance.keyPrefix},
+        []string{instance.sessionKey(sessionId), instance.liveKey()},
+        []string{sessionScriptMilliseconds(expiry), strconv.FormatInt(interval.Milliseconds(), 10), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId)},
     ).AsInt64()
     if nil != touchErr {
         return false, instance.failure("touch", runtimeInstance.Context(), callContext, touchErr)
@@ -625,7 +869,7 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
     }
 
     if "" == sessionId {
-        return false, exception.NewError("session id is required in shorten session", nil, nil)
+        return false, exception.NewError("session id is required in shorten session", nil, session.ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -650,8 +894,8 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
     written, shortenErr := sessionShortenScript.Exec(
         callContext,
         client,
-        []string{instance.sessionKey(sessionId)},
-        []string{sessionScriptMilliseconds(expiry), instance.accountKeyPrefix(), instance.keyPrefix},
+        []string{instance.sessionKey(sessionId), instance.liveKey()},
+        []string{sessionScriptMilliseconds(expiry), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId)},
     ).AsInt64()
     if nil != shortenErr {
         return false, instance.failure("shorten", runtimeInstance.Context(), callContext, shortenErr)
@@ -660,7 +904,7 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
     return 1 == written, nil
 }
 
-/* Admit runs as one script, so two sign-ins of one account on two instances are counted one after the other; it answers the count it removed and no id, since the store keeps none, and fences each removal for options.Retention itself. */
+/* Admit counts concurrent sign-ins of one account in turn; it answers the removed count and no id, and fences each removal for options.Retention itself. */
 func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Admit"); nil != nilErr {
         return sessioncontract.AdmitResult{}, nilErr
@@ -671,7 +915,7 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
     }
 
     if "" == sessionId {
-        return sessioncontract.AdmitResult{}, exception.NewError("session id is required in admit session", nil, nil)
+        return sessioncontract.AdmitResult{}, exception.NewError("session id is required in admit session", nil, session.ErrSessionIdRequired)
     }
 
     if "" == account {
@@ -701,7 +945,7 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
     answer, admitErr := sessionAdmitScript.Exec(
         callContext,
         client,
-        []string{instance.sessionKey(sessionId), instance.accountKeyPrefix() + sessionKeyDigest(account)},
+        []string{instance.sessionKey(sessionId), instance.accountKeyPrefix() + sessionKeyDigest(account), instance.liveKey()},
         []string{
             sessionKeyDigest(sessionId),
             sessionKeyDigest(account),
@@ -710,6 +954,7 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
             instance.keyPrefix,
             instance.accountKeyPrefix(),
             instance.tombstoneKeyPrefix(),
+            instance.capArgument(),
         },
     ).ToArray()
     if nil != admitErr {
@@ -726,7 +971,7 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
     }
 
     if 0 == admitted {
-        return sessioncontract.AdmitResult{}, exception.NewError("the session admitted is not stored", nil, nil)
+        return sessioncontract.AdmitResult{}, exception.NewError("the session admitted is not stored", nil, session.ErrAdmittedSessionNotStored)
     }
 
     evicted, evictedErr := answer[1].AsInt64()
@@ -746,13 +991,12 @@ func (instance *SessionStorage) CloseWithContext(closeContext context.Context) e
 
 func (instance *SessionStorage) refuseClosed() error {
     if true == instance.closed.Load() {
-        return exception.NewError("session storage is closed", nil, nil)
+        return exception.NewError("session storage is closed", nil, session.ErrStorageClosed)
     }
 
     return nil
 }
 
-/* the wait for a lazy dial and the round trip share one CallTimeout */
 func (instance *SessionStorage) clientWithin(runtimeInstance containercontract.Runtime, door string) (context.Context, rueidis.Client, context.CancelFunc, error) {
     parentContext := runtimeInstance.Context()
     callContext, cancel := context.WithTimeout(parentContext, instance.callTimeout)
@@ -805,11 +1049,24 @@ func (instance *SessionStorage) accountKeyPrefix() string {
     return instance.keyPrefix + sessionStorageAccountSegment
 }
 
+func (instance *SessionStorage) liveKey() string {
+    return instance.keyPrefix + sessionStorageLiveSegment
+}
+
+func (instance *SessionStorage) liveCursorKey() string {
+    return instance.keyPrefix + sessionStorageLiveCursorSegment
+}
+
+/* "0" is an unlimited cap: the scripts then keep no live set */
+func (instance *SessionStorage) capArgument() string {
+    return strconv.Itoa(instance.maxSessions)
+}
+
 func (instance *SessionStorage) tombstoneKeyPrefix() string {
     return instance.keyPrefix + sessionStorageTombstoneSegment
 }
 
-/* the store sees a bearer id and an account only as their digests, in a key, a field and a script argument alike */
+/* a bearer id and an account reach the store only as their digests */
 func sessionKeyDigest(value string) string {
     sum := sha256.Sum256([]byte(value))
 
@@ -825,7 +1082,7 @@ func sessionScriptMilliseconds(expiry time.Duration) string {
     return strconv.FormatInt(max(expiry.Milliseconds(), 1), 10)
 }
 
-func warnOfUnboundedSessionTtl(resolver containercontract.Resolver, logger loggingcontract.Logger) {
+func warnOfUnboundedSessionTtl(resolver containercontract.Resolver, logger loggingcontract.Logger, maxSessions int) {
     if nil == logger {
         return
     }
@@ -839,7 +1096,20 @@ func warnOfUnboundedSessionTtl(resolver containercontract.Resolver, logger loggi
         return
     }
 
-    logger.Warning(sessionUnboundedTtlWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: SessionUnboundedTtlBootWarningName, "configurationKey": config.HttpSessionTtlKey})
+    if 0 == maxSessions {
+        logger.Warning(sessionUnboundedTtlWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: SessionUnboundedTtlBootWarningName, "configurationKey": config.HttpSessionTtlKey})
+
+        return
+    }
+
+    logger.Warning(
+        sessionUnboundedTtlOnBoundedStorageWarningMessage,
+        loggingcontract.Context{
+            applicationcontract.BootWarningContextKey: SessionUnboundedTtlBootWarningName,
+            "configurationKey":                        config.HttpSessionTtlKey,
+            "maxSessions":                             maxSessions,
+        },
+    )
 }
 
 /* hasHashTag follows the cluster's rule: the first "{" followed, later, by a "}" with at least one byte between them */

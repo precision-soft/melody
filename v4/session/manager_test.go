@@ -5409,3 +5409,114 @@ func TestManager_TouchSession_ACopyHeldPastItsClampedEndWritesNothingWhenTheShor
         t.Fatalf("expected a touch at the clamped end to write nothing, got %t %v", wrote, touchErr)
     }
 }
+
+func newCappedManager(t *testing.T) *Manager {
+    t.Helper()
+
+    return NewManager(NewInMemoryStorage(InMemoryStorageConfig{MaxSessions: bound.Of(1)}), ManagerConfig{OwnsStorage: true})
+}
+
+func savedCappedSession(t *testing.T, manager *Manager) sessioncontract.Session {
+    t.Helper()
+
+    sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
+    sessionInstance.Set("user", "signed-in")
+    if saveErr := manager.SaveSession(sessionRuntime(), sessionInstance); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    return sessionInstance
+}
+
+func requireVisitorRefusedAsFull(t *testing.T, manager *Manager, expectedRefused bool) {
+    t.Helper()
+
+    visitor := mustSession(manager.NewSession(sessionRuntime()))
+    visitor.Set("visit", true)
+    saveErr := manager.SaveSession(sessionRuntime(), visitor)
+    if expectedRefused != errors.Is(saveErr, ErrStorageFull) || (false == expectedRefused && nil != saveErr) {
+        t.Fatalf("expected a visitor refused as full %t, got %v", expectedRefused, saveErr)
+    }
+}
+
+func TestManager_RegenerateSession_KeepsThePlaceOfTheRotatedSessionFromAVisitor(t *testing.T) {
+    manager := newCappedManager(t)
+    stored := savedCappedSession(t, manager)
+
+    rotated := mustSession(manager.RegenerateSession(sessionRuntime(), stored))
+    if false == HoldsReservedPlace(rotated) {
+        t.Fatalf("expected the rotated session to hold the place reserved for it")
+    }
+
+    requireVisitorRefusedAsFull(t, manager, true)
+
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil != saveErr {
+        t.Fatalf("expected the rotated session saved in the place reserved for it, got %v", saveErr)
+    }
+
+    if true == HoldsReservedPlace(rotated) {
+        t.Fatalf("expected a saved session to hold no reserved place")
+    }
+}
+
+func TestManager_RegenerateSession_ASessionRotatedTwiceIsNeverRefusedAsFull(t *testing.T) {
+    manager := newCappedManager(t)
+    stored := savedCappedSession(t, manager)
+
+    firstRotation := mustSession(manager.RegenerateSession(sessionRuntime(), stored))
+    secondRotation := mustSession(manager.RegenerateSession(sessionRuntime(), firstRotation))
+
+    requireVisitorRefusedAsFull(t, manager, true)
+
+    if saveErr := manager.SaveSession(sessionRuntime(), secondRotation); nil != saveErr {
+        t.Fatalf("expected the session rotated twice saved, got %v", saveErr)
+    }
+
+    if _, held, _ := manager.storage.Load(sessionRuntime(), secondRotation.Id()); false == held {
+        t.Fatalf("expected the session rotated twice held")
+    }
+
+    requireVisitorRefusedAsFull(t, manager, true)
+}
+
+func TestManager_SaveSession_AClearedRotationFreesThePlaceReservedForIt(t *testing.T) {
+    manager := newCappedManager(t)
+    stored := savedCappedSession(t, manager)
+
+    rotated := mustSession(manager.RegenerateSession(sessionRuntime(), stored))
+    rotated.Clear()
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    requireVisitorRefusedAsFull(t, manager, false)
+}
+
+func TestManager_DeleteSession_OfARotationNeverSavedFreesThePlaceReservedForIt(t *testing.T) {
+    manager := newCappedManager(t)
+    stored := savedCappedSession(t, manager)
+
+    rotated := mustSession(manager.RegenerateSession(sessionRuntime(), stored))
+    if deleteErr := manager.DeleteSession(sessionRuntime(), rotated.Id()); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    requireVisitorRefusedAsFull(t, manager, false)
+}
+
+func TestManager_RegenerateSession_OfASessionNeverStoredReservesNoPlace(t *testing.T) {
+    manager := newCappedManager(t)
+
+    minted := mustSession(manager.NewSession(sessionRuntime()))
+    rotated := mustSession(manager.RegenerateSession(sessionRuntime(), minted))
+
+    if true == HoldsReservedPlace(rotated) || true == HoldsReservedPlace(minted) {
+        t.Fatalf("expected no reserved place for a session never stored")
+    }
+
+    if true == HoldsReservedPlace(&foreignSession{}) {
+        t.Fatalf("expected a foreign session to hold no reserved place")
+    }
+
+    requireVisitorRefusedAsFull(t, manager, false)
+}

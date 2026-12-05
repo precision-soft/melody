@@ -29,7 +29,6 @@ type serviceRegistrar interface {
     RegisterService(serviceName string, provider any, options containercontract.RegisterOptions)
 }
 
-/* registerConnectionService registers the factory of the Connection that owns the client, so the container's ordered teardown, which closes what answers CloseWithContext and was resolved at least once, closes the client. Every client-backed provider in this package resolves the connection, so the teardown closes the connection after them. */
 func registerConnectionService(
     registrar serviceRegistrar,
     connection func(resolver containercontract.Resolver) (*Connection, error),
@@ -42,7 +41,7 @@ func resolveConnection(resolver containercontract.Resolver) (*Connection, error)
     return container.FromResolver[*Connection](resolver.Runtime().Context(), resolver, ServiceConnection)
 }
 
-/* ConnectionMustFromRuntime answers the connection service resolved through the runtime's scope, which the package's constructors taking a *Connection are handed. */
+/* ConnectionMustFromRuntime answers the connection service resolved through the runtime's scope. */
 func ConnectionMustFromRuntime(runtimeInstance containercontract.Runtime) *Connection {
     return runtime.MustFromRuntime[*Connection](runtimeInstance, ServiceConnection)
 }
@@ -51,12 +50,12 @@ func ConnectionMustFromResolver(ctx context.Context, resolver containercontract.
     return container.MustFromResolver[*Connection](ctx, resolver, ServiceConnection)
 }
 
-/* ClientMustFromRuntime answers the client of the connection service resolved through the runtime's scope, dialling a lazy connection under the runtime's context; the connection keeps its lifecycle, and a failed dial panics with its error. */
+/* ClientMustFromRuntime answers the connection service's client, dialling a lazy connection under the runtime's context; a failed dial panics with its error. */
 func ClientMustFromRuntime(runtimeInstance containercontract.Runtime) rueidis.Client {
     return mustClient(runtime.MustFromRuntime[*Connection](runtimeInstance, ServiceConnection), runtimeInstance)
 }
 
-/* ClientMustFromResolver answers the client as ClientMustFromRuntime does, a lazy connection dialled under ctx over the resolver's runtime. */
+/* ClientMustFromResolver answers the client as ClientMustFromRuntime does, a lazy connection dialled under ctx. */
 func ClientMustFromResolver(ctx context.Context, resolver containercontract.Resolver) rueidis.Client {
     return mustClient(container.MustFromResolver[*Connection](ctx, resolver, ServiceConnection), runtime.WithContext(resolver.Runtime(), ctx))
 }
@@ -70,7 +69,7 @@ func mustClient(connection *Connection, runtimeInstance containercontract.Runtim
     return client
 }
 
-/* registerLockerService resolves the configuration at the call, so a configuration outside its rule fails the boot rather than the first resolve; the locker is built over the resolved connection. */
+/* the configuration is resolved here so a refused one fails the boot, not the first resolve */
 func registerLockerService(registrar serviceRegistrar, config LockerConfig) {
     callTimeout, keyPrefix := resolveLockerConfig(config)
 
@@ -88,7 +87,7 @@ func registerLockerService(registrar serviceRegistrar, config LockerConfig) {
     )
 }
 
-/* registerTokenStoreService resolves the configuration at the call, so a limit outside its rule fails the boot rather than the first resolve; the container's clock reaches a store whose config names none. */
+/* the configuration is resolved here so a refused one fails the boot, not the first resolve */
 func registerTokenStoreService(registrar serviceRegistrar, config TokenStoreConfig) {
     resolved, resolveErr := resolveTokenStoreConfig(config)
     if nil != resolveErr {
@@ -121,7 +120,7 @@ func registerTokenStoreService(registrar serviceRegistrar, config TokenStoreConf
     )
 }
 
-/* the configuration is resolved here so a refused one fails the boot, not the first resolve; the container's logger reaches a storage whose config names none */
+/* the configuration is resolved here so a refused one fails the boot, not the first resolve */
 func registerSessionStorageService(registrar serviceRegistrar, config SessionStorageConfig) {
     resolved, resolveErr := resolveSessionStorageConfig(config)
     if nil != resolveErr {
@@ -148,7 +147,7 @@ func registerSessionStorageService(registrar serviceRegistrar, config SessionSto
                 }
             }
 
-            warnOfUnboundedSessionTtl(resolver, storageConfig.logger)
+            warnOfUnboundedSessionTtl(resolver, storageConfig.logger, storageConfig.maxSessions)
 
             return newSessionStorageFromResolved(connection, storageConfig), nil
         },

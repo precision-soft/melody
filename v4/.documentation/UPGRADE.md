@@ -40,7 +40,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Symptom.** A request meeting a closed storage, or a storage of your own that does not mark its outages, answers `500` where it answered `503`; `exception.IsInfrastructureFailure` answers false on that error.
 
-**Remedy.** A storage of your own marks the errors of a store that could not answer with `exception.MarkInfrastructureFailure`, and leaves a deterministic refusal unmarked. The rule is the [`sessioncontract.Storage`](../session/contract/storage.go) contract's; the conformance table does not check it, since it cannot make your store fail.
+**Remedy.** A storage of your own marks the errors of a store that could not answer with `exception.MarkInfrastructureFailure`, and leaves a deterministic refusal unmarked. The rule is the [`sessioncontract.Storage`](../session/contract/storage.go) contract's; the conformance table, [`storagetest.Run`](../session/storagetest/storagetest.go), does not check it, since it cannot make your store fail.
 
 ### Security: `LoginInput.PreviousSessionId` is removed
 
@@ -121,7 +121,7 @@ default of both shipped backends' limit. The rueidis backend's `Clear` and `Clea
 
 **Symptom.** A manager, a storage or a configuration of your own no longer compiles until it declares the new method; a save whose session values carry `_ttl` is refused; a websocket client that read 1011 as a server failure now reads a 429 on a full hub and 1008 after an overflow.
 
-**Remedy.** Implement `SetSessionTtl` (the framework's manager is the reference), `Shorten` (the in-memory and file storages are the reference, and `TestStorage_Shorten_BringsALaterOrUnlimitedExpiryInAndNeverLengthensOrCreates` in `session/fixture_test.go` the behaviour: the expiry becomes the earlier of the stored one and now plus the ttl, an entry with no expiry included, the values untouched, a missing or lapsed entry never created), answer the storage's "wrote" from `TouchSession`, and `SessionMaxTtl` (absent when nothing is configured), rename an application value stored under `_ttl`, treat the 429 as a retry after a back-off and 1008 with `StreamOverflowCloseReason` as a reconnect. Nothing changes for a session until the application calls `SetSessionTtl` or `http.SetRequestSessionTtl` and configures a maximum.
+**Remedy.** Implement `SetSessionTtl` (the framework's manager is the reference), `Shorten` (the in-memory and file storages are the reference, and the shorten row of [`storagetest.Run`](../session/storagetest/storagetest.go) the behaviour: the expiry becomes the earlier of the stored one and now plus the ttl, an entry with no expiry included, the values untouched, a missing or lapsed entry never created), answer the storage's "wrote" from `TouchSession`, and `SessionMaxTtl` (absent when nothing is configured), rename an application value stored under `_ttl`, treat the 429 as a retry after a back-off and 1008 with `StreamOverflowCloseReason` as a reconnect. Nothing changes for a session until the application calls `SetSessionTtl` or `http.SetRequestSessionTtl` and configures a maximum.
 
 ### Session: the storage and the manager touch and admit, and an account holds ten sessions by default
 
@@ -130,7 +130,7 @@ default of both shipped backends' limit. The rueidis backend's `Clear` and `Clea
 
 **Symptom.** A storage, a manager or a configuration of your own no longer compiles until it declares the new methods; a call to `Delete` with two arguments does not compile. A save whose session values carry `_account` or `_admissionPending` is refused. `MELODY_HTTP_SESSION_TOUCH_INTERVAL` equal to the session ttl fails the boot. An eleventh sign-in of one account signs its oldest session out. A storage whose `Admit` fails answers every sign-in on a stateful firewall `503`.
 
-**Remedy.** Implement `Touch` and `Admit` (the in-memory and file storages are the reference, and the shared conformance table in `session/fixture_test.go` the behaviour), pass `sessioncontract.DeleteOptions{}` where nothing rotates, and keep the interval below the ttl, record an entry held under no account under `session.SavedAccount(values)` at `Save`, rename an application value stored under `_account` or `_admissionPending`, set `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT` to the count the application wants, or `unlimited` to keep every session as before. An application that capped sessions itself drops its own index.
+**Remedy.** Implement `Touch` and `Admit` (the in-memory and file storages are the reference, and the conformance table [`storagetest.Run`](../session/storagetest/storagetest.go), which a storage of your own runs in its tests, the behaviour), pass `sessioncontract.DeleteOptions{}` where nothing rotates, and keep the interval below the ttl, record an entry held under no account under `session.SavedAccount(values)` at `Save`, rename an application value stored under `_account` or `_admissionPending`, set `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT` to the count the application wants, or `unlimited` to keep every session as before. An application that capped sessions itself drops its own index.
 
 ### Config: `Parameter.String()` is removed, `Parameter.Text()` answers an error
 

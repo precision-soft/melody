@@ -253,3 +253,22 @@ func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kin
 func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
+
+func TestModule_TheSessionRoleCarriesMaxSessions(t *testing.T) {
+    sessionConfig := &SessionStorageConfig{MaxSessions: bound.Of(7)}
+    module := NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: sessionConfig})
+
+    sessionConfig.MaxSessions = bound.Of(9)
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    module.RegisterServices(&containerRegistrar{target: serviceContainer})
+
+    storage := container.MustFromResolver[sessioncontract.Storage](t.Context(), serviceContainer, session.ServiceSessionStorage).(*SessionStorage)
+    if 7 != storage.maxSessions {
+        t.Fatalf("expected the cap of the construction, got %d", storage.maxSessions)
+    }
+
+    expectPanicNamingField(t, "SessionStorageConfig.MaxSessions", func() {
+        NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: &SessionStorageConfig{MaxSessions: bound.Of(0)}}).RegisterServices(&spyServiceRegistrar{})
+    })
+}

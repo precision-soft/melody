@@ -914,18 +914,6 @@ func inMemoryStorageFactory(t *testing.T, clockInstance clockcontract.Clock) ses
     return NewInMemoryStorage(InMemoryStorageConfig{Clock: clockInstance})
 }
 
-func TestInMemoryStorage_EveryDoorRefusesAnAbsentRuntime(t *testing.T) {
-    assertEveryStorageDoorRefusesAnAbsentRuntimeFirst(t, inMemoryStorageFactory)
-}
-
-func TestInMemoryStorage_ADoneContextAnswersItsErrorBeforeTheStoreIsTouched(t *testing.T) {
-    assertStorageAnswersADoneContextBeforeTheStoreIsTouched(t, inMemoryStorageFactory)
-}
-
-func TestInMemoryStorage_TheArgumentsAreJudgedBeforeADoneContext(t *testing.T) {
-    assertStorageJudgesItsArgumentsBeforeADoneContext(t, inMemoryStorageFactory)
-}
-
 func TestInMemoryStorage_ADoneContextIsAnsweredBeforeTheFullStorage(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{MaxSessions: bound.Of(1)})
     defer func() {
@@ -939,18 +927,6 @@ func TestInMemoryStorage_ADoneContextIsAnsweredBeforeTheFullStorage(t *testing.T
     if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "second", map[string]any{}, bound.Of(time.Hour)); false == errors.Is(saveErr, context.Canceled) {
         t.Fatalf("expected the done context answered before the ceiling, got %v", saveErr)
     }
-}
-
-func TestInMemoryStorage_SaveRefusesAnAbsentTtlAndStoresNothing(t *testing.T) {
-    assertStorageRefusesAnAbsentTtlAndStoresNothing(t, inMemoryStorageFactory)
-}
-
-func TestInMemoryStorage_AnUnlimitedTtlNeverLapses(t *testing.T) {
-    assertStorageKeepsAnUnlimitedTtl(t, inMemoryStorageFactory)
-}
-
-func TestInMemoryStorage_SaveRefusesATtlBelowASecond(t *testing.T) {
-    assertStorageRefusesATtlBelowASecond(t, inMemoryStorageFactory)
 }
 
 func TestInMemoryStorage_ClearJudgesItsRuntimeAsTheContractDoorsDo(t *testing.T) {
@@ -983,10 +959,6 @@ func TestInMemoryStorage_ClearJudgesItsRuntimeAsTheContractDoorsDo(t *testing.T)
 
     closed := closedStorage(t, inMemoryStorageFactory).(*InMemoryStorage)
     requireErrorMessage(t, closed.Clear(sessionRuntimeUnder(cancelledContext())), "session storage is closed")
-}
-
-func TestInMemoryStorage_Touch_OnAMissingOrLapsedIdAnswersFalseAndCreatesNothing(t *testing.T) {
-    assertStorageTouchOnAMissingOrLapsedIdAnswersFalseAndCreatesNothing(t, inMemoryStorageFactory)
 }
 
 func TestInMemoryStorage_TheAccountIndexForgetsARemovedIdAndEmptiesOnClear(t *testing.T) {

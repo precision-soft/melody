@@ -14,6 +14,9 @@ type DeleteOptions struct {
     Rotated bool
 
     Retention bound.Duration
+
+    /* ReplacedBy is the id a rotation hands the entry's place to: a storage with a cap reserves the place for it in the same critical section that removes the entry, so its save is never refused as full; the reservation counts against the cap and lapses with the removed entry's expiry, or after Retention for an entry without one. A delete of an id that holds a reservation and no entry hands the place on to ReplacedBy, keeping its lapse, or frees it when ReplacedBy is empty. */
+    ReplacedBy string
 }
 
 /* AdmitOptions.Retention is how long a storage that fences writes across instances keeps refusing a write-back of an id the admission removed. */
@@ -30,7 +33,7 @@ type AdmitResult struct {
     EvictedIds []string
 }
 
-/* Storage keeps sessions and is safe for concurrent use: the manager serialises Save and Delete per id only, and Load runs unlocked. Every operation but CloseWithContext takes the runtime it runs under first and refuses, in order, a nil runtime, a typed nil or one carrying no context, a closed storage, a bad id or ttl (ResolveTtl), then a done context, before the store is touched. An operation the store could not answer returns an error marked with exception.MarkInfrastructureFailure, answered 503; every other error is a refusal, answered 500. */
+/* Storage keeps sessions and is safe for concurrent use: the manager serialises Save and Delete per id only, and Load runs unlocked. Every operation but CloseWithContext takes the runtime it runs under first and refuses, in order, a nil runtime, a typed nil or one carrying no context, a closed storage, a bad id or ttl (ResolveTtl), then a done context, before the store is touched; a closed storage carries session.ErrStorageClosed, an empty id session.ErrSessionIdRequired and an Admit of an id the storage does not hold session.ErrAdmittedSessionNotStored, each matched by errors.Is. An operation the store could not answer returns an error marked with exception.MarkInfrastructureFailure, answered 503; every other error is a refusal, answered 500. */
 type Storage interface {
     Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error)
 

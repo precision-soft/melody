@@ -1938,18 +1938,6 @@ func runEveryFileStorageForm(t *testing.T, assertion func(t *testing.T, factory 
     }
 }
 
-func TestFileStorage_EveryDoorRefusesAnAbsentRuntime(t *testing.T) {
-    runEveryFileStorageForm(t, assertEveryStorageDoorRefusesAnAbsentRuntimeFirst)
-}
-
-func TestFileStorage_ADoneContextAnswersItsErrorBeforeTheStoreIsTouched(t *testing.T) {
-    runEveryFileStorageForm(t, assertStorageAnswersADoneContextBeforeTheStoreIsTouched)
-}
-
-func TestFileStorage_TheArgumentsAreJudgedBeforeADoneContext(t *testing.T) {
-    runEveryFileStorageForm(t, assertStorageJudgesItsArgumentsBeforeADoneContext)
-}
-
 func TestFileStorage_ADoneContextIsAnsweredBeforeTheFullStorage(t *testing.T) {
     storage, storageErr := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{MaxSessions: bound.Of(1)})
     if nil != storageErr {
@@ -1966,18 +1954,6 @@ func TestFileStorage_ADoneContextIsAnsweredBeforeTheFullStorage(t *testing.T) {
     if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "second", map[string]any{}, bound.Of(time.Hour)); false == errors.Is(saveErr, context.Canceled) {
         t.Fatalf("expected the done context answered before the ceiling, got %v", saveErr)
     }
-}
-
-func TestFileStorage_SaveRefusesAnAbsentTtlAndStoresNothing(t *testing.T) {
-    runEveryFileStorageForm(t, assertStorageRefusesAnAbsentTtlAndStoresNothing)
-}
-
-func TestFileStorage_AnUnlimitedTtlNeverLapses(t *testing.T) {
-    runEveryFileStorageForm(t, assertStorageKeepsAnUnlimitedTtl)
-}
-
-func TestFileStorage_SaveRefusesATtlBelowASecond(t *testing.T) {
-    runEveryFileStorageForm(t, assertStorageRefusesATtlBelowASecond)
 }
 
 func TestFileStorage_AnUnlimitedTtlIsPersistedAsNoExpiry(t *testing.T) {
@@ -2208,10 +2184,6 @@ func TestNewFileStorage_LeavesANeighbouringStoragesTemporaryFiles(t *testing.T) 
             t.Fatalf("%s, a temporary file of another name's shape, was swept: %v", filepath.Base(neighbourPath), statErr)
         }
     }
-}
-
-func TestFileStorage_Touch_OnAMissingOrLapsedIdAnswersFalseAndCreatesNothing(t *testing.T) {
-    runEveryFileStorageForm(t, assertStorageTouchOnAMissingOrLapsedIdAnswersFalseAndCreatesNothing)
 }
 
 func TestFileStorage_TheAccountIndexSurvivesAReopenAndAReplay(t *testing.T) {

@@ -65,6 +65,7 @@ func NewInMemoryStorage(config InMemoryStorageConfig) *InMemoryStorage {
     storage := &InMemoryStorage{
         sessions:        make(map[string]inMemorySessionEntry),
         accountIndex:    newAccountIndex(),
+        reservation:     newPlaceReservation(),
         cleanupInterval: cleanupInterval.Value,
         maxSessions:     maxSessions,
         cleanupDone:     make(chan struct{}),
@@ -84,6 +85,7 @@ type InMemoryStorage struct {
     mutex           sync.RWMutex
     sessions        map[string]inMemorySessionEntry
     accountIndex    *accountIndex
+    reservation     *placeReservation
     closed          bool
     cleanupInterval time.Duration
     cleanupDone     chan struct{}
@@ -111,13 +113,13 @@ func (instance *InMemoryStorage) Load(runtimeInstance containercontract.Runtime,
     if true == instance.closed {
         instance.mutex.RUnlock()
 
-        return nil, false, exception.NewError("session storage is closed", nil, nil)
+        return nil, false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
         instance.mutex.RUnlock()
 
-        return nil, false, exception.NewError("session id is required in load session", nil, nil)
+        return nil, false, exception.NewError("session id is required in load session", nil, ErrSessionIdRequired)
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
@@ -166,11 +168,11 @@ func (instance *InMemoryStorage) Save(runtimeInstance containercontract.Runtime,
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return exception.NewError("session storage is closed", nil, nil)
+        return exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return exception.NewError("session id is required in save session", nil, nil)
+        return exception.NewError("session id is required in save session", nil, ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -206,6 +208,8 @@ func (instance *InMemoryStorage) Save(runtimeInstance containercontract.Runtime,
         }
     }
 
+    instance.reservation.release(sessionId)
+
     instance.sessions[sessionId] = inMemorySessionEntry{
         data:      copyValue,
         expiresAt: expiresAt,
@@ -230,15 +234,26 @@ func (instance *InMemoryStorage) Delete(runtimeInstance containercontract.Runtim
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return exception.NewError("session storage is closed", nil, nil)
+        return exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return exception.NewError("session id is required in delete session", nil, nil)
+        return exception.NewError("session id is required in delete session", nil, ErrSessionIdRequired)
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
         return doneErr
+    }
+
+    if false == instance.maxSessions.Unlimited {
+        now := instance.clock.Now()
+        if entry, exists := instance.sessions[sessionId]; false == exists {
+            instance.reservation.handOn(sessionId, options.ReplacedBy, now)
+        } else if nil == entry.expiresAt {
+            instance.reservation.reserve(options, time.Time{}, now)
+        } else if false == isLapsed(entry.expiresAt, now) {
+            instance.reservation.reserve(options, *entry.expiresAt, now)
+        }
     }
 
     instance.removeLocked(sessionId)
@@ -258,11 +273,11 @@ func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return false, exception.NewError("session storage is closed", nil, nil)
+        return false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return false, exception.NewError("session id is required in touch session", nil, nil)
+        return false, exception.NewError("session id is required in touch session", nil, ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -306,11 +321,11 @@ func (instance *InMemoryStorage) Shorten(runtimeInstance containercontract.Runti
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return false, exception.NewError("session storage is closed", nil, nil)
+        return false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return false, exception.NewError("session id is required in shorten session", nil, nil)
+        return false, exception.NewError("session id is required in shorten session", nil, ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -350,7 +365,7 @@ func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return sessioncontract.AdmitResult{}, exception.NewError("session storage is closed", nil, nil)
+        return sessioncontract.AdmitResult{}, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     keep, admissionErr := refuseAdmission(sessionId, account, options.Limit)
@@ -408,7 +423,7 @@ func (instance *InMemoryStorage) Clear(runtimeInstance containercontract.Runtime
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return exception.NewError("session storage is closed", nil, nil)
+        return exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
@@ -417,6 +432,7 @@ func (instance *InMemoryStorage) Clear(runtimeInstance containercontract.Runtime
 
     instance.sessions = make(map[string]inMemorySessionEntry)
     instance.accountIndex = newAccountIndex()
+    instance.reservation.clear()
 
     return nil
 }
@@ -496,7 +512,7 @@ func (instance *InMemoryStorage) cleanupExpired() {
 
 /* sweeps only once an entry can have lapsed, so a flood of refused saves does not walk the whole table each time */
 func (instance *InMemoryStorage) refuseNewSessionAtCeilingLocked(sessionId string) error {
-    if true == instance.maxSessions.Unlimited || len(instance.sessions) < instance.maxSessions.Value {
+    if true == instance.maxSessions.Unlimited || len(instance.sessions)+len(instance.reservation.expiryById) < instance.maxSessions.Value {
         return nil
     }
 
@@ -505,6 +521,9 @@ func (instance *InMemoryStorage) refuseNewSessionAtCeilingLocked(sessionId strin
     }
 
     now := instance.clock.Now()
+    if true == instance.reservation.holds(sessionId, now) {
+        return nil
+    }
     if false == instance.earliestExpiry.IsZero() && false == now.Before(instance.earliestExpiry) {
         instance.earliestExpiry = time.Time{}
 
@@ -525,7 +544,7 @@ func (instance *InMemoryStorage) refuseNewSessionAtCeilingLocked(sessionId strin
         }
     }
 
-    if len(instance.sessions) < instance.maxSessions.Value {
+    if len(instance.sessions)+instance.reservation.count(now) < instance.maxSessions.Value {
         return nil
     }
 

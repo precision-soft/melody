@@ -20,6 +20,8 @@ type Session struct {
     cleared  bool
     /* minted marks an id nothing is stored under yet: minted by the manager and never saved, so a rotation of it has no entry to remove and no copy to bury */
     minted bool
+    /* placeReserved marks a minted id a rotation's delete reserved a place for, so a second rotation hands the place on and a clear frees it */
+    placeReserved bool
     /* account is the manager's, persisted under SessionKeyAccount and never among the values */
     account       string
     admissionOwed bool
@@ -98,6 +100,16 @@ func AdmissionOwed(sessionInstance sessioncontract.Session) bool {
     return "" != concreteSession.accountOf() && true == concreteSession.recoversAdmission()
 }
 
+/* HoldsReservedPlace answers whether the session is one a rotation minted and reserved a capped storage's place for, never saved since, which a request ending without its save frees through Manager.DeleteSession; false for every other session, a decorator included. */
+func HoldsReservedPlace(sessionInstance sessioncontract.Session) bool {
+    concreteSession, isConcrete := sessionInstance.(*Session)
+    if false == isConcrete {
+        return false
+    }
+
+    return true == concreteSession.isMinted() && true == concreteSession.holdsReservedPlace()
+}
+
 func (instance *Session) isMinted() bool {
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
@@ -105,9 +117,17 @@ func (instance *Session) isMinted() bool {
     return instance.minted
 }
 
+func (instance *Session) holdsReservedPlace() bool {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.placeReserved
+}
+
 func (instance *Session) markStored() {
     instance.mutex.Lock()
     instance.minted = false
+    instance.placeReserved = false
     instance.mutex.Unlock()
 }
 

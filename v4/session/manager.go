@@ -35,6 +35,15 @@ var ErrSessionAbsoluteLifetimeReached = errors.New("session reached its absolute
 /* ErrStorageFull is the cause a storage's Save carries, marked with exception.MarkInfrastructureFailure, when the storage holds its MaxSessions and the id is new: the store cannot take the session now and can later. */
 var ErrStorageFull = errors.New("session storage is full")
 
+/* ErrStorageClosed is the cause every door of a closed storage carries. */
+var ErrStorageClosed = errors.New("session storage is closed")
+
+/* ErrSessionIdRequired is the cause a storage's door carries for an empty session id. */
+var ErrSessionIdRequired = errors.New("session id is required")
+
+/* ErrAdmittedSessionNotStored is the cause a storage's Admit carries for an id it does not hold, a lapsed one included. */
+var ErrAdmittedSessionNotStored = errors.New("the session admitted is not stored")
+
 /* a fixed number, since a map of locks would need a lock of its own to grow and prune */
 const sessionStripeCount = 256
 
@@ -603,7 +612,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
 
 /* endSessionAtRead removes and buries a session that is over, so a request holding a copy cannot write it back; a failed removal is a warning, since the read answers no session all the same and the next read tries again */
 func (instance *Manager) endSessionAtRead(runtimeInstance containercontract.Runtime, sessionId string, account string, message string) {
-    deleteErr := instance.deleteSessionRecordingCause(runtimeInstance, sessionId, false)
+    deleteErr := instance.deleteSessionRecordingCause(runtimeInstance, sessionId, "")
 
     logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
     if nil != loggerErr || true == exception.IsNil(logger) {
@@ -720,14 +729,17 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
         )
     }
 
-    /* a session this manager minted and never stored has no entry to remove and no copy to bury */
+    /* a session this manager minted and never stored has no entry to remove and no copy to bury, only the place a rotation reserved for it to hand on */
     concreteSession, isConcrete := sessionInstance.(*Session)
-    if false == isConcrete || false == concreteSession.isMinted() {
+    placeReserved := false
+    if false == isConcrete || false == concreteSession.isMinted() || true == concreteSession.holdsReservedPlace() {
         /* checked, removed and buried in one critical section, so a request that loaded it can neither write it back nor rotate it again */
-        deleteErr := instance.deleteSessionRecordingCause(runtimeInstance, previousId, true)
+        deleteErr := instance.deleteSessionRecordingCause(runtimeInstance, previousId, rotatedId)
         if nil != deleteErr {
             return nil, deleteErr
         }
+
+        placeReserved = true
     }
 
     /* latched cleared only once the entry is gone, so a failed delete leaves a usable session */
@@ -740,6 +752,7 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
         modified:      true,
         cleared:       false,
         minted:        true,
+        placeReserved: placeReserved,
         account:       account,
         admissionOwed: "" != account,
         ttl:           ttl,
@@ -773,8 +786,8 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
     values, sessionModified, sessionCleared := Snapshot(sessionInstance)
 
     if true == sessionCleared {
-        /* a session this manager minted and never stored has no entry to remove and no copy to bury */
-        if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete && true == concreteSession.isMinted() {
+        /* a session this manager minted and never stored has no entry to remove and no copy to bury, only a reserved place to free */
+        if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete && true == concreteSession.isMinted() && false == concreteSession.holdsReservedPlace() {
             return nil
         }
 
@@ -1165,11 +1178,13 @@ func (instance *Manager) DeleteSession(runtimeInstance containercontract.Runtime
         return nilErr
     }
 
-    return instance.deleteSessionRecordingCause(runtimeInstance, sessionId, false)
+    return instance.deleteSessionRecordingCause(runtimeInstance, sessionId, "")
 }
 
-func (instance *Manager) deleteSessionRecordingCause(runtimeInstance containercontract.Runtime, sessionId string, rotated bool) error {
+/* a rotation names the id it hands the place to, so a capped storage reserves the place for it */
+func (instance *Manager) deleteSessionRecordingCause(runtimeInstance containercontract.Runtime, sessionId string, replacedBy string) error {
     ctx := runtimeInstance.Context()
+    rotated := "" != replacedBy
 
     if false == isValidSessionId(sessionId) {
         return exception.NewError(
@@ -1199,7 +1214,7 @@ func (instance *Manager) deleteSessionRecordingCause(runtimeInstance containerco
         }
     }
 
-    return instance.removeAndBuryLocked(runtimeInstance, sessionId, rotated)
+    return instance.removeAndBuryLocked(runtimeInstance, sessionId, replacedBy)
 }
 
 /* endSessionAtSave asks the tombstone first, so a copy of an id a rotation retired answers rotated and its burial keeps that cause; any other buried id is past its lifetime all the same, so every later stale copy is answered as the first */
@@ -1218,7 +1233,7 @@ func (instance *Manager) endSessionAtSave(runtimeInstance containercontract.Runt
         return lifetimeReachedAtSave(sessionId)
     }
 
-    if deleteErr := instance.removeAndBuryLocked(runtimeInstance, sessionId, false); nil != deleteErr {
+    if deleteErr := instance.removeAndBuryLocked(runtimeInstance, sessionId, ""); nil != deleteErr {
         return deleteErr
     }
 
@@ -1236,8 +1251,9 @@ func lifetimeReachedAtSave(sessionId string) error {
 }
 
 /* the session lock is held */
-func (instance *Manager) removeAndBuryLocked(runtimeInstance containercontract.Runtime, sessionId string, rotated bool) error {
-    deleteErr := instance.storage.Delete(runtimeInstance, sessionId, sessioncontract.DeleteOptions{Rotated: rotated, Retention: bound.Of(instance.tombstoneRetention)})
+func (instance *Manager) removeAndBuryLocked(runtimeInstance containercontract.Runtime, sessionId string, replacedBy string) error {
+    rotated := "" != replacedBy
+    deleteErr := instance.storage.Delete(runtimeInstance, sessionId, sessioncontract.DeleteOptions{Rotated: rotated, ReplacedBy: replacedBy, Retention: bound.Of(instance.tombstoneRetention)})
 
     /* a burial over a surviving entry would read as a logout on the next save, so a failed removal is buried only when a fresh read says the entry went */
     removed := nil == deleteErr

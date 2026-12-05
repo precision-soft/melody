@@ -8,18 +8,23 @@ import (
     "encoding/hex"
     "errors"
     "fmt"
+    "math"
     "net"
     "os"
     "slices"
+    "strconv"
     "strings"
     "sync"
+    "sync/atomic"
     "testing"
     "time"
 
     redisclient "github.com/redis/rueidis"
 
+    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -28,6 +33,7 @@ import (
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     "github.com/precision-soft/melody/v4/session"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
+    "github.com/precision-soft/melody/v4/session/storagetest"
 )
 
 const sessionStorageTestId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -102,9 +108,17 @@ func liveSessionStorage(t *testing.T, client redisclient.Client, prefix string) 
     return NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix})
 }
 
-/* one script, so every key ages from the same frozen instant and an index keeps its equality with its longest-lived entry */
+/* one script, so every key ages from the same frozen instant */
 var ageSessionKeysScript = redisclient.NewLuaScript(`
 for _, key in ipairs(KEYS) do
+    if key == ARGV[2] then
+        local entries = redis.call("zrange", key, 0, -1, "WITHSCORES")
+        for index = 1, #entries, 2 do
+            if entries[index + 1] ~= "inf" then
+                redis.call("zadd", key, tonumber(entries[index + 1]) - tonumber(ARGV[1]), entries[index])
+            end
+        end
+    end
     local remaining = redis.call("pttl", key)
     if remaining >= 0 then
         local aged = remaining - tonumber(ARGV[1])
@@ -126,7 +140,7 @@ func ageSessionKeys(t *testing.T, client redisclient.Client, prefix string, elap
         return
     }
 
-    if ageErr := ageSessionKeysScript.Exec(context.Background(), client, keys, []string{fmt.Sprint(elapsed.Milliseconds())}).Error(); nil != ageErr {
+    if ageErr := ageSessionKeysScript.Exec(context.Background(), client, keys, []string{fmt.Sprint(elapsed.Milliseconds()), prefix + sessionStorageLiveSegment}).Error(); nil != ageErr {
         t.Fatalf("could not age the keys: %v", ageErr)
     }
 }
@@ -601,8 +615,8 @@ func TestSessionStorage_TheStoreNeitherHoldsNorReceivesASessionId(t *testing.T) 
     }
 
     keys := sessionKeysUnder(t, inspector, prefix)
-    if 4 != len(keys) {
-        t.Fatalf("expected an entry, an index and two fences, got %v", keys)
+    if 5 != len(keys) {
+        t.Fatalf("expected an entry, an index, two fences and the live set, got %v", keys)
     }
 
     for _, key := range keys {
@@ -647,8 +661,8 @@ func TestSessionStorage_TheKeyNeverCarriesTheSessionId(t *testing.T) {
     mustAdmitSession(t, storage, "second-identifier", "account-name", bound.Of(1))
 
     keys := sessionKeysUnder(t, client, prefix)
-    if 3 != len(keys) {
-        t.Fatalf("expected an entry, an index and a tombstone, got %v", keys)
+    if 4 != len(keys) {
+        t.Fatalf("expected an entry, an index, a tombstone and the live set, got %v", keys)
     }
 
     for _, key := range keys {
@@ -1077,52 +1091,6 @@ func TestSessionStorage_Save_ALapsedEntrySavedAgainIsCountedUnderTheAccountItsVa
     requireSessionsHeld(t, storage, map[string]bool{"first": false, "second": true})
 }
 
-func TestSessionStorage_Save_ALapsedEntrySavedAgainIsTheNewestOfItsAccount(t *testing.T) {
-    client := liveSessionClient(t)
-    prefix := liveSessionPrefix(t, client)
-    storage := liveSessionStorage(t, client, prefix)
-
-    mustSaveSession(t, storage, "lapsing", bound.Of(time.Minute))
-    mustSaveSession(t, storage, "kept", bound.Of(time.Hour))
-    mustAdmitSession(t, storage, "lapsing", "account", bound.Of(3))
-    mustAdmitSession(t, storage, "kept", "account", bound.Of(3))
-
-    ageSessionKeys(t, client, prefix, 2*time.Minute)
-
-    if saveErr := storage.Save(sessionStorageRuntime(), "lapsing", map[string]any{session.SessionKeyAccount: "account"}, bound.Of(time.Hour)); nil != saveErr {
-        t.Fatalf("unexpected save error: %v", saveErr)
-    }
-
-    mustSaveSession(t, storage, "newest", bound.Of(time.Hour))
-
-    if evicted := mustAdmitSession(t, storage, "newest", "account", bound.Of(2)); 1 != evicted {
-        t.Fatalf("expected one eviction, got %d", evicted)
-    }
-
-    requireSessionsHeld(t, storage, map[string]bool{"lapsing": true, "kept": false, "newest": true})
-}
-
-func TestSessionStorage_Save_TheSaveBeforeAnAdmissionLeavesTheEntryOutOfTheIndex(t *testing.T) {
-    client := liveSessionClient(t)
-    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
-
-    if saveErr := storage.Save(sessionStorageRuntime(), "pending", map[string]any{session.SessionKeyAccount: "account", session.SessionKeyAdmissionPending: true}, bound.Of(time.Hour)); nil != saveErr {
-        t.Fatalf("unexpected save error: %v", saveErr)
-    }
-
-    mustSaveSession(t, storage, "admitted", bound.Of(time.Hour))
-
-    if evicted := mustAdmitSession(t, storage, "admitted", "account", bound.Of(1)); 0 != evicted {
-        t.Fatalf("expected an entry whose admission is pending to hold no place, got %d evicted", evicted)
-    }
-
-    if evicted := mustAdmitSession(t, storage, "pending", "account", bound.Of(1)); 1 != evicted {
-        t.Fatalf("expected the pending entry's own admission to count it, got %d evicted", evicted)
-    }
-
-    requireSessionsHeld(t, storage, map[string]bool{"pending": true, "admitted": false})
-}
-
 type clusterModeClient struct {
     redisclient.Client
 }
@@ -1281,315 +1249,23 @@ func TestSessionStorage_TheIndexExpiryIgnoresAMemberHeldUnderAnotherAccount(t *t
     requireIndexExpiry(t, client, storage, "second", 119*time.Minute, 2*time.Hour, "the moved id's own index")
 }
 
-func TestSessionStorage_TheSharedStorageConformanceTable(t *testing.T) {
+func TestSessionStorage_PassesTheStorageConformanceTable(t *testing.T) {
     client := liveSessionClient(t)
 
-    fresh := func(t *testing.T) (*SessionStorage, func(elapsed time.Duration)) {
-        prefix := liveSessionPrefix(t, client)
+    storagetest.Run(
+        t,
+        func(t *testing.T, options storagetest.FactoryOptions) storagetest.Harness {
+            prefix := liveSessionPrefix(t, client)
+            storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxSessions: options.MaxSessions})
+            t.Cleanup(func() { _ = storage.CloseWithContext(context.Background()) })
 
-        return liveSessionStorage(t, client, prefix), func(elapsed time.Duration) {
-            ageSessionKeys(t, client, prefix, elapsed)
-        }
-    }
-
-    t.Run("past the limit removes the account's oldest and answers them", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        for _, sessionId := range []string{"first", "second", "third"} {
-            mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
-        }
-
-        mustAdmitSession(t, storage, "first", "account", bound.Of(2))
-        mustAdmitSession(t, storage, "second", "account", bound.Of(2))
-
-        if evicted := mustAdmitSession(t, storage, "third", "account", bound.Of(2)); 1 != evicted {
-            t.Fatalf("expected the oldest evicted, got %v", evicted)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{"first": false})
-
-        requireSessionsHeld(t, storage, map[string]bool{"first": false, "second": true, "third": true})
-    })
-
-    t.Run("forgets lapsed and deleted sessions before counting", func(t *testing.T) {
-        storage, age := fresh(t)
-
-        mustSaveSession(t, storage, "lapsing", bound.Of(time.Minute))
-        mustSaveSession(t, storage, "deleted", bound.Of(time.Hour))
-        mustSaveSession(t, storage, "kept", bound.Of(time.Hour))
-
-        for _, sessionId := range []string{"lapsing", "deleted", "kept"} {
-            mustAdmitSession(t, storage, sessionId, "account", bound.Of(3))
-        }
-
-        if deleteErr := storage.Delete(sessionStorageRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
-            t.Fatalf("unexpected delete error: %v", deleteErr)
-        }
-
-        age(2 * time.Minute)
-
-        mustSaveSession(t, storage, "newest", bound.Of(time.Hour))
-
-        if evicted := mustAdmitSession(t, storage, "newest", "account", bound.Of(2)); 0 != evicted {
-            t.Fatalf("expected the lapsed and the deleted sessions to hold no place, got %v evicted", evicted)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{"kept": true, "newest": true})
-    })
-
-    t.Run("is idempotent for a pair already recorded", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        mustSaveSession(t, storage, "first", bound.Of(time.Hour))
-        mustSaveSession(t, storage, "second", bound.Of(time.Hour))
-        mustAdmitSession(t, storage, "first", "account", bound.Of(2))
-        mustAdmitSession(t, storage, "second", "account", bound.Of(2))
-
-        if evicted := mustAdmitSession(t, storage, "first", "account", bound.Of(2)); 0 != evicted {
-            t.Fatalf("expected a second admission of a recorded pair to evict nothing, got %v", evicted)
-        }
-
-        mustSaveSession(t, storage, "third", bound.Of(time.Hour))
-
-        if evicted := mustAdmitSession(t, storage, "third", "account", bound.Of(2)); 1 != evicted {
-            t.Fatalf("expected the second admission to keep the first's place in the order, got %v", evicted)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{"first": false})
-    })
-
-    t.Run("refuses an empty account an unknown id and an absent limit", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        mustSaveSession(t, storage, "stored", bound.Of(time.Hour))
-
-        if _, admitErr := storage.Admit(sessionStorageRuntime(), "stored", "", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr {
-            t.Fatal("expected an empty account refused")
-        }
-
-        if _, admitErr := storage.Admit(sessionStorageRuntime(), "unknown", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr || "the session admitted is not stored" != admitErr.Error() {
-            t.Fatalf("expected an unknown id refused, got %v", admitErr)
-        }
-
-        if _, admitErr := storage.Admit(sessionStorageRuntime(), "stored", "account", sessioncontract.AdmitOptions{Limit: bound.Count{}}); nil == admitErr {
-            t.Fatal("expected an absent limit refused")
-        }
-
-        if _, admitErr := storage.Admit(sessionStorageRuntime(), "stored", "account", sessioncontract.AdmitOptions{Limit: bound.Of(0)}); nil == admitErr {
-            t.Fatal("expected a limit below one refused")
-        }
-    })
-
-    t.Run("unlimited records and evicts nothing", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        for index := range 5 {
-            sessionId := fmt.Sprintf("held-%d", index)
-            mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
-
-            if evicted := mustAdmitSession(t, storage, sessionId, "account", bound.UnlimitedCount()); 0 != evicted {
-                t.Fatalf("expected no eviction under no limit, got %v", evicted)
+            return storagetest.Harness{
+                Storage: storage,
+                Advance: func(elapsed time.Duration) { ageSessionKeys(t, client, prefix, elapsed) },
             }
-        }
-
-        mustSaveSession(t, storage, "capped", bound.Of(time.Hour))
-
-        if evicted := mustAdmitSession(t, storage, "capped", "account", bound.Of(2)); 4 != evicted {
-            t.Fatalf("expected the five recorded under no limit to count, got %v evicted", evicted)
-        }
-    })
-
-    t.Run("save keeps the account an entry was admitted under", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        mustSaveSession(t, storage, "first", bound.Of(time.Hour))
-        mustAdmitSession(t, storage, "first", "account", bound.Of(1))
-        mustSaveSession(t, storage, "first", bound.Of(time.Hour))
-        mustSaveSession(t, storage, "second", bound.Of(time.Hour))
-
-        if evicted := mustAdmitSession(t, storage, "second", "account", bound.Of(1)); 1 != evicted {
-            t.Fatalf("expected the saved-again entry to keep its account, got %v evicted", evicted)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{"first": false})
-    })
-
-    t.Run("another account's sessions are not counted", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        mustSaveSession(t, storage, "other", bound.Of(time.Hour))
-        mustSaveSession(t, storage, "mine", bound.Of(time.Hour))
-        mustAdmitSession(t, storage, "other", "other-account", bound.Of(1))
-
-        if evicted := mustAdmitSession(t, storage, "mine", "account", bound.Of(1)); 0 != evicted {
-            t.Fatalf("expected another account's session not counted, got %v", evicted)
-        }
-    })
-
-    t.Run("touch on a missing or lapsed id answers false and creates nothing", func(t *testing.T) {
-        storage, age := fresh(t)
-
-        if touched, touchErr := storage.Touch(sessionStorageRuntime(), "missing", bound.Of(time.Hour), time.Minute); nil != touchErr || true == touched {
-            t.Fatalf("expected a missing id answered false, got %t %v", touched, touchErr)
-        }
-
-        mustSaveSession(t, storage, "lapsing", bound.Of(time.Minute))
-        age(time.Minute)
-
-        if touched, touchErr := storage.Touch(sessionStorageRuntime(), "lapsing", bound.Of(time.Hour), time.Second); nil != touchErr || true == touched {
-            t.Fatalf("expected a lapsed id answered false, got %t %v", touched, touchErr)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{"missing": false, "lapsing": false})
-    })
-
-    t.Run("touch moves the expiry only past the interval", func(t *testing.T) {
-        storage, age := fresh(t)
-
-        mustSaveSession(t, storage, "read", bound.Of(time.Hour))
-        age(10 * time.Minute)
-
-        if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || true == touched {
-            t.Fatalf("expected no write within the interval, got %t %v", touched, touchErr)
-        }
-
-        age(25 * time.Minute)
-
-        if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || false == touched {
-            t.Fatalf("expected a write past the interval, got %t %v", touched, touchErr)
-        }
-
-        age(50 * time.Minute)
-        requireSessionsHeld(t, storage, map[string]bool{"read": true})
-
-        age(10 * time.Minute)
-        requireSessionsHeld(t, storage, map[string]bool{"read": false})
-    })
-
-    t.Run("touch has nothing to move under an unlimited ttl", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        mustSaveSession(t, storage, "read", bound.Of(time.Hour))
-
-        if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.UnlimitedDuration(), 0); nil != touchErr || true == touched {
-            t.Fatalf("expected nothing moved under an unlimited ttl, got %t %v", touched, touchErr)
-        }
-
-        if _, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(time.Hour), -time.Second); nil == touchErr {
-            t.Fatal("expected a negative interval refused")
-        }
-    })
-
-    t.Run("admit refuses a lapsed id", func(t *testing.T) {
-        storage, age := fresh(t)
-
-        mustSaveSession(t, storage, "lapsing", bound.Of(time.Minute))
-        age(time.Minute)
-
-        if _, admitErr := storage.Admit(sessionStorageRuntime(), "lapsing", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil == admitErr || "the session admitted is not stored" != admitErr.Error() {
-            t.Fatalf("expected a lapsed id refused, got %v", admitErr)
-        }
-    })
-
-    t.Run("a lapsed entry no write removed holds no place", func(t *testing.T) {
-        storage, age := fresh(t)
-
-        mustSaveSession(t, storage, "lapsing", bound.Of(time.Minute))
-        mustSaveSession(t, storage, "kept", bound.Of(time.Hour))
-        mustSaveSession(t, storage, "newest", bound.Of(time.Hour))
-        mustAdmitSession(t, storage, "lapsing", "account", bound.Of(3))
-        mustAdmitSession(t, storage, "kept", "account", bound.Of(3))
-
-        age(2 * time.Minute)
-
-        if evicted := mustAdmitSession(t, storage, "newest", "account", bound.Of(2)); 0 != evicted {
-            t.Fatalf("expected the lapsed entry to hold no place, got %v evicted", evicted)
-        }
-    })
-
-    t.Run("keeps the order of admissions under a clock that does not move", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        for _, sessionId := range []string{"c-oldest", "b-middle", "a-newest"} {
-            mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
-        }
-
-        mustAdmitSession(t, storage, "c-oldest", "account", bound.Of(2))
-        mustAdmitSession(t, storage, "b-middle", "account", bound.Of(2))
-
-        if evicted := mustAdmitSession(t, storage, "a-newest", "account", bound.Of(2)); 1 != evicted {
-            t.Fatalf("expected the first admitted evicted, got %v", evicted)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{"c-oldest": false})
-    })
-
-    t.Run("never evicts the id being admitted past a lowered limit", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        for _, sessionId := range []string{"first", "second", "third"} {
-            mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
-            mustAdmitSession(t, storage, sessionId, "account", bound.Of(3))
-        }
-
-        if evicted := mustAdmitSession(t, storage, "first", "account", bound.Of(2)); 1 != evicted {
-            t.Fatalf("expected the oldest other than the admitted id evicted, got %v", evicted)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{"second": false})
-
-        requireSessionsHeld(t, storage, map[string]bool{"first": true, "second": false, "third": true})
-    })
-
-    t.Run("a delete under a done context leaves the entry", func(t *testing.T) {
-        storage, _ := fresh(t)
-
-        mustSaveSession(t, storage, sessionStorageTestId, bound.Of(time.Hour))
-
-        if deleteErr := storage.Delete(cancelledSessionStorageRuntime(), sessionStorageTestId, sessioncontract.DeleteOptions{}); false == errors.Is(deleteErr, context.Canceled) {
-            t.Fatalf("expected the context error, got %v", deleteErr)
-        }
-
-        requireSessionsHeld(t, storage, map[string]bool{sessionStorageTestId: true})
-    })
-
-    t.Run("shorten brings a later or unlimited expiry in and never lengthens or creates", func(t *testing.T) {
-        storage, age := fresh(t)
-
-        mustSaveSession(t, storage, "later", bound.Of(720*time.Hour))
-        mustAdmitSession(t, storage, "later", "account", bound.Of(3))
-        mustSaveSession(t, storage, "unlimited", bound.UnlimitedDuration())
-        mustSaveSession(t, storage, "earlier", bound.Of(time.Hour))
-        mustSaveSession(t, storage, "deleted", bound.Of(720*time.Hour))
-        if deleteErr := storage.Delete(sessionStorageRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
-            t.Fatalf("unexpected delete error: %v", deleteErr)
-        }
-
-        for sessionId, expected := range map[string]bool{"later": true, "unlimited": true, "earlier": false, "deleted": false, "missing": false} {
-            if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), sessionId, bound.Of(48*time.Hour)); nil != shortenErr || expected != shortened {
-                t.Fatalf("expected %s shortened %t, got %t %v", sessionId, expected, shortened, shortenErr)
-            }
-        }
-
-        if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "later", bound.Of(48*time.Hour)); nil != shortenErr || true == shortened {
-            t.Fatalf("expected a second shorten to the same end to write nothing, got %t %v", shortened, shortenErr)
-        }
-
-        requireSessionKeyExpiry(t, client, storage, "later", 47*time.Hour, 48*time.Hour, "the shortened key")
-        requireIndexExpiry(t, client, storage, "account", 47*time.Hour, 48*time.Hour, "the index of the shortened key")
-
-        if values, exists, loadErr := storage.Load(sessionStorageRuntime(), "later"); nil != loadErr || false == exists || "later" != values["id"] {
-            t.Fatalf("expected the values left as stored, got %v %t %v", values, exists, loadErr)
-        }
-
-        age(time.Hour + time.Second)
-
-        requireSessionsHeld(t, storage, map[string]bool{"later": true, "unlimited": true, "earlier": false, "deleted": false, "missing": false})
-
-        age(47 * time.Hour)
-
-        requireSessionsHeld(t, storage, map[string]bool{"later": false, "unlimited": false})
-    })
+        },
+        storagetest.Config{EvictedIdsUnnamed: true},
+    )
 }
 
 func TestSessionStorage_TwoInstancesShareTheSessionAndTheSignOutFence(t *testing.T) {
@@ -1997,4 +1673,744 @@ func TestSessionStorage_ATouchNeverUndoesTheShortenOfALoweredMaximum(t *testing.
     }
 
     requireSessionKeyExpiry(t, client, storage, minted.Id(), 7*time.Hour+59*time.Minute, 8*time.Hour, "a touch after the shorten")
+}
+
+func cappedSessionStorage(t *testing.T, client redisclient.Client, prefix string, maxSessions bound.Count) *SessionStorage {
+    t.Helper()
+
+    return NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxSessions: maxSessions})
+}
+
+func liveSetCount(t *testing.T, client redisclient.Client, prefix string) int64 {
+    t.Helper()
+
+    count, countErr := client.Do(context.Background(), client.B().Zcard().Key(prefix+sessionStorageLiveSegment).Build()).AsInt64()
+    if nil != countErr {
+        t.Fatalf("could not count the live set: %v", countErr)
+    }
+
+    return count
+}
+
+func requireStorageFull(t *testing.T, storage sessioncontract.Storage, sessionId string) {
+    t.Helper()
+
+    saveErr := storage.Save(sessionStorageRuntime(), sessionId, map[string]any{"id": sessionId}, bound.Of(time.Hour))
+    if false == exception.ChainIs(saveErr, session.ErrStorageFull) || false == exception.IsInfrastructureFailure(saveErr) {
+        t.Fatalf("expected %s refused with session.ErrStorageFull marked, got %v", sessionId, saveErr)
+    }
+
+    if "SessionStorageConfig.MaxSessions" != exception.LogContext(saveErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected the refusal to name SessionStorageConfig.MaxSessions, got %v", exception.LogContext(saveErr, exception.LogContextOptions{}))
+    }
+}
+
+func deleteSessionKey(t *testing.T, client redisclient.Client, prefix string, sessionId string) {
+    t.Helper()
+
+    if deleteErr := client.Do(context.Background(), client.B().Del().Key(prefix+sessionKeyDigest(sessionId)).Build()).Error(); nil != deleteErr {
+        t.Fatalf("could not delete the key of %s: %v", sessionId, deleteErr)
+    }
+}
+
+func TestSessionStorage_AtMaxSessionsTwoInstancesNeverHoldOneMoreThanTheCap(t *testing.T) {
+    prefixClient := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, prefixClient)
+
+    instances := []*SessionStorage{
+        cappedSessionStorage(t, liveSessionClient(t), prefix, bound.Of(50)),
+        cappedSessionStorage(t, liveSessionClient(t), prefix, bound.Of(50)),
+    }
+
+    var stored atomic.Int64
+    var refused atomic.Int64
+    var unexpected atomic.Int64
+    var waitGroup sync.WaitGroup
+
+    for index := range 200 {
+        waitGroup.Add(1)
+
+        go func() {
+            defer waitGroup.Done()
+
+            sessionId := fmt.Sprintf("concurrent-%03d", index)
+            saveErr := instances[index%2].Save(sessionStorageRuntime(), sessionId, map[string]any{"id": sessionId}, bound.Of(time.Hour))
+
+            switch {
+            case nil == saveErr:
+                stored.Add(1)
+            case true == exception.ChainIs(saveErr, session.ErrStorageFull):
+                refused.Add(1)
+            default:
+                unexpected.Add(1)
+            }
+        }()
+    }
+
+    waitGroup.Wait()
+
+    if 50 != stored.Load() || 150 != refused.Load() || 0 != unexpected.Load() {
+        t.Fatalf("expected 50 stored and 150 refused, got %d stored, %d refused and %d other errors", stored.Load(), refused.Load(), unexpected.Load())
+    }
+
+    if 50 != liveSetCount(t, prefixClient, prefix) {
+        t.Fatalf("expected the live set to hold 50, got %d", liveSetCount(t, prefixClient, prefix))
+    }
+
+    entries := 0
+    for _, key := range sessionKeysUnder(t, prefixClient, prefix) {
+        if 64 == len(strings.TrimPrefix(key, prefix)) {
+            entries++
+        }
+    }
+
+    if 50 != entries {
+        t.Fatalf("expected 50 entries stored, got %d", entries)
+    }
+}
+
+func TestSessionStorage_AFullStoreStillSavesTouchesAndShortensAStoredSession(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := cappedSessionStorage(t, client, prefix, bound.Of(1))
+
+    mustSaveSession(t, storage, "held", bound.Of(time.Hour))
+    requireStorageFull(t, storage, "new")
+
+    if saveErr := storage.Save(sessionStorageRuntime(), "held", map[string]any{"id": "held", "saved": "again"}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("expected a stored session to save at the cap, got %v", saveErr)
+    }
+
+    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "held", bound.Of(2*time.Hour), 0); nil != touchErr || false == touched {
+        t.Fatalf("expected a stored session touched at the cap, got %t %v", touched, touchErr)
+    }
+
+    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "held", bound.Of(30*time.Minute)); nil != shortenErr || false == shortened {
+        t.Fatalf("expected a stored session shortened at the cap, got %t %v", shortened, shortenErr)
+    }
+
+    requireStorageFull(t, storage, "new")
+    requireSessionsHeld(t, storage, map[string]bool{"held": true, "new": false})
+
+    if 1 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected the live set to hold the one stored session, got %d", liveSetCount(t, client, prefix))
+    }
+}
+
+func TestSessionStorage_AFencedIdAtTheCapAnswersDeletedNotFull(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := cappedSessionStorage(t, client, prefix, bound.Of(1))
+
+    mustSaveSession(t, storage, "fenced", bound.Of(time.Hour))
+
+    if deleteErr := storage.Delete(sessionStorageRuntime(), "fenced", sessioncontract.DeleteOptions{Retention: bound.Of(time.Minute)}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    mustSaveSession(t, storage, "holder", bound.Of(time.Hour))
+
+    saveErr := storage.Save(sessionStorageRuntime(), "fenced", map[string]any{"id": "fenced"}, bound.Of(time.Hour))
+    if false == errors.Is(saveErr, session.ErrSessionDeleted) || true == exception.ChainIs(saveErr, session.ErrStorageFull) {
+        t.Fatalf("expected the fenced id answered as deleted, not full, got %v", saveErr)
+    }
+}
+
+func TestSessionStorage_ARotationAtTheCapIsNotRefused(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    manager := session.NewManager(cappedSessionStorage(t, client, prefix, bound.Of(1)), session.ManagerConfig{Ttl: bound.Of(time.Hour)})
+
+    signedOut, newErr := manager.NewSession(sessionStorageRuntime())
+    if nil != newErr {
+        t.Fatalf("unexpected new session error: %v", newErr)
+    }
+
+    signedOut.Set("cart", "kept")
+
+    if saveErr := manager.SaveSession(sessionStorageRuntime(), signedOut); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    rotated, rotateErr := manager.RegenerateSession(sessionStorageRuntime(), mustLoadSession(t, manager, signedOut.Id()))
+    if nil != rotateErr {
+        t.Fatalf("unexpected regenerate error: %v", rotateErr)
+    }
+
+    if saveErr := manager.SaveSession(sessionStorageRuntime(), rotated); nil != saveErr {
+        t.Fatalf("expected the rotated session saved at the cap, got %v", saveErr)
+    }
+
+    if "kept" != mustLoadSession(t, manager, rotated.Id()).Get("cart") {
+        t.Fatal("expected the rotated session to carry the values")
+    }
+
+    another, _ := manager.NewSession(sessionStorageRuntime())
+    another.Set("cart", "new")
+
+    if saveErr := manager.SaveSession(sessionStorageRuntime(), another); false == exception.ChainIs(saveErr, session.ErrStorageFull) {
+        t.Fatalf("expected another new session refused at the cap, got %v", saveErr)
+    }
+}
+
+func TestSessionStorage_ARotationKeepsItsPlaceFromAnotherVisitorsFirstSave(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    manager := session.NewManager(cappedSessionStorage(t, client, prefix, bound.Of(1)), session.ManagerConfig{Ttl: bound.Of(time.Hour)})
+
+    signedOut, _ := manager.NewSession(sessionStorageRuntime())
+    signedOut.Set("cart", "kept")
+
+    if saveErr := manager.SaveSession(sessionStorageRuntime(), signedOut); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    rotated, rotateErr := manager.RegenerateSession(sessionStorageRuntime(), mustLoadSession(t, manager, signedOut.Id()))
+    if nil != rotateErr {
+        t.Fatalf("unexpected regenerate error: %v", rotateErr)
+    }
+
+    visitor, _ := manager.NewSession(sessionStorageRuntime())
+    visitor.Set("cart", "visitor")
+
+    if saveErr := manager.SaveSession(sessionStorageRuntime(), visitor); false == exception.ChainIs(saveErr, session.ErrStorageFull) {
+        t.Fatalf("expected the visitor refused while the rotation holds the place, got %v", saveErr)
+    }
+
+    if saveErr := manager.SaveSession(sessionStorageRuntime(), rotated); nil != saveErr {
+        t.Fatalf("expected the rotated session saved in the place it kept, got %v", saveErr)
+    }
+
+    if "kept" != mustLoadSession(t, manager, rotated.Id()).Get("cart") {
+        t.Fatal("expected the rotated session to carry the values")
+    }
+
+    if 1 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected the reservation replaced by the rotated session, got %d members", liveSetCount(t, client, prefix))
+    }
+}
+
+func TestSessionStorage_ARotationIsNeverRefusedUnderWritersOfNewIds(t *testing.T) {
+    client := liveSessionClient(t)
+
+    refused := 0
+    for trial := range 20 {
+        prefix := liveSessionPrefix(t, client)
+        storage := cappedSessionStorage(t, client, prefix, bound.Of(20))
+        manager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour)})
+
+        for index := range 19 {
+            mustSaveSession(t, storage, fmt.Sprintf("filler-%d-%d", trial, index), bound.Of(time.Hour))
+        }
+
+        signedOut, _ := manager.NewSession(sessionStorageRuntime())
+        signedOut.Set("cart", "kept")
+        if saveErr := manager.SaveSession(sessionStorageRuntime(), signedOut); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        stop := make(chan struct{})
+        var writers sync.WaitGroup
+        var unexpected atomic.Value
+        for writer := range 4 {
+            writers.Add(1)
+            go func() {
+                defer writers.Done()
+                for index := 0; ; index++ {
+                    select {
+                    case <-stop:
+                        return
+                    case <-time.After(2 * time.Millisecond):
+                    }
+
+                    saveErr := storage.Save(sessionStorageRuntime(), fmt.Sprintf("arrival-%d-%d-%d", trial, writer, index), map[string]any{"a": "b"}, bound.Of(time.Hour))
+                    if nil != saveErr && false == exception.ChainIs(saveErr, session.ErrStorageFull) {
+                        unexpected.Store(saveErr)
+                    }
+                }
+            }()
+        }
+
+        rotated, rotateErr := manager.RegenerateSession(sessionStorageRuntime(), mustLoadSession(t, manager, signedOut.Id()))
+        time.Sleep(5 * time.Millisecond)
+        saveErr := manager.SaveSession(sessionStorageRuntime(), rotated)
+
+        close(stop)
+        writers.Wait()
+
+        if nil != rotateErr {
+            t.Fatalf("unexpected regenerate error: %v", rotateErr)
+        }
+
+        if nil != unexpected.Load() {
+            t.Fatalf("unexpected arrival error: %v", unexpected.Load())
+        }
+
+        if nil != saveErr {
+            refused++
+        }
+
+        if 20 != liveSetCount(t, client, prefix) {
+            t.Fatalf("expected the cap held at 20, got %d", liveSetCount(t, client, prefix))
+        }
+    }
+
+    if 0 != refused {
+        t.Fatalf("expected no rotation refused, got %d of 20", refused)
+    }
+}
+
+func TestSessionStorage_AnUnlimitedCapKeepsNoLiveSet(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := cappedSessionStorage(t, client, prefix, bound.UnlimitedCount())
+
+    for index := range 3 {
+        mustSaveSession(t, storage, fmt.Sprintf("held-%d", index), bound.Of(time.Hour))
+        mustAdmitSession(t, storage, fmt.Sprintf("held-%d", index), "account", bound.Of(2))
+    }
+
+    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "held-1", bound.Of(2*time.Hour), 0); nil != touchErr || false == touched {
+        t.Fatalf("unexpected touch answer: %t %v", touched, touchErr)
+    }
+
+    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "held-1", bound.Of(time.Minute)); nil != shortenErr || false == shortened {
+        t.Fatalf("unexpected shorten answer: %t %v", shortened, shortenErr)
+    }
+
+    if deleteErr := storage.Delete(sessionStorageRuntime(), "held-2", sessioncontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    for _, key := range []string{prefix + sessionStorageLiveSegment, prefix + sessionStorageLiveCursorSegment} {
+        if exists, _ := client.Do(context.Background(), client.B().Exists().Key(key).Build()).AsInt64(); 0 != exists {
+            t.Fatalf("expected no %s under an unlimited cap", key)
+        }
+    }
+}
+
+func TestSessionStorage_AKeyRemovedBehindTheStoragesBackIsAuditedOutBeforeARefusal(t *testing.T) {
+    client := liveSessionClient(t)
+
+    t.Run("a member scored with no expiry", func(t *testing.T) {
+        prefix := liveSessionPrefix(t, client)
+        storage := cappedSessionStorage(t, client, prefix, bound.Of(3))
+
+        for _, sessionId := range []string{"first", "second", "third"} {
+            mustSaveSession(t, storage, sessionId, bound.UnlimitedDuration())
+        }
+
+        deleteSessionKey(t, client, prefix, "second")
+
+        mustSaveSession(t, storage, "fourth", bound.UnlimitedDuration())
+
+        if 3 != liveSetCount(t, client, prefix) {
+            t.Fatalf("expected the dead member audited out and the new one counted, got %d", liveSetCount(t, client, prefix))
+        }
+    })
+
+    t.Run("the audit reads past live members to the dead ranked last", func(t *testing.T) {
+        prefix := liveSessionPrefix(t, client)
+        storage := cappedSessionStorage(t, client, prefix, bound.Of(300))
+
+        for index := range 295 {
+            mustSaveSession(t, storage, fmt.Sprintf("live-%03d", index), bound.Of(time.Hour))
+        }
+
+        for index := range 5 {
+            sessionId := fmt.Sprintf("dead-%03d", index)
+            mustSaveSession(t, storage, sessionId, bound.Of(2*time.Hour))
+            deleteSessionKey(t, client, prefix, sessionId)
+        }
+
+        mustSaveSession(t, storage, "admitted-at-the-first-save", bound.Of(time.Hour))
+
+        if 296 != liveSetCount(t, client, prefix) {
+            t.Fatalf("expected the five dead members audited out and the new one counted, got %d", liveSetCount(t, client, prefix))
+        }
+    })
+
+    t.Run("a refusal after a clean pass reads one batch from where the last one stopped", func(t *testing.T) {
+        prefix := liveSessionPrefix(t, client)
+        storage := cappedSessionStorage(t, client, prefix, bound.Of(400))
+
+        for index := range 400 {
+            mustSaveSession(t, storage, fmt.Sprintf("live-%03d", index), bound.Of(time.Hour))
+        }
+
+        setLiveCursor(t, client, prefix, "0:9999999999999:0")
+        deleteLiveRanks(t, client, prefix, 0, 9)
+
+        mustSaveSession(t, storage, "admitted-by-the-first-batch", bound.Of(time.Hour))
+
+        for index := range 9 {
+            mustSaveSession(t, storage, fmt.Sprintf("refill-%d", index), bound.Of(time.Hour))
+        }
+
+        deleteLiveRanks(t, client, prefix, 118, 127)
+
+        mustSaveSession(t, storage, "admitted-by-the-batch-after-it", bound.Of(time.Hour))
+    })
+}
+
+func setLiveCursor(t *testing.T, client redisclient.Client, prefix string, state string) {
+    t.Helper()
+
+    if setErr := client.Do(context.Background(), client.B().Set().Key(prefix+sessionStorageLiveCursorSegment).Value(state).Build()).Error(); nil != setErr {
+        t.Fatalf("could not set the cursor: %v", setErr)
+    }
+}
+
+func deleteLiveRanks(t *testing.T, client redisclient.Client, prefix string, start int64, stop int64) {
+    t.Helper()
+
+    members, rangeErr := client.Do(context.Background(), client.B().Zrange().Key(prefix+sessionStorageLiveSegment).Min(strconv.FormatInt(start, 10)).Max(strconv.FormatInt(stop, 10)).Build()).AsStrSlice()
+    if nil != rangeErr || int(stop-start+1) != len(members) {
+        t.Fatalf("could not read ranks %d to %d: %v %v", start, stop, members, rangeErr)
+    }
+
+    for _, member := range members {
+        if deleteErr := client.Do(context.Background(), client.B().Del().Key(prefix+member).Build()).Error(); nil != deleteErr {
+            t.Fatalf("could not delete the key of %s: %v", member, deleteErr)
+        }
+    }
+}
+
+func TestSessionStorage_TheRemovalOfAnUndecodableValueLeavesTheLiveSet(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := cappedSessionStorage(t, client, prefix, bound.Of(2))
+
+    mustSaveSession(t, storage, sessionStorageTestId, bound.Of(time.Hour))
+
+    if setErr := client.Do(context.Background(), client.B().Hset().Key(prefix+sessionKeyDigest(sessionStorageTestId)).FieldValue().FieldValue(sessionStorageFieldValues, "not a session value").Build()).Error(); nil != setErr {
+        t.Fatalf("could not corrupt the value: %v", setErr)
+    }
+
+    if _, exists, loadErr := storage.Load(sessionStorageRuntime(), sessionStorageTestId); nil != loadErr || true == exists {
+        t.Fatalf("expected the undecodable value removed, got %t %v", exists, loadErr)
+    }
+
+    if 0 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected its member removed with it, got %d", liveSetCount(t, client, prefix))
+    }
+}
+
+func TestSessionStorage_AnUnlimitedStorageRemovesTheLiveSetOfABoundedPrefixAtItsFirstSave(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    bounded := cappedSessionStorage(t, client, prefix, bound.Of(1))
+
+    mustSaveSession(t, bounded, "bounded", bound.Of(time.Hour))
+    requireStorageFull(t, bounded, "refused")
+
+    unlimited := cappedSessionStorage(t, client, prefix, bound.UnlimitedCount())
+
+    if deleteErr := unlimited.Delete(sessionStorageRuntime(), "bounded", sessioncontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    mustSaveSession(t, unlimited, "unlimited", bound.Of(time.Hour))
+
+    for _, key := range []string{prefix + sessionStorageLiveSegment, prefix + sessionStorageLiveCursorSegment} {
+        if exists, _ := client.Do(context.Background(), client.B().Exists().Key(key).Build()).AsInt64(); 0 != exists {
+            t.Fatalf("expected %s removed at the unlimited storage's first save", key)
+        }
+    }
+}
+
+func TestSessionStorage_AnEntryStoredBeforeTheCapEntersTheLiveSetAtItsNextTouchOrSave(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    uncapped := cappedSessionStorage(t, client, prefix, bound.UnlimitedCount())
+    capped := cappedSessionStorage(t, client, prefix, bound.Of(3))
+
+    mustSaveSession(t, uncapped, "touched", bound.Of(time.Hour))
+    mustSaveSession(t, uncapped, "saved", bound.Of(time.Hour))
+
+    mustSaveSession(t, capped, "first-new", bound.Of(time.Hour))
+    mustSaveSession(t, capped, "second-new", bound.Of(time.Hour))
+
+    if 2 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected the entries stored before the cap uncounted, got %d", liveSetCount(t, client, prefix))
+    }
+
+    if touched, touchErr := capped.Touch(sessionStorageRuntime(), "touched", bound.Of(2*time.Hour), 0); nil != touchErr || false == touched {
+        t.Fatalf("unexpected touch answer: %t %v", touched, touchErr)
+    }
+
+    if 3 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected the touch to count its entry, got %d", liveSetCount(t, client, prefix))
+    }
+
+    requireStorageFull(t, capped, "third-new")
+
+    if deleteErr := capped.Delete(sessionStorageRuntime(), "first-new", sessioncontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    mustSaveSession(t, capped, "saved", bound.Of(time.Hour))
+
+    if 3 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected the save of a stored entry to count it, got %d", liveSetCount(t, client, prefix))
+    }
+
+    requireStorageFull(t, capped, "third-new")
+}
+
+var liveScoreProbeScript = redisclient.NewLuaScript(`
+local now = redis.call("time")
+local score = redis.call("zscore", KEYS[1], ARGV[1])
+return {tostring(tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)), tostring(redis.call("pttl", KEYS[2])), score or ""}
+`)
+
+func requireLiveScoreFollowsTheKey(t *testing.T, client redisclient.Client, prefix string, sessionId string, step string) {
+    t.Helper()
+
+    answer, probeErr := liveScoreProbeScript.Exec(
+        context.Background(),
+        client,
+        []string{prefix + sessionStorageLiveSegment, prefix + sessionKeyDigest(sessionId)},
+        []string{sessionKeyDigest(sessionId)},
+    ).AsStrSlice()
+    if nil != probeErr || 3 != len(answer) {
+        t.Fatalf("%s: could not probe the live score: %v %v", step, answer, probeErr)
+    }
+
+    if "-1" == answer[1] {
+        if "inf" != answer[2] {
+            t.Fatalf("%s: expected an entry with no expiry scored +inf, got %q", step, answer[2])
+        }
+
+        return
+    }
+
+    now, _ := strconv.ParseFloat(answer[0], 64)
+    remaining, _ := strconv.ParseFloat(answer[1], 64)
+    score, scoreErr := strconv.ParseFloat(answer[2], 64)
+    if nil != scoreErr || 5 < math.Abs(score-(now+remaining)) {
+        t.Fatalf("%s: expected the score %v within 5ms of now %v plus the pttl %v", step, answer[2], now, remaining)
+    }
+}
+
+func TestSessionStorage_TheLiveScoreFollowsSaveTouchAndShorten(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := cappedSessionStorage(t, client, prefix, bound.Of(10))
+
+    mustSaveSession(t, storage, "read", bound.Of(time.Hour))
+    requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the save")
+
+    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(3*time.Hour), 0); nil != touchErr || false == touched {
+        t.Fatalf("unexpected touch answer: %t %v", touched, touchErr)
+    }
+    requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the touch")
+
+    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "read", bound.Of(2*time.Hour)); nil != shortenErr || false == shortened {
+        t.Fatalf("unexpected shorten answer: %t %v", shortened, shortenErr)
+    }
+    requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the shorten")
+
+    mustSaveSession(t, storage, "read", bound.Of(30*time.Minute))
+    requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the save again")
+
+    mustSaveSession(t, storage, "unlimited", bound.UnlimitedDuration())
+    requireLiveScoreFollowsTheKey(t, client, prefix, "unlimited", "the save with no expiry")
+}
+
+func TestSessionStorage_AnEvictionByTheAccountCapLeavesTheLiveSet(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := cappedSessionStorage(t, client, prefix, bound.Of(10))
+
+    mustSaveSession(t, storage, "oldest", bound.Of(time.Hour))
+    mustSaveSession(t, storage, "newest", bound.Of(time.Hour))
+    mustAdmitSession(t, storage, "oldest", "account", bound.Of(1))
+
+    if evicted := mustAdmitSession(t, storage, "newest", "account", bound.Of(1)); 1 != evicted {
+        t.Fatalf("expected the oldest evicted, got %d", evicted)
+    }
+
+    if score := client.Do(context.Background(), client.B().Zscore().Key(prefix+sessionStorageLiveSegment).Member(sessionKeyDigest("oldest")).Build()); false == redisclient.IsRedisNil(score.Error()) {
+        t.Fatalf("expected the evicted member gone from the live set, got %v", score)
+    }
+
+    if 1 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected the live set to hold the kept session, got %d", liveSetCount(t, client, prefix))
+    }
+}
+
+func TestResolveSessionStorageConfig_MaxSessionsAuditBatchDefaultsTo8192AndRefusesBelow128AndUnlimitedNamingTheField(t *testing.T) {
+    defaulted, defaultErr := resolveSessionStorageConfig(SessionStorageConfig{})
+    if nil != defaultErr || 8192 != DefaultSessionStorageMaxSessionsAuditBatch || DefaultSessionStorageMaxSessionsAuditBatch != defaulted.maxSessionsAuditBatch {
+        t.Fatalf("expected the default audit batch 8192, got %d %v", defaulted.maxSessionsAuditBatch, defaultErr)
+    }
+
+    configured, configuredErr := resolveSessionStorageConfig(SessionStorageConfig{MaxSessionsAuditBatch: bound.Of(128)})
+    if nil != configuredErr || 128 != configured.maxSessionsAuditBatch {
+        t.Fatalf("expected 128 admitted, got %d %v", configured.maxSessionsAuditBatch, configuredErr)
+    }
+
+    for _, refused := range []bound.Count{bound.Of(127), bound.UnlimitedCount()} {
+        if _, refusedErr := resolveSessionStorageConfig(SessionStorageConfig{MaxSessionsAuditBatch: refused}); nil == refusedErr || "SessionStorageConfig.MaxSessionsAuditBatch" != exception.LogContext(refusedErr, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected %v refused naming the field, got %v", refused, refusedErr)
+        }
+    }
+}
+
+func TestSessionStorage_ARefusalAuditsTheConfiguredBatch(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxSessions: bound.Of(300), MaxSessionsAuditBatch: bound.Of(128)})
+
+    for index := range 295 {
+        mustSaveSession(t, storage, fmt.Sprintf("live-%03d", index), bound.Of(time.Hour))
+    }
+
+    for index := range 5 {
+        sessionId := fmt.Sprintf("dead-%03d", index)
+        mustSaveSession(t, storage, sessionId, bound.Of(2*time.Hour))
+        deleteSessionKey(t, client, prefix, sessionId)
+    }
+
+    requireStorageFull(t, storage, "refused-while-the-first-batch-reads-live-members")
+    requireStorageFull(t, storage, "refused-while-the-second-batch-reads-live-members")
+
+    mustSaveSession(t, storage, "admitted-once-the-pass-reaches-the-dead", bound.Of(time.Hour))
+}
+
+func TestResolveSessionStorageConfig_MaxSessionsDefaultsToAMillionAdmitsUnlimitedAndRefusesZeroNamingTheField(t *testing.T) {
+    if 1_000_000 != DefaultSessionStorageMaxSessions {
+        t.Fatalf("expected the default cap 1,000,000, got %d", DefaultSessionStorageMaxSessions)
+    }
+
+    defaulted, defaultErr := resolveSessionStorageConfig(SessionStorageConfig{})
+    if nil != defaultErr || DefaultSessionStorageMaxSessions != defaulted.maxSessions {
+        t.Fatalf("expected the default cap, got %d %v", defaulted.maxSessions, defaultErr)
+    }
+
+    if "{melody:session}:live" != offlineSessionStorage(SessionStorageConfig{}).liveKey() {
+        t.Fatal("expected the default cap to keep the live set beside the entries")
+    }
+
+    unlimited, unlimitedErr := resolveSessionStorageConfig(SessionStorageConfig{MaxSessions: bound.UnlimitedCount()})
+    if nil != unlimitedErr || 0 != unlimited.maxSessions || "0" != offlineSessionStorage(SessionStorageConfig{MaxSessions: bound.UnlimitedCount()}).capArgument() {
+        t.Fatalf("expected an unlimited cap to keep no count, got %d %v", unlimited.maxSessions, unlimitedErr)
+    }
+
+    if _, zeroErr := resolveSessionStorageConfig(SessionStorageConfig{MaxSessions: bound.Of(0)}); nil == zeroErr || "SessionStorageConfig.MaxSessions" != exception.LogContext(zeroErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected a cap of zero refused naming the field, got %v", zeroErr)
+    }
+
+    expectPanicNamingField(t, "SessionStorageConfig.MaxSessions", func() {
+        offlineSessionStorage(SessionStorageConfig{MaxSessions: bound.Of(0)})
+    })
+}
+
+func TestSessionStorage_TheUnboundedTtlWarningNamesTheCap(t *testing.T) {
+    for _, testCase := range []struct {
+        maxSessions bound.Count
+        expected    any
+        fragment    string
+    }{
+        {maxSessions: bound.Count{}, expected: DefaultSessionStorageMaxSessions, fragment: "SessionStorageConfig.MaxSessions entries every new session is refused"},
+        {maxSessions: bound.Of(5), expected: 5, fragment: "SessionStorageConfig.MaxSessions entries every new session is refused"},
+        {maxSessions: bound.UnlimitedCount(), expected: nil, fragment: "the store grows until an operator clears it"},
+    } {
+        _, logger := resolveSessionRoleStorage(t, map[string]string{melodyconfig.HttpSessionTtlKey: "unlimited"}, SessionStorageConfig{MaxSessions: testCase.maxSessions})
+
+        found := false
+        for _, record := range logger.records {
+            if SessionUnboundedTtlBootWarningName != record.context[applicationcontract.BootWarningContextKey] {
+                continue
+            }
+
+            found = true
+            if testCase.expected != record.context["maxSessions"] || false == strings.Contains(record.message, testCase.fragment) {
+                t.Fatalf("expected the warning to carry %v and %q, got %+v", testCase.expected, testCase.fragment, record)
+            }
+        }
+
+        if false == found {
+            t.Fatalf("expected the unbounded ttl warning for %v", testCase.maxSessions)
+        }
+    }
+}
+
+func TestSessionStorage_EveryLapsedMemberLeavesTheCountBeforeTheAudit(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    filler := cappedSessionStorage(t, client, prefix, bound.Of(1000))
+
+    for index := range 300 {
+        mustSaveSession(t, filler, fmt.Sprintf("lapsing-%03d", index), bound.Of(time.Minute))
+    }
+
+    for index := range 199 {
+        mustSaveSession(t, filler, fmt.Sprintf("live-%03d", index), bound.Of(time.Hour))
+    }
+
+    ageSessionKeys(t, client, prefix, 2*time.Minute)
+
+    mustSaveSession(t, cappedSessionStorage(t, client, prefix, bound.Of(200)), "new", bound.Of(time.Hour))
+
+    if 200 != liveSetCount(t, client, prefix) {
+        t.Fatalf("expected the 300 lapsed members gone and the new one counted, got %d", liveSetCount(t, client, prefix))
+    }
+}
+
+func liveCursorState(t *testing.T, client redisclient.Client, prefix string) (string, bool) {
+    t.Helper()
+
+    state, getErr := client.Do(context.Background(), client.B().Get().Key(prefix+sessionStorageLiveCursorSegment).Build()).ToString()
+    if nil != getErr {
+        t.Fatalf("could not read the cursor: %v", getErr)
+    }
+
+    fields := strings.Split(state, ":")
+    if 3 != len(fields) {
+        t.Fatalf("expected the cursor state as cursor:cleanUntil:clean, got %q", state)
+    }
+
+    return fields[0], "0" != fields[1]
+}
+
+func TestSessionStorage_ARefusalAtAFullStoreStopsAfterOneWholeCleanPass(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxSessions: bound.Of(300)})
+
+    for index := range 300 {
+        mustSaveSession(t, storage, fmt.Sprintf("live-%03d", index), bound.Of(time.Hour))
+    }
+
+    requireStorageFull(t, storage, "refused-after-one-pass")
+
+    cursor, windowOpen := liveCursorState(t, client, prefix)
+    if "0" != cursor || false == windowOpen {
+        t.Fatalf("expected the refusal to stop at the end of its one clean pass with the window open, got cursor %s window %t", cursor, windowOpen)
+    }
+}
+
+func TestSessionStorage_TheCleanWindowOpensOnlyAfterAWholeCleanPass(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxSessions: bound.Of(300), MaxSessionsAuditBatch: bound.Of(128)})
+
+    for index := range 300 {
+        mustSaveSession(t, storage, fmt.Sprintf("live-%03d", index), bound.Of(time.Hour))
+    }
+
+    requireStorageFull(t, storage, "refused-after-a-third-of-the-pass")
+
+    if _, windowOpen := liveCursorState(t, client, prefix); true == windowOpen {
+        t.Fatal("expected no clean window before a whole pass found every member held")
+    }
+
+    requireStorageFull(t, storage, "refused-after-two-thirds-of-the-pass")
+    requireStorageFull(t, storage, "refused-at-the-end-of-the-pass")
+
+    if _, windowOpen := liveCursorState(t, client, prefix); false == windowOpen {
+        t.Fatal("expected the clean window open once a whole pass found every member held")
+    }
 }

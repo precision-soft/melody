@@ -228,6 +228,7 @@ func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, jour
         path:            trimmedPath,
         ownsFile:        true,
         sessionById:     decoded,
+        reservation:     newPlaceReservation(),
         clock:           clockInstance,
         journalMaxBytes: journalMaxBytes,
         modes:           modes,
@@ -320,6 +321,7 @@ func newFileStorageFromFile(fileInstance *os.File, clockInstance clockcontract.C
         file:        fileInstance,
         ownsFile:    false,
         sessionById: decoded,
+        reservation: newPlaceReservation(),
         clock:       clockInstance,
     }
 
@@ -347,6 +349,7 @@ type FileStorage struct {
     modes                  sessionFileModes
 
     sessionById    map[string]fileSessionEntry
+    reservation    *placeReservation
     lastAdmittedAt int64
 }
 
@@ -368,11 +371,11 @@ func (instance *FileStorage) Load(runtimeInstance containercontract.Runtime, ses
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return nil, false, exception.NewError("session storage is closed", nil, nil)
+        return nil, false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return nil, false, exception.NewError("session id is required in load session", nil, nil)
+        return nil, false, exception.NewError("session id is required in load session", nil, ErrSessionIdRequired)
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
@@ -412,11 +415,11 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return exception.NewError("session storage is closed", nil, nil)
+        return exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return exception.NewError("session id is required in save session", nil, nil)
+        return exception.NewError("session id is required in save session", nil, ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -463,7 +466,7 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     }
 
     if false == hadPrevious {
-        if refusedErr := instance.refuseNewSessionAtCeilingLocked(); nil != refusedErr {
+        if refusedErr := instance.refuseNewSessionAtCeilingLocked(sessionId); nil != refusedErr {
             return refusedErr
         }
     }
@@ -488,6 +491,7 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
             return appendErr
         }
 
+        instance.reservation.release(sessionId)
         instance.purgeLapsedInMemoryLocked()
         instance.compactPastThresholdLocked()
 
@@ -497,7 +501,9 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     flushErr := instance.flushLocked()
     if nil != flushErr {
         /* rolled back on a flush failure, unless it struck after the new document was written */
-        if false == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
+        if true == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
+            instance.reservation.release(sessionId)
+        } else {
             instance.lastAdmittedAt = previousLastAdmittedAt
 
             if true == hadPrevious {
@@ -510,22 +516,29 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
         return flushErr
     }
 
+    instance.reservation.release(sessionId)
+
     return nil
 }
 
 /* sweeps only once an entry can have lapsed, so a flood of refused saves does not walk the whole table each time */
-func (instance *FileStorage) refuseNewSessionAtCeilingLocked() error {
-    if true == instance.maxSessions.Unlimited || len(instance.sessionById) < instance.maxSessions.Value {
+func (instance *FileStorage) refuseNewSessionAtCeilingLocked(sessionId string) error {
+    if true == instance.maxSessions.Unlimited || len(instance.sessionById)+len(instance.reservation.expiryById) < instance.maxSessions.Value {
         return nil
     }
 
-    now := instance.clock.Now().UnixNano()
+    nowTime := instance.clock.Now()
+    if true == instance.reservation.holds(sessionId, nowTime) {
+        return nil
+    }
+
+    now := nowTime.UnixNano()
     if now >= instance.earliestExpiry {
         instance.purgeExpiredLocked()
         instance.earliestExpiry = instance.earliestExpiryLocked()
     }
 
-    if len(instance.sessionById) < instance.maxSessions.Value {
+    if len(instance.sessionById)+instance.reservation.count(nowTime) < instance.maxSessions.Value {
         return nil
     }
 
@@ -562,11 +575,11 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return exception.NewError("session storage is closed", nil, nil)
+        return exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return exception.NewError("session id is required in delete session", nil, nil)
+        return exception.NewError("session id is required in delete session", nil, ErrSessionIdRequired)
     }
 
     /* asked before the unknown-id shortcut, so a done context is answered one way */
@@ -574,7 +587,12 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
         return doneErr
     }
 
+    /* a reservation lives in memory only, so handing it on writes nothing */
     if _, exists := instance.sessionById[sessionId]; false == exists {
+        if false == instance.maxSessions.Unlimited {
+            instance.reservation.handOn(sessionId, options.ReplacedBy, instance.clock.Now())
+        }
+
         return nil
     }
 
@@ -587,6 +605,15 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
     previousEntry := instance.sessionById[sessionId]
     delete(instance.sessionById, sessionId)
 
+    if false == instance.maxSessions.Unlimited {
+        now := instance.clock.Now()
+        if 0 == previousEntry.ExpiresAt {
+            instance.reservation.reserve(options, time.Time{}, now)
+        } else if now.UnixNano() < previousEntry.ExpiresAt {
+            instance.reservation.reserve(options, time.Unix(0, previousEntry.ExpiresAt), now)
+        }
+    }
+
     if nil != instance.journal {
         appendErr := instance.appendJournalRecordLocked(sessionJournalRecord{
             Operation: sessionJournalOperationDelete,
@@ -594,6 +621,7 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
         })
         if nil != appendErr {
             instance.sessionById[sessionId] = previousEntry
+            instance.reservation.release(options.ReplacedBy)
 
             return appendErr
         }
@@ -609,6 +637,7 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
         /* restored on a flush failure, unless it struck after the new document was written */
         if false == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
             instance.sessionById[sessionId] = previousEntry
+            instance.reservation.release(options.ReplacedBy)
         }
 
         return flushErr
@@ -629,11 +658,11 @@ func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, se
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return false, exception.NewError("session storage is closed", nil, nil)
+        return false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return false, exception.NewError("session id is required in touch session", nil, nil)
+        return false, exception.NewError("session id is required in touch session", nil, ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -675,11 +704,11 @@ func (instance *FileStorage) Shorten(runtimeInstance containercontract.Runtime, 
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return false, exception.NewError("session storage is closed", nil, nil)
+        return false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return false, exception.NewError("session id is required in shorten session", nil, nil)
+        return false, exception.NewError("session id is required in shorten session", nil, ErrSessionIdRequired)
     }
 
     expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
@@ -760,7 +789,7 @@ func (instance *FileStorage) Admit(runtimeInstance containercontract.Runtime, se
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return sessioncontract.AdmitResult{}, exception.NewError("session storage is closed", nil, nil)
+        return sessioncontract.AdmitResult{}, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     keep, admissionErr := refuseAdmission(sessionId, account, options.Limit)
