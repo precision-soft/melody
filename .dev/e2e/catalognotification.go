@@ -15,7 +15,6 @@ const catalogNotificationLabel = "catalog notification"
 
 const (
     catalogNotificationProbeName  = "e2e notification probe"
-    catalogNotificationRateLimit  = "melody-example-v3:rate_limit:"
     catalogNotificationReadWindow = 10 * time.Second
 )
 
@@ -31,7 +30,9 @@ type catalogNotificationPayload struct {
    The WEBSOCKET FAN-OUT section already proves the handshake and the hub's fan-out, but it does it in process, against a hub it built itself and broadcast into itself. What it cannot show is that the RUNNING application broadcasts when its nomenclature changes — that the listener which invalidates the cache and writes the journal also tells the browsers, and that it does so through the socket a real page connects to.
 
    So: two live clients connect to the supervised application's /ws, one product is created through the API, and both clients must receive the same notification naming that product. Two clients rather than one because a broadcast that reached only the connection that happened to be first is not a fan-out, and a page opened in a second tab would silently stay stale. */
-func runCatalogNotificationCheck(baseUrl string, mysqlDsn string, redisAddress string) {
+func runCatalogNotificationCheck(target supervisedExample, mysqlDsn string, redisAddress string) {
+    baseUrl := target.baseUrl
+
     if "" == mysqlDsn {
         skip(
             "%s: MYSQL_DSN is cleared, so the probe product this section creates could not be removed with the records it leaves behind",
@@ -55,8 +56,8 @@ func runCatalogNotificationCheck(baseUrl string, mysqlDsn string, redisAddress s
         _ = database.Close()
     }()
 
-    removeExampleV3ProductProbes(catalogNotificationLabel, database, []string{catalogNotificationProbeName})
-    defer removeExampleV3ProductProbes(catalogNotificationLabel, database, []string{catalogNotificationProbeName})
+    removeExampleProductProbes(target, catalogNotificationLabel, database, []string{catalogNotificationProbeName})
+    defer removeExampleProductProbes(target, catalogNotificationLabel, database, []string{catalogNotificationProbeName})
 
     dialCtx, dialCancel := context.WithTimeout(context.Background(), 10*time.Second)
     defer dialCancel()
@@ -70,10 +71,10 @@ func runCatalogNotificationCheck(baseUrl string, mysqlDsn string, redisAddress s
 
     pass("the anonymous handshake is refused")
 
-    resetExampleRateLimitCounters(catalogNotificationLabel, redisAddress, catalogNotificationRateLimit)
+    resetExampleRateLimitCounters(catalogNotificationLabel, redisAddress, target.rateLimitPrefix())
 
     client := newExampleHttpClient()
-    signInExampleHttpEditor(client, baseUrl, "")
+    signInExampleHttpEditor(client, target, "")
 
     dialOptions := &coderwebsocket.DialOptions{HTTPClient: client}
 

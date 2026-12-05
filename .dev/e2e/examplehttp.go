@@ -21,7 +21,7 @@ never open:
     own output explains. A section that runs AFTER it and needs to write — SCOPED SERVICE and THREE HOSTS both
     do, because what they assert is where a write LANDS — must call resetExampleRateLimitCounters first, so it
     starts from a budget of its own rather than from whatever is left of one;
-  - /outbox/* is off limits. stack.sh's OUTBOX FACTORIES check asserts its sent count GREW because of its own
+  - /outbox/* is off limits. stack-v3.sh's OUTBOX FACTORIES check asserts its sent count GREW because of its own
     enqueue; a row relayed from here would satisfy that assertion without the check having caused it;
   - nothing here logs in, and this client deliberately carries NO cookie jar. A session cookie picked up by a
     shared jar would travel onto later requests and could authenticate a route a section means to probe
@@ -48,14 +48,29 @@ func newLiveExampleClient(baseUrl string) *liveExampleClient {
 }
 
 /* newSignedInLiveExampleClient is the same client with a cookie jar and a session already established. A section needs it once a route it drives stops being public: the jar is what carries the session id onto the following calls, exactly as newExampleHttpClient does for the sections that write. */
-func newSignedInLiveExampleClient(baseUrl string, username string, password string) *liveExampleClient {
+func newSignedInLiveExampleClient(target supervisedExample, username string, password string) *liveExampleClient {
+    baseUrl := target.baseUrl
+
     client := newExampleHttpClient()
     client.Timeout = 15 * time.Second
 
-    signInExampleHttp(client, baseUrl, "", username, password)
+    signInExampleHttp(client, target, "", username, password)
 
     return &liveExampleClient{
         baseUrl: strings.TrimRight(baseUrl, "/"),
+        client:  client,
+    }
+}
+
+/* newSignedInLiveMajorExampleClient signs the seeded editor in where this major's sign-in posts: a firewall-door major answers the shared /login/ 405 */
+func newSignedInLiveMajorExampleClient(major exampleMajor) *liveExampleClient {
+    client := newExampleHttpClient()
+    client.Timeout = 15 * time.Second
+
+    signInExampleHttpMajorEditor(client, major, major.baseUrl(), "")
+
+    return &liveExampleClient{
+        baseUrl: strings.TrimRight(major.baseUrl(), "/"),
         client:  client,
     }
 }

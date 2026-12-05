@@ -13,3 +13,11 @@ scrape_configs:
             credentials: melody-example-metrics-scrape-token-0001
         static_configs:
             -   targets: [ 'dev:8080' ]
+    -   job_name: melody-example-v4
+        metrics_path: /metrics
+        # the fourth example commits the same development APP_METRICS_TOKEN (v4/.example/.env)
+        authorization:
+            type: Bearer
+            credentials: melody-example-metrics-scrape-token-0001
+        static_configs:
+            -   targets: [ 'dev-v4:8080' ]

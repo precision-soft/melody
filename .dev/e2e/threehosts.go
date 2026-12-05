@@ -19,7 +19,8 @@ var threeHostCatalog = []struct {
 }{
     {label: "v1", hostName: "v1-example.melody.localhost.precision-soft.com", table: "melody_example_v1_product", major: 1},
     {label: "v2", hostName: "v2-example.melody.localhost.precision-soft.com", table: "melody_example_v2_product", major: 2},
-    {label: "v3", hostName: "example.melody.localhost.precision-soft.com", table: exampleV3ProductTable, major: 3},
+    {label: "v3", hostName: "example.melody.localhost.precision-soft.com", table: "melody_example_v3_product", major: 3},
+    {label: "v4", hostName: "v4-example.melody.localhost.precision-soft.com", table: "melody_example_v4_product", major: 4},
 }
 
 /* the probe name carries the host it was written through, because the three majors number their products independently: each seeded catalogue ends at prod-5, so all three hand out prod-6 next and an identifier alone cannot say which application wrote a row. */
@@ -30,7 +31,7 @@ func threeHostProbeName(label string) string {
 /* runThreeHostsCheck proves the load balancer routes each hostname to a different application, and does it where a status code cannot: all three answer 200 on every shared route, and v1 and v2 are the same application on different framework majors, so nothing in the http surface tells them apart.
 
    What does tell them apart is where their writes land. Each host is asked to create a product, and the harness then reads the three catalogue tables straight out of mysql: the row must be in that major's table and in neither of the others. A vhost pointed at the wrong upstream — or a load balancer still serving the configuration it started with, which is what a mounted file that changed under a running nginx looks like — fails here and passes every reachability check. */
-func runThreeHostsCheck(loadBalancerUrl string, mysqlDsn string, redisAddress string) {
+func runThreeHostsCheck(target supervisedExample, loadBalancerUrl string, mysqlDsn string, redisAddress string) {
     if "" == mysqlDsn {
         skip("three hosts: MYSQL_DSN is cleared, so which application answered cannot be told apart out of band")
 
@@ -62,7 +63,7 @@ func runThreeHostsCheck(loadBalancerUrl string, mysqlDsn string, redisAddress st
     /* a run that failed midway leaves its probe behind, and the assertion below is about which catalogue a row is in — so every catalogue starts clean rather than carrying somebody else's answer */
     for _, host := range threeHostCatalog {
         for _, other := range threeHostCatalog {
-            removeThreeHostProbe(databaseByLabel[other.label], other.table, host.label)
+            removeThreeHostProbe(target, databaseByLabel[other.label], other.table, host.label)
         }
     }
 
@@ -77,7 +78,12 @@ func runThreeHostsCheck(loadBalancerUrl string, mysqlDsn string, redisAddress st
             fail("three hosts: %s answered %d on /routes/ — the vhost reaches no application", host.hostName, readiness)
         }
 
-        signInExampleHttpEditor(client, loadBalancerUrl, host.hostName)
+        major, exists := exampleMajorByNumber(host.major)
+        if false == exists {
+            fail("three hosts: %s names major %d, which the harness does not know", host.hostName, host.major)
+        }
+
+        signInExampleHttpMajorEditor(client, major, loadBalancerUrl, host.hostName)
 
         productId := createThreeHostProbe(client, loadBalancerUrl, host.hostName, host.label)
 
@@ -99,7 +105,7 @@ func runThreeHostsCheck(loadBalancerUrl string, mysqlDsn string, redisAddress st
             }
         }
 
-        removeThreeHostProbe(databaseByLabel[host.label], host.table, host.label)
+        removeThreeHostProbe(target, databaseByLabel[host.label], host.table, host.label)
 
         pass("[%s] %s reached the application that writes to %s, and no other", host.label, host.hostName, host.table)
     }
@@ -166,9 +172,9 @@ func threeHostProbeExists(database *bun.DB, table string, productId string, labe
 }
 
 /* removeThreeHostProbe removes the probe row and, in the v3 catalogue, everything the application recorded about it. The v3 write is journalled and audited, and the example hands a freed identifier to the next probe, so records left here would turn up in a later section reading "the trail of prod-6" as somebody else's history. */
-func removeThreeHostProbe(database *bun.DB, table string, label string) {
-    if exampleV3ProductTable == table {
-        removeExampleV3ProductProbes("three hosts", database, []string{threeHostProbeName(label)})
+func removeThreeHostProbe(target supervisedExample, database *bun.DB, table string, label string) {
+    if target.table(exampleProductTableName) == table {
+        removeExampleProductProbes(target, "three hosts", database, []string{threeHostProbeName(label)})
 
         return
     }

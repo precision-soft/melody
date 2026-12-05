@@ -5,13 +5,14 @@
 #   .dev/validate/documentation.sh
 #   .dev/validate/documentation.sh --undocumented [<document or package filter>]
 #
-# The three majors are deliberate near-copies, and their documents drifted independently: a symbol
+# The majors are deliberate near-copies, and their documents drifted independently: a symbol
 # documented for one major stayed undocumented for another that had carried it all along, because
 # nothing compared them. Reading the documents against each other is not enough either — most of the
-# divergence between them is legitimate, since v3 has whole packages the others do not.
+# divergence between them is legitimate, since v3 and v4 have whole packages the others do not.
 #
 # So the check is narrower than "the documents match": for every exported symbol any major's document
-# lists, every OTHER major whose code declares that symbol must document it too. A symbol that only one
+# lists, every OTHER major whose code declares that symbol must document it too. The fourth major is
+# checked against the documents of the first three, and its own documents demand nothing of them. A symbol that only one
 # major implements is documented only there and never reported, and a difference in prose is never
 # reported at all. What is reported is exactly the case where a reader of one major cannot find an API
 # that major ships.
@@ -76,12 +77,37 @@ cd "${REPOSITORY_ROOT_DIRECTORY_STRING}"
 # everything a commit would carry, tracked or not. The integration half below enumerates from this rather
 # than from `find`, for the two reasons the neighbouring bands were repaired for: a walk of the tree
 # descends into the module cache under `.dev-data`, which holds released copies of melody itself, and a
-# walk of the index alone cannot see a document the session ADDS.
+# walk of the index alone cannot see a document the session ADDS, and a file the session deleted is not carried.
 list_repository_path() {
-    git ls-files --cached --others --exclude-standard -- "$@" | sort -u
+    comm -23 \
+        <(git ls-files --cached --others --exclude-standard -- "$@" | sort -u) \
+        <(git ls-files --deleted -- "$@" | sort -u)
 }
 
+# a listed file the readers below cannot open fails only inside a process substitution, so it is refused here
+UNREADABLE_PATH_STRING_LIST=()
+while IFS= read -r LISTED_PATH_STRING; do
+    if [[ ! -f "${LISTED_PATH_STRING}" || ! -r "${LISTED_PATH_STRING}" ]]; then
+        UNREADABLE_PATH_STRING_LIST+=("${LISTED_PATH_STRING}")
+    fi
+done < <(list_repository_path '*.go' '*.md' '*go.mod')
+
+if [[ 0 -lt ${#UNREADABLE_PATH_STRING_LIST[@]} ]]; then
+    fail "the corpus lists ${#UNREADABLE_PATH_STRING_LIST[@]} file(s) the band cannot read: $(printf '%s ' "${UNREADABLE_PATH_STRING_LIST[@]}")"
+fi
+
 MAJOR_DIRECTORY_STRING_LIST=(
+    "."
+    "v2"
+    "v3"
+    "v4"
+)
+
+# the majors whose documents demand an entry of the others. The fourth major is judged against what the
+# first three document and demands nothing of them: its surface was redesigned before its tag, so a door
+# its documents list is a door the frozen majors' documents take up never, and the names its entries share
+# with them are as often another symbol under the same name as the same door.
+DEMANDING_MAJOR_DIRECTORY_STRING_LIST=(
     "."
     "v2"
     "v3"
@@ -340,11 +366,43 @@ extract_documented_entry_list() {
             scanLinkedSymbol($0)
         }
 
+        # a bullet wrapped at the document width carries the rest of its entry on indented continuation
+        # lines, so a package document reads them as the bullet they continue, in the package of that bullet
+        "relative" != linkMode && 1 == inEntry && $0 ~ /^[ \t]+[^ \t]/ && $0 !~ /^[ \t]*[-*] / {
+            continuationPackageDirectory = scanLinkedSymbol($0)
+            if ("" == entryPackageDirectory) {
+                entryPackageDirectory = continuationPackageDirectory
+            }
+
+            if (1 == entryTokens) {
+                rest = $0
+
+                while (0 != match(rest, /`[^`]+`/)) {
+                    token = substr(rest, RSTART + 1, RLENGTH - 2)
+                    rest = substr(rest, RSTART + RLENGTH)
+
+                    symbol = symbolOf(token)
+                    if ("" != symbol) {
+                        print symbol "\t" entryPackageDirectory
+                    }
+                }
+            }
+
+            next
+        }
+
+        $0 !~ /^[ \t]*[-*] / {
+            inEntry = 0
+        }
+
         /^[ \t]*[-*] / {
             entry = $0
             sub(/^[ \t]*[-*] /, "", entry)
 
             headPackageDirectory = scanLinkedSymbol(entry)
+            inEntry = 1
+            entryTokens = 0
+            entryPackageDirectory = headPackageDirectory
 
             # the head and sibling shapes below are how a package document writes a list, and they carry no
             # package of their own. In the integration corpus that is not merely weaker, it manufactures
@@ -364,6 +422,8 @@ extract_documented_entry_list() {
             } else {
                 next
             }
+
+            entryTokens = 1
 
             symbol = symbolOf(entry)
             if ("" != symbol) {
@@ -1049,7 +1109,7 @@ done < <(find .documentation/package -name "*.md" | sort)
 
 for DOCUMENT_NAME_STRING in "${DOCUMENT_NAME_STRING_LIST[@]}"; do
     ENTRY_UNION_STRING="$(
-        for MAJOR_DIRECTORY_STRING in "${MAJOR_DIRECTORY_STRING_LIST[@]}"; do
+        for MAJOR_DIRECTORY_STRING in "${DEMANDING_MAJOR_DIRECTORY_STRING_LIST[@]}"; do
             DOCUMENT_PATH_STRING="${MAJOR_DIRECTORY_STRING}/.documentation/package/${DOCUMENT_NAME_STRING}"
             if [[ -f "${DOCUMENT_PATH_STRING}" ]]; then
                 extract_documented_entry_list "${DOCUMENT_PATH_STRING}"
@@ -1149,7 +1209,7 @@ for FAMILY_STRING in ${FAMILY_STRING_LIST[@]+"${FAMILY_STRING_LIST[@]}"}; do
     DOCUMENT_NAME_STRING="integrations/${FAMILY_STRING}/README.md"
 
     ENTRY_UNION_STRING="$(
-        for MAJOR_DIRECTORY_STRING in "${MAJOR_DIRECTORY_STRING_LIST[@]}"; do
+        for MAJOR_DIRECTORY_STRING in "${DEMANDING_MAJOR_DIRECTORY_STRING_LIST[@]}"; do
             BINDING_DIRECTORY_STRING="${BINDING_DIRECTORY_STRING_MAP[${FAMILY_STRING}$'\t'${MAJOR_DIRECTORY_STRING}]:-}"
             if [[ "" != "${BINDING_DIRECTORY_STRING}" ]]; then
                 extract_documented_entry_list "${BINDING_DIRECTORY_STRING}/README.md" relative | cut -f1
@@ -1559,16 +1619,16 @@ while IFS= read -r COMMENT_FILE_STRING; do
     if [[ -f "${COMMENT_FILE_STRING}" ]]; then
         COMMENT_FILE_STRING_LIST+=("${COMMENT_FILE_STRING}")
     fi
-done < <(list_repository_path 'v3/*.go' 'integrations/*/v3/*.go')
+done < <(list_repository_path 'v3/*.go' 'integrations/*/v3/*.go' 'v4/*.go' 'integrations/*/v4/*.go')
 
-check_comment_baseline "${COMMENT_BASELINE_PATH_STRING}" "the third major" "${COMMENT_FILE_STRING_LIST[@]}"
+check_comment_baseline "${COMMENT_BASELINE_PATH_STRING}" "the third and fourth majors" "${COMMENT_FILE_STRING_LIST[@]}"
 
 # the first and second majors, their integrations and their example applications: every Go file outside the
 # third major and outside .dev.
 COMMENT_FROZEN_FILE_STRING_LIST=()
 while IFS= read -r COMMENT_FILE_STRING; do
     case "${COMMENT_FILE_STRING}" in
-        v3/* | integrations/*/v3/* | .dev/*) continue ;;
+        v3/* | integrations/*/v3/* | v4/* | integrations/*/v4/* | .dev/*) continue ;;
     esac
 
     if [[ -f "${COMMENT_FILE_STRING}" ]]; then

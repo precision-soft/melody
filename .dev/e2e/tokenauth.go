@@ -6,6 +6,8 @@ import (
     "encoding/base64"
     "encoding/json"
     "net/http"
+    "os"
+    "path/filepath"
     "strings"
     "time"
 )
@@ -25,14 +27,16 @@ type tokenAuthPayload struct {
     } `json:"impersonator,omitempty"`
 }
 
-/* tokenAuthForeignSecret is the harness's OWN signing key and it is deliberately not the example's. The wrong-key negative has to prove that a structurally perfect, unexpired, correctly-claimed token signed by someone else is refused — and it must do so without the harness ever holding the application's secret, because a harness that knew the demo secret could not tell "the firewall verifies the signature" apart from "the firewall trusts any token the harness produced". */
+/* tokenAuthForeignSecret is the harness's OWN signing key and it is deliberately not the example's. The wrong-key negative has to prove that a structurally perfect, unexpired, correctly-claimed token signed by someone else is refused. */
 const tokenAuthForeignSecret = "melody-e2e-harness-key-not-the-application-secret"
 
-/* runTokenAuthCheck mints a real credential with the example's own auth:token command and drives the token firewall with it, then attacks it four ways. Minting through the application is the point: the harness never carries a copy of the demo jwt secret, so the positive proves the firewall accepts what the application itself issues rather than what the harness thinks the application should accept. */
-func runTokenAuthCheck(baseUrl string) {
+/* runTokenAuthCheck mints a real credential with the example's own auth:token command and drives the token firewall with it, then attacks it four ways. Minting through the application is the point: the positive proves the firewall accepts what the application itself issues rather than what the harness thinks the application should accept. */
+func runTokenAuthCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
 
-    output, elapsed := runExampleMintCommand(tokenAuthLabel, "auth:token", "--user", "e2e-token-user", "--role", "ROLE_USER")
+    output, elapsed := runExampleMintCommand(target, tokenAuthLabel, "auth:token", "--user", "e2e-token-user", "--role", "ROLE_USER")
     token := exampleMintedToken(tokenAuthLabel, output)
 
     assertTokenAuthAccepted(client, token, elapsed)
@@ -40,12 +44,100 @@ func runTokenAuthCheck(baseUrl string) {
     assertTokenAuthRejected(client, "a token signed with the harness's own secret", tokenAuthForeignToken("e2e-token-user", []string{"ROLE_USER"}))
     assertTokenAuthRejected(client, "a token whose signature was flipped", tokenAuthTamperedSignature(token))
     assertTokenAuthRejected(client, "an alg:none token", tokenAuthAlgorithmNoneToken("e2e-token-user", []string{"ROLE_USER"}))
-    assertTokenAuthScopeRolesGrant(client)
+    assertTokenAuthScopeRolesGrant(target, client)
+
+    if 4 <= target.major {
+        assertTokenAuthKeyRotation(target, client, token)
+    }
+}
+
+/* the previous key .env keeps for verification, and a key id the firewall does not hold */
+const (
+    tokenAuthPreviousKeyId = "example-jwt-1"
+    tokenAuthRemovedKeyId  = "example-jwt-0"
+)
+
+/* the unknown-kid token is signed with the server's CURRENT secret, read from the .env the example runs with, under a kid the firewall does not hold, so only the kid can refuse it; the control, the same claims and secret under the current kid, verifies, which proves the secret is the server's. A presented and refused token is challenged with error="invalid_token", where no token at all answers the bare scheme. */
+func assertTokenAuthKeyRotation(target supervisedExample, client *liveExampleClient, token string) {
+    output, elapsed := runExampleMintCommand(target, tokenAuthLabel, "auth:token", "--user", "e2e-token-user", "--role", "ROLE_USER", "--key-id", tokenAuthPreviousKeyId)
+    previousToken := exampleMintedToken(tokenAuthLabel, output)
+
+    if tokenAuthPreviousKeyId != tokenAuthKeyIdOf(previousToken) {
+        fail("%s: auth:token --key-id %s minted a token under kid %q", tokenAuthLabel, tokenAuthPreviousKeyId, tokenAuthKeyIdOf(previousToken))
+    }
+
+    assertTokenAuthAccepted(client, previousToken, elapsed)
+    pass("%s: a token signed under the previous kid %s still verifies", tokenAuthLabel, tokenAuthPreviousKeyId)
+
+    currentKeyId := tokenAuthExampleEnvironmentValue(target, "APP_JWT_KEY_ID")
+    currentSecret := tokenAuthExampleEnvironmentValue(target, "APP_JWT_SECRET")
+
+    control := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + tokenAuthTokenWithKeyId("e2e-token-user", []string{"ROLE_USER"}, currentKeyId, currentSecret)}})
+    requireLiveExampleStatus(tokenAuthLabel, tokenAuthRoute+" with a token the harness signed with the current secret under the current kid", control, http.StatusOK)
+    pass("%s: a token the harness signs with the server's current secret under the current kid %s verifies", tokenAuthLabel, currentKeyId)
+
+    unknownKeyIdToken := tokenAuthTokenWithKeyId("e2e-token-user", []string{"ROLE_USER"}, tokenAuthRemovedKeyId, currentSecret)
+    assertTokenAuthRejected(client, "a token signed with the current secret under a kid the firewall does not hold", unknownKeyIdToken)
+
+    refused := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + unknownKeyIdToken}})
+    if challenge := refused.headerList.Get("WWW-Authenticate"); `Bearer error="invalid_token"` != challenge {
+        fail("%s: a refused bearer token was challenged with %q, wanted Bearer error=\"invalid_token\"", tokenAuthLabel, challenge)
+    }
+    pass("%s: a refused bearer token is challenged with error=\"invalid_token\"", tokenAuthLabel)
+}
+
+func tokenAuthTokenWithKeyId(subject string, roles []string, keyId string, secret string) string {
+    now := time.Now()
+
+    return tokenAuthSign(
+        map[string]any{"alg": "HS256", "typ": "JWT", "kid": keyId},
+        map[string]any{
+            "sub":   subject,
+            "roles": roles,
+            "iat":   now.Unix(),
+            "exp":   now.Add(time.Hour).Unix(),
+        },
+        []byte(secret),
+    )
+}
+
+/* tokenAuthExampleEnvironmentValue reads a key of the .env the example's workspace copies and runs with */
+func tokenAuthExampleEnvironmentValue(target supervisedExample, key string) string {
+    environmentFile, readErr := os.ReadFile(filepath.Join(target.exampleDirectory, ".env"))
+    if nil != readErr {
+        fail("%s: read %s/.env: %v", tokenAuthLabel, target.exampleDirectory, readErr)
+    }
+
+    for _, line := range strings.Split(string(environmentFile), "\n") {
+        if value, found := strings.CutPrefix(strings.TrimSpace(line), key+"="); true == found && "" != value {
+            return value
+        }
+    }
+
+    fail("%s: %s/.env holds no %s", tokenAuthLabel, target.exampleDirectory, key)
+
+    return ""
+}
+
+func tokenAuthKeyIdOf(token string) string {
+    headerJson, decodeErr := base64.RawURLEncoding.DecodeString(strings.SplitN(token, ".", 2)[0])
+    if nil != decodeErr {
+        return ""
+    }
+
+    header := map[string]any{}
+    if unmarshalErr := json.Unmarshal(headerJson, &header); nil != unmarshalErr {
+        return ""
+    }
+
+    keyId, _ := header["kid"].(string)
+
+    return keyId
 }
 
 /* a token an OAuth-style issuer mints carries its grant in the scope claim, which the firewall's scope enricher reads: minted with --scope-role alone, its roles claim is empty, so the role the principal holds on the route can only be the scope's. The control is a token whose roles claim names no role the route admits and that carries no scope, refused 403 on the same route */
-func assertTokenAuthScopeRolesGrant(client *liveExampleClient) {
-    output, _ := runExampleMintCommand(tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--scope-role", "ROLE_USER")
+func assertTokenAuthScopeRolesGrant(target supervisedExample, client *liveExampleClient) {
+    output, _ := runExampleMintCommand(target, tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--scope-role", "ROLE_USER")
     scoped := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + exampleMintedToken(tokenAuthLabel, output)}})
     requireLiveExampleStatus(tokenAuthLabel, tokenAuthRoute+" with a token granting ROLE_USER in its scope alone", scoped, http.StatusOK)
 
@@ -55,7 +147,7 @@ func assertTokenAuthScopeRolesGrant(client *liveExampleClient) {
         fail("%s: the scope-granted token authenticated as %q with roles %v, wanted e2e-scope-user holding the scope's ROLE_USER", tokenAuthLabel, payload.UserIdentifier, payload.Roles)
     }
 
-    controlOutput, _ := runExampleMintCommand(tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--role", "ROLE_NONE")
+    controlOutput, _ := runExampleMintCommand(target, tokenAuthLabel, "auth:token", "--user", "e2e-scope-user", "--role", "ROLE_NONE")
     control := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + exampleMintedToken(tokenAuthLabel, controlOutput)}})
     requireLiveExampleStatus(tokenAuthLabel, tokenAuthRoute+" with a token granting no admitted role and no scope", control, http.StatusForbidden)
 

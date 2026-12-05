@@ -8,7 +8,7 @@
 #
 #   file ~ expected line ~ occurrence ~ anchor ~ replacement ~ package ~ -run pattern [~ build tags]
 #
-# Blank lines and lines opening with # are skipped.
+# Blank lines and lines opening with # are skipped. A last row with no closing newline is read like any other.
 #
 # The mutation is applied to a container-local copy of the tree, never through the mount: writing
 # through /app reaches the host working tree, and a restore that copies back has left mutants
@@ -31,6 +31,9 @@
 #
 # The unmutated copy must be green for every package the table names before any mutant runs: a red
 # result over an already-red package says nothing about the mutation.
+#
+# The exit status is 0 only when every row was killed: a survivor, a broken row or a table with no row exits 1,
+# so a caller that checks the status cannot read an unproven guard as proven.
 
 set -uo pipefail
 
@@ -61,7 +64,7 @@ survived=0
 broken=0
 total=0
 
-while IFS='~' read -r file line occurrence anchor replacement package runpattern tags; do
+while IFS='~' read -r file line occurrence anchor replacement package runpattern tags || [ -n "${file}" ]; do
     [ -z "${file}" ] && continue
     case "${file}" in \#*) continue ;; esac
     echo "${package} ${tags}"
@@ -93,7 +96,7 @@ done < "${TABLE}" | sort -u | while IFS=' ' read -r package tags; do
     fi
 done || exit 1
 
-while IFS='~' read -r file line occurrence anchor replacement package runpattern tags; do
+while IFS='~' read -r file line occurrence anchor replacement package runpattern tags || [ -n "${file}" ]; do
     [ -z "${file}" ] && continue
     case "${file}" in \#*) continue ;; esac
 
@@ -180,3 +183,12 @@ rm -f "${BACKUP}"
 
 echo "----"
 echo "total=${total} killed=${killed} survived=${survived} broken=${broken}"
+
+if [ 0 -eq "${total}" ]; then
+    echo "the table ${TABLE} holds no row, so nothing was proven"
+    exit 1
+fi
+
+if [ 0 -lt "${survived}" ] || [ 0 -lt "${broken}" ]; then
+    exit 1
+fi

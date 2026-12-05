@@ -1,0 +1,387 @@
+package repository
+
+import (
+    "context"
+    "database/sql"
+    "errors"
+    "fmt"
+    "strings"
+    "time"
+
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
+    "github.com/precision-soft/melody/v4/.example/entity"
+    "github.com/precision-soft/melody/v4/.example/persistence"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/uptrace/bun"
+)
+
+type productRow struct {
+    bun.BaseModel `bun:"table:melody_example_v4_product,alias:product"`
+
+    Id          string    `bun:"id,pk"`
+    Name        string    `bun:"name,notnull"`
+    Description string    `bun:"description,notnull"`
+    CategoryId  string    `bun:"category_id,notnull"`
+    Price       float64   `bun:"price,notnull"`
+    CurrencyId  string    `bun:"currency_id,notnull"`
+    Stock       int64     `bun:"stock,notnull"`
+    CreatedAt   time.Time `bun:"created_at,notnull,type:datetime(6)"`
+    UpdatedAt   time.Time `bun:"updated_at,notnull,type:datetime(6)"`
+}
+
+func newProductRow(product *entity.Product) *productRow {
+    return &productRow{
+        Id:          product.Id,
+        Name:        product.Name,
+        Description: product.Description,
+        CategoryId:  product.CategoryId,
+        Price:       product.Price,
+        CurrencyId:  product.CurrencyId,
+        Stock:       product.Stock,
+        CreatedAt:   product.CreatedAt,
+        UpdatedAt:   product.UpdatedAt,
+    }
+}
+
+func (instance *productRow) toEntity() *entity.Product {
+    return entity.NewProduct(
+        instance.Id,
+        instance.Name,
+        instance.Description,
+        instance.CategoryId,
+        instance.Price,
+        instance.CurrencyId,
+        instance.Stock,
+        instance.CreatedAt,
+        instance.UpdatedAt,
+    )
+}
+
+func newBunProductRepository(storage *persistence.CatalogStorage) *bunProductRepository {
+    return &bunProductRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), deletionNotice: storage.ProductDeletionNotice()}
+}
+
+const productIdentifierMintLockName = "melody_example_v4_product.id"
+
+type bunProductRepository struct {
+    database       *bun.DB
+    tracker        *melodyaudit.Tracker
+    recorder       *melodyaudit.Recorder
+    deletionNotice persistence.ProductDeletionNotice
+}
+
+func auditContext(ctx context.Context) context.Context {
+    actor := persistence.ActorFromContext(ctx)
+    if "" == actor {
+        actor = CatalogJournalActorSystem
+    }
+
+    return melodyaudit.WithActor(ctx, actor)
+}
+
+func auditRuntime(runtimeInstance melodycontainercontract.Runtime) melodycontainercontract.Runtime {
+    return melodyruntime.WithContext(runtimeInstance, auditContext(runtimeInstance.Context()))
+}
+
+func (instance *bunProductRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
+    identifierList := make([]string, 0)
+    for _, product := range seedProductList(time.Now()) {
+        identifierList = append(identifierList, product.Id)
+    }
+
+    return seedIfEmptyAudited(runtimeInstance, instance.database, instance.recorder, persistence.AuditEntityProduct, "prod-", identifierList, func() []*productRow {
+        seedList := seedProductList(time.Now())
+        rowList := make([]*productRow, 0, len(seedList))
+        for _, product := range seedList {
+            rowList = append(rowList, newProductRow(product))
+        }
+
+        return rowList
+    }, func(row *productRow) string {
+        return row.Id
+    })
+}
+
+func (instance *bunProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.All"); nil != refuseErr {
+        return nil, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    rowList := make([]*productRow, 0)
+
+    selectErr := executor.
+        NewSelect().
+        Model(&rowList).
+        Order("created_at ASC", "id ASC").
+        Scan(ctx)
+    if nil != selectErr {
+        return nil, selectErr
+    }
+
+    products := make([]*entity.Product, 0, len(rowList))
+    for _, row := range rowList {
+        products = append(products, row.toEntity())
+    }
+
+    return products, nil
+}
+
+func (instance *bunProductRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Count"); nil != refuseErr {
+        return 0, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    return executor.NewSelect().Model((*productRow)(nil)).Count(ctx)
+}
+
+func (instance *bunProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.FindById"); nil != refuseErr {
+        return nil, false, refuseErr
+    }
+
+    row, found, findErr := instance.findRowById(runtimeInstance, id)
+    if nil != findErr {
+        return nil, false, findErr
+    }
+
+    if false == found {
+        return nil, false, nil
+    }
+
+    return row.toEntity(), true, nil
+}
+
+func (instance *bunProductRepository) findRowById(runtimeInstance melodycontainercontract.Runtime, id string) (*productRow, bool, error) {
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    row := &productRow{}
+
+    selectErr := executor.
+        NewSelect().
+        Model(row).
+        Where("id = ?", id).
+        Limit(1).
+        Scan(ctx)
+    if nil != selectErr {
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil, false, nil
+        }
+
+        return nil, false, selectErr
+    }
+
+    return row, true, nil
+}
+
+func (instance *bunProductRepository) Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) error {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Create"); nil != refuseErr {
+        return refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
+    validationErr := validateProduct(product)
+    if nil != validationErr {
+        return validationErr
+    }
+
+    mintsIdentifier := "" == strings.TrimSpace(product.Id)
+    if false == mintsIdentifier {
+        if ceilingErr := refuseIdentifierAtCeiling(product.Id, "prod-"); nil != ceilingErr {
+            return ceilingErr
+        }
+
+        _, exists, existsErr := instance.findRowById(runtimeInstance, product.Id)
+        if nil != existsErr {
+            return existsErr
+        }
+
+        if true == exists {
+            return ErrIdAlreadyExists
+        }
+    }
+
+    now := time.Now()
+    if true == product.CreatedAt.IsZero() {
+        product.CreatedAt = now
+    }
+    if true == product.UpdatedAt.IsZero() {
+        product.UpdatedAt = now
+    }
+
+    return insertWithMintedIdentifier(
+        runtimeInstance,
+        instance.database,
+        productIdentifierMintLockName,
+        identifierSequence{prefix: "prod-", identifier: func() string { return product.Id }},
+        mintsIdentifier,
+        func(executor bun.IDB, floor string) error {
+            identifierList, identifierErr := identifierListOf[productRow](ctx, executor)
+            if nil != identifierErr {
+                return identifierErr
+            }
+
+            product.Id = nextProductId(append(identifierList, floor))
+
+            return nil
+        },
+        func(executor bun.IDB) error {
+            return asProductReferenceRefusal(auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityProduct, product.Id, newProductRow(product)))
+        },
+    )
+}
+
+func (instance *bunProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Update"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    ctx := runtimeInstance.Context()
+
+    validationErr := validateProduct(product)
+    if nil != validationErr {
+        return false, validationErr
+    }
+
+    id := strings.TrimSpace(product.Id)
+    if "" == id {
+        return false, fmt.Errorf("id is required")
+    }
+
+    existing, found, findErr := instance.findRowById(runtimeInstance, id)
+    if nil != findErr {
+        return false, findErr
+    }
+
+    if false == found {
+        return false, nil
+    }
+
+    if true == product.CreatedAt.IsZero() {
+        product.CreatedAt = existing.CreatedAt
+    }
+
+    if true == product.UpdatedAt.IsZero() {
+        product.UpdatedAt = time.Now()
+    }
+
+    updateErr := instance.tracker.Update(auditContext(ctx), persistence.AuditEntityProduct, id, newProductRow(product))
+    if nil != updateErr {
+        return false, asProductReferenceRefusal(updateErr)
+    }
+
+    return true, nil
+}
+
+func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.DeleteById"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    normalizedId := strings.TrimSpace(id)
+    if "" == normalizedId {
+        return false, fmt.Errorf("id is required")
+    }
+
+    var noticeWriter persistence.ProductDeletionNoticeWriter
+    if nil != instance.deletionNotice {
+        writer, prepareErr := instance.deletionNotice(runtimeInstance)
+        if nil != prepareErr {
+            return false, prepareErr
+        }
+
+        noticeWriter = writer
+    }
+
+    deleted := false
+
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+        row := &productRow{Id: normalizedId}
+
+        selectErr := tx.NewSelect().Model(row).WherePK().For("UPDATE").Scan(ctx)
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil
+        }
+        if nil != selectErr {
+            return selectErr
+        }
+
+        if _, deleteErr := tx.NewDelete().Model(row).WherePK().Exec(ctx); nil != deleteErr {
+            return deleteErr
+        }
+
+        if recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityProduct, normalizedId, nil); nil != recordErr {
+            return recordErr
+        }
+
+        if nil != noticeWriter {
+            if noticeErr := noticeWriter(transactionRuntime, tx, row.Id, row.Name); nil != noticeErr {
+                return noticeErr
+            }
+        }
+
+        deleted = true
+
+        return nil
+    })
+    if nil != txErr {
+        return false, exception.NewError(
+            "deleting the "+persistence.AuditEntityProduct+" "+normalizedId+" did not complete",
+            exceptioncontract.Context{"entity": persistence.AuditEntityProduct, "operation": "delete", "id": normalizedId},
+            txErr,
+        )
+    }
+
+    return deleted, nil
+}
+
+func (instance *bunProductRepository) PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.PricedIn"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    return executor.
+        NewSelect().
+        Model((*productRow)(nil)).
+        Where("currency_id = ?", currencyId).
+        Exists(ctx)
+}
+
+func (instance *bunProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.CategorizedIn"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    return executor.
+        NewSelect().
+        Model((*productRow)(nil)).
+        Where("category_id = ?", categoryId).
+        Exists(ctx)
+}
+
+/* the product table's foreign keys hold the references against a concurrent write */
+func (instance *bunProductRepository) HoldingReferences(action func() error) error {
+    return action()
+}
+
+var _ ProductRepository = (*bunProductRepository)(nil)

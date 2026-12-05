@@ -1,0 +1,89 @@
+package security
+
+import (
+    "context"
+
+    "github.com/precision-soft/melody/v4/container"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/logging"
+    securitycontract "github.com/precision-soft/melody/v4/security/contract"
+)
+
+const (
+    ServiceFirewallManager = "service.security.firewall_manager"
+)
+
+func FirewallManagerMustFromRuntime(runtimeInstance containercontract.Runtime) securitycontract.FirewallManager {
+    return runtime.MustFromRuntime[securitycontract.FirewallManager](runtimeInstance, ServiceFirewallManager)
+}
+
+func FirewallManagerMustFromResolver(ctx context.Context, resolver containercontract.Resolver) securitycontract.FirewallManager {
+    return container.MustFromResolver[securitycontract.FirewallManager](ctx, resolver, ServiceFirewallManager)
+}
+
+/* FirewallManagerFromRuntime answers the firewall manager, or the resolution's error when it cannot. */
+func FirewallManagerFromRuntime(runtimeInstance containercontract.Runtime) (securitycontract.FirewallManager, error) {
+    return runtime.FromRuntime[securitycontract.FirewallManager](runtimeInstance, ServiceFirewallManager)
+}
+
+/* FirewallManagerFromResolver answers the firewall manager, or the resolution's error when it cannot. */
+func FirewallManagerFromResolver(ctx context.Context, resolver containercontract.Resolver) (securitycontract.FirewallManager, error) {
+    return container.FromResolver[securitycontract.FirewallManager](ctx, resolver, ServiceFirewallManager)
+}
+
+func SecurityContextSetOnRuntime(runtimeInstance containercontract.Runtime, securityContext *SecurityContext) {
+    if true == exception.IsNil(runtimeInstance) {
+        exception.Panic(exception.NewError("runtime is nil for security context", nil, nil))
+    }
+
+    if nil == securityContext {
+        exception.Panic(exception.NewError("security context is nil for runtime", nil, nil))
+    }
+
+    if kindErr := containercontract.RefuseRuntimeKind(runtimeInstance, "SecurityContextSetOnRuntime", []containercontract.Kind{containercontract.KindRequest, containercontract.KindRun}); nil != kindErr {
+        exception.Panic(exception.NewError("the security context is set in a request or a run", nil, kindErr))
+    }
+
+    scope := runtimeInstance.Scope()
+    if true == exception.IsNil(scope) {
+        exception.Panic(exception.NewError("runtime scope is nil for security context", nil, nil))
+    }
+
+    scope.MustOverrideProtectedInstance(securitycontract.ServiceSecurityContext, securityContext, container.OverrideOptions{})
+}
+
+func SecurityContextFromRuntime(runtimeInstance containercontract.Runtime) (*SecurityContext, bool) {
+    if true == exception.IsNil(runtimeInstance) {
+        return nil, false
+    }
+
+    /* absence answers not-found rather than panicking: IsGranted is reached from goroutines no recover covers */
+    scope := runtimeInstance.Scope()
+    if true == exception.IsNil(scope) {
+        return nil, false
+    }
+
+    exists := scope.Has(securitycontract.ServiceSecurityContext)
+    if false == exists {
+        return nil, false
+    }
+
+    securityContext, err := runtime.FromRuntime[*SecurityContext](runtimeInstance, securitycontract.ServiceSecurityContext)
+
+    if nil != err {
+        /* the logger is resolved without panicking: a handler may call IsGranted from a goroutine that outlives the request, after the kernel closed the scope */
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        if nil != logger {
+            logger.Error(
+                "failed to resolve security context",
+                exception.LogContext(err, exception.LogContextOptions{}),
+            )
+        }
+
+        return nil, false
+    }
+
+    return securityContext, true
+}

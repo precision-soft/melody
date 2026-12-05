@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
-# Shared plumbing for the e2e scripts (.dev/e2e/run.sh and .dev/e2e/stack.sh): the backend env defaults,
+# Shared plumbing for the e2e scripts (.dev/e2e/run.sh and the per-major .dev/e2e/stack-v*.sh): the backend env defaults,
 # the dev-container exec wrappers and the check pass/fail accounting. Source it; never execute it.
 #
-# How to add a new check (stack.sh style):
+# How to add a new check (stack-v*.sh style):
 #   1. check_section_start "MY CHECK" "${TAG_VALIDATE}" "e2e"
 #   2. run_in_dev_capture "$(e2e_example_directory 3)" "go run . my:command"   # name the major the check drives
 #      then read RUN_IN_DEV_OUTPUT_STRING / RUN_IN_DEV_STATUS_INTEGER (never call it inside "$(...)")
@@ -36,31 +36,33 @@ E2E_POSTGRES_SERVICE_NAME_STRING="postgres"
 # An ARRAY rather than a space-separated string: the e2e scripts run under IFS=$'\n\t', so a string would
 # not split on the spaces and the whole list would arrive as one element — and mysql accepts a backtick-quoted
 # identifier containing spaces, so the run would report success having created one junk database and none of
-# the three real ones
-E2E_EXAMPLE_MAJOR_NUMBER_LIST=(1 2 3)
+# the real ones
+E2E_EXAMPLE_MAJOR_NUMBER_LIST=(1 2 3 4)
 
 # the majors that keep a set on POSTGRES, which is not the same list: v1 holds its catalogue journal there
 # and v3 holds its reading archive there, while v2 keeps everything it has on mysql. The list is written
 # rather than derived because it is a fact about what each example wires, and an example that grows a
 # postgres set later adds itself here — a database created for a major that has no set is harmless, but a
 # major whose set has no database fails at the first migrate.
-E2E_EXAMPLE_POSTGRES_MAJOR_NUMBER_LIST=(1 3)
+E2E_EXAMPLE_POSTGRES_MAJOR_NUMBER_LIST=(1 3 4)
 
 E2E_MYSQL_PROVISION_ATTEMPT_LIMIT_INTEGER=15
 
 # paths as seen from inside the dev container
 E2E_HARNESS_DIRECTORY_STRING="/app/.dev/e2e"
+E2E_V4_LIBRARY_DIRECTORY_STRING="/app/.dev/e2e/v4lib"
 
 # the .example application of every major, addressed by tree position rather than by one hardcoded directory:
 # e2e_example_directory <major> resolves it, so a check states which major it drives instead of inheriting one.
 EXAMPLE_DIRECTORY_V1_STRING="/app/.example"
 EXAMPLE_DIRECTORY_V2_STRING="/app/v2/.example"
 EXAMPLE_DIRECTORY_V3_STRING="/app/v3/.example"
+EXAMPLE_DIRECTORY_V4_STRING="/app/v4/.example"
 
-# the majors the example-driving coverage exercises. Unset means all three, because the project's convention is
+# the majors the example-driving coverage exercises. Unset means all of them, because the project's convention is
 # that the default run is the full run; a shorter list narrows it ("1 3"), an empty value opts out entirely. The
 # run.sh harness reads the same variable, so both scripts agree on which majors a run covers.
-MELODY_E2E_MAJORS="${MELODY_E2E_MAJORS-1 2 3}"
+MELODY_E2E_MAJORS="${MELODY_E2E_MAJORS-1 2 3 4}"
 
 e2e_example_directory() {
     local MAJOR_STRING="${1:?}"
@@ -69,24 +71,24 @@ e2e_example_directory() {
         1 | v1) printf '%s' "${EXAMPLE_DIRECTORY_V1_STRING}" ;;
         2 | v2) printf '%s' "${EXAMPLE_DIRECTORY_V2_STRING}" ;;
         3 | v3) printf '%s' "${EXAMPLE_DIRECTORY_V3_STRING}" ;;
-        *) fail "unknown melody major: ${MAJOR_STRING} (expected 1, 2 or 3)" ;;
+        4 | v4) printf '%s' "${EXAMPLE_DIRECTORY_V4_STRING}" ;;
+        *) fail "unknown melody major: ${MAJOR_STRING} (expected 1, 2, 3 or 4)" ;;
     esac
 }
 
-# stack.sh drives the v3 example through this default: those checks either exercise a module that exists only in
+# stack-v3.sh drives the v3 example through this default: those checks either exercise a module that exists only in
 # v3 (wiring, openapi, outbox, encrypt) or reach their property through a command, a parameter or an app:info line
-# that only the v3 example application declares. It names v3 explicitly here so the choice is visible. The
-# sections whose banner begins with V1 address the v1 example through e2e_example_directory 1 instead of this
-# variable, for wiring only the v1 example carries; the coverage that DOES generalize across the majors lives in
-# the run.sh harness, one section per major.
+# that only the v3 example application declares. It names v3 explicitly here so the choice is visible. The other
+# majors' stack scripts address their example through e2e_example_directory instead of this variable; the
+# coverage that DOES generalize across the majors lives in the run.sh harness, one section per major.
 EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 3)"
 EXAMPLE_ENV_LOCAL_PATH_STRING="${EXAMPLE_DIRECTORY_STRING}/.env.local"
 
 # backend env defaults — the single source of truth for every e2e script. Each value is overridable from
 # the environment, and the defaults address the compose services by their service name on the compose
 # network, as seen from inside the dev container. The clear-to-skip contract (clear one to skip the
-# sections it gates) applies to run.sh's in-process harness; stack.sh exercises the full compose stack
-# and requires every backend up, so clearing a variable there does not skip its sections.
+# sections it gates) applies to run.sh's in-process harness; the stack scripts exercise the full compose stack
+# and require every backend up, so clearing a variable there does not skip their sections.
 REDIS_ADDRESS="${REDIS_ADDRESS-redis:6379}"
 POSTGRES_DSN="${POSTGRES_DSN-postgres://melody:melody@postgres:5432/melody_test?sslmode=disable}"
 AMQP_DSN="${AMQP_DSN-amqp://guest:guest@rabbitmq:5672/}"
@@ -97,6 +99,8 @@ SMTP_ADDRESS="${SMTP_ADDRESS-mailpit:1025}"
 MAILPIT_API_URL="${MAILPIT_API_URL-http://mailpit:8025}"
 EXAMPLE_BASE_URL="${EXAMPLE_BASE_URL-http://127.0.0.1:8080}"
 EXAMPLE_LOAD_BALANCER_URL="${EXAMPLE_LOAD_BALANCER_URL-http://load-balancer:80}"
+# the supervised v4 example, served by the dev-v4 compose service and reached by its compose name from the dev container
+EXAMPLE_V4_BASE_URL="${EXAMPLE_V4_BASE_URL-http://dev-v4:8080}"
 # the harness's OWN connection to the database the example writes through: the mysql and two-factor sections
 # re-read a column out of band instead of trusting the value the application reported, and delete the row they
 # created. Clearing it keeps both sections running with their out-of-band halves announced as skipped.
@@ -130,6 +134,34 @@ RUN_IN_DEV_STATUS_INTEGER=0
 e2e_hold_journal_rotation() {
     docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
         sh -c "mkdir -p '${EXAMPLE_DIRECTORY_V3_STRING}/var/log' && touch '${EXAMPLE_DIRECTORY_V3_STRING}/var/log/.rotation-hold'" </dev/null
+}
+
+# the fourth major's writers rotate the example's journal themselves under its lock file and postpone a rotation while
+# another holds that lock, so a run reading that journal holds it from its start to its end: one holder process in the
+# dev service, its pid beside the journal, released by the run's EXIT trap and bounded by its own sleep should the run
+# be killed. A missing lock file is left to the application, which creates it at its own modes, and a lock not taken
+# within 5s fails the run.
+e2e_hold_v4_journal_rotation() {
+    local LOG_DIRECTORY_STRING="${EXAMPLE_DIRECTORY_V4_STRING}/var/log"
+
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" sh -c "
+        cd '${LOG_DIRECTORY_STRING}' 2>/dev/null || exit 0
+        [ -f .rotation-hold.pid ] && kill \$(cat .rotation-hold.pid) 2>/dev/null
+        rm -f .rotation-hold.pid
+        [ -f dev.log.lock ] || exit 0
+        nohup sh -c 'exec 9<>dev.log.lock && flock 9 && echo \$\$ > .rotation-hold.pid && exec sleep 7200' >/dev/null 2>&1 &
+        for _ in \$(seq 1 50); do
+            [ -s .rotation-hold.pid ] && exit 0
+            sleep 0.1
+        done
+        exit 1" </dev/null || fail "the v4 journal rotation lock (${LOG_DIRECTORY_STRING}/dev.log.lock) was not taken within 5s"
+}
+
+e2e_release_v4_journal_rotation() {
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" sh -c "
+        cd '${EXAMPLE_DIRECTORY_V4_STRING}/var/log' 2>/dev/null || exit 0
+        [ -f .rotation-hold.pid ] && kill \$(cat .rotation-hold.pid) 2>/dev/null
+        rm -f .rotation-hold.pid" </dev/null
 }
 
 e2e_require_dev_service() {
@@ -301,6 +333,7 @@ e2e_dev_command() {
         " MAILPIT_API_URL='${MAILPIT_API_URL}'" \
         " EXAMPLE_BASE_URL='${EXAMPLE_BASE_URL}'" \
         " EXAMPLE_LOAD_BALANCER_URL='${EXAMPLE_LOAD_BALANCER_URL}'" \
+        " EXAMPLE_V4_BASE_URL='${EXAMPLE_V4_BASE_URL}'" \
         " MYSQL_DSN='${MYSQL_DSN}'" \
         " PROMETHEUS_URL='${PROMETHEUS_URL}'" \
         " MELODY_E2E_MAJORS='${MELODY_E2E_MAJORS}'" \

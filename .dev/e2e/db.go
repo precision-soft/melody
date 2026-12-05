@@ -59,19 +59,21 @@ func splitMysqlAddress(address string) (string, string) {
     return host, port
 }
 
-/* the tables the v3 .example application owns. They are named here, once, because more than one section reads or cleans them and a second spelling of a table name is a section that quietly asserts nothing. */
+/* the tables a supervised example owns, by the name its target prefixes: more than one section reads or cleans them, and a second spelling of a table name is a section that quietly asserts nothing */
 const (
-    exampleV3ProductTable = "melody_example_v3_product"
-    exampleV3UserTable    = "melody_example_v3_user"
-    exampleV3JournalTable = "melody_example_v3_catalog_journal"
-    exampleV3AuditTable   = "melody_example_v3_audit"
+    exampleProductTableName = "product"
+    exampleUserTableName    = "user"
+    exampleJournalTableName = "catalog_journal"
+    exampleAuditTableName   = "audit"
+    exampleCurrencyTableName = "currency"
+    exampleTwoFactorTableName = "two_factor"
 )
 
-/* removeExampleV3ProductProbes removes probe products AND everything the application recorded about them.
+/* removeExampleProductProbes removes probe products AND everything the application recorded about them.
 
    Removing only the products is not enough, and the reason is not tidiness. The example hands out the next free identifier, so a deleted prod-6 is handed out again to the next probe — and a later section that reads "the trail of prod-6" would then find the previous occupant's entries and assert against a history that is not its own. A probe's records have to leave with it or the identifier carries them into the next run. */
-func removeExampleV3ProductProbes(label string, database *bun.DB, names []string) {
-    if false == exampleTableExists(label, database, exampleV3ProductTable) {
+func removeExampleProductProbes(target supervisedExample, label string, database *bun.DB, names []string) {
+    if false == exampleTableExists(label, database, target.table(exampleProductTableName)) {
         return
     }
 
@@ -80,7 +82,7 @@ func removeExampleV3ProductProbes(label string, database *bun.DB, names []string
     selectErr := database.
         NewSelect().
         ColumnExpr("id").
-        Table(exampleV3ProductTable).
+        Table(target.table(exampleProductTableName)).
         Where("name IN (?)", bun.In(names)).
         Scan(context.Background(), &productIds)
     if nil != selectErr {
@@ -88,12 +90,12 @@ func removeExampleV3ProductProbes(label string, database *bun.DB, names []string
     }
 
     for _, productId := range productIds {
-        removeExampleV3ProductRecords(label, database, productId)
+        removeExampleProductRecords(target, label, database, productId)
     }
 
     _, productDeleteErr := database.
         NewDelete().
-        Table(exampleV3ProductTable).
+        Table(target.table(exampleProductTableName)).
         Where("name IN (?)", bun.In(names)).
         Exec(context.Background())
     if nil != productDeleteErr {
@@ -101,15 +103,15 @@ func removeExampleV3ProductProbes(label string, database *bun.DB, names []string
     }
 }
 
-/* removeExampleV3ProductRecords removes the journal entries and the audit trail one product left behind. */
-func removeExampleV3ProductRecords(label string, database *bun.DB, productId string) {
-    if false == exampleTableExists(label, database, exampleV3JournalTable) {
+/* removeExampleProductRecords removes the journal entries and the audit trail one product left behind. */
+func removeExampleProductRecords(target supervisedExample, label string, database *bun.DB, productId string) {
+    if false == exampleTableExists(label, database, target.table(exampleJournalTableName)) {
         return
     }
 
     _, journalDeleteErr := database.
         NewDelete().
-        Table(exampleV3JournalTable).
+        Table(target.table(exampleJournalTableName)).
         Where("subject = ?", "product").
         Where("subject_id = ?", productId).
         Exec(context.Background())
@@ -117,17 +119,17 @@ func removeExampleV3ProductRecords(label string, database *bun.DB, productId str
         fail("%s: remove the journal entries of %s: %v", label, productId, journalDeleteErr)
     }
 
-    removeExampleV3AuditTrail(label, database, "product", productId)
+    removeExampleAuditTrail(target, label, database, "product", productId)
 }
 
-func removeExampleV3AuditTrail(label string, database *bun.DB, entity string, entityId string) {
-    if false == exampleTableExists(label, database, exampleV3AuditTable) {
+func removeExampleAuditTrail(target supervisedExample, label string, database *bun.DB, entity string, entityId string) {
+    if false == exampleTableExists(label, database, target.table(exampleAuditTableName)) {
         return
     }
 
     _, deleteErr := database.
         NewDelete().
-        Table(exampleV3AuditTable).
+        Table(target.table(exampleAuditTableName)).
         Where("entity = ?", entity).
         Where("entity_id = ?", entityId).
         Exec(context.Background())

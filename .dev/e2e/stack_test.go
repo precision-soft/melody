@@ -6,17 +6,27 @@ import (
     "testing"
 )
 
-/* stack.sh is bash dev tooling with no runtime harness in this repo, so these tests read the script and assert on its TEXT: the helper each section has to call, the order two guards have to sit in, the diagnostic a failure path has to name. That is a structural guarantee, not a behavioural one — nothing here runs stack.sh, so a script that keeps the shape and loses the effect still passes. Executing the checks needs the whole compose stack and is run.sh's and stack.sh's own job; what these tests buy is that a later edit cannot quietly drop the shape those checks depend on. */
+/* the stack scripts (one per major, stack-v1.sh … stack-v4.sh) are bash dev tooling with no runtime harness in this repo, so these tests read the scripts and assert on their TEXT: the helper each section has to call, the order two guards have to sit in, the diagnostic a failure path has to name. That is a structural guarantee, not a behavioural one — nothing here runs a stack script, so a script that keeps the shape and loses the effect still passes. Executing the checks needs the whole compose stack and is run.sh's and the stack scripts' own job; what these tests buy is that a later edit cannot quietly drop the shape those checks depend on. */
 func readStackScript(t *testing.T) string {
     t.Helper()
 
-    content, readErr := os.ReadFile("stack.sh")
+    return readStackScriptOfMajor(t, "3")
+}
+
+func readStackScriptOfMajor(t *testing.T, major string) string {
+    t.Helper()
+
+    name := "stack-v" + major + ".sh"
+
+    content, readErr := os.ReadFile(name)
     if nil != readErr {
-        t.Fatalf("read stack.sh: %v", readErr)
+        t.Fatalf("read %s: %v", name, readErr)
     }
 
     return executableText(string(content))
 }
+
+var stackScriptMajors = []string{"1", "2", "3", "4"}
 
 func readCommonScript(t *testing.T) string {
     t.Helper()
@@ -44,7 +54,13 @@ func executableText(source string) string {
 
 /* section_end takes its status as a literal argument, so a check script that calls it directly prints whatever banner it was written with — green over a section that ran a check_fail. The status has to be derived from what the section's checks did, which is what check_section_end does: it snapshots the failure counter at the start and compares against it at the end. A literal status anywhere on that path is the defect. */
 func TestStackScript_SectionBannersReportTheStatusTheirChecksEarned(t *testing.T) {
-    script := readStackScript(t)
+    for _, major := range stackScriptMajors {
+        assertStackScriptDerivesItsBanners(t, major, readStackScriptOfMajor(t, major))
+    }
+}
+
+func assertStackScriptDerivesItsBanners(t *testing.T, major string, script string) {
+    t.Helper()
 
     for _, line := range strings.Split(script, "\n") {
         trimmed := strings.TrimSpace(line)
@@ -54,13 +70,19 @@ func TestStackScript_SectionBannersReportTheStatusTheirChecksEarned(t *testing.T
         }
 
         t.Fatalf(
-            "check sections must open with check_section_start and close with check_section_end (section_end takes the status as a literal, which is how a section that failed a check still printed a green banner): %q",
+            "stack-v%s.sh: check sections must open with check_section_start and close with check_section_end (section_end takes the status as a literal, which is how a section that failed a check still printed a green banner): %q",
+            major,
             trimmed,
         )
     }
 
     if false == strings.Contains(script, "check_section_end ") {
-        t.Fatal("the script must close its sections with check_section_end")
+        t.Fatalf("stack-v%s.sh must close its sections with check_section_end", major)
+    }
+
+    /* counted at column zero: an early-exit branch closes its section indented before it leaves, beside the top-level close */
+    if strings.Count(script, "\ncheck_section_start ") != strings.Count(script, "\ncheck_section_end ") {
+        t.Fatalf("stack-v%s.sh: every section the script opens must be closed by check_section_end", major)
     }
 
     common := readCommonScript(t)
@@ -90,7 +112,8 @@ func TestStackScript_SectionBannersReportTheStatusTheirChecksEarned(t *testing.T
 
         if true == strings.Contains(trimmed, "\"success\"") || true == strings.Contains(trimmed, "\"failure\"") {
             t.Fatalf(
-                "a section end on the check path must never be given a literal status — it is the derived one or nothing: %q",
+                "stack-v%s.sh: a section end on the check path must never be given a literal status — it is the derived one or nothing: %q",
+                major,
                 trimmed,
             )
         }
@@ -99,14 +122,16 @@ func TestStackScript_SectionBannersReportTheStatusTheirChecksEarned(t *testing.T
 
 /* no assertion can notice its own absence: with the checks uncounted, deleting an entire block ends the run in ALL STACK CHECKS PASSED, simply doing less. The script therefore declares how many checks a complete run executes and finish_checks compares that against the number that actually ran. */
 func TestStackScript_AssertsTheExpectedCheckCount(t *testing.T) {
-    script := readStackScript(t)
+    for _, major := range stackScriptMajors {
+        script := readStackScriptOfMajor(t, major)
 
-    if false == strings.Contains(script, "EXPECTED_CHECK_COUNT_INTEGER=") {
-        t.Fatal("the script must declare the number of checks a complete run executes")
-    }
+        if false == strings.Contains(script, "EXPECTED_CHECK_COUNT_INTEGER=") {
+            t.Fatalf("stack-v%s.sh must declare the number of checks a complete run executes", major)
+        }
 
-    if false == strings.Contains(script, "finish_checks \"stack\" \"${EXPECTED_CHECK_COUNT_INTEGER}\"") {
-        t.Fatal("finish_checks must be handed the expected check count, or the declaration asserts nothing")
+        if false == strings.Contains(script, "finish_checks \"stack v"+major+"\" \"${EXPECTED_CHECK_COUNT_INTEGER}\"") {
+            t.Fatalf("stack-v%s.sh: finish_checks must be handed the expected check count, or the declaration asserts nothing", major)
+        }
     }
 
     common := readCommonScript(t)
@@ -169,7 +194,7 @@ func TestStackScript_SecretNegativesRequireANonEmptyEntry(t *testing.T) {
 
 /* the V1 debug section carries the same leak negative for APP_API_TOKEN, under the same rule: an absent entry carries no credential either, so the presence guard must short-circuit the negative. */
 func TestStackScript_V1SecretNegativeRequiresANonEmptyEntry(t *testing.T) {
-    script := readStackScript(t)
+    script := readStackScriptOfMajor(t, "1")
 
     sectionIndex := strings.Index(script, "check_section_start \"V1 DEBUG COMMANDS\"")
     if -1 == sectionIndex {
@@ -199,7 +224,7 @@ func TestStackScript_V1SecretNegativeRequiresANonEmptyEntry(t *testing.T) {
 
 /* the V2 debug section carries the same leak negative over the same credential, so it is held to the same rule as its v1 sibling rather than trusted to have been copied correctly. */
 func TestStackScript_V2SecretNegativeRequiresANonEmptyEntry(t *testing.T) {
-    script := readStackScript(t)
+    script := readStackScriptOfMajor(t, "2")
 
     sectionIndex := strings.Index(script, "check_section_start \"V2 DEBUG COMMANDS\"")
     if -1 == sectionIndex {
@@ -429,5 +454,22 @@ func TestStackScript_CronPruneSectionRunsASecondApplicationAndReadsTheSurvivorsB
         if false == strings.Contains(section, required) {
             t.Fatalf("the crontab-no-user section must carry %q", required)
         }
+    }
+}
+
+/* the raw-credential negative passes on an empty dump, so it has to stand behind the proof that the dump holds the entries */
+func TestStackV4Script_SecretNegativeRequiresANonEmptyDump(t *testing.T) {
+    script := readStackScriptOfMajor(t, "4")
+
+    guard := strings.Index(script, "if [[ \"\" != \"${V4_SECRETS_JSON_STRING}\" ]] && grep -q '\"environmentKey\":\"APP_JWT_SECRET\"'")
+    negative := strings.Index(script, "check_pass \"no raw credential of the example's .env appears anywhere in the dump\"")
+    refusal := strings.Index(script, "check_fail \"debug:parameters printed no dump to inspect for a raw credential")
+
+    if 0 > guard || 0 > negative || 0 > refusal {
+        t.Fatal("the raw-credential negative must be guarded by a non-empty dump and fail when there is none")
+    }
+
+    if false == (guard < negative && negative < refusal) {
+        t.Fatal("the non-empty guard must come before the negative it protects, and its else branch must fail")
     }
 }

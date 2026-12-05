@@ -141,17 +141,19 @@ func driverValueString(value driver.Value, valueErr error) string {
     return ""
 }
 
-/* encryptRoundTripRoute is the example's public door that encrypts one fixed value with the configured cipher and decrypts it back (config/http.go). */
+/* encryptRoundTripRoute is the third major's example door that encrypts one fixed value with the configured cipher and decrypts it back (v3/.example config/http.go); the fourth major's cipher is proved by the second factor's secret at rest (MYSQL AND AUDIT). */
 const encryptRoundTripRoute = "/encrypt/roundtrip"
 
 /* runEncryptRoundTripOverHttp reads the served cipher through the example's own door: the ciphertext carries the marker the bulk migration writes, with the gcm scheme and the key id the example configures, and never the value itself, and the value decrypts back. Two calls must answer two ciphertexts, since every encryption draws a fresh nonce — a door answering one constant would pass every other assertion here. */
-func runEncryptRoundTripOverHttp(baseUrl string) {
+func runEncryptRoundTripOverHttp(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     const label = "encrypt round trip"
     client := newLiveExampleClient(baseUrl)
 
     ciphertextList := make([]string, 0, 2)
     for range 2 {
-        response := client.get(label, encryptRoundTripRoute)
+        response := client.call(label, liveExampleRequest{method: "GET", path: encryptRoundTripRoute})
         requireLiveExampleStatus(label, encryptRoundTripRoute, response, 200)
 
         var document struct {
