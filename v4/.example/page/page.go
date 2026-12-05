@@ -4,6 +4,7 @@ import (
     "embed"
     "encoding/json"
     "errors"
+    "html"
     nethttp "net/http"
     "strings"
 
@@ -28,7 +29,7 @@ const ProfileHtml = "profile.html"
 const UsersHtml = "users.html"
 const TwoFactorHtml = "two_factor.html"
 
-/* ContentSecurityPolicy admits the two asset hosts the pages load from; 'unsafe-inline' stays while the pages carry inline style attributes and inline scripts holding templated data. */
+/* 'unsafe-inline' stays while the pages carry inline styles and scripts holding templated data */
 const ContentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; font-src 'self' https://cdnjs.cloudflare.com; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 
 var ErrPageNotFound = errors.New("page not found")
@@ -50,12 +51,18 @@ func Load(fileName string) (string, error) {
 }
 
 func Html(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, statusCode int, fileName string) melodyhttpcontract.Response {
+    return HtmlWith(runtimeInstance, request, statusCode, fileName, nil)
+}
+
+func HtmlWith(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, statusCode int, fileName string, textList map[string]string) melodyhttpcontract.Response {
     htmlString, err := Load(fileName)
     if nil != err {
         return melodyhttp.JsonErrorResponse(nethttp.StatusInternalServerError, "failed to load page")
     }
 
-    /* a page without its manifest still renders, since a page that fails to load is worse than one whose links fail, but the loss is journaled rather than carried to the browser in silence */
+    htmlString = placeholderReplacer(textList).Replace(htmlString)
+
+    /* a page without its manifest still renders, the loss journaled */
     routesJson, routesJsonErr := exampleurl.RoutesJsonFromRuntime(runtimeInstance)
     if nil != routesJsonErr {
         routesJson = exampleurl.EmptyRoutesJson
@@ -67,7 +74,7 @@ func Html(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcon
 
     htmlString = strings.ReplaceAll(htmlString, "{{routes_json}}", escapeForSingleQuotedScript(routesJson))
 
-    /* the viewer's roles, expanded through the hierarchy, decide which links a page offers (data-requires-role); they decide nothing the server allows, since every door a page hides keeps its own access rule */
+    /* the roles decide which links a page offers, nothing the server allows */
     viewerJson, viewerJsonErr := json.Marshal(viewerPayload{Roles: examplesecurity.ViewerRoleList(runtimeInstance)})
     if nil != viewerJsonErr {
         viewerJson = []byte(`{"roles":[]}`)
@@ -75,7 +82,7 @@ func Html(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcon
 
     htmlString = strings.ReplaceAll(htmlString, "{{viewer_json}}", escapeForSingleQuotedScript(string(viewerJson)))
 
-    /* the socket target is generated from its route name like every other target a page reaches; a page that cannot generate it renders without one, its bell left disabled, and the loss is journaled */
+    /* without a socket target the page renders its bell disabled */
     if true == strings.Contains(htmlString, websocketPathPlaceholder) {
         websocketPath, websocketPathErr := generatedWebsocketPath(runtimeInstance)
         if nil != websocketPathErr {
@@ -106,6 +113,16 @@ func Html(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcon
     return melodyhttp.HtmlResponse(statusCode, htmlString)
 }
 
+/* one pass, so an inserted text is never searched again, and its braces escaped, so no later placeholder matches inside it */
+func placeholderReplacer(textList map[string]string) *strings.Replacer {
+    pairList := make([]string, 0, 2*len(textList))
+    for name, text := range textList {
+        pairList = append(pairList, "{{"+name+"}}", strings.ReplaceAll(html.EscapeString(text), "{", "&#123;"))
+    }
+
+    return strings.NewReplacer(pairList...)
+}
+
 func generatedWebsocketPath(runtimeInstance melodycontainercontract.Runtime) (string, error) {
     urlGenerator, resolveErr := melodyruntime.FromRuntime[melodyhttpcontract.UrlGenerator](runtimeInstance, melodyhttp.ServiceUrlGenerator)
     if nil != resolveErr {
@@ -119,7 +136,7 @@ type viewerPayload struct {
     Roles []string `json:"roles"`
 }
 
-/* escapeForSingleQuotedScript prepares a json document for a single-quoted JS string literal (JSON.parse('...')): a backslash or single quote in it must be escaped for that context or a crafted value would break out of the string; json.Marshal already escapes < > & and the line separators, so escaping \ and ' is sufficient (backslash first so the quote escape is not re-escaped). */
+/* json.Marshal already escapes < > & and the line separators; the backslash goes first so the quote escape is not doubled */
 func escapeForSingleQuotedScript(jsonString string) string {
     jsonString = strings.ReplaceAll(jsonString, `\`, `\\`)
 

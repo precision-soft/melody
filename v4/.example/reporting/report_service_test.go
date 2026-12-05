@@ -344,6 +344,10 @@ func (instance *emptyProductRepository) All(runtimeInstance melodycontainercontr
     return []*entity.Product{}, nil
 }
 
+func (instance *emptyProductRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    return 0, nil
+}
+
 func (instance *emptyProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
     return nil, false, nil
 }

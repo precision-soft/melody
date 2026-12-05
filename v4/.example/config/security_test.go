@@ -54,7 +54,6 @@ func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) 
 
     expectations := map[string]string{
         "/storage/object":      entity.RoleEditor,
-        "/outbox/enqueue":      entity.RoleEditor,
         "/outbox/relay":        entity.RoleEditor,
         "/outbox/status":       entity.RoleEditor,
         "/messagebus/dispatch": entity.RoleEditor,
@@ -122,7 +121,7 @@ func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testi
         }
     }
 
-    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "^/assets", "^/favicon", "^/(en|ro|ro-RO)/i18n(/|$)", "/health", "/metrics", "/openapi.json"}
+    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "^/assets", "^/favicon", "/health", "/metrics", "/openapi.json"}
 
     if len(expected) != len(public) {
         t.Fatalf("expected %d public rules, got %d: %s", len(expected), len(public), strings.Join(public, ", "))
@@ -135,23 +134,15 @@ func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testi
     }
 }
 
-func TestRegisterSecurity_TheGreetingIsPublicOnlyUnderItsServedLocales(t *testing.T) {
+func TestRegisterSecurity_TheLocalizedCatalogueRequiresTheUserUnderEveryServedLocale(t *testing.T) {
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
-    expectations := map[string]string{
-        "/en/i18n/greeting/":    melodysecuritycontract.AttributePublicAccess,
-        "/ro/i18n/greeting/":    melodysecuritycontract.AttributePublicAccess,
-        "/ro-RO/i18n/greeting/": melodysecuritycontract.AttributePublicAccess,
-        "/de/i18n/greeting/":    entity.RoleUser,
-        "/i18n/greeting/":       entity.RoleUser,
-        "/en/i18nx/greeting/":   entity.RoleUser,
-    }
-
-    for path, attribute := range expectations {
+    for _, locale := range route.CatalogueLocaleList() {
+        path := "/" + locale + route.CataloguePagePattern
         attributes, matched := control.Match(path)
 
-        if false == matched || 1 != len(attributes) || attribute != attributes[0] {
-            t.Fatalf("expected %s to require %s, got matched=%v attributes=%v", path, attribute, matched, attributes)
+        if false == matched || 1 != len(attributes) || entity.RoleUser != attributes[0] {
+            t.Fatalf("expected %s to require %s, got matched=%v attributes=%v", path, entity.RoleUser, matched, attributes)
         }
     }
 }

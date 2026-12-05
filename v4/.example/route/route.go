@@ -4,7 +4,7 @@ const (
     LoginPageName    = "example.login.page"
     LoginPagePattern = "/login/"
 
-    /* the firewall serves the two doors on kernel.request: a door's name resolves through the manifest, and no route may claim its path (see config/security.go) */
+    /* the firewall serves the two doors; no route may claim their paths */
     LoginDoorName    = "example.login.check"
     LoginDoorPattern = "/login/check/"
 
@@ -22,9 +22,13 @@ const (
     WebsocketName    = "example.websocket"
     WebsocketPattern = "/ws"
 
-    /* the page every account holding ROLE_USER opens, the editor and the admin through the hierarchy: the landing of an account whose role opens none of the editing pages */
+    /* the landing of an account whose role opens none of the editing pages */
     CataloguePageName    = "example.catalogue.page"
     CataloguePagePattern = "/catalogue/"
+
+    CatalogueLocalizedPageName = "example.catalogue.page.localized"
+    /* the locale is the path's first segment, which the router validates against CatalogueLocaleList: a locale the list does not name matches no route */
+    CatalogueLocalizedPagePattern = "/:_locale" + CataloguePagePattern
 
     /* the caller's own second factor: the page and its three doors share the /twofactor prefix and its access rule */
     TwoFactorPageName      = "example.twofactor.page"
@@ -66,7 +70,6 @@ const (
 
     CategoriesPrefix = "/categories"
 
-    /* the category api doors are registered through one route group, as the currency doors are */
     CategoriesApiGroupPrefix     = CategoriesPrefix + "/api"
     CategoriesApiGroupNamePrefix = "example.categories.api."
 
@@ -95,7 +98,7 @@ const (
 
     CurrenciesPrefix = "/currencies"
 
-    /* the currency api doors are registered through one route group, which joins its prefix onto the relative patterns and its name prefix onto the relative names; the full patterns and names the access control and the route manifest read are spelled from the same parts */
+    /* the full patterns and names the access control and the manifest read are spelled from the same parts */
     CurrenciesApiGroupPrefix     = CurrenciesPrefix + "/api"
     CurrenciesApiGroupNamePrefix = "example.currencies.api."
 
@@ -158,12 +161,6 @@ const (
     InternalWhoamiName    = "example.internal.whoami"
     InternalWhoamiPattern = InternalPrefix + "/whoami/"
 
-    I18nPrefix = "/i18n"
-
-    I18nGreetingName = "example.i18n.greeting"
-    /* the locale is the path's first segment, which the router validates against I18nGreetingLocaleList: a locale the list does not name matches no route */
-    I18nGreetingPattern = "/:_locale" + I18nPrefix + "/greeting/"
-
     EventsPrefix = "/events"
 
     EventsStreamName    = "example.events.stream"
@@ -200,7 +197,7 @@ const (
     DeviceIdentityPattern = DevicePrefix + "/identity/"
 )
 
-/* I18nGreetingLocaleList names the locales the greeting is served in: the two catalogues and the Romanian of Romania, which the translator answers from the ro catalogue */
-func I18nGreetingLocaleList() []string {
+/* ro-RO is answered from the ro catalogue */
+func CatalogueLocaleList() []string {
     return []string{"en", "ro", "ro-RO"}
 }

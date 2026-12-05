@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{locale}}">
 <head>
     <meta charset="utf-8"/>
     <meta content="width=device-width, initial-scale=1" name="viewport"/>
@@ -7,7 +7,7 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous" rel="stylesheet"/>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous" rel="stylesheet"/>
     <link href="/assets/app.css" rel="stylesheet"/>
-    <title>Catalogue</title>
+    <title>{{catalogue.title}}</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg"/>
     <link rel="icon" type="image/x-icon" href="/favicon.ico"/>
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"/>
@@ -16,8 +16,14 @@
 <div class="container py-4">
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
-            <h1 class="h3 mb-0"><i class="fa-solid fa-book-open me-2"></i>Catalogue</h1>
-            <div class="text-muted small">Categories and currencies</div>
+            <h1 class="h3 mb-0"><i class="fa-solid fa-book-open me-2"></i>{{catalogue.title}}</h1>
+            <div class="text-muted small">{{catalogue.subtitle}}</div>
+            <div class="text-muted small" data-requires-role="ROLE_EDITOR" id="productCount">{{catalogue.products}}</div>
+            <nav class="small" id="localeSwitcher">
+                <a href="/en/catalogue/" hreflang="en" lang="en">English</a> ·
+                <a href="/ro/catalogue/" hreflang="ro" lang="ro">Română</a> ·
+                <a href="/ro-RO/catalogue/" hreflang="ro-RO" lang="ro-RO">Română (România)</a>
+            </nav>
         </div>
         <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-outline-secondary btn-sm" data-requires-role="ROLE_EDITOR" data-route="example.products.list.page" href="#">
@@ -44,7 +50,7 @@
     <div class="row g-3">
         <div class="col-lg-6">
             <div class="card shadow-sm">
-                <div class="card-header"><i class="fa-solid fa-tags me-2"></i>Categories</div>
+                <div class="card-header"><i class="fa-solid fa-tags me-2"></i>{{catalogue.categories}}</div>
                 <div class="card-body">
                     <form class="row g-2 mb-3" data-requires-role="ROLE_EDITOR" id="categoryCreateForm">
                         <div class="col-sm-4">
@@ -61,9 +67,9 @@
                     <table class="table table-sm align-middle mb-0" id="categoriesTable">
                         <thead>
                         <tr>
-                            <th style="width: 40%">Id</th>
-                            <th>Name</th>
-                            <th class="text-end" data-requires-role="ROLE_EDITOR">Actions</th>
+                            <th style="width: 40%">{{catalogue.column.id}}</th>
+                            <th>{{catalogue.column.name}}</th>
+                            <th class="text-end" data-requires-role="ROLE_EDITOR">{{catalogue.column.actions}}</th>
                         </tr>
                         </thead>
                         <tbody></tbody>
@@ -73,13 +79,13 @@
         </div>
         <div class="col-lg-6">
             <div class="card shadow-sm">
-                <div class="card-header"><i class="fa-solid fa-coins me-2"></i>Currencies</div>
+                <div class="card-header"><i class="fa-solid fa-coins me-2"></i>{{catalogue.currencies}}</div>
                 <div class="card-body">
                     <table class="table table-sm align-middle mb-0" id="currenciesTable">
                         <thead>
                         <tr>
-                            <th style="width: 25%">Code</th>
-                            <th>Name</th>
+                            <th style="width: 25%">{{catalogue.column.code}}</th>
+                            <th>{{catalogue.column.name}}</th>
                         </tr>
                         </thead>
                         <tbody></tbody>

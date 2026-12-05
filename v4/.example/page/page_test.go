@@ -15,6 +15,7 @@ import (
     "testing"
     "time"
 
+    exampleroute "github.com/precision-soft/melody/v4/.example/route"
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -366,6 +367,43 @@ func TestHtmlWithoutASessionRendersAnEmptyToken(t *testing.T) {
 
     if false == strings.Contains(body, `<meta content="" name="csrf-token"/>`) {
         t.Fatalf("expected the page rendered with an empty token")
+    }
+}
+
+func TestHtmlWith_FillsEachPlaceholderWithItsTextEscapedForHtml(t *testing.T) {
+    body := bodyOf(t, HtmlWith(runtimeServingRoute(t, "example.catalogue.page", "/catalogue/"), nil, nethttp.StatusOK, CatalogueHtml, map[string]string{
+        "locale":          "ro",
+        "catalogue.title": "Catalog <b>&</b>",
+    }))
+
+    if false == strings.Contains(body, `<html lang="ro">`) || false == strings.Contains(body, `<title>Catalog &lt;b&gt;&amp;&lt;/b&gt;</title>`) || true == strings.Contains(body, "{{catalogue.title}}") {
+        t.Fatalf("expected every placeholder of the title filled with its text escaped, got %s", body)
+    }
+}
+
+func TestHtmlWith_FillsInOnePassAndNoInsertedTextIsSubstitutedAgain(t *testing.T) {
+    for range 20 {
+        body := bodyOf(t, HtmlWith(runtimeServingRoute(t, "example.catalogue.page", "/catalogue/"), nil, nethttp.StatusOK, CatalogueHtml, map[string]string{
+            "catalogue.title":    "{{catalogue.subtitle}} {{routes_json}}",
+            "catalogue.subtitle": "Subtitle",
+        }))
+
+        if false == strings.Contains(body, "<title>&#123;&#123;catalogue.subtitle}} &#123;&#123;routes_json}}</title>") || true == strings.Contains(body, "<title>Subtitle") {
+            t.Fatalf("expected the inserted braces kept as text and substituted no further, got %s", body)
+        }
+    }
+}
+
+func TestCataloguePage_LinksToEachServedLocale(t *testing.T) {
+    content, loadErr := Load(CatalogueHtml)
+    if nil != loadErr {
+        t.Fatalf("load: %v", loadErr)
+    }
+
+    for _, locale := range exampleroute.CatalogueLocaleList() {
+        if false == strings.Contains(content, `<a href="/`+locale+`/catalogue/" hreflang="`+locale+`"`) {
+            t.Fatalf("expected a link to the %s catalogue", locale)
+        }
     }
 }
 

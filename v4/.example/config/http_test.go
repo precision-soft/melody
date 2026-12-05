@@ -18,7 +18,10 @@ import (
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
     "github.com/precision-soft/melody/v4/.example/message"
     "github.com/precision-soft/melody/v4/.example/page"
+    "github.com/precision-soft/melody/v4/.example/persistence"
+    "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/route"
+    "github.com/precision-soft/melody/v4/.example/service"
     examplevalidation "github.com/precision-soft/melody/v4/.example/validation"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     melodyclockcontract "github.com/precision-soft/melody/v4/clock/contract"
@@ -260,7 +263,7 @@ func TestRegisterHttpRoutes_PutsTheBackendSpendingDoorsBehindTheWriteBudget(t *t
         }
     }
 
-    for _, path := range []string{"/messagebus/dispatch", "/outbox/enqueue", "/outbox/relay", "/storage/object", route.EventsPublishPattern} {
+    for _, path := range []string{"/messagebus/dispatch", "/outbox/relay", "/storage/object", route.EventsPublishPattern} {
         matched, found := router.Match(nethttp.MethodPost, path, "", "http")
         if false == found {
             t.Fatalf("expected a POST route on %s", path)
@@ -397,7 +400,6 @@ func TestRegisterHttpRoutes_RegistersEachNamedDoorUnderItsPatternAndMethod(t *te
         {name: "example.twofactor.status", method: "GET", pattern: "/twofactor/status"},
         {name: "example.twofactor.page", method: "GET", pattern: "/twofactor/"},
         {name: "example.twofactor.verify", method: "POST", pattern: "/twofactor/verify"},
-        {name: "example.outbox.enqueue", method: "POST", pattern: "/outbox/enqueue"},
         {name: "example.outbox.relay", method: "POST", pattern: "/outbox/relay"},
         {name: "example.outbox.status", method: "GET", pattern: "/outbox/status"},
         {name: "example.storage.put", method: "POST", pattern: "/storage/object"},
@@ -556,5 +558,55 @@ func TestRegisterHttpRoutes_EveryJsonDoorDeclaresARequestTypeTheValidatorAdmits(
     sort.Strings(expected)
     if strings.Join(expected, ",") != strings.Join(declared, ",") {
         t.Fatalf("expected the eleven json doors to declare their type, got %v", declared)
+    }
+}
+
+func TestCatalogueProductCount_AnswersTheProductServicesCountAndARefusedResolution(t *testing.T) {
+    productRepository, buildErr := repository.NewProductRepository(persistence.NewCatalogStorage(nil), nil)
+    if nil != buildErr {
+        t.Fatalf("build the product repository: %v", buildErr)
+    }
+
+    products, allErr := productRepository.All(exampleTestRuntime())
+    if nil != allErr || 0 == len(products) {
+        t.Fatalf("expected the seeded products, got %d and %v", len(products), allErr)
+    }
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    melodycontainer.MustRegister(containerInstance, service.ServiceProductService, func(resolver melodycontainercontract.Resolver) (*service.ProductService, error) {
+        return service.NewProductService(productRepository, nil, nil, nil, nil, nil, time.Hour), nil
+    }, melodycontainer.RegisterOptions{})
+
+    count, countErr := catalogueProductCount(melodyruntime.NewRun(context.Background(), containerInstance.NewScope()))
+    if nil != countErr || len(products) != count {
+        t.Fatalf("expected %d products counted, got %d and %v", len(products), count, countErr)
+    }
+
+    if _, refusedErr := catalogueProductCount(exampleTestRuntime()); nil == refusedErr {
+        t.Fatalf("expected a runtime without the product service refused")
+    }
+}
+
+func TestRegisterHttpRoutes_TheLocalizedCatalogueMatchesEachServedLocaleAndNoOther(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{})
+    moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
+
+    router := melodyhttp.NewRouter()
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    moduleInstance.RegisterHttpRoutes(&routeKernel{router: router, container: containerInstance})
+
+    for _, locale := range route.CatalogueLocaleList() {
+        matched, found := router.Match(nethttp.MethodGet, "/"+locale+"/catalogue/", "", "http")
+        if false == found || route.CatalogueLocalizedPageName != matched.RouteAttributes[melodyhttp.RouteAttributeName] {
+            t.Fatalf("expected /%s/catalogue/ served by the localized page", locale)
+        }
+    }
+
+    for _, path := range []string{"/de/catalogue/", "/RO/catalogue/", "/ro-ro/catalogue/"} {
+        if _, found := router.Match(nethttp.MethodGet, path, "", "http"); true == found {
+            t.Fatalf("expected %s matched by no route", path)
+        }
     }
 }

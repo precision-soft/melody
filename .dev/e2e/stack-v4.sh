@@ -607,7 +607,7 @@ V4_STATIC_EXCLUSION_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V4_STATIC_EXCLUSION_ROUTES_STRING="$(printf '%s' "${V4_STATIC_EXCLUSION_STRING}" | grep -o '^routes=.*' | cut -d= -f2- || true)"
 V4_STATIC_EXCLUSION_UNCOVERED_STRING="$(printf '%s' "${V4_STATIC_EXCLUSION_STRING}" | grep -o '^uncovered=.*' | cut -d= -f2- || true)"
 if [[ "${V4_STATIC_EXCLUSION_ROUTES_STRING:-0}" -gt 40 ]] && [[ -z "${V4_STATIC_EXCLUSION_UNCOVERED_STRING}" ]] && grep -qx 'uncovered=' <<<"${V4_STATIC_EXCLUSION_STRING}"; then
-    check_pass "every one of the ${V4_STATIC_EXCLUSION_ROUTES_STRING} doors debug:router lists, each locale of the greeting expanded, is claimed by MELODY_STATIC_EXCLUDED_PATHS"
+    check_pass "every one of the ${V4_STATIC_EXCLUSION_ROUTES_STRING} doors debug:router lists, each locale of the localized catalogue expanded, is claimed by MELODY_STATIC_EXCLUDED_PATHS"
 else
     check_fail "MELODY_STATIC_EXCLUDED_PATHS leaves doors a file under public/ could shadow (routes ${V4_STATIC_EXCLUSION_ROUTES_STRING:-<none>}, uncovered ${V4_STATIC_EXCLUSION_UNCOVERED_STRING:-<none>}): ${V4_STATIC_EXCLUSION_STRING:0:400}"
 fi
@@ -1583,8 +1583,8 @@ check_section_end "V4 LAZY SERVICE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 
 # ---------------------------------------------------------------------------------------------------
 # a session on the dev-supervised example for the sections whose routes carry a role (the fourth major signs in at
-# /login/check/, checks the session's csrf token on every write riding it and signs out by POST) — the outbox and
-# message bus doors write into a backend, so they sit behind ROLE_EDITOR like the catalogue writes. The
+# /login/check/, checks the session's csrf token on every write riding it and signs out by POST) — the product delete
+# and the message bus doors write into a backend, so they sit behind ROLE_EDITOR like the catalogue writes. The
 # http client the dev image ships is busybox wget, which has no cookie jar: the sign-in captures the
 # Set-Cookie header the login door answers (-S prints the server headers on stderr) and every call of the
 # section presents it back through --header. The snippets are container-side bash, spliced verbatim into
@@ -1625,8 +1625,24 @@ read -r -d '' RAW_STATUS_SNIPPET <<'SNIPPET' || true
     }
 SNIPPET
 
+# delete_probe_product creates a product of the seeded category and currency under the id it is handed, then deletes
+# it through the api door, whose unit of work writes the product's outbox notice; busybox wget has no method flag, so
+# the delete goes through raw_status
+read -r -d '' PRODUCT_DELETE_SNIPPET <<'SNIPPET' || true
+    delete_probe_product() {
+        PROBE_HOST_PORT="${EXAMPLE_V4_BASE_URL#http://}"
+        PROBE_CREATED=$(wget -q -O- --header="${SESSION_COOKIE_HEADER}" --header="${CSRF_HEADER}" --header='Content-Type: application/json' --header='Accept: application/json' --post-data="{\"id\":\"$1\",\"name\":\"Outbox probe\",\"description\":\"stack e2e\",\"categoryId\":\"cat-1\",\"price\":1,\"currencyId\":\"cur-eur\",\"stock\":1}" "${EXAMPLE_V4_BASE_URL}/products/api/create/" 2>/dev/null || true)
+        case "${PROBE_CREATED}" in
+            *'"success":true'*) echo product_created=1 ;;
+            *) echo product_created=0 ;;
+        esac
+        echo "product_deleted=$(raw_status "${PROBE_HOST_PORT}" 'DELETE /products/api/delete/%s/ HTTP/1.1\r\nHost: %s\r\n%s\r\n%s\r\nAccept: application/json\r\nConnection: close\r\n\r\n' "$1" "${PROBE_HOST_PORT}" "${SESSION_COOKIE_HEADER}" "${CSRF_HEADER}")"
+    }
+SNIPPET
+
 # ---------------------------------------------------------------------------------------------------
-# OUTBOX FACTORIES END-TO-END — http enqueue on the supervised app, relay from a separate cli process
+# OUTBOX FACTORIES END-TO-END — a product delete on the supervised app writes its notice, a separate cli process
+# relays it
 # ---------------------------------------------------------------------------------------------------
 
 check_section_start "V4 OUTBOX FACTORIES END-TO-END" "${TAG_VALIDATE}" "e2e"
@@ -1651,8 +1667,8 @@ docker_compose_no_log exec -T rabbitmq rabbitmqctl purge_queue -q outbox_notice 
 OUTBOX_QUEUE_BEFORE_STRING="$(outbox_queue_depth)"
 
 # each relay below takes the OLDEST pending row, so a row an earlier run left pending would be the one published and
-# this run's would read as unsent; a leftover is a finding of its own, named, never purged in silence. The reference
-# is this run's, so the message read back is told from any other run's by it
+# this run's would read as unsent; a leftover is a finding of its own, named, never purged in silence. The deleted
+# product's id is this run's and is the notice's reference, so the message read back is told from any other run's by it
 OUTBOX_PENDING_BEFORE_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT CONCAT(COUNT(*), ':', COALESCE(GROUP_CONCAT(id ORDER BY id), '')) FROM melody_outbox WHERE status = 'pending'")"
 if [[ "0:" == "${OUTBOX_PENDING_BEFORE_STRING}" ]]; then
     check_pass "the outbox holds no pending row before the section runs, so each relay below takes this run's row"
@@ -1661,7 +1677,9 @@ else
 fi
 OUTBOX_RELAY_REFERENCE_STRING="stack-e2e-relay-$(date +%s)"
 
-run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "ANONYMOUS_STATUS=\$(wget -q -S -O /dev/null \"\${EXAMPLE_V4_BASE_URL}/outbox/status\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | head -1)
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${RAW_STATUS_SNIPPET}
+${PRODUCT_DELETE_SNIPPET}
+    ANONYMOUS_STATUS=\$(wget -q -S -O /dev/null \"\${EXAMPLE_V4_BASE_URL}/outbox/status\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | head -1)
     echo \"anonymous_status=\${ANONYMOUS_STATUS:-none}\"
 ${EXAMPLE_SIGN_IN_SNIPPET}
     STATUS_BODY=\$(wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" \"\${EXAMPLE_V4_BASE_URL}/outbox/status\" 2>/dev/null || true)
@@ -1671,8 +1689,7 @@ ${EXAMPLE_SIGN_IN_SNIPPET}
     esac
     BEFORE_SENT=\$(printf '%s' \"\${STATUS_BODY}\" | grep -o '\"sent\":[0-9]*' | head -1 | cut -d: -f2)
     echo \"before_sent=\${BEFORE_SENT:-0}\"
-    wget -q -O- --post-data='' --header=\"\${SESSION_COOKIE_HEADER}\" --header=\"\${CSRF_HEADER}\" \"\${EXAMPLE_V4_BASE_URL}/outbox/enqueue?reference=${OUTBOX_RELAY_REFERENCE_STRING}\" 2>/dev/null || true
-    echo ''
+    delete_probe_product '${OUTBOX_RELAY_REFERENCE_STRING}'
     # the outbox available_at has second precision, so the relay claims the row only once it is a full second old
     sleep 2
     go run . melody:outbox:relay --limit 1 >/tmp/outbox-relay.log 2>&1
@@ -1709,10 +1726,13 @@ else
     check_fail "the seeded editor could not sign in on the supervised example — the outbox doors were driven without a session"
 fi
 
-if grep -q '"enqueued":true' <<<"${OUTBOX_OUTPUT_STRING}"; then
-    check_pass "the http enqueue wrote through the lazily-resolved outbox store"
+OUTBOX_PRODUCT_LEFT_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT COUNT(*) FROM melody_example_v4_product WHERE id = '${OUTBOX_RELAY_REFERENCE_STRING}'")"
+OUTBOX_NOTICE_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT COUNT(*) FROM melody_outbox WHERE payload LIKE '%${OUTBOX_RELAY_REFERENCE_STRING}%'")"
+if grep -qx 'product_created=1' <<<"${OUTBOX_OUTPUT_STRING}" && grep -qx 'product_deleted=200' <<<"${OUTBOX_OUTPUT_STRING}" \
+    && [[ "0" == "${OUTBOX_PRODUCT_LEFT_STRING}" ]] && [[ "1" == "${OUTBOX_NOTICE_COUNT_STRING}" ]]; then
+    check_pass "the product delete answered 200, removed the product and wrote exactly one outbox notice naming it (read out of band)"
 else
-    check_fail "the http enqueue did not report \"enqueued\":true"
+    check_fail "the product delete did not leave exactly one notice: $(printf '%s' "${OUTBOX_OUTPUT_STRING}" | grep -o 'product_[a-z]*=[0-9]*' | tr '\n' ' '), product rows left ${OUTBOX_PRODUCT_LEFT_STRING:-?}, notices ${OUTBOX_NOTICE_COUNT_STRING:-?}"
 fi
 
 if grep -q 'relay_status=0' <<<"${OUTBOX_OUTPUT_STRING}"; then
@@ -1744,15 +1764,16 @@ OUTBOX_REFERENCE_ROW_ID_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT i
 OUTBOX_QUEUE_LEFT_STRING="$(outbox_queue_depth)"
 if [[ "0" == "${OUTBOX_QUEUE_BEFORE_STRING}" ]] && [[ "1" == "${OUTBOX_QUEUE_AFTER_STRING}" ]] && [[ -n "${OUTBOX_MESSAGE_ID_STRING}" ]] \
     && [[ "${OUTBOX_REFERENCE_ROW_ID_STRING}" == "${OUTBOX_MESSAGE_ID_STRING}" ]] \
-    && [[ "sent" == "${OUTBOX_ROW_STATUS_STRING}" ]] && grep -q "${OUTBOX_RELAY_REFERENCE_STRING}" <<<"${OUTBOX_MESSAGE_STRING}" && [[ "0" == "${OUTBOX_QUEUE_LEFT_STRING}" ]]; then
-    check_pass "the relayed notice reached outbox_notice as the one message there, carrying melody-outbox-${OUTBOX_MESSAGE_ID_STRING}, the id of the row the store marked sent (read out of band)"
+    && [[ "sent" == "${OUTBOX_ROW_STATUS_STRING}" ]] && grep -q "${OUTBOX_RELAY_REFERENCE_STRING}" <<<"${OUTBOX_MESSAGE_STRING}" \
+    && grep -q 'the product Outbox probe was deleted' <<<"${OUTBOX_MESSAGE_STRING}" && [[ "0" == "${OUTBOX_QUEUE_LEFT_STRING}" ]]; then
+    check_pass "the relayed notice of the deleted product reached outbox_notice as the one message there, carrying melody-outbox-${OUTBOX_MESSAGE_ID_STRING}, the id of the row the store marked sent (read out of band)"
 else
     check_fail "the relayed notice was not the one message on the broker under its row's id (queue ${OUTBOX_QUEUE_BEFORE_STRING:-?} -> ${OUTBOX_QUEUE_AFTER_STRING:-?} -> ${OUTBOX_QUEUE_LEFT_STRING:-?}, message id ${OUTBOX_MESSAGE_ID_STRING:-<none>}, this run's row ${OUTBOX_REFERENCE_ROW_ID_STRING:-<none>}, status ${OUTBOX_ROW_STATUS_STRING:-<none>})"
 fi
 
 # the relay drains under the application's shared locker, so a replica holding the lease keeps every other one idle:
 # with the lease planted out of band in redis under the relay's lock name, a relay run publishes nothing and the row a
-# fresh enqueue wrote stays pending; with the lease removed, the next run publishes it. The broker queue is emptied
+# fresh product delete wrote stays pending; with the lease removed, the next run publishes it. The broker queue is emptied
 # afterwards, as the section found it
 OUTBOX_LEASE_REFERENCE_STRING="stack-e2e-lease-$(date +%s)"
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "redis_command() {
@@ -1762,8 +1783,10 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "redis_command() {
         done
         printf \"\${ARGUMENTS}\" | nc -w 2 redis 6379 | tr -d '\r'
     }
+${RAW_STATUS_SNIPPET}
+${PRODUCT_DELETE_SNIPPET}
 ${EXAMPLE_SIGN_IN_SNIPPET}
-    wget -q -O /dev/null --post-data='' --header=\"\${SESSION_COOKIE_HEADER}\" --header=\"\${CSRF_HEADER}\" \"\${EXAMPLE_V4_BASE_URL}/outbox/enqueue?reference=${OUTBOX_LEASE_REFERENCE_STRING}\" 2>/dev/null || true
+    delete_probe_product '${OUTBOX_LEASE_REFERENCE_STRING}' >/dev/null
 ${EXAMPLE_SIGN_OUT_SNIPPET}
     sleep 2
     echo \"lease_planted=\$(redis_command SET melody-example-v4:lock:melody-example-v4:outbox:relay held-by-the-e2e-harness NX PX 30000)\"
@@ -3321,7 +3344,9 @@ V4_TRACE_ROUTE_STRING="$(new_trace_id)"
 V4_TRACE_SINCE_STRING="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "wget -q -O /dev/null --header='traceparent: 00-${V4_TRACE_SERVED_STRING}-00f067aa0ba902b7-01' \"\${EXAMPLE_V4_BASE_URL}/health\" 2>/dev/null
-    wget -q -O /dev/null --header='traceparent: 00-${V4_TRACE_ROUTE_STRING}-00f067aa0ba902b7-01' \"\${EXAMPLE_V4_BASE_URL}/ro/i18n/greeting/?name=Ada\" 2>/dev/null
+${EXAMPLE_SIGN_IN_SNIPPET}
+    wget -q -O /dev/null --header=\"\${SESSION_COOKIE_HEADER}\" --header='traceparent: 00-${V4_TRACE_ROUTE_STRING}-00f067aa0ba902b7-01' \"\${EXAMPLE_V4_BASE_URL}/ro/catalogue/\" 2>/dev/null
+${EXAMPLE_SIGN_OUT_SNIPPET}
     WORK_DIRECTORY=/tmp/example-v4-trace-e2e
     rm -rf \"\${WORK_DIRECTORY}\"
     mkdir -p \"\${WORK_DIRECTORY}\"
@@ -3381,9 +3406,9 @@ fi
 # path: a path carrying a value (a locale here, an id elsewhere) would otherwise give every value a span name of its
 # own and put what the path carries into the trace store
 V4_TRACE_ROUTE_SPAN_STRING="$(printf '%s\n' "${V4_TRACE_COLLECTOR_LOG_STRING}" | awk -v trace="${V4_TRACE_ROUTE_STRING}" '$0 ~ "Trace ID *: " trace { inside = 1; print; next } inside && /^Span #|^ResourceSpans|^[0-9]{4}-/ { inside = 0 } inside { print }')"
-if grep -q 'Name *: GET /:_locale/i18n/greeting$' <<<"${V4_TRACE_ROUTE_SPAN_STRING}" \
-    && grep -q 'http.route: Str(/:_locale/i18n/greeting)' <<<"${V4_TRACE_ROUTE_SPAN_STRING}" \
-    && ! grep -q '/ro/i18n' <<<"${V4_TRACE_ROUTE_SPAN_STRING}"; then
+if grep -q 'Name *: GET /:_locale/catalogue$' <<<"${V4_TRACE_ROUTE_SPAN_STRING}" \
+    && grep -q 'http.route: Str(/:_locale/catalogue)' <<<"${V4_TRACE_ROUTE_SPAN_STRING}" \
+    && ! grep -q '/ro/catalogue' <<<"${V4_TRACE_ROUTE_SPAN_STRING}"; then
     check_pass "a request on a parameterized route reached the collector named by the route's pattern, with the pattern as http.route and the raw path nowhere in the span"
 else
     check_fail "the parameterized route's span is not named by its pattern or carries the raw path ($(printf '%s' "${V4_TRACE_ROUTE_SPAN_STRING:-<no span>}" | grep 'Name\|http.route\|/ro/' | tr -s ' ' | tr '\n' ' '))"

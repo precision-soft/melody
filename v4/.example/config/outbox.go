@@ -7,11 +7,14 @@ import (
     amqp "github.com/precision-soft/melody/integrations/amqp/v4"
     outbox "github.com/precision-soft/melody/integrations/outbox/v4"
     "github.com/precision-soft/melody/v4/.example/message"
+    "github.com/precision-soft/melody/v4/.example/persistence"
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
     melodylock "github.com/precision-soft/melody/v4/lock"
     melodylockcontract "github.com/precision-soft/melody/v4/lock/contract"
     melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
@@ -23,9 +26,9 @@ const outboxNoticeType = "outbox_notice"
 
 const outboxNoticeQueue = "outbox_notice"
 
-/* the transactional outbox: a message enqueued in the same transaction as a business write is drained to the transport by the relay with a stable id, so a consumer can deduplicate the at-least-once delivery. */
+const outboxHeaderRequestId = "request-id"
 
-/* outboxModuleConfig builds the store at boot with the warning mode, as the catalogue schema is, so the schema is ensured under the boot runtime and a database that does not answer leaves a boot warning, the first resolution trying again; the relay is built at its first use. */
+/* a database that does not answer at boot leaves a warning, the first resolution trying again */
 func (instance *Module) outboxModuleConfig() outbox.ModuleConfig {
     return outbox.ModuleConfig{
         Store:            instance.outboxStoreFactory,
@@ -34,7 +37,6 @@ func (instance *Module) outboxModuleConfig() outbox.ModuleConfig {
     }
 }
 
-/* outboxStoreFactory is the service.outbox.store provider: it resolves the shared *bun.DB from the container and ensures the outbox schema under the runtime it is built in. The relay publishes each row to a dedicated amqp queue; without AMQP_DSN it is refused by name and the rows wait. */
 func (instance *Module) outboxStoreFactory(resolver melodycontainercontract.Resolver) (*outbox.Store, error) {
     database, resolveErr := melodycontainer.FromResolver[*bun.DB](resolver.Runtime().Context(), resolver, serviceDatabase)
     if nil != resolveErr {
@@ -49,7 +51,7 @@ func (instance *Module) outboxStoreFactory(resolver melodycontainercontract.Reso
     return store, nil
 }
 
-/* serviceOutboxTransport is the container name of the outbox's own amqp transport, registered as a service so its CloseWithContext joins the ordered teardown; a connection opened inside a factory is invisible to it. */
+/* registered as a service so its CloseWithContext joins the ordered teardown */
 const serviceOutboxTransport = "service.outbox.transport"
 
 func (instance *Module) registerOutboxTransportService(registrar melodyapplicationcontract.ServiceRegistrar) {
@@ -62,7 +64,7 @@ func (instance *Module) registerOutboxTransportService(registrar melodyapplicati
     )
 }
 
-/* outboxRelayFactory is the service.outbox.relay provider: it resolves the registered store and the registered transport when the relay is first used — the built-in melody:outbox:relay command resolves its relay the same way, so an http-mode process registers the command without paying for the amqp connection. */
+/* resolved at first use, so an http-mode process pays for no amqp connection */
 func (instance *Module) outboxRelayFactory(resolver melodycontainercontract.Resolver) (*outbox.Relay, error) {
     store, resolveErr := melodycontainer.FromResolver[*outbox.Store](resolver.Runtime().Context(), resolver, outbox.ServiceStore)
     if nil != resolveErr {
@@ -74,7 +76,7 @@ func (instance *Module) outboxRelayFactory(resolver melodycontainercontract.Reso
         return nil, transportErr
     }
 
-    /* the application's shared locker — redis when wired, then mysql, then the process's own — so several replicas running melody:outbox:relay from cron drain the outbox from one at a time; the claim alone already keeps two from publishing one row */
+    /* several replicas running the relay from cron drain one at a time */
     locker, lockerErr := melodycontainer.FromResolver[melodylockcontract.Locker](resolver.Runtime().Context(), resolver, melodylock.ServiceLocker)
     if nil != lockerErr {
         return nil, lockerErr
@@ -92,9 +94,10 @@ const (
     outboxRelayLockTtl = 30 * time.Second
 )
 
-/* buildOutboxTransport hands the transport a dialer, no pre-opened connection: the transport owns and closes each connection it dials, while one opened here and handed over would be owned by nobody — the exact leak registering the transport exists to close. The first publish dials; a bad DSN surfaces there through the relay's own backoff-and-retry loop rather than killing the resolution. Without AMQP_DSN no transport is built and the resolution is refused by name, message.ErrTransportNotConfigured: a process-local queue would hold what the relay publishes with nothing in the process reading it, and the rows stay in the outbox until a broker is configured. */
+/* a dialer, not an opened connection: the transport owns and closes each connection it dials */
 func (instance *Module) buildOutboxTransport() (melodymessagebuscontract.Transport, error) {
     dsn := instance.parameterValue(parameterAmqpDsn)
+    /* no process-local fallback: nothing in the process would read it, so the rows wait for a broker */
     if "" == dsn {
         return nil, exception.NewError("the outbox has no transport to publish to", map[string]any{"key": environmentKeyAmqpDsn}, message.ErrTransportNotConfigured)
     }
@@ -103,6 +106,32 @@ func (instance *Module) buildOutboxTransport() (melodymessagebuscontract.Transpo
     amqp.RegisterMessage[message.OutboxNotice](registry, outboxNoticeType)
 
     return amqp.NewTransport(outboxNoticeQueue, registry, amqp.FromDialer(instance.amqpProvider().Dialer(dsn)), amqp.TransportConfig{}), nil
+}
+
+func productDeletionNotice(storeSource func(runtimeInstance melodycontainercontract.Runtime) (*outbox.Store, error)) persistence.ProductDeletionNotice {
+    return func(runtimeInstance melodycontainercontract.Runtime) (persistence.ProductDeletionNoticeWriter, error) {
+        store, storeErr := storeSource(runtimeInstance)
+        if nil != storeErr {
+            return nil, storeErr
+        }
+
+        return productDeletionNoticeWriter(store), nil
+    }
+}
+
+func productDeletionNoticeWriter(store *outbox.Store) persistence.ProductDeletionNoticeWriter {
+    return func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, productId string, productName string) error {
+        options := outbox.EnqueueOptions{}
+        if requestContext, requestContextErr := melodyhttp.RequestContextFromRuntime(unitRuntime); nil == requestContextErr && "" != requestContext.RequestId() {
+            options.Headers = map[string]string{outboxHeaderRequestId: requestContext.RequestId()}
+        }
+
+        return store.Enqueue(unitRuntime.Context(), executor, message.OutboxNotice{Reference: productId, Text: "the product " + productName + " was deleted"}, options)
+    }
+}
+
+func outboxStoreFromRuntime(runtimeInstance melodycontainercontract.Runtime) (*outbox.Store, error) {
+    return melodyruntime.FromRuntime[*outbox.Store](runtimeInstance, outbox.ServiceStore)
 }
 
 type outboxNoticeCodec struct{}

@@ -4185,6 +4185,22 @@ debug.NewMiddlewareCommand(
 
 **Remedy.** Close abandoned streams, share one stream per client where you can, and reconnect after a 429 with a delay rather than at once.
 
+### Example: the outbox enqueue door is removed
+
+**What changed.** `POST /outbox/enqueue` is gone: the example's outbox notice is written by a product delete (`DELETE /products/api/delete/:id/`) inside the delete's own unit of work, its `reference` the product's id, so a delete that rolls back leaves no notice and a committed one exactly one. `GET /outbox/status` and `POST /outbox/relay` stay, behind `ROLE_EDITOR`.
+
+**Symptom.** `POST /outbox/enqueue` is answered 401 to an anonymous request, as any unknown path is, 403 to a `ROLE_USER` session and to any session that does not present the csrf token, and 404 to an editor that presents it.
+
+**Remedy.** Delete a product to enqueue a notice, and drain it with `melody:outbox:relay` or `POST /outbox/relay`.
+
+### Example: the greeting is removed, the catalogue page is translated
+
+**What changed.** `GET /:_locale/i18n/greeting/` and the public rule over `/en/i18n`, `/ro/i18n` and `/ro-RO/i18n` are gone, with the `example.i18n.greeting` operation of the OpenAPI document. The translator renders the catalogue page at `/:_locale/catalogue/` for `en`, `ro` and `ro-RO`, its headings and its product count in that locale, behind `ROLE_USER` as `/catalogue/`.
+
+**Symptom.** `/en/i18n/greeting/` is answered 401 to an anonymous request and 404 to a signed-in one.
+
+**Remedy.** Open `/ro/catalogue/` or `/en/catalogue/` signed in; read the catalogue texts in `config/translation.go`.
+
 ### Example: the cipher probe is removed
 
 **What changed.** `GET /encrypt/roundtrip` is gone: the example's cipher is shown where it protects a stored value, the two-factor enrollment's secret and recovery codes, sealed at rest by `POST /twofactor/enroll`.

@@ -15,10 +15,9 @@ const metricsLabel = "metrics"
 
 const metricsRoute = "/metrics"
 
-/* metricsScrapeToken is the APP_METRICS_TOKEN the v3 and v4 examples commit (their .env), the credential its development prometheus presents too: /metrics answers no caller without it */
+/* the APP_METRICS_TOKEN the v3 and v4 examples commit in their .env */
 const metricsScrapeToken = "melody-example-metrics-scrape-token-0001"
 
-/* metricsSeriesSet names the exact exposition series the deltas are read from: handledCountName counts the requests the metrics middleware saw, lifecycleCountName the requests the handler decorator saw, short-circuited ones included, and durationCountName is the count series of the handled-request duration histogram. The names are matched whole, so one family never folds another's samples into a delta. */
 type metricsSeriesSet struct {
     form               string
     typeLine           string
@@ -27,7 +26,7 @@ type metricsSeriesSet struct {
     durationCountName  string
 }
 
-/* metricsCounterSeriesSet is the exposition of the v3 integration: the exporter suffixes the "http.server.request.count" and "http.server.lifecycle.request.count" counters with "_total" and folds the millisecond unit into the "http.server.request.duration" histogram's name. */
+/* the v3 exposition: counters suffixed _total, the millisecond unit folded into the histogram name */
 var metricsCounterSeriesSet = metricsSeriesSet{
     form:               "the counter form",
     typeLine:           "# TYPE http_server_request_count_total counter",
@@ -36,7 +35,7 @@ var metricsCounterSeriesSet = metricsSeriesSet{
     durationCountName:  "http_server_request_duration_milliseconds_count",
 }
 
-/* metricsHistogramSeriesSet is the exposition of the v4 integration: no counter, the "http.server.request.duration" and "melody.http.server.lifecycle.duration" histograms in seconds, each request one observation on the histogram's "_count" series, so the handled count and the duration count are the same series. */
+/* the v4 exposition: histograms in seconds, so the handled count and the duration count are one series */
 var metricsHistogramSeriesSet = metricsSeriesSet{
     form:               "the histogram form",
     typeLine:           "# TYPE http_server_request_duration_seconds histogram",
@@ -45,35 +44,38 @@ var metricsHistogramSeriesSet = metricsSeriesSet{
     durationCountName:  "http_server_request_duration_seconds_count",
 }
 
-/* metricsProbeRoute is the route this section calls, and metricsControlRoute is the route it must NOT touch. The route LABEL is the pattern the router matched, which carries no trailing slash. */
+/* the route label is the matched pattern, which carries no trailing slash */
 const (
-    metricsProbeRoute        = "/health"
-    metricsProbeRouteLabel   = "/health"
-    metricsControlPath       = "/en/i18n/greeting/?count=1"
-    metricsControlRouteLabel = "/:_locale/i18n/greeting"
+    metricsProbeRoute      = "/health"
+    metricsProbeRouteLabel = "/health"
 )
 
-/* metricsRefusedRoute is a route the firewall refuses an anonymous caller with 401 before any middleware runs, and metricsRefusedRequestCount is how many such requests the section issues: the lifecycle count must grow by exactly that many 401s while the middleware's 401 series stays where it was. */
+/* a parameterized route, so the control reads a label that is a pattern */
+func metricsControlRoute(target supervisedExample) (*liveExampleClient, string, string) {
+    if true == target.catalogueTranslated {
+        return newSignedInLiveExampleClient(target, exampleHttpUserUsername, exampleHttpUserPassword), "/ro/catalogue/", "/:_locale/catalogue"
+    }
+
+    return newLiveExampleClient(target.baseUrl), "/en/i18n/greeting/?count=1", "/:_locale/i18n/greeting"
+}
+
 const (
     metricsRefusedRoute        = "/categories/api/read/"
     metricsRefusedRequestCount = 2
 )
 
-/* metricsProbeRequestCount is how many probe requests the section issues; the count delta must equal it exactly. */
 const metricsProbeRequestCount = 3
 
-/* metricsScrapeBudget bounds the wait for prometheus to report the example as up. The dev scrape interval is 5s (.dev/docker/prometheus/prometheus.yml), so this covers several intervals without turning a down target into a hung run. */
+/* covers several 5s dev scrape intervals */
 const metricsScrapeBudget = 30 * time.Second
 
-/* runMetricsCheck asserts the metrics pipeline end to end, and it runs LAST of the example-over-http group because its assertions are on EXACT deltas: any request issued by a later section against the same application would move a count this section already read.
-
-   The delta assertions are the point. "The count exists" is satisfied by a middleware that recorded one request and then stopped, and "the count is above zero" is satisfied by requests from earlier sections. Growing by EXACTLY the number of requests issued is satisfied by neither, and the untouched control route is what separates "the count grows" from "the count grows for the route that was called". */
+/* runs last of the example-over-http group: its deltas are exact, so a later request would move them */
 func runMetricsCheck(target supervisedExample) {
     baseUrl := target.baseUrl
 
     client := newLiveExampleClient(baseUrl)
+    controlClient, metricsControlPath, metricsControlRouteLabel := metricsControlRoute(target)
 
-    /* the exposition is the scraper's alone: a caller without the credential, or with another one, is refused 401 before the baseline is read with it, so these two refusals move no series the deltas below are taken over */
     for _, headerList := range []map[string]string{{}, {"Authorization": "Bearer not-the-scrape-token"}} {
         refused := client.call(metricsLabel, liveExampleRequest{method: "GET", path: metricsRoute, headerList: headerList})
         if http.StatusUnauthorized != refused.statusCode {
@@ -82,8 +84,8 @@ func runMetricsCheck(target supervisedExample) {
     }
     pass("%s refuses a caller without the scrape credential, or with another one, 401", metricsRoute)
 
-    /* the control route is called ONCE here, before the baseline, purely so its series is guaranteed to exist: a control assertion comparing an absent series against an absent series proves nothing at all */
-    client.get(metricsLabel, metricsControlPath)
+    /* called once before the baseline so its series exists: absent against absent proves nothing */
+    requireLiveExampleStatus(metricsLabel, metricsControlPath, controlClient.get(metricsLabel, metricsControlPath), http.StatusOK)
 
     baseline := readMetricsExposition(client)
 
@@ -104,7 +106,6 @@ func runMetricsCheck(target supervisedExample) {
 
     probeBefore, probeBeforeFound := metricsRequestCount(baseline, seriesSet.handledCountName, metricsProbeRouteLabel)
     if false == probeBeforeFound {
-        /* the probe route may legitimately have no series yet on a freshly restarted application, and zero is the right baseline for that case — but it must be reported, because it is also what a lost middleware looks like from here */
         skip("%s: the probe route %s had no count series before the probe requests (a freshly booted application)", metricsLabel, metricsProbeRouteLabel)
     }
 
@@ -228,7 +229,6 @@ func runMetricsCheck(target supervisedExample) {
     assertPrometheusScrapesTheExample(target)
 }
 
-/* selectMetricsSeriesSet reads which form the exposition carries from its # TYPE line: the histogram form when the handled-request histogram is in seconds, the counter form when the handled-request counter is present, and nothing found when neither is. */
 func selectMetricsSeriesSet(body string) (metricsSeriesSet, bool) {
     for _, seriesSet := range []metricsSeriesSet{metricsHistogramSeriesSet, metricsCounterSeriesSet} {
         for _, line := range strings.Split(body, "\n") {
@@ -241,7 +241,7 @@ func selectMetricsSeriesSet(body string) (metricsSeriesSet, bool) {
     return metricsSeriesSet{}, false
 }
 
-/* metricsStatusCount sums every GET series named seriesName answered with statusCode, whatever its route: the lifecycle family carries no route label, and the middleware's 401s are read across every route. */
+/* the lifecycle family carries no route label */
 func metricsStatusCount(body string, seriesName string, statusCode string) (float64, bool) {
     return prometheusSeriesSum(body, seriesName, map[string]string{
         "http_request_method":       "GET",
@@ -260,7 +260,6 @@ func readMetricsExposition(client *liveExampleClient) string {
     return response.bodyText()
 }
 
-/* assertMetricsExpositionFormat checks the body is prometheus exposition and not, say, a json envelope or an html error page served with a 200 — every parse below would then simply find no series and the deltas would be reported as zero growth. */
 func assertMetricsExpositionFormat(body string) {
     if false == strings.Contains(body, "# HELP ") || false == strings.Contains(body, "# TYPE ") {
         fail(
@@ -274,7 +273,6 @@ func assertMetricsExpositionFormat(body string) {
     pass("%s answered a prometheus exposition body (%d bytes)", metricsRoute, len(body))
 }
 
-/* metricsRequestCount sums the GET 200 series named seriesName recorded under routeLabel. */
 func metricsRequestCount(body string, seriesName string, routeLabel string) (float64, bool) {
     return prometheusSeriesSum(body, seriesName, map[string]string{
         "http_route":                routeLabel,
@@ -283,12 +281,10 @@ func metricsRequestCount(body string, seriesName string, routeLabel string) (flo
     })
 }
 
-/* prometheusLabelPattern matches one label pair of an exposition line, tolerating a backslash escape inside the value so a label carrying a quote or a comma cannot end the match early. */
+/* tolerates a backslash escape inside the value */
 var prometheusLabelPattern = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"`)
 
-/* prometheusSeriesSum sums the value of every series whose metric name is seriesName and which carries all of the requested labels with the requested values. Extra labels are ignored: the otel exporter attaches otel_scope_* labels to everything, and a parser that demanded an exact label set would match nothing.
-
-   The second return value is what makes the control assertion meaningful: a MISSING series and a series whose value is zero are different findings — the first means nothing was ever recorded under that label, the second means a value is recorded and is genuinely at zero — and a parser that collapsed them into 0 would let "the control route stayed unchanged" pass on a scrape where the whole metric had disappeared. A matched line whose value does not parse as a number contributes nothing and does not count as found, which keeps a malformed exposition on the safe side of that distinction rather than silently reporting a wrong number. */
+/* extra labels are ignored (the exporter adds otel_scope_*); found tells a missing series from one at zero */
 func prometheusSeriesSum(body string, seriesName string, labelList map[string]string) (float64, bool) {
     total := 0.0
     found := false
@@ -324,7 +320,7 @@ func prometheusSeriesSum(body string, seriesName string, labelList map[string]st
     return total, found
 }
 
-/* splitPrometheusLine cuts one sample line into its metric name, its label block and its value. The label block is delimited by the FIRST '{' and the LAST '}' before the value, because a label value may itself contain a brace. */
+/* the label block runs from the first { to the last }, since a label value may contain a brace */
 func splitPrometheusLine(line string) (string, string, string, bool) {
     open := strings.Index(line, "{")
     if -1 == open {
@@ -365,7 +361,6 @@ func prometheusLabelsMatch(labelBlock string, labelList map[string]string) bool 
     return true
 }
 
-/* assertPrometheusScrapesTheExample closes the last link of the pipeline: the integration records, /metrics exposes, and a real prometheus SCRAPES it. Without this half the section proves the endpoint answers and says nothing about whether anything can collect from it — a body that is valid exposition but served with the wrong content type, or an endpoint the scrape config points somewhere else, both go unnoticed. */
 func assertPrometheusScrapesTheExample(target supervisedExample) {
     prometheusUrl := os.Getenv("PROMETHEUS_URL")
     if "" == prometheusUrl {
@@ -397,7 +392,6 @@ func assertPrometheusScrapesTheExample(target supervisedExample) {
         answer := string(body[:read])
         lastSeen = exampleTruncate(answer)
 
-        /* the value the query returns is the target's up state; "1" is the only value that means the scrape succeeded, and an empty result set means prometheus does not know the target at all */
         if true == strings.Contains(answer, `"job":"`+target.prometheusJob+`"`) && true == strings.Contains(answer, `"1"`) {
             pass("prometheus reports the %s target up under job %s (a real collector is scraping %s)", target.label, target.prometheusJob, metricsRoute)
 

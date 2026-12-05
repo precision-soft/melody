@@ -9,34 +9,30 @@ import (
 
 const translationLabel = "translation"
 
-/* the example's greeting route carries the locale as its first path segment, validated by the router against the route's list (en, ro, ro-RO), and config/security.go makes the prefix public under exactly those locales, so every probe below is anonymous. The handler serves the locale the route matched (handler/i18n/greeting_handler.go); ?name= fills the greeting placeholder and ?count= drives the ICU plural. */
+/* every probe is anonymous: the locale prefix is public under the route's locales */
 func translationRoute(locale string) string {
     return "/" + locale + "/i18n/greeting/"
 }
 
-/* translationPayload mirrors handler/i18n.GreetingResponse. */
 type translationPayload struct {
     Locale   string `json:"locale"`
     Greeting string `json:"greeting"`
     Cart     string `json:"cart"`
 }
 
-/* runTranslationCheck drives the translation catalogues over live http: both shipped locales, all three ICU plural
-branches including the EXACT-ZERO one (=0 is a separate branch from "other" and a matcher that dropped it would
-answer the "other" form for zero, which reads as "0 items in your cart" — a plausible regression that no status
-assertion notices), and the fallback chain.
-
-Two things this section deliberately does NOT do:
-
-  - it sends no Accept-Language header. v3 negotiates only Accept (html versus json, http/accept.go) and
-    Request.Locale() reads the _locale ROUTE attribute; no code path anywhere in v3 reads Accept-Language, so an
-    assertion on it would pass no matter what the framework did and would document a feature that does not exist;
-  - it does not re-prove the login entry point's 302, which the per-major sections already cover. It proves the
-    opposite case instead: the PER-FIREWALL entry point below. */
+/* sends no Accept-Language: no v3 code path reads it */
 func runTranslationCheck(target supervisedExample) {
     baseUrl := target.baseUrl
 
     client := newLiveExampleClient(baseUrl)
+
+    if true == target.catalogueTranslated {
+        assertCataloguePageTranslated(target)
+        assertHealthSuccessNegotiation(client)
+        assertTokenFirewallJsonEntryPoint(target, client)
+
+        return
+    }
 
     assertTranslationCatalogue(client, "en", "Ada", "Hello, Ada!")
     assertTranslationCatalogue(client, "ro", "Ada", "Salut, Ada!")
@@ -103,7 +99,6 @@ func assertTranslationPlural(client *liveExampleClient, locale string, count int
     }
 }
 
-/* assertTranslationUnservedLocale proves the locale is the ROUTE's to validate: a locale the greeting's list does not name matches no route and is not under the public rule, so an anonymous caller is refused by the catch-all instead of being served a fallback, and the old unprefixed spelling, which carried the locale in its query, is refused the same way. The translator's own fallback for an unknown locale is no longer reachable through this door; its unit tests pin it. */
 func assertTranslationUnservedLocale(client *liveExampleClient) {
     for _, path := range []string{translationRoute("de") + "?name=Ada", "/i18n/greeting/?locale=ro&name=Ada"} {
         response := client.get(translationLabel, path)
@@ -115,7 +110,6 @@ func assertTranslationUnservedLocale(client *liveExampleClient) {
     pass("an unlisted locale and the old query spelling are refused 401 by the catch-all rather than served a greeting")
 }
 
-/* assertTranslationRegionFallback is the second link of the chain: a region-qualified locale with no catalogue of its own resolves to its base language. A resolver that only ever matched the whole tag would silently serve every "ro-RO" reader the english text, which is a defect no error surfaces. */
 func assertTranslationRegionFallback(client *liveExampleClient) {
     payload := translationPayload{}
     path := translationRoute("ro-RO") + "?name=Ada&count=1"
@@ -139,9 +133,6 @@ func assertTranslationRegionFallback(client *liveExampleClient) {
     pass("a region-qualified locale (ro-RO) fell back to its base language catalogue")
 }
 
-/* assertTokenFirewallJsonEntryPoint proves the PER-FIREWALL entry point overrides the global one. The example gives the token firewall on /secure a JsonEntryPoint (config/security.go) while the global entry point redirects to the login page, so a browser-shaped request — Accept: text/html, no credential — must be answered with a 401 json envelope and NOT with a 302 to /login/.
-
-   The regression this catches is a real one and it is silent from the browser's side: an api firewall that inherited the global redirect answers 302 to every unauthenticated api call, so a fetch() follows it and receives the login PAGE with a 200, and the client parses html as its payload instead of seeing the 401 it must handle. */
 func assertTokenFirewallJsonEntryPoint(target supervisedExample, client *liveExampleClient) {
     path := "/secure/me/"
 
@@ -172,7 +163,6 @@ func assertTokenFirewallJsonEntryPoint(target supervisedExample, client *liveExa
         fail("%s: the 401 from %s carried a Location header (%q), so it is still redirecting", translationLabel, path, response.location)
     }
 
-    /* a 401 with an html body would mean the json entry point was bypassed by the content negotiation the Accept header asked for, which is the same defect wearing a different status code */
     if false == strings.Contains(response.contentType, "application/json") {
         fail(
             "%s: the 401 from %s is %q, wanted application/json from the firewall's own entry point",
@@ -182,7 +172,7 @@ func assertTokenFirewallJsonEntryPoint(target supervisedExample, client *liveExa
         )
     }
 
-    /* the body is the FRAMEWORK's json error body ({"error":...,"time":...} from http.JsonErrorResponse), not the example presenter's success/payload/errors envelope: the refusal is produced by the firewall's entry point before any handler runs, so nothing in the application shapes it */
+    /* the framework's error body, not the presenter's envelope: the entry point answers before any handler */
     errorPayload := struct {
         Error string `json:"error"`
         Time  string `json:"time"`
@@ -212,7 +202,7 @@ func assertTokenFirewallJsonEntryPoint(target supervisedExample, client *liveExa
         fail("%s: the 401 from %s carries no error message or no time: %s", translationLabel, path, exampleTruncate(response.bodyText()))
     }
 
-    /* the WWW-Authenticate header proves the 401 is the firewall's anonymous answer: a handler's own 401 carries none */
+    /* a handler's own 401 carries no WWW-Authenticate */
     if "" == response.headerList.Get("WWW-Authenticate") {
         fail(
             "%s: the 401 from %s carries no WWW-Authenticate header — the refusal did not come from the token firewall's json entry point",
@@ -228,7 +218,7 @@ func assertTokenFirewallJsonEntryPoint(target supervisedExample, client *liveExa
     )
 }
 
-/* the success path negotiates as the error path does, through the example's presenter, which already answers a door's result the way the framework's WrapResultHandler would: an Accept refusing every type the manager produces is answered 406 with no body, where an error keeps its own status, and a text/plain client reads the success envelope as the plain-text serializer renders a struct, the %v form, pinned here as it IS: a readable success body is the plain-text serializer rendering structured values, which is the next major's to make, not this one's */
+/* text/plain renders the success envelope in the %v form; structured rendering is the next major's */
 func assertTranslationSuccessNegotiation(target supervisedExample, client *liveExampleClient) {
     path := translationRoute("ro") + "?name=Ada&count=2"
 
@@ -248,4 +238,96 @@ func assertTranslationSuccessNegotiation(target supervisedExample, client *liveE
     }
 
     pass("%s: the greeting answers 406 with no body when every type is refused, and a text/plain client the serializer's rendering of the envelope", translationLabel)
+}
+
+/* romanian reads few apart from other and puts "de" before the noun past nineteen */
+func cataloguePageProductCount(locale string, count int) string {
+    if "en" == locale {
+        switch count {
+        case 0:
+            return "No product in the catalogue"
+        case 1:
+            return "1 product in the catalogue"
+        default:
+            return fmt.Sprintf("%d products in the catalogue", count)
+        }
+    }
+
+    lastTwoDigits := count % 100
+    switch {
+    case 0 == count:
+        return "Niciun produs în catalog"
+    case 1 == count:
+        return "1 produs în catalog"
+    case 1 <= lastTwoDigits && 19 >= lastTwoDigits:
+        return fmt.Sprintf("%d produse în catalog", count)
+    default:
+        return fmt.Sprintf("%d de produse în catalog", count)
+    }
+}
+
+func assertCataloguePageTranslated(target supervisedExample) {
+    client := newSignedInLiveExampleClient(target, exampleHttpEditorUsername, exampleHttpEditorPassword)
+
+    listing := client.get(translationLabel, "/products/api/read/")
+    requireLiveExampleStatus(translationLabel, "/products/api/read/", listing, http.StatusOK)
+    products := []map[string]any{}
+    decodeLiveExamplePayload(translationLabel, listing, &products)
+
+    for _, expectation := range []struct {
+        path            string
+        locale          string
+        catalogueLocale string
+        headingList     []string
+    }{
+        {"/en/catalogue/", "en", "en", []string{"<title>Catalogue</title>", "</i>Categories</div>", "</i>Currencies</div>", ">Categories and currencies</div>"}},
+        {"/ro/catalogue/", "ro", "ro", []string{"<title>Catalog</title>", "</i>Categorii</div>", "</i>Monede</div>", ">Categorii și monede</div>"}},
+        {"/ro-RO/catalogue/", "ro-RO", "ro", []string{"<title>Catalog</title>", "</i>Categorii</div>"}},
+        {"/catalogue/", "en", "en", []string{"<title>Catalogue</title>", "</i>Categories</div>"}},
+    } {
+        response := client.call(translationLabel, liveExampleRequest{method: "GET", path: expectation.path, headerList: map[string]string{"Accept": "text/html"}})
+        requireLiveExampleStatus(translationLabel, expectation.path, response, http.StatusOK)
+
+        body := response.bodyText()
+        expectedList := append([]string{
+            `<html lang="` + expectation.locale + `">`,
+            `id="productCount">` + cataloguePageProductCount(expectation.catalogueLocale, len(products)) + "</div>",
+        }, expectation.headingList...)
+        for _, expected := range expectedList {
+            if false == strings.Contains(body, expected) {
+                fail("%s: %s does not carry %q: %s", translationLabel, expectation.path, expected, exampleTruncate(body))
+            }
+        }
+    }
+
+    pass("the catalogue page renders its headings and its count of %d products in english and in romanian, ro-RO through ro and the unprefixed path in the default locale", len(products))
+
+    unlisted := client.call(translationLabel, liveExampleRequest{method: "GET", path: "/de/catalogue/", headerList: map[string]string{"Accept": "text/html"}})
+    requireLiveExampleStatus(translationLabel, "/de/catalogue/", unlisted, http.StatusNotFound)
+    pass("a locale the catalogue page does not serve, /de/catalogue/, matches no route: 404")
+
+    userClient := newSignedInLiveExampleClient(target, exampleHttpUserUsername, exampleHttpUserPassword)
+    userPage := userClient.call(translationLabel, liveExampleRequest{method: "GET", path: "/en/catalogue/", headerList: map[string]string{"Accept": "text/html"}})
+    requireLiveExampleStatus(translationLabel, "/en/catalogue/ as user", userPage, http.StatusOK)
+    if false == strings.Contains(userPage.bodyText(), `id="productCount"></div>`) {
+        fail("%s: /en/catalogue/ shows a product count to a user the products door refuses: %s", translationLabel, exampleTruncate(userPage.bodyText()))
+    }
+    pass("the catalogue page shows no product count to a user without ROLE_EDITOR")
+}
+
+func assertHealthSuccessNegotiation(client *liveExampleClient) {
+    path := "/health"
+
+    refused := client.call(translationLabel, liveExampleRequest{method: "GET", path: path, headerList: map[string]string{"Accept": "application/json;q=0, text/plain;q=0"}})
+    if http.StatusNotAcceptable != refused.statusCode || 0 != len(refused.body) {
+        fail("%s: the health probe asked for with every type refused answered %d %q, wanted 406 with no body", translationLabel, refused.statusCode, refused.body)
+    }
+
+    text := client.call(translationLabel, liveExampleRequest{method: "GET", path: path, headerList: map[string]string{"Accept": "text/plain"}})
+    body := string(text.body)
+    if http.StatusOK != text.statusCode || false == strings.HasPrefix(text.contentType, "text/plain") || false == strings.HasPrefix(body, "success: true\npayload:\n  status: ok\n  version: ") || false == strings.HasSuffix(body, "\nerrors:\n") {
+        fail("%s: the health probe asked for as text/plain answered %d %q %q, wanted 200 and the serializer's rendering of the envelope", translationLabel, text.statusCode, text.contentType, text.body)
+    }
+
+    pass("%s: the health probe answers 406 with no body when every type is refused, and a text/plain client the serializer's rendering of the envelope", translationLabel)
 }

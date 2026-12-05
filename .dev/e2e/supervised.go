@@ -7,7 +7,6 @@ import (
     "time"
 )
 
-/* supervisedExample is one supervised example application the families of sections drive: where it answers, the names it keeps in redis and in its database, the files it writes, and the doors it signs in and out through. The families take it in place of the v3 constants they held, so two majors' runs differ by their target alone. */
 type supervisedExample struct {
     label            string
     major            int
@@ -16,51 +15,41 @@ type supervisedExample struct {
     tablePrefix      string
     exampleDirectory string
 
-    /* firewallDoors: the sign-in posts to the firewall's own door, off the page's path, and the sign-out is a POST */
+    /* the sign-in posts to the firewall's own door and the sign-out is a POST */
     firewallDoors bool
 
-    /* switchTarget is the identity a switch-privileged caller takes on: the account the target's impersonation resolver answers */
     switchTarget string
 
-    /* nonceLeeway is how long past an envelope's expiry its nonce is still remembered: the clock skew an envelope is still honoured within */
+    /* how long past an envelope's expiry its nonce is still remembered */
     nonceLeeway time.Duration
 
-    /* twoFactorConfirm: an enrollment stays pending until a code computed from its secret confirms it */
+    /* an enrollment stays pending until a code confirms it */
     twoFactorConfirm bool
 
-    /* totpSecretOnStdin: totp:code reads the secret from standard input, never from an argument */
     totpSecretOnStdin bool
 
-    /* trimsPathIdentifier: every door trims the path identifier, so a padded one names the same entity */
     trimsPathIdentifier bool
 
-    /* budgetUnderRateLimitPrefix: the second-factor budget is keyed under the rate-limit prefix, by its limiter's name */
     budgetUnderRateLimitPrefix bool
 
-    /* sessionJournal: the file storage appends saves and deletes to a journal beside its snapshot */
     sessionJournal bool
 
-    /* loadBalancerHost is the virtual host the load balancer serves the target under */
     loadBalancerHost string
-    /* writesNeedCsrf: the fourth major's main firewall refuses a session write without the session's csrf token */
     writesNeedCsrf bool
-    /* errorBodyCarriesObject: the fourth major's json error body nests the message ({"error":{"message":…}}), the third's carries a string */
     errorBodyCarriesObject bool
-    /* plainTextStructured: the fourth major's text/plain serializer renders the envelope field by field, the third's prints it with %v */
     plainTextStructured bool
-    /* prometheusJob is the scrape job the development prometheus reads the target's /metrics under (.dev/docker/prometheus/prometheus.yml) */
     prometheusJob string
 
-    /* deviceIdentifierMaxBytes is the bound the target's issue door holds a device identifier to, 0 for none */
+    /* 0 for none */
     deviceIdentifierMaxBytes int
 
-    /* tokenKeyDigested: the token store keys an entry by the sha256 of the token, so the token string itself is never a key */
     tokenKeyDigested bool
 
-    /* sessionsInRedis: the example keeps its sessions in the rueidis session storage (APP_SESSION_STORAGE=redis) */
     sessionsInRedis bool
 
-    /* formatVersion is the format version the target's framework writes beside every payload it reads back under the _melody key, 0 for a major that writes none */
+    catalogueTranslated bool
+
+    /* 0 for a major that writes none */
     formatVersion int
 }
 
@@ -96,6 +85,7 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         tokenKeyDigested: true,
         formatVersion:    4,
         sessionsInRedis:  true,
+        catalogueTranslated: true,
         switchTarget:     "user-2",
         loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",
         prometheusJob:    "melody-example-v4",
@@ -114,7 +104,6 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
     }
 }
 
-/* serverSentEventChannel is the redis channel the target's event backplane publishes and listens on: the third major's is the library's fixed one, the fourth's opens with the application namespace */
 func (instance supervisedExample) serverSentEventChannel() string {
     if 3 == instance.major {
         return serverSentEventBackplaneChannel
@@ -123,7 +112,7 @@ func (instance supervisedExample) serverSentEventChannel() string {
     return instance.redisNamespace + ":sse"
 }
 
-/* rateLimitPrefix is the key prefix the application gives its redis rate limiter, carrying the major because the applications share one redis */
+/* carries the major because the applications share one redis */
 func (instance supervisedExample) rateLimitPrefix() string {
     return instance.redisNamespace + ":rate_limit:"
 }
@@ -145,7 +134,6 @@ func (instance supervisedExample) twoFactorReplayKeyPrefix() string {
 }
 
 func (instance supervisedExample) twoFactorBudgetKeyPrefix() string {
-    /* the fourth major's limiters share the rate-limit prefix and are told apart by their name after it */
     if true == instance.budgetUnderRateLimitPrefix {
         return instance.rateLimitPrefix() + "second_factor_budget:"
     }
@@ -179,14 +167,12 @@ func (instance supervisedExample) signInRoute() string {
     return exampleLoginRoute
 }
 
-/* at answers the same application reached through another address, the load balancer's */
 func (instance supervisedExample) at(baseUrl string) supervisedExample {
     instance.baseUrl = baseUrl
 
     return instance
 }
 
-/* tokenKey is the redis key the token store keeps a token's entry under */
 func (instance supervisedExample) tokenKey(tokenString string) string {
     if true == instance.tokenKeyDigested {
         digest := sha256.Sum256([]byte(tokenString))
@@ -197,7 +183,7 @@ func (instance supervisedExample) tokenKey(tokenString string) string {
     return instance.tokenStoreKeyPrefix() + tokenString
 }
 
-/* mysqlDsn is the harness's own connection to the database the target writes through: the MYSQL_DSN the run carries, pointed at the target's database, empty when the run cleared it */
+/* empty when the run cleared MYSQL_DSN */
 func (instance supervisedExample) mysqlDsn() string {
     mysqlDsn := os.Getenv("MYSQL_DSN")
 

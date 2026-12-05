@@ -6,7 +6,6 @@ import (
 
     handlercategory "github.com/precision-soft/melody/v4/.example/handler/category"
     handlercurrency "github.com/precision-soft/melody/v4/.example/handler/currency"
-    handleri18n "github.com/precision-soft/melody/v4/.example/handler/i18n"
     handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/route"
     melodyopenapi "github.com/precision-soft/melody/v4/openapi"
@@ -53,11 +52,6 @@ func TestOpenApiRegistry_DescribesTheExampleRoutesWithTheirTypes(t *testing.T) {
             Tags:        []string{OpenApiTagCurrencies},
             RequestType: melodyopenapi.TypeOf[handlercurrency.CreateRequest](),
             Responses:   []melodyopenapi.ResponseDescription{{Status: 201, Type: melodyopenapi.TypeOf[handlercurrency.CurrencyResponse]()}},
-        },
-        route.I18nGreetingName: {
-            Summary:   "Translated greeting",
-            Tags:      []string{OpenApiTagI18n},
-            Responses: []melodyopenapi.ResponseDescription{{Status: 200, Type: melodyopenapi.TypeOf[handleri18n.GreetingResponse]()}},
         },
         route.ReportsApiExportName: {
             Summary:     "Export the reading archive",

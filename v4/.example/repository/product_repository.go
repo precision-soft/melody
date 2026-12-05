@@ -18,6 +18,8 @@ const (
 type ProductRepository interface {
     All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error)
 
+    Count(runtimeInstance melodycontainercontract.Runtime) (int, error)
+
     FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error)
 
     Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) error

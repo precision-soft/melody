@@ -43,6 +43,17 @@ func (instance *inMemoryProductRepository) All(runtimeInstance melodycontainerco
     return append([]*entity.Product{}, instance.products...), nil
 }
 
+func (instance *inMemoryProductRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.Count"); nil != refuseErr {
+        return 0, refuseErr
+    }
+
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return len(instance.products), nil
+}
+
 func (instance *inMemoryProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.FindById"); nil != refuseErr {
         return nil, false, refuseErr

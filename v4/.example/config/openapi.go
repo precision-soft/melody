@@ -3,7 +3,6 @@ package config
 import (
     handlercategory "github.com/precision-soft/melody/v4/.example/handler/category"
     handlercurrency "github.com/precision-soft/melody/v4/.example/handler/currency"
-    handleri18n "github.com/precision-soft/melody/v4/.example/handler/i18n"
     handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/route"
     melodyopenapi "github.com/precision-soft/melody/v4/openapi"
@@ -17,16 +16,14 @@ func (instance *Module) openApiDocumentInfo() melodyopenapi.Info {
     }
 }
 
-/* the tags the example's openapi document groups its operations under */
 const (
     OpenApiTagProducts   = "products"
     OpenApiTagCategories = "categories"
     OpenApiTagCurrencies = "currencies"
-    OpenApiTagI18n       = "i18n"
     OpenApiTagReports    = "reports"
 )
 
-/* the descriptors below bind the handler types themselves, never a hand-written copy of them: a copy drifts from the validation rules and the published document then documents a body the route rejects. */
+/* the descriptors bind the handler types themselves, so the document cannot drift from validation */
 func (instance *Module) buildOpenApi() {
     instance.openApiRegistry = melodyopenapi.NewRegistry()
 
@@ -64,13 +61,7 @@ func (instance *Module) buildOpenApi() {
         Responses:   []melodyopenapi.ResponseDescription{melodyopenapi.Response[handlercurrency.CurrencyResponse](201)},
     })
 
-    instance.openApiRegistry.Describe(route.I18nGreetingName, melodyopenapi.Descriptor{
-        Summary:   "Translated greeting",
-        Tags:      []string{OpenApiTagI18n},
-        Responses: []melodyopenapi.ResponseDescription{melodyopenapi.Response[handleri18n.GreetingResponse](200)},
-    })
-
-    /* the export answers a csv attachment, which no json schema describes, so its descriptor names the representation in words and binds no response type */
+    /* a csv attachment, which no json schema describes */
     instance.openApiRegistry.Describe(route.ReportsApiExportName, melodyopenapi.Descriptor{
         Summary:     "Export the reading archive",
         Description: "The readings of the history door, newest first under the same limit, as a text/csv attachment named catalog-readings-<date>.csv.",

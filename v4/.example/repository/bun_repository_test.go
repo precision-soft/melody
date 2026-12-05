@@ -627,6 +627,126 @@ func TestBunProductRepository_ADeleteUnderAUnitOfWorkJoinsItsTransaction(t *test
     }
 }
 
+func TestBunProductRepository_TheDeletionNoticeIsWrittenInsideTheDeletesUnitAfterItsAuditEntry(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = productRowAnswering(true)
+
+    noticeList := []string{}
+    storage := persistence.NewCatalogStorage(database).WithProductDeletionNotice(preparedNotice(func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, productId string, productName string) error {
+        noticeList = append(noticeList, productId+" "+productName)
+        _, noticeErr := executor.NewRaw("SELECT 'the deletion notice'").Exec(unitRuntime.Context())
+
+        return noticeErr
+    }))
+
+    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    if nil != deleteErr || false == deleted {
+        t.Fatalf("expected the product deleted, got deleted=%v err=%v", deleted, deleteErr)
+    }
+
+    queries := recorder.recordedQueries()
+    noticeIndex := indexOfEqual(queries, "SELECT 'the deletion notice'")
+    commitIndex := indexOfEqual(queries, "COMMIT")
+    if 1 != len(noticeList) || "prod-7 Probe" != noticeList[0] || 1 != countEqual(queries, "BEGIN") || -1 == noticeIndex || noticeIndex > commitIndex {
+        t.Fatalf("expected one notice for the deleted product inside the delete's transaction, got notices %q and queries %q", noticeList, queries)
+    }
+}
+
+func TestBunProductRepository_ANoticeThatFailsRollsTheDeleteBack(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = productRowAnswering(true)
+
+    noticeErr := errors.New("the outbox refused the notice")
+    storage := persistence.NewCatalogStorage(database).WithProductDeletionNotice(preparedNotice(func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, productId string, productName string) error {
+        return noticeErr
+    }))
+
+    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    if false == errors.Is(deleteErr, noticeErr) || true == deleted {
+        t.Fatalf("expected the notice's refusal answered and nothing deleted, got deleted=%v err=%v", deleted, deleteErr)
+    }
+
+    queries := recorder.recordedQueries()
+    if 1 != countEqual(queries, "ROLLBACK") || 0 != countEqual(queries, "COMMIT") {
+        t.Fatalf("expected the delete rolled back, got %q", queries)
+    }
+}
+
+func TestBunProductRepository_TheDeletionNoticeIsPreparedBeforeTheDeletesUnitOpens(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = productRowAnswering(true)
+
+    queriesAtPreparation := []string{}
+    storage := persistence.NewCatalogStorage(database).WithProductDeletionNotice(func(runtimeInstance melodycontainercontract.Runtime) (persistence.ProductDeletionNoticeWriter, error) {
+        queriesAtPreparation = append([]string{"prepared"}, recorder.recordedQueries()...)
+
+        return func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, productId string, productName string) error {
+            return nil
+        }, nil
+    })
+
+    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    if nil != deleteErr || false == deleted {
+        t.Fatalf("expected the product deleted, got deleted=%v err=%v", deleted, deleteErr)
+    }
+
+    if 1 != len(queriesAtPreparation) || 1 != countEqual(recorder.recordedQueries(), "BEGIN") {
+        t.Fatalf("expected the notice prepared before any statement of the unit, got %q then %q", queriesAtPreparation, recorder.recordedQueries())
+    }
+}
+
+func TestBunProductRepository_ANoticeThatCannotBePreparedOpensNoUnit(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = productRowAnswering(true)
+
+    prepareErr := errors.New("the outbox store does not resolve")
+    storage := persistence.NewCatalogStorage(database).WithProductDeletionNotice(func(runtimeInstance melodycontainercontract.Runtime) (persistence.ProductDeletionNoticeWriter, error) {
+        return nil, prepareErr
+    })
+
+    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    if false == errors.Is(deleteErr, prepareErr) || true == deleted || 0 != len(recorder.recordedQueries()) {
+        t.Fatalf("expected the refusal answered before any statement, got deleted=%v err=%v queries %q", deleted, deleteErr, recorder.recordedQueries())
+    }
+}
+
+func TestBunProductRepository_CountsInOneStatementInsideACallersUnitOfWork(t *testing.T) {
+    database, recorder := newPoolOfOneBunDatabase()
+    recorder.queryHook = countingRows(7)
+
+    count := 0
+    unitErr := melodybunorm.RunInTransaction(exampleTestRuntime(), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        counted, countErr := newBunProductRepository(persistence.NewCatalogStorage(database)).Count(transactionRuntime)
+        count = counted
+
+        return countErr
+    })
+    if nil != unitErr || 7 != count {
+        t.Fatalf("expected 7 products counted, got %d and %v", count, unitErr)
+    }
+
+    queries := recorder.recordedQueries()
+    if 3 != len(queries) || "BEGIN" != queries[0] || false == strings.Contains(queries[1], "count(*)") || false == strings.Contains(queries[1], "melody_example_v4_product") || "COMMIT" != queries[2] {
+        t.Fatalf("expected one count statement inside the unit, got %q", queries)
+    }
+}
+
+func preparedNotice(writer persistence.ProductDeletionNoticeWriter) persistence.ProductDeletionNotice {
+    return func(runtimeInstance melodycontainercontract.Runtime) (persistence.ProductDeletionNoticeWriter, error) {
+        return writer, nil
+    }
+}
+
+func indexOfEqual(queries []string, statement string) int {
+    for index, query := range queries {
+        if statement == query {
+            return index
+        }
+    }
+
+    return -1
+}
+
 func TestSeedIfEmptyAudited_UnderAUnitOfWorkJoinsItsTransaction(t *testing.T) {
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = countingRows(0)
@@ -1479,7 +1599,6 @@ func createUserOnThePinnedConnection(t *testing.T, database *bun.DB) error {
     return newBunUserRepository(persistence.NewCatalogStorage(database)).Create(actorRuntimeWithDeadline(t), entity.NewUser("", "probe", "digest", []string{entity.RoleUser}))
 }
 
-/* assertTransactionAroundTheAuditedInsert checks the statements from the pinned create's BEGIN: the row, its audit entry, then how the transaction ended */
 func assertTransactionAroundTheAuditedInsert(t *testing.T, recorder *queryRecorder, end string) {
     t.Helper()
 

@@ -62,15 +62,16 @@ func (instance *productRow) toEntity() *entity.Product {
 }
 
 func newBunProductRepository(storage *persistence.CatalogStorage) *bunProductRepository {
-    return &bunProductRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder()}
+    return &bunProductRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), deletionNotice: storage.ProductDeletionNotice()}
 }
 
 const productIdentifierMintLockName = "melody_example_v4_product.id"
 
 type bunProductRepository struct {
-    database *bun.DB
-    tracker  *melodyaudit.Tracker
-    recorder *melodyaudit.Recorder
+    database       *bun.DB
+    tracker        *melodyaudit.Tracker
+    recorder       *melodyaudit.Recorder
+    deletionNotice persistence.ProductDeletionNotice
 }
 
 func auditContext(ctx context.Context) context.Context {
@@ -130,6 +131,17 @@ func (instance *bunProductRepository) All(runtimeInstance melodycontainercontrac
     }
 
     return products, nil
+}
+
+func (instance *bunProductRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Count"); nil != refuseErr {
+        return 0, refuseErr
+    }
+
+    executor := melodybunorm.Executor(runtimeInstance, instance.database)
+    ctx := runtimeInstance.Context()
+
+    return executor.NewSelect().Model((*productRow)(nil)).Count(ctx)
 }
 
 func (instance *bunProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
@@ -282,6 +294,16 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
         return false, fmt.Errorf("id is required")
     }
 
+    var noticeWriter persistence.ProductDeletionNoticeWriter
+    if nil != instance.deletionNotice {
+        writer, prepareErr := instance.deletionNotice(runtimeInstance)
+        if nil != prepareErr {
+            return false, prepareErr
+        }
+
+        noticeWriter = writer
+    }
+
     deleted := false
 
     txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
@@ -304,6 +326,12 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
 
         if recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityProduct, normalizedId, nil); nil != recordErr {
             return recordErr
+        }
+
+        if nil != noticeWriter {
+            if noticeErr := noticeWriter(transactionRuntime, tx, row.Id, row.Name); nil != noticeErr {
+                return noticeErr
+            }
         }
 
         deleted = true

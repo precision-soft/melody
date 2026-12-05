@@ -100,7 +100,7 @@ if nil != translateErr && false == errors.Is(translateErr, translation.ErrMessag
 }
 ```
 
-The example application wires a translator (`config/translation.go`) and exposes a public `/{locale}/i18n/greeting/` endpoint (`handler/i18n/greeting_handler.go`) whose locale is the path's first segment, validated against the route's locale list; it shows the id of a message no catalog carries and answers any other translation error as the request's failure.
+The example application wires a translator (`config/translation.go`) and renders its catalogue page (`handler/catalogue_page_handler.go`) at `/{locale}/catalogue/`, whose locale is the path's first segment, validated against the route's locale list: the headings and the plural product count, shown to an editor, come from the catalogs; it shows the id of a message no catalog carries, journalling it once per locale and message, and answers any other translation error as the request's failure.
 
 ## Footguns & caveats
 

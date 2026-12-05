@@ -1,8 +1,6 @@
 package config
 
 import (
-    "regexp"
-    "strings"
 
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/repository"
@@ -46,9 +44,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
         melodyaccesscontrol.NewRegexRule("^/favicon", melodyaccesscontrol.RuleConfig{
-            Attributes: []string{melodysecuritycontract.AttributePublicAccess},
-        }),
-        melodyaccesscontrol.NewRegexRule(i18nGreetingPublicPattern(), melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
 
@@ -251,15 +246,6 @@ func sessionUserLookup(runtimeInstance melodycontainercontract.Runtime, userId s
     }
 
     return userRepository.FindById(runtimeInstance, userId)
-}
-
-func i18nGreetingPublicPattern() string {
-    quotedLocaleList := make([]string, 0, len(route.I18nGreetingLocaleList()))
-    for _, locale := range route.I18nGreetingLocaleList() {
-        quotedLocaleList = append(quotedLocaleList, regexp.QuoteMeta(locale))
-    }
-
-    return "^/(" + strings.Join(quotedLocaleList, "|") + ")" + regexp.QuoteMeta(route.I18nPrefix) + "(/|$)"
 }
 
 const (

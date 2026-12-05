@@ -76,6 +76,11 @@ func (instance *ProductService) List(runtimeInstance melodycontainercontract.Run
     return products, nil
 }
 
+/* uncached, unlike List: a count is one cheap statement */
+func (instance *ProductService) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+    return instance.productRepository.Count(runtimeInstance)
+}
+
 func (instance *ProductService) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
     /* an identifier no cache key can carry names no row, so it is answered as absent without asking the cache */
     if false == CacheSafeIdentifier(id) {
