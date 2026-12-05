@@ -44,7 +44,6 @@ const (
     ReasonSessionEndedConcurrently = "session_ended_concurrently"
 )
 
-/* secondFactorLock answers the rejection of a locked second factor, nil for any other token */
 func secondFactorLock(token securitycontract.Token) securitycontract.TwoFactorRejection {
     rejection, reportsRejection := token.(securitycontract.TwoFactorRejection)
     if false == reportsRejection || false == rejection.SecondFactorLocked() {
@@ -275,7 +274,6 @@ func serveLoginDoor(
         }
     }
 
-    previousSessionId := ""
     sessionIdAtDoor := ""
 
     /* a stateless firewall's identity rides the credential, so its doors neither read nor rotate a session nothing reads */
@@ -303,8 +301,6 @@ func serveLoginDoor(
 
         if false == firewall.stateless {
             /* rotated before the handler writes the identity: an id the client held before signing in must not carry it */
-            previousSessionId = sessionIdAtDoor
-
             if _, regenerateErr := http.RegenerateRequestSession(request); nil != regenerateErr {
                 if refusal := refuseConcurrentSessionChange(runtimeInstance, requestEvent, firewall, firewall.loginDoor.name, regenerateErr); nil != refusal {
                     requestEvent.Refuse(refusal)
@@ -319,7 +315,7 @@ func serveLoginDoor(
         }
     }
 
-    result, loginErr := firewall.runLoginHandler(runtimeInstance, request, securitycontract.LoginInput{Token: token, PreviousSessionId: previousSessionId})
+    result, loginErr := firewall.runLoginHandler(runtimeInstance, request, securitycontract.LoginInput{Token: token})
     if nil != loginErr {
         requestEvent.Refuse(refuseFailedSignIn(runtimeInstance, requestEvent, firewall, sessionIdAtDoor, loginErr))
 
@@ -403,7 +399,7 @@ func refuseFailedSignIn(
     return loginErr
 }
 
-/* authenticateAtLoginDoor reads the credentials through the door's authenticator, on the token source's terms: refused credentials and a refused second factor raise security.login.failure, a second factor not yet presented is a challenge announced to nobody, and an authenticator's error is a failed sign-in only when it answers 401 or 403, a refused credential, an outage or a malformed request being none. An outage, a marked error with no http status around the mark or a token carrying securitycontract.AuthenticationUnavailable, is refused 503 with the firewall's Retry-After. */
+/* an authenticator's error is a failed sign-in only when it answers 401 or 403; an outage is refused 503 with the firewall's Retry-After */
 func authenticateAtLoginDoor(
     runtimeInstance containercontract.Runtime,
     requestEvent *http.KernelRequestEvent,
@@ -507,7 +503,7 @@ func refuseUnavailableAtLoginDoor(
     return newAuthenticationUnavailableRefusal(firewall, cause)
 }
 
-/* requestSessionAtFirewallDoor reads the request's session for a door and answers an unavailable session as the outage it stands for, since a sign-in has nowhere to put the identity and a sign-out cannot end what the storage cannot reach */
+/* an unavailable session is an outage here: a sign-in has nowhere to put the identity and a sign-out cannot end what the storage cannot reach */
 func requestSessionAtFirewallDoor(request httpcontract.Request) (sessioncontract.Session, error) {
     sessionInstance, sessionErr := http.RequestSession(request)
     if nil != sessionErr {
@@ -526,7 +522,7 @@ func requestSessionAtFirewallDoor(request httpcontract.Request) (sessioncontract
     return sessionInstance, nil
 }
 
-/* refuseConcurrentSessionChange answers nil unless a concurrent request rotated or ended the session this one started from. The credentials were checked and a second factor may be spent by then, so the refusal is recorded once, at warning. */
+/* the credentials were checked and a second factor may be spent by then, so the refusal is recorded once, at warning */
 func refuseConcurrentSessionChange(
     runtimeInstance containercontract.Runtime,
     requestEvent *http.KernelRequestEvent,
@@ -566,7 +562,7 @@ func refuseConcurrentSessionChange(
     return refusal
 }
 
-/* refuseSessionErrorAtFirewallDoor answers a session a door could not load or rotate: a storage that could not answer is refused 503 with the firewall's Retry-After and reason session_unavailable, its cause filed once, and any other error is refused as it is */
+/* a storage that could not answer is refused 503 with reason session_unavailable, its cause filed once; any other error is refused as it is */
 func refuseSessionErrorAtFirewallDoor(
     runtimeInstance containercontract.Runtime,
     requestEvent *http.KernelRequestEvent,

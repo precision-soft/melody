@@ -5,6 +5,7 @@ import (
     "path/filepath"
     "strconv"
 
+    "github.com/precision-soft/melody/v4/bound"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -47,6 +48,7 @@ func frameworkEnvironmentKeys() []configcontract.EnvironmentKey {
         frameworkEnvironmentKey(HttpSessionTouchIntervalKey, KernelHttpSessionTouchInterval, ""),
         /* empty so the manager takes the ttl, and no session outlives it */
         frameworkEnvironmentKey(HttpSessionMaxTtlKey, KernelHttpSessionMaxTtl, ""),
+        frameworkEnvironmentKey(HttpSessionAbsoluteLifetimeKey, KernelHttpSessionAbsoluteLifetime, bound.UnlimitedDuration().String()),
         /* empty so ApplicationConfig and then the framework default fill them */
         frameworkEnvironmentKey(HttpShutdownTimeoutKey, KernelHttpShutdownTimeout, ""),
         frameworkEnvironmentKey(TeardownTimeoutKey, KernelTeardownTimeout, ""),

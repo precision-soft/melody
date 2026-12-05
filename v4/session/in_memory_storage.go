@@ -535,7 +535,7 @@ func (instance *InMemoryStorage) refuseNewSessionAtCeilingLocked(sessionId strin
             "field":       inMemoryStorageMaxSessionsRule.Name,
             "maxSessions": instance.maxSessions.Value,
         },
-        nil,
+        exception.MarkInfrastructureFailure(ErrStorageFull),
     )
 }
 

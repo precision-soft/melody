@@ -29,6 +29,12 @@ var ErrSessionUnavailable = errors.New("session unavailable")
 /* ErrSessionRotated is the cause SaveSession carries, beside ErrSessionDeleted, for an id a rotation retired; the browser cookie is kept. */
 var ErrSessionRotated = errors.New("session was rotated away")
 
+/* ErrSessionAbsoluteLifetimeReached is the cause SaveSession carries, beside ErrSessionDeleted, for a session past ManagerConfig.AbsoluteLifetime. */
+var ErrSessionAbsoluteLifetimeReached = errors.New("session reached its absolute lifetime")
+
+/* ErrStorageFull is the cause a storage's Save carries, marked with exception.MarkInfrastructureFailure, when the storage holds its MaxSessions and the id is new: the store cannot take the session now and can later. */
+var ErrStorageFull = errors.New("session storage is full")
+
 /* a fixed number, since a map of locks would need a lock of its own to grow and prune */
 const sessionStripeCount = 256
 
@@ -42,6 +48,7 @@ type Manager struct {
     touchInterval      time.Duration
     maxPerAccount      bound.Count
     maxSessionTtl      bound.Duration
+    absoluteLifetime   bound.Resolved[time.Duration]
     tombstoneRetention time.Duration
     storageTimeout     bound.Resolved[time.Duration]
     /* one slot per stripe rather than a mutex, so the wait can be cut by the caller's context */
@@ -84,8 +91,11 @@ type ManagerConfig struct {
     /* MaxSessionsPerAccount is DefaultMaxSessionsPerAccount when left out, bound.UnlimitedCount() for no cap; a sign-in past it ends the account's oldest. */
     MaxSessionsPerAccount bound.Count
 
-    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, a "remember me" sign-in: the Ttl when left out, so no session outlives the Ttl until it is set; at least the Ttl, unlimited admitted. */
+    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, a "remember me" sign-in: the Ttl when left out, so no session outlives the Ttl until it is set; at least the Ttl, unlimited admitted, and refused above a bounded AbsoluteLifetime. A maximum lowered below the age of a stored session's last save ends it at its next read. */
     MaxSessionTtl bound.Duration
+
+    /* AbsoluteLifetime ends a session this long after its sign-in, the moment AdmitSession records an account on it, whatever its ttl, its own ttl or its touches: unlimited when left out, at least 1s; a session without a recorded account is not bound by it. */
+    AbsoluteLifetime bound.Duration
 }
 
 /* DefaultMaxSessionsPerAccount is how many sessions one account holds when ManagerConfig.MaxSessionsPerAccount is left out. */
@@ -99,6 +109,34 @@ const SessionKeyAdmissionPending = "_admissionPending"
 
 /* SessionKeyTtl is the key the manager stores a session's own ttl under beside its values, in bound's text form: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
 const SessionKeyTtl = "_ttl"
+
+/* SessionKeyWrittenAt is the key the manager stores the instant of a session's last save under beside its values, RFC 3339 in UTC with nanoseconds: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+const SessionKeyWrittenAt = "_writtenAt"
+
+/* SessionKeySignedInAt is the key the manager stores the instant of a session's sign-in under beside its values, RFC 3339 in UTC with nanoseconds: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+const SessionKeySignedInAt = "_signedInAt"
+
+func reservedSessionKeys() []string {
+    return []string{SessionKeyAccount, SessionKeyAdmissionPending, SessionKeyTtl, SessionKeyWrittenAt, SessionKeySignedInAt}
+}
+
+func formatSessionInstant(instant time.Time) string {
+    return instant.UTC().Format(time.RFC3339Nano)
+}
+
+func readSessionInstant(value any) (time.Time, bool) {
+    text, isText := value.(string)
+    if false == isText {
+        return time.Time{}, false
+    }
+
+    instant, parseErr := time.Parse(time.RFC3339Nano, text)
+    if nil != parseErr {
+        return time.Time{}, false
+    }
+
+    return instant, true
+}
 
 /* SavedAccount answers the account a storage records an entry held under none under at Save: the account the values carry at SessionKeyAccount, or none when they also carry SessionKeyAdmissionPending. */
 func SavedAccount(data map[string]any) string {
@@ -128,6 +166,12 @@ var managerTtlRule = bound.Rule[time.Duration]{
     Default:           24 * time.Hour,
     Minimum:           bound.TtlMinimum,
     UnlimitedAdmitted: true,
+}
+
+var managerAbsoluteLifetimeRule = bound.Rule[time.Duration]{
+    Name:             "ManagerConfig.AbsoluteLifetime",
+    Minimum:          bound.TtlMinimum,
+    DefaultUnlimited: true,
 }
 
 var managerTombstoneRetentionRule = bound.Rule[time.Duration]{
@@ -190,9 +234,15 @@ func NewManager(storage sessioncontract.Storage, config ManagerConfig) *Manager 
         exception.Panic(exception.FromError(maxSessionTtlErr))
     }
 
+    absoluteLifetime, absoluteLifetimeErr := resolveAbsoluteLifetime(config.AbsoluteLifetime, config.MaxSessionTtl, maxSessionTtl)
+    if nil != absoluteLifetimeErr {
+        exception.Panic(exception.FromError(absoluteLifetimeErr))
+    }
+
     manager := &Manager{
         storage:            storage,
         maxSessionTtl:      maxSessionTtl,
+        absoluteLifetime:   absoluteLifetime,
         clock:              clockInstance,
         ttl:                ttl.Limit(),
         ownsStorage:        config.OwnsStorage,
@@ -243,6 +293,48 @@ func resolveMaxSessionTtl(maxSessionTtl bound.Duration, ttl bound.Resolved[time.
     return resolved.Limit(), nil
 }
 
+func resolveAbsoluteLifetime(absoluteLifetime bound.Duration, declaredMaxSessionTtl bound.Duration, maxSessionTtl bound.Duration) (bound.Resolved[time.Duration], error) {
+    resolved, resolveErr := bound.Resolve(absoluteLifetime, managerAbsoluteLifetimeRule)
+    if nil != resolveErr {
+        return bound.Resolved[time.Duration]{}, resolveErr
+    }
+
+    if true == resolved.Unlimited || true == declaredMaxSessionTtl.IsAbsent() {
+        return resolved, nil
+    }
+
+    if true == exceedsLimit(maxSessionTtl, resolved.Limit()) {
+        return bound.Resolved[time.Duration]{}, exception.NewError(
+            "the maximum session ttl is above the absolute lifetime",
+            exceptioncontract.Context{"field": managerMaxSessionTtlRule.Name, "lifetimeField": managerAbsoluteLifetimeRule.Name},
+            nil,
+        )
+    }
+
+    return resolved, nil
+}
+
+func (instance *Manager) lifetimeRemaining(account string, signedInAt time.Time, hasSignedInAt bool) (time.Duration, bool) {
+    if true == instance.absoluteLifetime.Unlimited || "" == account || false == hasSignedInAt {
+        return 0, false
+    }
+
+    return signedInAt.Add(instance.absoluteLifetime.Value).Sub(instance.clock.Now()), true
+}
+
+/* cutToRemaining answers the ttl cut to what is left of a bound, at least the storage's one second */
+func cutToRemaining(ttl bound.Duration, remaining time.Duration) bound.Duration {
+    if remaining < bound.TtlMinimum {
+        remaining = bound.TtlMinimum
+    }
+
+    if ttlValue, isBounded := ttl.Value(); true == isBounded && ttlValue <= remaining {
+        return ttl
+    }
+
+    return bound.Of(remaining)
+}
+
 func exceedsLimit(ttl bound.Duration, maximum bound.Duration) bool {
     if true == maximum.IsUnlimited() {
         return false
@@ -281,23 +373,21 @@ func (instance *Manager) storedSessionTtl(data map[string]any) (bound.Duration, 
     return stored, false
 }
 
-/* touchIntervalOf caps the manager's touch interval at half the session's own ttl, so a session shorter than the interval still slides */
-func (instance *Manager) touchIntervalOf(sessionInstance sessioncontract.Session) time.Duration {
-    concreteSession, isConcrete := sessionInstance.(*Session)
-    if false == isConcrete {
-        return instance.touchInterval
+/* touchIntervalOf caps the manager's touch interval at half the session's own ttl and at half the ttl the touch hands the storage, so a session shorter than the interval, or in the last part of its absolute lifetime, still slides */
+func (instance *Manager) touchIntervalOf(sessionInstance sessioncontract.Session, touchTtl bound.Duration) time.Duration {
+    interval := instance.touchInterval
+
+    if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete {
+        if ttlValue, isBounded := concreteSession.Ttl().Value(); true == isBounded && ttlValue/2 < interval {
+            interval = ttlValue / 2
+        }
     }
 
-    ttlValue, isBounded := concreteSession.Ttl().Value()
-    if false == isBounded {
-        return instance.touchInterval
+    if ttlValue, isBounded := touchTtl.Value(); true == isBounded && ttlValue/2 < interval {
+        interval = ttlValue / 2
     }
 
-    if half := ttlValue / 2; half < instance.touchInterval {
-        return half
-    }
-
-    return instance.touchInterval
+    return interval
 }
 
 func (instance *Manager) sessionTtlOf(sessionInstance sessioncontract.Session) bound.Duration {
@@ -409,7 +499,7 @@ func ResolveStorageTimeout(manager sessioncontract.Manager) (bound.Resolved[time
     return bound.Resolve(manager.StorageTimeout(), StorageTimeoutRule())
 }
 
-/* Session answers the stored session, nil when the id names none; a storage outage carries exception.MarkInfrastructureFailure. */
+/* Session answers the stored session, nil when the id names none; a storage error is handed on with the mark the storage gave it, and marked with exception.MarkInfrastructureFailure when the runtime's context ended. */
 func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sessionId string) (sessioncontract.Session, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.Manager.Session"); nil != nilErr {
         return nil, nilErr
@@ -431,12 +521,13 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
 
     data, exists, err := instance.storage.Load(runtimeInstance, sessionId)
     if nil != err {
-        return nil, exception.NewError(
+        return nil, storageFailure(
+            runtimeInstance,
             "could not load the session",
             map[string]any{
                 "sessionReference": sessionIdLogReference(sessionId),
             },
-            exception.MarkInfrastructureFailure(err),
+            err,
         )
     }
 
@@ -451,15 +542,47 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
     account, _ := data[SessionKeyAccount].(string)
     pending, _ := data[SessionKeyAdmissionPending].(bool)
     ttl, ttlClamped := instance.storedSessionTtl(data)
-    delete(data, SessionKeyAccount)
-    delete(data, SessionKeyAdmissionPending)
-    delete(data, SessionKeyTtl)
+    writtenAt, hasWrittenAt := readSessionInstant(data[SessionKeyWrittenAt])
+    signedInAt, hasSignedInAt := readSessionInstant(data[SessionKeySignedInAt])
+    for _, reservedKey := range reservedSessionKeys() {
+        delete(data, reservedKey)
+    }
 
-    /* an entry whose request ended between its save and its admission is admitted at its next save */
+    lifetimeLeft, lifetimeBounds := instance.lifetimeRemaining(account, signedInAt, hasSignedInAt)
+    if true == lifetimeBounds && 0 >= lifetimeLeft {
+        instance.endSessionAtRead(runtimeInstance, sessionId, account, "the session reached its absolute lifetime")
+
+        return nil, nil
+    }
+
+    /* an entry whose request ended between its save and its admission is admitted at its next save or read */
     admissionRecovered := "" != account && true == pending
 
+    var clampedUntil time.Time
     if true == ttlClamped {
-        instance.shortenClampedSession(runtimeInstance, sessionId, ttl)
+        shortenTo := ttl
+        maximum, _ := ttl.Value()
+        clampedUntil = instance.clock.Now().Add(maximum)
+        if true == hasWrittenAt {
+            /* cut to the maximum itself, so an instant ahead of this clock never lengthens the entry */
+            clampLeft := writtenAt.Add(maximum).Sub(instance.clock.Now())
+            if 0 >= clampLeft {
+                instance.endSessionAtRead(runtimeInstance, sessionId, account, "the session ended at the lowered maximum session ttl")
+
+                return nil, nil
+            }
+
+            shortenTo = cutToRemaining(ttl, clampLeft)
+            if writtenAt.Add(maximum).Before(clampedUntil) {
+                clampedUntil = writtenAt.Add(maximum)
+            }
+        }
+
+        if true == lifetimeBounds {
+            shortenTo = cutToRemaining(shortenTo, lifetimeLeft)
+        }
+
+        instance.shortenClampedSession(runtimeInstance, sessionId, shortenTo)
     }
 
     return &Session{
@@ -471,7 +594,34 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         admissionOwed:      admissionRecovered,
         admissionRecovered: admissionRecovered,
         ttl:                ttl,
+        signedInAt:         signedInAt,
+        hasSignedInAt:      hasSignedInAt,
+        clampedUntil:       clampedUntil,
+        hasClampedUntil:    ttlClamped,
     }, nil
+}
+
+/* endSessionAtRead removes and buries a session that is over, so a request holding a copy cannot write it back; a failed removal is a warning, since the read answers no session all the same and the next read tries again */
+func (instance *Manager) endSessionAtRead(runtimeInstance containercontract.Runtime, sessionId string, account string, message string) {
+    deleteErr := instance.deleteSessionRecordingCause(runtimeInstance, sessionId, false)
+
+    logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+    if nil != loggerErr || true == exception.IsNil(logger) {
+        return
+    }
+
+    logContext := exceptioncontract.Context{"sessionReference": sessionIdLogReference(sessionId)}
+    if "" != account {
+        logContext["accountReference"] = sessionIdLogReference(account)
+    }
+
+    if nil != deleteErr {
+        logger.Warning(message+" and could not be removed", exception.LogContext(deleteErr, exception.LogContextOptions{Extra: logContext}))
+
+        return
+    }
+
+    logger.Info(message, logContext)
 }
 
 /* shortenClampedSession brings the stored expiry under a lowered maximum without marking the session modified, so a request that only reads it saves nothing; a failure is a warning, the session's ttl staying clamped and the next shorten or save landing it. */
@@ -492,7 +642,7 @@ func (instance *Manager) shortenClampedSession(runtimeInstance containercontract
     }
 }
 
-/* NewSession answers a session under an id the storage does not hold; a probe outage is marked as an infrastructure failure, and 128 held ids in a row is an unmarked error. */
+/* NewSession answers a session under an id the storage does not hold; a probe error keeps the storage's mark, and 128 held ids in a row is an unmarked error. */
 func (instance *Manager) NewSession(runtimeInstance containercontract.Runtime) (sessioncontract.Session, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.Manager.NewSession"); nil != nilErr {
         return nil, nilErr
@@ -550,9 +700,12 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
 
     account := ""
     var ttl bound.Duration
+    var signedInAt time.Time
+    hasSignedInAt := false
     if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete {
         account = concreteSession.accountOf()
         ttl = concreteSession.Ttl()
+        signedInAt, hasSignedInAt = concreteSession.SignedInAt()
     }
 
     /* minted before the previous entry is removed, so a probe outage leaves the session in use intact */
@@ -590,6 +743,8 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
         account:       account,
         admissionOwed: "" != account,
         ttl:           ttl,
+        signedInAt:    signedInAt,
+        hasSignedInAt: hasSignedInAt,
     }, nil
 }
 
@@ -641,7 +796,7 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         )
     }
 
-    for _, reservedKey := range []string{SessionKeyAccount, SessionKeyAdmissionPending, SessionKeyTtl} {
+    for _, reservedKey := range reservedSessionKeys() {
         if _, carriesReserved := values[reservedKey]; true == carriesReserved {
             return exception.NewError(
                 "the session value is reserved for the session manager",
@@ -661,6 +816,22 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         account = concreteSession.accountOf()
     }
 
+    var signedInAt time.Time
+    hasSignedInAt := false
+    if "" != account {
+        signedInAt, hasSignedInAt = concreteSession.SignedInAt()
+        /* an account stored without a sign-in instant is bound from this save */
+        if false == hasSignedInAt {
+            signedInAt, hasSignedInAt = instance.clock.Now(), true
+            concreteSession.recordSignIn(signedInAt)
+        }
+    }
+
+    lifetimeLeft, lifetimeBounds := instance.lifetimeRemaining(account, signedInAt, hasSignedInAt)
+    if true == lifetimeBounds && 0 >= lifetimeLeft {
+        return instance.endSessionAtSave(runtimeInstance, sessionId)
+    }
+
     /* a recovered admission runs before the write, so an id ended meanwhile is never counted again; when it fails, the write still runs marked, so a fence's answer is the one returned */
     var recoveredAdmitErr error
     if "" != account && true == concreteSession.recoversAdmission() {
@@ -671,11 +842,20 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
     }
 
     sessionTtl := instance.sessionTtlOf(sessionInstance)
+    if true == lifetimeBounds {
+        sessionTtl = cutToRemaining(sessionTtl, lifetimeLeft)
+    }
+
     if true == isConcrete {
         if ownTtl := concreteSession.Ttl(); false == ownTtl.IsAbsent() {
             ownTtlText, _ := ownTtl.MarshalText()
             values[SessionKeyTtl] = string(ownTtlText)
         }
+    }
+
+    values[SessionKeyWrittenAt] = formatSessionInstant(instance.clock.Now())
+    if true == hasSignedInAt {
+        values[SessionKeySignedInAt] = formatSessionInstant(signedInAt)
     }
 
     if "" != account {
@@ -711,29 +891,23 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
     /* once a save was attempted the id may be stored, so a later rotation removes and buries it */
     if true == isConcrete {
         concreteSession.markStored()
+
+        if nil == saveErr {
+            concreteSession.recordStoredTtl(sessionTtl)
+        }
     }
 
     /* released before the admission, which takes the stripes of the ids it ends */
     release()
 
     if nil != saveErr {
-        /* the storage's fence is an answer about the session, not an outage */
-        if true == exception.ChainIs(saveErr, ErrSessionDeleted) {
-            return exception.NewError(
-                "could not save the session",
-                map[string]any{
-                    "sessionReference": sessionIdLogReference(sessionId),
-                },
-                saveErr,
-            )
-        }
-
-        return exception.NewError(
+        return storageFailure(
+            runtimeInstance,
             "could not save the session",
             map[string]any{
                 "sessionReference": sessionIdLogReference(sessionId),
             },
-            exception.MarkInfrastructureFailure(saveErr),
+            saveErr,
         )
     }
 
@@ -769,10 +943,6 @@ func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime,
         return false, exception.NewError("session is nil in touch session", nil, nil)
     }
 
-    if false == instance.slidingExpiry {
-        return false, nil
-    }
-
     if _, isUnavailable := SessionUnavailableCause(sessionInstance); true == isUnavailable {
         return false, nil
     }
@@ -801,15 +971,65 @@ func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime,
         return false, contextEndedError(ctx, "TouchSession", sessionId)
     }
 
-    wrote, touchErr := instance.storage.Touch(runtimeInstance, sessionId, instance.sessionTtlOf(sessionInstance), instance.touchIntervalOf(sessionInstance))
+    concreteSession, isConcrete := sessionInstance.(*Session)
+
+    /* an entry whose request ended between its save and its admission is admitted by a read that changed nothing, sliding or not */
+    if true == isConcrete && "" != concreteSession.accountOf() && true == concreteSession.recoversAdmission() {
+        if admitErr := instance.admitStored(runtimeInstance, sessionId, concreteSession.accountOf()); nil != admitErr {
+            return false, admitErr
+        }
+
+        concreteSession.settleAdmission()
+    }
+
+    if false == instance.slidingExpiry {
+        return false, nil
+    }
+
+    touchTtl := instance.sessionTtlOf(sessionInstance)
+    var remainderCut bound.Duration
+    if true == isConcrete {
+        signedInAt, hasSignedInAt := concreteSession.SignedInAt()
+        lifetimeLeft, lifetimeBounds := instance.lifetimeRemaining(concreteSession.accountOf(), signedInAt, hasSignedInAt)
+        if true == lifetimeBounds {
+            if 0 >= lifetimeLeft {
+                return false, nil
+            }
+
+            if cutTtl := cutToRemaining(touchTtl, lifetimeLeft); cutTtl != touchTtl {
+                touchTtl = cutTtl
+                remainderCut = cutTtl
+            }
+        }
+
+        /* the shorten a load under a lowered maximum made is not undone by the touch of the same copy */
+        if clampedUntil, isClamped := concreteSession.clampEnd(); true == isClamped {
+            clampLeft := clampedUntil.Sub(instance.clock.Now())
+            if 0 >= clampLeft {
+                return false, nil
+            }
+
+            if cutTtl := cutToRemaining(touchTtl, clampLeft); cutTtl != touchTtl {
+                touchTtl = cutTtl
+                remainderCut = cutTtl
+            }
+        }
+    }
+
+    wrote, touchErr := instance.storage.Touch(runtimeInstance, sessionId, touchTtl, instance.touchIntervalOf(sessionInstance, remainderCut))
     if nil != touchErr {
-        return false, exception.NewError(
+        return false, storageFailure(
+            runtimeInstance,
             "could not touch the session",
             map[string]any{
                 "sessionReference": sessionIdLogReference(sessionId),
             },
-            exception.MarkInfrastructureFailure(touchErr),
+            touchErr,
         )
+    }
+
+    if true == wrote && true == isConcrete {
+        concreteSession.recordStoredTtl(touchTtl)
     }
 
     return wrote, nil
@@ -839,8 +1059,9 @@ func (instance *Manager) AdmitSession(runtimeInstance containercontract.Runtime,
 
     concreteSession, isConcrete := sessionInstance.(*Session)
     if true == isConcrete {
-        /* the save it triggers stores the entry before the index names it, and admits it */
+        /* the save it triggers stores the entry before the index names it, and admits it; every sign-in starts a new absolute lifetime */
         concreteSession.recordAccount(account)
+        concreteSession.recordSignIn(instance.clock.Now())
 
         return instance.SaveSession(runtimeInstance, sessionInstance)
     }
@@ -869,13 +1090,14 @@ func (instance *Manager) admitStored(runtimeInstance containercontract.Runtime, 
     fenceErr := instance.fenceEvictedSessions(runtimeInstance, admission.EvictedIds)
 
     if nil != admitErr {
-        return exception.NewError(
+        return storageFailure(
+            runtimeInstance,
             "could not admit the session",
             map[string]any{
                 "sessionReference": sessionIdLogReference(sessionId),
                 "accountReference": sessionIdLogReference(account),
             },
-            exception.MarkInfrastructureFailure(admitErr),
+            admitErr,
         )
     }
 
@@ -919,12 +1141,13 @@ func (instance *Manager) fenceEvictedSessions(runtimeInstance containercontract.
         release()
 
         if nil != deleteErr {
-            fenceErrs = append(fenceErrs, exception.NewError(
+            fenceErrs = append(fenceErrs, storageFailure(
+                fenceRuntime,
                 "could not remove an ended session again",
                 map[string]any{
                     "sessionReference": sessionIdLogReference(evictedId),
                 },
-                exception.MarkInfrastructureFailure(deleteErr),
+                deleteErr,
             ))
         }
     }
@@ -976,6 +1199,44 @@ func (instance *Manager) deleteSessionRecordingCause(runtimeInstance containerco
         }
     }
 
+    return instance.removeAndBuryLocked(runtimeInstance, sessionId, rotated)
+}
+
+/* endSessionAtSave asks the tombstone first, so a copy of an id a rotation retired answers rotated and its burial keeps that cause; any other buried id is past its lifetime all the same, so every later stale copy is answered as the first */
+func (instance *Manager) endSessionAtSave(runtimeInstance containercontract.Runtime, sessionId string) error {
+    release, stripeErr := instance.acquireSessionStripe(runtimeInstance.Context(), "SaveSession", sessionId)
+    if nil != stripeErr {
+        return stripeErr
+    }
+    defer release()
+
+    if refusalErr := instance.buriedIdRefusal(sessionId, "saved again"); nil != refusalErr {
+        if true == exception.ChainIs(refusalErr, ErrSessionRotated) {
+            return refusalErr
+        }
+
+        return lifetimeReachedAtSave(sessionId)
+    }
+
+    if deleteErr := instance.removeAndBuryLocked(runtimeInstance, sessionId, false); nil != deleteErr {
+        return deleteErr
+    }
+
+    return lifetimeReachedAtSave(sessionId)
+}
+
+func lifetimeReachedAtSave(sessionId string) error {
+    return exception.NewError(
+        "session reached its absolute lifetime and cannot be saved again",
+        map[string]any{
+            "sessionReference": sessionIdLogReference(sessionId),
+        },
+        errors.Join(ErrSessionDeleted, ErrSessionAbsoluteLifetimeReached),
+    )
+}
+
+/* the session lock is held */
+func (instance *Manager) removeAndBuryLocked(runtimeInstance containercontract.Runtime, sessionId string, rotated bool) error {
     deleteErr := instance.storage.Delete(runtimeInstance, sessionId, sessioncontract.DeleteOptions{Rotated: rotated, Retention: bound.Of(instance.tombstoneRetention)})
 
     /* a burial over a surviving entry would read as a logout on the next save, so a failed removal is buried only when a fresh read says the entry went */
@@ -995,12 +1256,13 @@ func (instance *Manager) deleteSessionRecordingCause(runtimeInstance containerco
     }
 
     if nil != deleteErr {
-        return exception.NewError(
+        return storageFailure(
+            runtimeInstance,
             "could not delete the session",
             map[string]any{
                 "sessionReference": sessionIdLogReference(sessionId),
             },
-            exception.MarkInfrastructureFailure(deleteErr),
+            deleteErr,
         )
     }
 
@@ -1053,6 +1315,15 @@ func contextEndedError(ctx context.Context, door string, sessionId string) error
         errorContext,
         exception.MarkInfrastructureFailure(ctx.Err()),
     )
+}
+
+/* storageFailure hands the storage's error on as it came, its mark included, and marks it only when the runtime's context ended, since a storage answers a cancelled call with the bare context error */
+func storageFailure(runtimeInstance containercontract.Runtime, message string, errorContext map[string]any, cause error) error {
+    if nil != runtimeInstance.Context().Err() && false == exception.ChainIs(cause, ErrSessionDeleted) {
+        return exception.NewError(message, errorContext, exception.MarkInfrastructureFailure(cause))
+    }
+
+    return exception.NewError(message, errorContext, cause)
 }
 
 func (instance *Manager) acquireSessionStripe(ctx context.Context, door string, sessionId string) (func(), error) {
@@ -1234,7 +1505,7 @@ func (instance *Manager) uniqueSessionId(runtimeInstance containercontract.Runti
 
         _, exists, err := instance.storage.Load(runtimeInstance, candidateId)
         if nil != err {
-            return "", exception.NewError("could not probe a session id", nil, exception.MarkInfrastructureFailure(err))
+            return "", storageFailure(runtimeInstance, "could not probe a session id", nil, err)
         }
 
         if true == exists {

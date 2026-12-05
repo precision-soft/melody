@@ -51,7 +51,7 @@ type FileStorageConfig struct {
     /* FileMode is the permission of the session file over a path, set exactly on every snapshot it writes, and the creation mode of the journal, which the process umask narrows: DefaultFileStorageFileMode when left out; permission bits only, the owner's read and write required, any bit of others refused; unused over an open handle. */
     FileMode os.FileMode
 
-    /* SupportedFormatVersions is the application's ApplicationConfig.SupportedFormatVersions, Kernel().SupportedFormatVersions(), the versions of the snapshot read at construction: a snapshot marked with the current version is read by its exact keys, and one without the marker, which the third major wrote, is read when FormatVersion3 is listed, with the legacy read warning on Logger, and refused otherwise; the construction rewrites it marked, over a path and over a handle alike. Nil is the current version and FormatVersion3; a version without a translator or listed twice is refused naming the field. */
+    /* SupportedFormatVersions is ApplicationConfig.SupportedFormatVersions: a snapshot without the format marker is read only when FormatVersion3 is listed, then rewritten marked; nil is the current version and FormatVersion3. */
     SupportedFormatVersions []serializercontract.FormatVersion
 
     /* DirectoryMode is the creation mode of every missing directory of the path, which the process umask narrows: DefaultFileStorageDirectoryMode when left out; permission bits only, the owner's read, write and search required, any bit of others refused; an existing directory keeps its own, and it is unused over an open handle. */
@@ -535,7 +535,7 @@ func (instance *FileStorage) refuseNewSessionAtCeilingLocked() error {
             "field":       fileStorageMaxSessionsRule.Name,
             "maxSessions": instance.maxSessions.Value,
         },
-        nil,
+        exception.MarkInfrastructureFailure(ErrStorageFull),
     )
 }
 
@@ -979,7 +979,6 @@ func (instance *FileStorage) flushLocked() error {
     return writeSessionFileInPlace(instance.file, snapshot)
 }
 
-/* sessionSnapshotFormat is what a snapshot read at construction is judged by: the supported format versions and the logger the legacy read warning goes to */
 type sessionSnapshotFormat struct {
     supported []serializercontract.FormatVersion
     logger    loggingcontract.Logger
@@ -990,7 +989,6 @@ type fileSessionSnapshot struct {
     Sessions map[string]fileSessionEntry `json:"sessions"`
 }
 
-/* readSessionFileAtPath answers the sessions and whether the snapshot was the third major's, read through the translation */
 func readSessionFileAtPath(path string, format sessionSnapshotFormat) (map[string]fileSessionEntry, bool, error) {
     fileInstance, err := os.Open(path)
     if nil != err {
@@ -1089,7 +1087,7 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
             exceptioncontract.Context{
                 "path": directoryPath,
             },
-            err,
+            exception.MarkInfrastructureFailure(err),
         )
     }
 
@@ -1100,7 +1098,7 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
             exceptioncontract.Context{
                 "path": path,
             },
-            err,
+            exception.MarkInfrastructureFailure(err),
         )
     }
 
@@ -1112,7 +1110,7 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
         _ = temporaryFile.Close()
         _ = os.Remove(temporaryPath)
 
-        return exception.NewError("failed to set the mode of the session storage temp file", exceptioncontract.Context{"path": path}, err)
+        return exception.NewError("failed to set the mode of the session storage temp file", exceptioncontract.Context{"path": path}, exception.MarkInfrastructureFailure(err))
     }
 
     _, err = temporaryFile.Write(encoded)
@@ -1120,7 +1118,7 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
         _ = temporaryFile.Close()
         _ = os.Remove(temporaryPath)
 
-        return exception.NewError("failed to write session storage temp file", nil, err)
+        return exception.NewError("failed to write session storage temp file", nil, exception.MarkInfrastructureFailure(err))
     }
 
     err = temporaryFile.Sync()
@@ -1128,21 +1126,21 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
         _ = temporaryFile.Close()
         _ = os.Remove(temporaryPath)
 
-        return exception.NewError("failed to sync session storage file", nil, err)
+        return exception.NewError("failed to sync session storage file", nil, exception.MarkInfrastructureFailure(err))
     }
 
     err = temporaryFile.Close()
     if nil != err {
         _ = os.Remove(temporaryPath)
 
-        return exception.NewError("failed to close session storage temp file", nil, err)
+        return exception.NewError("failed to close session storage temp file", nil, exception.MarkInfrastructureFailure(err))
     }
 
     err = os.Rename(temporaryPath, path)
     if nil != err {
         _ = os.Remove(temporaryPath)
 
-        return exception.NewError("failed to replace session storage file", nil, err)
+        return exception.NewError("failed to replace session storage file", nil, exception.MarkInfrastructureFailure(err))
     }
 
     /* the rename is durable only once the directory is flushed; the rename already committed the document */
@@ -1289,7 +1287,7 @@ func writeSessionFileInPlace(fileInstance *os.File, snapshot map[string]fileSess
             return persistedDespiteFlushFailure("failed to write session storage file after it was partly written", nil, err)
         }
 
-        return exception.NewError("failed to write session storage file", nil, err)
+        return exception.NewError("failed to write session storage file", nil, exception.MarkInfrastructureFailure(err))
     }
 
     /* the new document sits whole at offset 0 and a single Decode ignores a stale tail */
@@ -1312,7 +1310,7 @@ func persistedDespiteFlushFailure(message string, context exceptioncontract.Cont
     return exception.NewError(
         message,
         context,
-        errors.Join(cause, errSessionStoragePersistedDespiteFlushFailure),
+        exception.MarkInfrastructureFailure(errors.Join(cause, errSessionStoragePersistedDespiteFlushFailure)),
     )
 }
 

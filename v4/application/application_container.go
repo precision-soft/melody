@@ -60,7 +60,6 @@ func (instance *Application) Register(
         return nil
     }
 
-    /* a duplicate joins the aggregated boot report; any other registration failure stays fail-fast */
     if true == errors.Is(registerErr, container.ErrServiceIdAlreadyRegistered) {
         instance.recordBootCollision(bootCollisionKindService, serviceName)
         return nil
@@ -71,7 +70,6 @@ func (instance *Application) Register(
         return nil
     }
 
-    /* a name claimed at the scoped lifetime joins the same report */
     if true == errors.Is(registerErr, container.ErrScopedServiceIdAlreadyRegistered) {
         instance.recordBootCollision(bootCollisionKindScopedService, serviceName)
         return nil
@@ -512,7 +510,7 @@ func (instance *Application) registerCache() {
         instance.RegisterService(
             cache.ServiceCache,
             func(resolver containercontract.Resolver) (cachecontract.Cache, error) {
-                /* the error forms: a backend or a serializer the application registered may refuse, and its refusal is this provider's error, not a panic */
+                /* a backend or a serializer the application registered may refuse: its refusal is this provider's error, not a panic */
                 backend, backendErr := container.FromResolver[cachecontract.Backend](resolver.Runtime().Context(), resolver, cache.ServiceCacheBackend)
                 if nil != backendErr {
                     return nil, backendErr
@@ -564,7 +562,7 @@ func (instance *Application) registerHttpSession() {
             session.ServiceSessionManager,
             func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
                 resolutionContext := resolver.Runtime().Context()
-                /* the error form: a storage the application registered may refuse, a session file of an unsupported format version among others, and its refusal is this provider's error, not a panic */
+                /* a storage the application registered may refuse: its refusal is this provider's error, not a panic */
                 storage, storageErr := container.FromResolver[sessioncontract.Storage](resolutionContext, resolver, session.ServiceSessionStorage)
                 if nil != storageErr {
                     return nil, storageErr
@@ -592,6 +590,7 @@ func (instance *Application) registerHttpSession() {
                         TouchInterval:         resolvedConfiguration.Http().SessionTouchInterval(),
                         MaxSessionsPerAccount: resolvedConfiguration.Http().SessionMaxPerAccount().Limit(),
                         MaxSessionTtl:         resolvedConfiguration.Http().SessionMaxTtl(),
+                        AbsoluteLifetime:      resolvedConfiguration.Http().SessionAbsoluteLifetime().Limit(),
                     },
                 ), nil
             },
@@ -704,13 +703,12 @@ func (instance *Application) buildMessageBusTransportsCloser() {
 var _ applicationcontract.ServiceRegistrar = (*Application)(nil)
 var _ applicationcontract.ScopedServiceRegistrar = (*Application)(nil)
 
-/* declaredRequestType is one request type the boot verifies, under the route that declared it. */
 type declaredRequestType struct {
     route       string
     requestType reflect.Type
 }
 
-/* verifyRequestTypes refuses the boot, in every mode, when a request type a route declares, or its openapi descriptor names, carries a validate tag no value can pass; with none declared, no validator is resolved. */
+/* a validate tag no value can pass refuses the boot in every mode; with no request type declared, no validator is resolved */
 func (instance *Application) verifyRequestTypes(bootRuntime containercontract.Runtime) {
     declared := instance.declaredRequestTypes(bootRuntime)
     if 0 == len(declared) {
@@ -765,7 +763,7 @@ func (instance *Application) verifyRequestTypes(bootRuntime containercontract.Ru
     )
 }
 
-/* declaredRequestTypes answers the type each route declared and, for a named route, the one its openapi descriptor names; a registry that cannot be built is left to its first consumer, as markOpenApiRegistryServing leaves it. */
+/* a registry that cannot be built is left to its first consumer, as markOpenApiRegistryServing leaves it */
 func (instance *Application) declaredRequestTypes(bootRuntime containercontract.Runtime) []declaredRequestType {
     var declared []declaredRequestType
 

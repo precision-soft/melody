@@ -2,6 +2,7 @@ package session
 
 import (
     "context"
+    "errors"
     "sync"
     "testing"
     "time"
@@ -341,5 +342,37 @@ func TestSnapshot_RefusesANilSession(t *testing.T) {
 
             Snapshot(sessionInstance)
         }()
+    }
+}
+
+func TestSessionAdmissionOwed_IsTrueOnlyForAConcreteSessionLoadedPending(t *testing.T) {
+    storage := NewInMemoryStorage(InMemoryStorageConfig{})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour)})
+
+    sessionId := "0123456789abcdef0123456789abcdef"
+    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{SessionKeyAccount: "account-1", SessionKeyAdmissionPending: true}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    pending := mustSession(manager.Session(sessionRuntime(), sessionId))
+    if false == AdmissionOwed(pending) {
+        t.Fatal("expected a session loaded pending to owe its admission")
+    }
+
+    pending.(*Session).settleAdmission()
+    if true == AdmissionOwed(pending) {
+        t.Fatal("expected a settled admission owed no more")
+    }
+
+    if true == AdmissionOwed(mustSession(manager.NewSession(sessionRuntime()))) {
+        t.Fatal("expected a minted session to owe nothing")
+    }
+
+    if true == AdmissionOwed(&foreignSession{id: sessionId, values: map[string]any{}}) {
+        t.Fatal("expected a session the manager did not answer to owe nothing")
+    }
+
+    if true == AdmissionOwed(NewUnavailableSession(errors.New("down"))) {
+        t.Fatal("expected an unavailable session to owe nothing")
     }
 }

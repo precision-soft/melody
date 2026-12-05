@@ -810,3 +810,39 @@ func TestHttpConfiguration_ASessionMaxTtlBelowTheTtlIsRefusedNamingBothKeys(t *t
         }
     }
 }
+
+func TestHttpConfiguration_TheSessionAbsoluteLifetimeIsReadFromItsKeyAndUnlimitedByDefault(t *testing.T) {
+    if lifetime := mustConfigurationFromValues(t, map[string]string{}).Http().SessionAbsoluteLifetime(); false == lifetime.Unlimited {
+        t.Fatalf("expected no lifetime by default, got %+v", lifetime)
+    }
+
+    if lifetime := mustConfigurationFromValues(t, map[string]string{HttpSessionAbsoluteLifetimeKey: "8h"}).Http().SessionAbsoluteLifetime(); (bound.Resolved[time.Duration]{Value: 8 * time.Hour}) != lifetime {
+        t.Fatalf("expected 8h, got %+v", lifetime)
+    }
+
+    _, err := newConfigurationFromValues(map[string]string{HttpSessionAbsoluteLifetimeKey: "500ms"})
+    if refusal, isRefusal := err.(*exception.Error); false == isRefusal || HttpSessionAbsoluteLifetimeKey != refusal.Context()["environmentKey"] {
+        t.Fatalf("expected a lifetime below a second refused naming %s, got %v", HttpSessionAbsoluteLifetimeKey, err)
+    }
+}
+
+func TestHttpConfiguration_ASessionMaxTtlAboveTheAbsoluteLifetimeIsRefusedNamingBothKeys(t *testing.T) {
+    for _, values := range []map[string]string{
+        {HttpSessionMaxTtlKey: "720h", HttpSessionAbsoluteLifetimeKey: "8h"},
+        {HttpSessionMaxTtlKey: "unlimited", HttpSessionAbsoluteLifetimeKey: "8h"},
+    } {
+        _, err := newConfigurationFromValues(values)
+
+        refusal, isRefusal := err.(*exception.Error)
+        if false == isRefusal || HttpSessionMaxTtlKey != refusal.Context()["environmentKey"] || HttpSessionAbsoluteLifetimeKey != refusal.Context()["lifetimeKey"] {
+            t.Fatalf("expected %v refused naming %s and %s, got %v", values, HttpSessionMaxTtlKey, HttpSessionAbsoluteLifetimeKey, err)
+        }
+    }
+
+    for _, values := range []map[string]string{
+        {HttpSessionMaxTtlKey: "720h", HttpSessionAbsoluteLifetimeKey: "720h"},
+        {HttpSessionTtlKey: "24h", HttpSessionAbsoluteLifetimeKey: "8h"},
+    } {
+        mustConfigurationFromValues(t, values)
+    }
+}

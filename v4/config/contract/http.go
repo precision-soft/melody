@@ -52,6 +52,9 @@ type HttpConfiguration interface {
     /* SessionMaxTtl is the longest lifetime one session may be given ("remember me"); absent is the ttl. */
     SessionMaxTtl() bound.Duration
 
+    /* SessionAbsoluteLifetime is how long after its sign-in a session ends, whatever its ttl; unlimited by default. */
+    SessionAbsoluteLifetime() bound.Resolved[time.Duration]
+
     /* ShutdownTimeout is MELODY_HTTP_SHUTDOWN_TIMEOUT as the deployment set it, absent when unset: how long a stopping http server waits for the requests it has admitted. */
     ShutdownTimeout() bound.Duration
 

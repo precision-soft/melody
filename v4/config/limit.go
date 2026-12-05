@@ -370,6 +370,33 @@ func checkedSessionMaxTtl(maxTtl bound.Duration, sessionTtl bound.Resolved[time.
     return nil
 }
 
+/* SessionAbsoluteLifetimeRule is unlimited by default: a session ends a set time after its sign-in once the key is set. */
+func SessionAbsoluteLifetimeRule() bound.Rule[time.Duration] {
+    return bound.Rule[time.Duration]{
+        Name:             "HttpConfiguration.SessionAbsoluteLifetime",
+        Minimum:          bound.TtlMinimum,
+        DefaultUnlimited: true,
+    }
+}
+
+/* checkedSessionAbsoluteLifetime refuses a set maximum session ttl above a bounded absolute lifetime, an unlimited one included, since one of the two lines would be dead */
+func checkedSessionAbsoluteLifetime(absoluteLifetime bound.Duration, maxTtl bound.Duration) error {
+    lifetimeValue, isBounded := absoluteLifetime.Value()
+    if false == isBounded || true == maxTtl.IsAbsent() {
+        return nil
+    }
+
+    if maxTtlValue, maxTtlBounded := maxTtl.Value(); true == maxTtlBounded && maxTtlValue <= lifetimeValue {
+        return nil
+    }
+
+    return exception.NewError(
+        "the maximum session ttl is above the absolute lifetime",
+        exceptioncontract.Context{"environmentKey": HttpSessionMaxTtlKey, "lifetimeKey": HttpSessionAbsoluteLifetimeKey},
+        nil,
+    )
+}
+
 /* SessionTouchIntervalRule has no default: the session manager takes half the resolved ttl. */
 func SessionTouchIntervalRule() bound.Rule[time.Duration] {
     return bound.Rule[time.Duration]{

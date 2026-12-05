@@ -19,6 +19,7 @@ import (
     redisclient "github.com/redis/rueidis"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -1723,7 +1724,6 @@ func TestSessionStorage_ALoweredMaximumNeverLengthensAnEntryNearItsEnd(t *testin
     requireSessionKeyExpiry(t, client, storage, minted.Id(), 59*time.Minute, time.Hour, "the end the entry had")
 }
 
-/* the stream's request loads the session first and ends last, after another request changed it, signed it out or rotated it */
 func TestSessionStorage_ARequestThatLoadedAClampedSessionAndEndsLastBringsNothingBack(t *testing.T) {
     client := liveSessionClient(t)
 
@@ -1792,4 +1792,209 @@ func mustLoadSession(t *testing.T, manager *session.Manager, sessionId string) s
     }
 
     return loaded
+}
+
+func TestSessionStorage_AWrongTypeThroughTheManagerIsNoOutage(t *testing.T) {
+    client := liveSessionClient(t)
+    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
+
+    if setErr := client.Do(context.Background(), client.B().Set().Key(storage.sessionKey(sessionStorageTestId)).Value("not a hash").Build()).Error(); nil != setErr {
+        t.Fatalf("write a string under the session key: %v", setErr)
+    }
+
+    _, wrongTypeErr := session.NewManager(storage, session.ManagerConfig{}).Session(sessionStorageRuntime(), sessionStorageTestId)
+    if nil == wrongTypeErr || true == exception.IsInfrastructureFailure(wrongTypeErr) {
+        t.Fatalf("expected a WRONGTYPE reply handed on unmarked through the manager, got %v", wrongTypeErr)
+    }
+
+    connection, openErr := NewProvider("melody", ProviderConfig{
+        Client: ClientConfig{LazyDial: true, DialTimeout: bound.Of(100 * time.Millisecond)},
+        Retry:  RetryConfig{MaxAttempts: bound.Of(1)},
+        Logger: &capturingLogger{},
+    }).Open(openRuntime(t), ConnectionParameters{Address: "127.0.0.1:1"})
+    if nil != openErr {
+        t.Fatalf("expected the lazy open to answer, got %v", openErr)
+    }
+
+    defer connection.CloseWithContext(context.Background())
+
+    _, unreachableErr := session.NewManager(NewSessionStorage(connection, SessionStorageConfig{}), session.ManagerConfig{}).Session(sessionStorageRuntime(), sessionStorageTestId)
+    if false == exception.IsInfrastructureFailure(unreachableErr) {
+        t.Fatalf("expected an unreachable store marked through the manager, got %v", unreachableErr)
+    }
+}
+
+func TestSessionStorage_ALoweredMaximumCountsFromTheLastSave(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := liveSessionStorage(t, client, prefix)
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    remembering := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(720 * time.Hour)})
+
+    minted, _ := remembering.NewSession(sessionStorageRuntime())
+    minted.Set("userId", "u-1")
+    if setErr := remembering.SetSessionTtl(minted, bound.Of(720*time.Hour)); nil != setErr {
+        t.Fatalf("unexpected set error: %v", setErr)
+    }
+
+    if admitErr := remembering.AdmitSession(sessionStorageRuntime(), minted, "account"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    frozenClock.Advance(40 * time.Hour)
+    ageSessionKeys(t, client, prefix, 40*time.Hour)
+
+    lowered := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(48 * time.Hour)})
+    mustLoadSession(t, lowered, minted.Id())
+
+    requireSessionKeyExpiry(t, client, storage, minted.Id(), 7*time.Hour+59*time.Minute, 8*time.Hour, "a read 40h after the last save under a 48h maximum")
+    requireIndexExpiry(t, client, storage, "account", 7*time.Hour+59*time.Minute, 8*time.Hour, "a read 40h after the last save under a 48h maximum")
+}
+
+func TestSessionStorage_TheKeyAndTheAccountIndexEndAtTheAbsoluteLifetime(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := liveSessionStorage(t, client, prefix)
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    manager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+    minted, _ := manager.NewSession(sessionStorageRuntime())
+    minted.Set("userId", "u-1")
+    if admitErr := manager.AdmitSession(sessionStorageRuntime(), minted, "account"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    frozenClock.Advance(7 * time.Hour)
+    ageSessionKeys(t, client, prefix, 7*time.Hour)
+
+    loaded := mustLoadSession(t, manager, minted.Id())
+    loaded.Set("cart", "1")
+    if saveErr := manager.SaveSession(sessionStorageRuntime(), loaded); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, minted.Id(), 59*time.Minute, time.Hour, "a save 7h into an 8h lifetime")
+    requireIndexExpiry(t, client, storage, "account", 59*time.Minute, time.Hour, "a save 7h into an 8h lifetime")
+}
+
+func TestSessionStorage_ACrashPendingEntryIsIndexedByAReadOnlyRequest(t *testing.T) {
+    client := liveSessionClient(t)
+    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
+
+    saveSessionPendingAdmission(t, storage, sessionStorageTestId, "account")
+
+    indexKey := storage.accountKeyPrefix() + sessionKeyDigest("account")
+    if members, cardErr := client.Do(context.Background(), client.B().Zcard().Key(indexKey).Build()).AsInt64(); nil != cardErr || 0 != members {
+        t.Fatalf("expected the pending entry out of the index, got %d (%v)", members, cardErr)
+    }
+
+    manager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour)})
+    if _, touchErr := manager.TouchSession(sessionStorageRuntime(), mustLoadSession(t, manager, sessionStorageTestId)); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    if members, cardErr := client.Do(context.Background(), client.B().Zcard().Key(indexKey).Build()).AsInt64(); nil != cardErr || 1 != members {
+        t.Fatalf("expected the read to index the pending entry, got %d (%v)", members, cardErr)
+    }
+}
+
+func TestSessionStorage_ADeletionKeepsARotationFence(t *testing.T) {
+    prefixClient := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, prefixClient)
+    first := liveSessionStorage(t, liveSessionClient(t), prefix)
+    second := liveSessionStorage(t, liveSessionClient(t), prefix)
+
+    mustSaveSession(t, first, "rotated", bound.Of(time.Hour))
+
+    if deleteErr := second.Delete(sessionStorageRuntime(), "rotated", sessioncontract.DeleteOptions{Rotated: true, Retention: bound.Of(time.Minute)}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    if deleteErr := first.Delete(sessionStorageRuntime(), "rotated", sessioncontract.DeleteOptions{Retention: bound.Of(time.Minute)}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    rotatedErr := second.Save(sessionStorageRuntime(), "rotated", map[string]any{"a": 1}, bound.Of(time.Hour))
+    if false == errors.Is(rotatedErr, session.ErrSessionRotated) || false == errors.Is(rotatedErr, session.ErrSessionDeleted) {
+        t.Fatalf("expected the write-back still refused as rotated, got %v", rotatedErr)
+    }
+}
+
+func TestSessionStorage_AStaleSavePastTheOldLifetimeKeepsTheRotationFenceForEveryInstance(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := liveSessionStorage(t, client, prefix)
+
+    instanceClock := clock.NewFrozenClock(time.Now())
+    laggingClock := clock.NewFrozenClock(instanceClock.Now().Add(-10 * time.Minute))
+    config := session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: instanceClock, AbsoluteLifetime: bound.Of(8 * time.Hour)}
+    first := session.NewManager(storage, config)
+    reLoginInstance := session.NewManager(storage, config)
+    config.Clock = laggingClock
+    lagging := session.NewManager(storage, config)
+
+    minted, _ := reLoginInstance.NewSession(sessionStorageRuntime())
+    minted.Set("userId", "u-1")
+    if admitErr := reLoginInstance.AdmitSession(sessionStorageRuntime(), minted, "account"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    instanceClock.Advance(7*time.Hour + 59*time.Minute)
+    laggingClock.Advance(7*time.Hour + 59*time.Minute)
+    ageSessionKeys(t, client, prefix, 7*time.Hour+59*time.Minute)
+
+    firstCopy := mustLoadSession(t, first, minted.Id())
+    laggingCopy := mustLoadSession(t, lagging, minted.Id())
+
+    rotated, regenerateErr := reLoginInstance.RegenerateSession(sessionStorageRuntime(), mustLoadSession(t, reLoginInstance, minted.Id()))
+    if nil != regenerateErr {
+        t.Fatalf("unexpected regenerate error: %v", regenerateErr)
+    }
+
+    if admitErr := reLoginInstance.AdmitSession(sessionStorageRuntime(), rotated, "account"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    instanceClock.Advance(2 * time.Minute)
+    laggingClock.Advance(2 * time.Minute)
+
+    firstCopy.Set("cart", "1")
+    if saveErr := first.SaveSession(sessionStorageRuntime(), firstCopy); false == errors.Is(saveErr, session.ErrSessionAbsoluteLifetimeReached) {
+        t.Fatalf("expected the stale copy refused at the absolute lifetime, got %v", saveErr)
+    }
+
+    laggingCopy.Set("cart", "1")
+    if saveErr := lagging.SaveSession(sessionStorageRuntime(), laggingCopy); false == errors.Is(saveErr, session.ErrSessionRotated) {
+        t.Fatalf("expected the store's fence still answering rotated, got %v", saveErr)
+    }
+
+    mustLoadSession(t, reLoginInstance, rotated.Id())
+}
+
+func TestSessionStorage_ATouchNeverUndoesTheShortenOfALoweredMaximum(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := liveSessionStorage(t, client, prefix)
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    remembering := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(720 * time.Hour)})
+    minted, _ := remembering.NewSession(sessionStorageRuntime())
+    minted.Set("userId", "u-1")
+    _ = remembering.SetSessionTtl(minted, bound.Of(720*time.Hour))
+    if saveErr := remembering.SaveSession(sessionStorageRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    frozenClock.Advance(40 * time.Hour)
+    ageSessionKeys(t, client, prefix, 40*time.Hour)
+
+    lowered := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+    loaded := mustLoadSession(t, lowered, minted.Id())
+    if _, touchErr := lowered.TouchSession(sessionStorageRuntime(), loaded); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, minted.Id(), 7*time.Hour+59*time.Minute, 8*time.Hour, "a touch after the shorten")
 }

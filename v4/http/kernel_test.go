@@ -949,11 +949,11 @@ func (instance *failingSessionStorage) Load(runtimeInstance containercontract.Ru
 }
 
 func (instance *failingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
-    return exception.NewError("session backend down", nil, nil)
+    return exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
 }
 
 func (instance *failingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
-    return exception.NewError("session backend down", nil, nil)
+    return exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
 }
 
 func (instance *failingSessionStorage) CloseWithContext(closeContext context.Context) error {
@@ -1478,7 +1478,7 @@ func TestKernel_PublishesThePolicyResolvedSchemeOnTheRequest(t *testing.T) {
 type loadFailingSessionStorage struct{}
 
 func (instance *loadFailingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, exception.NewError("session backend down", nil, nil)
+    return nil, false, exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
 }
 
 func (instance *loadFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
@@ -5848,7 +5848,7 @@ type outageCountingSessionStorage struct {
 }
 
 func (instance *outageCountingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, exception.NewError("session backend down", nil, nil)
+    return nil, false, exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
 }
 
 func (instance *outageCountingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
@@ -6911,5 +6911,547 @@ func TestKernel_AFailedTouchLeavesTheResponseAndTheCookieAsTheyWere(t *testing.T
 
     if "" != served.recorder.Header().Get("Set-Cookie") || 0 != served.errorRecords {
         t.Fatalf("expected no cookie and no error record, got %q and %d", served.recorder.Header().Get("Set-Cookie"), served.errorRecords)
+    }
+}
+
+type doorRefusingSessionStorage struct {
+    sessioncontract.Storage
+    failingDoor string
+    failure     error
+}
+
+func (instance *doorRefusingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+    if "Load" == instance.failingDoor {
+        return nil, false, instance.failure
+    }
+
+    return instance.Storage.Load(runtimeInstance, sessionId)
+}
+
+func (instance *doorRefusingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+    if "Save" == instance.failingDoor {
+        return instance.failure
+    }
+
+    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
+}
+
+func (instance *doorRefusingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
+    if "Delete" == instance.failingDoor {
+        return instance.failure
+    }
+
+    return instance.Storage.Delete(runtimeInstance, sessionId, options)
+}
+
+func serveOverSessionStorage(t *testing.T, storage sessioncontract.Storage, act func(sessionInstance sessioncontract.Session), withCookie bool) *httptest.ResponseRecorder {
+    t.Helper()
+
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            act(sessionInstance)
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
+    handler := NewKernel(router, KernelConfig{UnavailableRetryAfter: bound.Of(7 * time.Second)}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
+    if true == withCookie {
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionOutageTestCookieValue})
+    }
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, request)
+
+    return recorder
+}
+
+func TestKernel_ASessionStorageRefusalAnswers500AndAnOutage503(t *testing.T) {
+    doors := map[string]func(sessionInstance sessioncontract.Session){
+        "Load":   func(sessionInstance sessioncontract.Session) {},
+        "Save":   func(sessionInstance sessioncontract.Session) { sessionInstance.Set("cart", "one line") },
+        "Delete": func(sessionInstance sessioncontract.Session) { sessionInstance.Clear() },
+    }
+
+    failures := map[string]struct {
+        failure    error
+        status     int
+        retryAfter string
+    }{
+        "a refusal": {failure: errors.New("the storage refuses the value"), status: nethttp.StatusInternalServerError, retryAfter: ""},
+        "an outage": {failure: exception.MarkInfrastructureFailure(errors.New("the store did not answer")), status: nethttp.StatusServiceUnavailable, retryAfter: "7"},
+    }
+
+    for door, act := range doors {
+        for name, failureCase := range failures {
+            inner := session.NewInMemoryStorage(session.InMemoryStorageConfig{})
+            if seedErr := inner.Save(newTestRuntime(), sessionOutageTestCookieValue, map[string]any{"cart": "empty"}, bound.Of(time.Hour)); nil != seedErr {
+                t.Fatalf("unexpected seed error: %v", seedErr)
+            }
+
+            storage := &doorRefusingSessionStorage{Storage: inner, failingDoor: door, failure: failureCase.failure}
+
+            recorder := serveOverSessionStorage(t, storage, act, true)
+
+            if failureCase.status != recorder.Code || failureCase.retryAfter != recorder.Header().Get("Retry-After") {
+                t.Fatalf("%s at %s: expected %d with Retry-After %q, got %d %q", name, door, failureCase.status, failureCase.retryAfter, recorder.Code, recorder.Header().Get("Retry-After"))
+            }
+        }
+    }
+}
+
+func TestKernel_AFullSessionStorageAnswers503(t *testing.T) {
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{MaxSessions: bound.Of(1)})
+    if seedErr := storage.Save(newTestRuntime(), sessionOutageTestCookieValue, map[string]any{"cart": "empty"}, bound.Of(time.Hour)); nil != seedErr {
+        t.Fatalf("unexpected seed error: %v", seedErr)
+    }
+
+    recorder := serveOverSessionStorage(t, storage, func(sessionInstance sessioncontract.Session) { sessionInstance.Set("cart", "one line") }, false)
+
+    if nethttp.StatusServiceUnavailable != recorder.Code || "7" != recorder.Header().Get("Retry-After") {
+        t.Fatalf("expected a full storage answered 503 with Retry-After, got %d %q", recorder.Code, recorder.Header().Get("Retry-After"))
+    }
+
+    if "" != recorder.Header().Get("Set-Cookie") {
+        t.Fatalf("expected no cookie for a session the storage could not take, got %q", recorder.Header().Get("Set-Cookie"))
+    }
+}
+
+type admissionCountingSessionStorage struct {
+    sessioncontract.Storage
+    admissions int
+}
+
+func (instance *admissionCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    instance.admissions++
+
+    return instance.Storage.Admit(runtimeInstance, sessionId, account, options)
+}
+
+type touchCountingSessionManager struct {
+    *session.Manager
+    touches int
+}
+
+func (instance *touchCountingSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
+    instance.touches++
+
+    return instance.Manager.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func serveSessionReadOver(t *testing.T, sessionManager sessioncontract.Manager) *httptest.ResponseRecorder {
+    t.Helper()
+
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            return TextResponse(nethttp.StatusOK, sessionInstance.String("user")), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionOutageTestCookieValue})
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, request)
+
+    return recorder
+}
+
+func TestKernel_AReadOnlyRequestOfACrashPendingSessionAdmitsItWithSlidingOff(t *testing.T) {
+    storage := &admissionCountingSessionStorage{Storage: session.NewInMemoryStorage(session.InMemoryStorageConfig{})}
+    pending := map[string]any{session.SessionKeyAccount: "account-1", session.SessionKeyAdmissionPending: true, "user": "alice"}
+    if seedErr := storage.Storage.Save(newTestRuntime(), sessionOutageTestCookieValue, pending, bound.Of(time.Hour)); nil != seedErr {
+        t.Fatalf("unexpected seed error: %v", seedErr)
+    }
+
+    sessionManager := &touchCountingSessionManager{Manager: session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour)})}
+
+    recorder := serveSessionReadOver(t, sessionManager)
+
+    if nethttp.StatusOK != recorder.Code || "alice" != recorder.Body.String() {
+        t.Fatalf("expected the stored session served, got %d %q", recorder.Code, recorder.Body.String())
+    }
+
+    if 1 != storage.admissions || 1 != sessionManager.touches {
+        t.Fatalf("expected the read to admit the pending entry once through the touch, got %d admissions and %d touches", storage.admissions, sessionManager.touches)
+    }
+
+    if "" != recorder.Header().Get("Set-Cookie") {
+        t.Fatalf("expected no cookie for a read that changed nothing, got %q", recorder.Header().Get("Set-Cookie"))
+    }
+}
+
+func TestKernel_AReadOnlyRequestOpensNoPersistenceRuntimeWithSlidingOffAndNothingOwed(t *testing.T) {
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{})
+    admitted := map[string]any{session.SessionKeyAccount: "account-1", "user": "alice"}
+    if seedErr := storage.Save(newTestRuntime(), sessionOutageTestCookieValue, admitted, bound.Of(time.Hour)); nil != seedErr {
+        t.Fatalf("unexpected seed error: %v", seedErr)
+    }
+
+    sessionManager := &touchCountingSessionManager{Manager: session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour)})}
+
+    recorder := serveSessionReadOver(t, sessionManager)
+
+    if nethttp.StatusOK != recorder.Code || 0 != sessionManager.touches {
+        t.Fatalf("expected the read served without a touch, got %d and %d touches", recorder.Code, sessionManager.touches)
+    }
+}
+
+func TestKernel_ARequestAfterTheAbsoluteLifetimeIsServedAFreshSession(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+    signedIn, mintErr := sessionManager.NewSession(newTestRuntime())
+    if nil != mintErr {
+        t.Fatalf("unexpected mint error: %v", mintErr)
+    }
+
+    if admitErr := sessionManager.AdmitSession(newTestRuntime(), signedIn, "account-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    frozenClock.Advance(8 * time.Hour)
+
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            sessionInstance.Set("cart", "one line")
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: signedIn.Id()})
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, request)
+
+    if nethttp.StatusOK != recorder.Code {
+        t.Fatalf("expected 200, got %d", recorder.Code)
+    }
+
+    cookies := recorder.Result().Cookies()
+    if 1 != len(cookies) || signedIn.Id() == cookies[0].Value || "" == cookies[0].Value {
+        t.Fatalf("expected a fresh session id on the cookie, got %+v", cookies)
+    }
+
+    if _, exists, _ := storage.Load(newTestRuntime(), signedIn.Id()); true == exists {
+        t.Fatal("expected the session past its absolute lifetime gone")
+    }
+}
+
+func runStaleSaveAcrossAReLogin(t *testing.T, reLoginManager *session.Manager, sessionManager *session.Manager, frozenClock *clock.FrozenClock, savedAfterTheEnd time.Duration) (*httptest.ResponseRecorder, string) {
+    t.Helper()
+
+    signedIn, mintErr := sessionManager.NewSession(newTestRuntime())
+    if nil != mintErr {
+        t.Fatalf("unexpected mint error: %v", mintErr)
+    }
+
+    if admitErr := sessionManager.AdmitSession(newTestRuntime(), signedIn, "account-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    frozenClock.Advance(7*time.Hour + 59*time.Minute)
+
+    reLoginId := ""
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            reLogin, loadErr := reLoginManager.Session(newTestRuntime(), signedIn.Id())
+            if nil != loadErr || nil == reLogin {
+                t.Fatalf("unexpected re-login load: %v %v", reLogin, loadErr)
+            }
+
+            rotated, regenerateErr := reLoginManager.RegenerateSession(newTestRuntime(), reLogin)
+            if nil != regenerateErr {
+                t.Fatalf("unexpected regenerate error: %v", regenerateErr)
+            }
+
+            if admitErr := reLoginManager.AdmitSession(newTestRuntime(), rotated, "account-1"); nil != admitErr {
+                t.Fatalf("unexpected admit error: %v", admitErr)
+            }
+
+            reLoginId = rotated.Id()
+            frozenClock.Advance(time.Minute + savedAfterTheEnd)
+            sessionInstance.Set("cart", "one line")
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: signedIn.Id()})
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, request)
+
+    return recorder, reLoginId
+}
+
+func TestKernel_ARequestInFlightAcrossAReLoginAndTheOldLifetimeKeepsTheNewCookie(t *testing.T) {
+    for _, savedAfterTheEnd := range []time.Duration{-30 * time.Second, 2 * time.Minute} {
+        frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+        storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+        sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+        recorder, reLoginId := runStaleSaveAcrossAReLogin(t, sessionManager, sessionManager, frozenClock, savedAfterTheEnd)
+
+        if nethttp.StatusOK != recorder.Code || 0 != len(recorder.Result().Cookies()) {
+            t.Fatalf("%s after the end: expected 200 and no Set-Cookie, got %d %+v", savedAfterTheEnd, recorder.Code, recorder.Result().Cookies())
+        }
+
+        if _, exists, _ := storage.Load(newTestRuntime(), reLoginId); false == exists {
+            t.Fatalf("%s after the end: expected the re-signed-in session stored", savedAfterTheEnd)
+        }
+    }
+}
+
+func TestKernel_ASaveRefusedAtTheAbsoluteLifetimeLeavesTheCookieAlone(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+    otherInstance := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+    recorder, reLoginId := runStaleSaveAcrossAReLogin(t, otherInstance, sessionManager, frozenClock, 2*time.Minute)
+
+    if nethttp.StatusOK != recorder.Code || 0 != len(recorder.Result().Cookies()) {
+        t.Fatalf("expected 200 and no Set-Cookie, got %d %+v", recorder.Code, recorder.Result().Cookies())
+    }
+
+    if _, exists, _ := storage.Load(newTestRuntime(), reLoginId); false == exists {
+        t.Fatal("expected the re-signed-in session stored")
+    }
+}
+
+func TestKernel_EveryRequestInFlightAcrossAReLoginOnAnotherInstanceKeepsTheNewCookie(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+    otherInstance := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+    signedIn, mintErr := sessionManager.NewSession(newTestRuntime())
+    if nil != mintErr {
+        t.Fatalf("unexpected mint error: %v", mintErr)
+    }
+
+    if admitErr := sessionManager.AdmitSession(newTestRuntime(), signedIn, "account-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    frozenClock.Advance(7*time.Hour + 59*time.Minute)
+
+    var handler nethttp.Handler
+    var innerRecorder *httptest.ResponseRecorder
+    reLoginId := ""
+    router := NewRouter()
+    router.Handle(
+        "/outer",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            /* a second request of the same cookie, in flight on this instance across the re-login and the lifetime's end */
+            innerRequest := httptest.NewRequest(nethttp.MethodGet, "/inner", nil)
+            innerRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: signedIn.Id()})
+            innerRecorder = httptest.NewRecorder()
+            handler.ServeHTTP(innerRecorder, innerRequest)
+
+            sessionInstance.Set("cart", "one line")
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+    router.Handle(
+        "/inner",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            reLogin, loadErr := otherInstance.Session(newTestRuntime(), signedIn.Id())
+            if nil != loadErr || nil == reLogin {
+                t.Fatalf("unexpected re-login load: %v %v", reLogin, loadErr)
+            }
+
+            rotated, regenerateErr := otherInstance.RegenerateSession(newTestRuntime(), reLogin)
+            if nil != regenerateErr {
+                t.Fatalf("unexpected regenerate error: %v", regenerateErr)
+            }
+
+            if admitErr := otherInstance.AdmitSession(newTestRuntime(), rotated, "account-1"); nil != admitErr {
+                t.Fatalf("unexpected admit error: %v", admitErr)
+            }
+
+            reLoginId = rotated.Id()
+            frozenClock.Advance(3 * time.Minute)
+            sessionInstance.Set("cart", "one line")
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler = NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/outer", nil)
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: signedIn.Id()})
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, request)
+
+    for name, served := range map[string]*httptest.ResponseRecorder{"first": innerRecorder, "second": recorder} {
+        if nethttp.StatusOK != served.Code || 0 != len(served.Result().Cookies()) {
+            t.Fatalf("%s stale request: expected 200 and no Set-Cookie, got %d %+v", name, served.Code, served.Result().Cookies())
+        }
+    }
+
+    if _, exists, _ := storage.Load(newTestRuntime(), reLoginId); false == exists {
+        t.Fatal("expected the re-signed-in session stored")
+    }
+}
+
+func TestKernel_ARequestInFlightAcrossASignOutBeforeTheLifetimeExpiresTheCookie(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+    signedIn, mintErr := sessionManager.NewSession(newTestRuntime())
+    if nil != mintErr {
+        t.Fatalf("unexpected mint error: %v", mintErr)
+    }
+
+    if admitErr := sessionManager.AdmitSession(newTestRuntime(), signedIn, "account-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    frozenClock.Advance(7 * time.Hour)
+
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            if deleteErr := sessionManager.DeleteSession(newTestRuntime(), signedIn.Id()); nil != deleteErr {
+                t.Fatalf("unexpected delete error: %v", deleteErr)
+            }
+
+            sessionInstance.Set("cart", "one line")
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: signedIn.Id()})
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, request)
+
+    cookies := recorder.Result().Cookies()
+    if nethttp.StatusOK != recorder.Code || 1 != len(cookies) || "" != cookies[0].Value || 0 <= cookies[0].MaxAge {
+        t.Fatalf("expected 200 and the expiring cookie, got %d %+v", recorder.Code, cookies)
+    }
+}
+
+func TestKernel_ATouchOfAClampedEntryWithoutItsWriteInstantRenewsTheCookieToTheClampedEnd(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+    sessionId := "0123456789abcdef0123456789abcdef"
+    if saveErr := storage.Save(newTestRuntime(), sessionId, map[string]any{session.SessionKeyTtl: "720h0m0s", "user": "account-1"}, bound.Of(720*time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            if _, sessionReadErr := RequestSession(request); nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            frozenClock.Advance(time.Minute)
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    serve := func() *httptest.ResponseRecorder {
+        request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
+
+        recorder := httptest.NewRecorder()
+        handler.ServeHTTP(recorder, request)
+
+        return recorder
+    }
+
+    frozenClock.Advance(40 * time.Hour)
+    if first := serve(); nethttp.StatusOK != first.Code || 0 != len(first.Result().Cookies()) {
+        t.Fatalf("expected the first read to shorten the entry and renew nothing, got %d %+v", first.Code, first.Result().Cookies())
+    }
+
+    frozenClock.Advance(2 * time.Hour)
+    later := serve()
+    cookies := later.Result().Cookies()
+    if nethttp.StatusOK != later.Code || 1 != len(cookies) || sessionId != cookies[0].Value || int((47*time.Hour+59*time.Minute)/time.Second) != cookies[0].MaxAge {
+        t.Fatalf("expected the cookie renewed to the clamped end of the later read, got %d %+v", later.Code, cookies)
     }
 }

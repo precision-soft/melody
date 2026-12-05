@@ -1924,7 +1924,7 @@ func TestBootHttpPipeline_RefusesAManagerDeclaringAStorageTimeoutTheRuleRefusesI
 type loadFailingApplicationSessionStorage struct{}
 
 func (instance *loadFailingApplicationSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, errors.New("session store is down")
+    return nil, false, exception.MarkInfrastructureFailure(errors.New("session store is down"))
 }
 
 func (instance *loadFailingApplicationSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {

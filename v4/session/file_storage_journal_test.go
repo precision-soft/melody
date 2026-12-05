@@ -1038,3 +1038,56 @@ func TestFileStorage_Journal_AFailedDeleteRecordRestoresTheSessionsNotEvicted(t 
         t.Fatal("expected the session whose delete record failed restored")
     }
 }
+
+func TestFileStorage_AFailedJournalWriteIsAnInfrastructureFailureAndAValueThatDoesNotEncodeIsNot(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    storage := newJournalStorage(t, path, FileStorageConfig{})
+    defer storage.CloseWithContext(context.Background())
+
+    encodeErr := storage.Save(sessionRuntime(), "unencodable", map[string]any{"k": make(chan int)}, bound.Of(time.Hour))
+    if nil == encodeErr || true == exception.IsInfrastructureFailure(encodeErr) {
+        t.Fatalf("expected a value that does not encode refused unmarked, got %v", encodeErr)
+    }
+
+    writable := storage.journal
+
+    readOnly, openErr := os.Open(sessionJournalPath(path))
+    if nil != openErr {
+        t.Fatalf("unexpected open error: %v", openErr)
+    }
+
+    storage.journal = readOnly
+
+    writeErr := storage.Save(sessionRuntime(), "refused", map[string]any{"k": "v"}, bound.Of(time.Hour))
+    if nil == writeErr || false == exception.IsInfrastructureFailure(writeErr) {
+        t.Fatalf("expected the failed journal write marked as an infrastructure failure, got %v", writeErr)
+    }
+
+    _ = readOnly.Close()
+    storage.journal = writable
+}
+
+func TestFileStorage_AFailedJournalRecordSyncIsAnInfrastructureFailure(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    storage := newJournalStorage(t, path, FileStorageConfig{})
+    defer storage.CloseWithContext(context.Background())
+
+    /* the null device takes the write and refuses the sync */
+    nullDevice, openErr := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+    if nil != openErr {
+        t.Fatalf("unexpected open error: %v", openErr)
+    }
+    defer nullDevice.Close()
+
+    writable := storage.journal
+    storage.journal = nullDevice
+
+    syncErr := storage.writeJournalRecordLocked([]byte("{}\n"))
+    storage.journal = writable
+
+    if nil == syncErr || false == exception.IsInfrastructureFailure(syncErr) || false == strings.Contains(syncErr.Error(), "sync") {
+        t.Fatalf("expected the failed journal sync marked as an infrastructure failure, got %v", syncErr)
+    }
+}

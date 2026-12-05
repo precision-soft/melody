@@ -17,6 +17,7 @@ import (
     "time"
     "unicode"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -478,6 +479,11 @@ func writeResponse(
                     sessionPersistFailed = true
 
                     logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelWarning, "session was rotated away while the request was in flight", err, sessionInstance.Id(), request)
+                } else if true == exception.ChainIs(err, session.ErrSessionAbsoluteLifetimeReached) {
+                    /* the cookie is left alone: a re-login on another instance may have handed the client a new id, and an ended id reads as no session */
+                    sessionPersistFailed = true
+
+                    logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelWarning, "session reached its absolute lifetime while the request was in flight", err, sessionInstance.Id(), request)
                 } else if true == exception.ChainIs(err, session.ErrSessionDeleted) {
                     sessionPersistFailed = true
 
@@ -505,7 +511,7 @@ func writeResponse(
                     setSessionCookie(response, withSessionCookieMaxAge(sessionCookie(request, forwardedHeadersPolicy, sessionCookiePolicy, sessionInstance.Id()), sessionInstance))
                 }
             }
-        } else if _, ownsTtl := sessionCookieMaxAge(sessionInstance); true == sessionManager.SlidingExpiry() && true == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) && (false == ownsTtl || false == responseIsDiscarded) {
+        } else if _, ownsTtl := sessionCookieMaxAge(sessionInstance); (true == sessionManager.SlidingExpiry() || true == session.AdmissionOwed(sessionInstance)) && true == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) && (false == ownsTtl || false == responseIsDiscarded) {
             /* a session with a cookie Max-Age of its own is not touched on a committed response, so its entry never moves ahead of a cookie it cannot renew */
             persistenceRuntime, err := openPersistenceRuntime()
             touched := false
@@ -720,12 +726,32 @@ func sessionCookieMaxAge(sessionInstance sessioncontract.Session) (int, bool) {
         return 0, false
     }
 
+    /* the ttl the last save or touch stored, cut to what is left of the absolute lifetime, so the cookie never outlives the entry */
+    if storedTtl := concreteSession.StoredTtl(); false == storedTtl.IsAbsent() && true == exceedsDuration(ttl, storedTtl) {
+        ttl = storedTtl
+    }
+
     lifetime, hasValue := ttl.Value()
     if false == hasValue || SessionCookieMaxAgeCeiling < lifetime {
         lifetime = SessionCookieMaxAgeCeiling
     }
 
     return int(lifetime / time.Second), true
+}
+
+func exceedsDuration(ttl bound.Duration, other bound.Duration) bool {
+    if true == other.IsUnlimited() {
+        return false
+    }
+
+    if true == ttl.IsUnlimited() {
+        return true
+    }
+
+    ttlValue, _ := ttl.Value()
+    otherValue, _ := other.Value()
+
+    return ttlValue > otherValue
 }
 
 func withSessionCookieMaxAge(cookie *nethttp.Cookie, sessionInstance sessioncontract.Session) *nethttp.Cookie {

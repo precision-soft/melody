@@ -1031,3 +1031,17 @@ func TestInMemoryStorage_AnAdmissionDropsAnIndexedIdTheTableNoLongerHolds(t *tes
         t.Fatalf("expected the stale id dropped from the index, got %v", storage.accountIndex.idsByAccount)
     }
 }
+
+func TestInMemoryStorage_AFullStorageAnswersErrStorageFullMarked(t *testing.T) {
+    storage := NewInMemoryStorage(InMemoryStorageConfig{MaxSessions: bound.Of(1)})
+    defer storage.CloseWithContext(context.Background())
+
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour))
+    if false == exception.ChainIs(saveErr, ErrStorageFull) || false == exception.IsInfrastructureFailure(saveErr) {
+        t.Fatalf("expected ErrStorageFull marked as an infrastructure failure, got %v", saveErr)
+    }
+}

@@ -67,7 +67,7 @@ type probeFailingStorage struct{}
 var errProbeStorageUnavailable = exception.NewError("the probe storage is unavailable", nil, nil)
 
 func (instance *probeFailingStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, errProbeStorageUnavailable
+    return nil, false, exception.MarkInfrastructureFailure(errProbeStorageUnavailable)
 }
 
 func (instance *probeFailingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
@@ -91,11 +91,11 @@ func (instance *writeFailingStorage) Load(runtimeInstance containercontract.Runt
 }
 
 func (instance *writeFailingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
-    return errWriteStorageUnavailable
+    return exception.MarkInfrastructureFailure(errWriteStorageUnavailable)
 }
 
 func (instance *writeFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
-    return errWriteStorageUnavailable
+    return exception.MarkInfrastructureFailure(errWriteStorageUnavailable)
 }
 
 func (instance *writeFailingStorage) CloseWithContext(closeContext context.Context) error {
@@ -3910,7 +3910,6 @@ func TestManager_Session_ALoweredMaximumNeverLengthensAnEntryNearItsEnd(t *testi
     })
 }
 
-/* the stream's request loads the session first and ends last, after another request changed it, signed it out or rotated it */
 func TestManager_Session_ARequestThatLoadedAClampedSessionAndEndsLastBringsNothingBack(t *testing.T) {
     runEveryStorage(t, func(t *testing.T, factory storageFactory) {
         for _, sliding := range []bool{true, false} {
@@ -4026,5 +4025,1387 @@ func TestManager_TouchSession_AnswersWhetherItMovedTheStoredExpiry(t *testing.T)
     frozenClock.Advance(40 * time.Minute)
     if touched, touchErr := manager.TouchSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), minted.Id()))); nil != touchErr || false == touched {
         t.Fatalf("expected an entry past its touch interval touched, got %v, %v", touched, touchErr)
+    }
+}
+
+type doorFailingStorage struct {
+    sessioncontract.Storage
+    failingDoor string
+    failure     error
+    cancel      context.CancelFunc
+}
+
+func (instance *doorFailingStorage) fail(door string) error {
+    if door != instance.failingDoor {
+        return nil
+    }
+
+    if nil != instance.cancel {
+        instance.cancel()
+    }
+
+    return instance.failure
+}
+
+func (instance *doorFailingStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+    if failErr := instance.fail("Load"); nil != failErr {
+        return nil, false, failErr
+    }
+
+    return instance.Storage.Load(runtimeInstance, sessionId)
+}
+
+func (instance *doorFailingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+    if failErr := instance.fail("Save"); nil != failErr {
+        return failErr
+    }
+
+    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
+}
+
+func (instance *doorFailingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
+    if failErr := instance.fail("Delete"); nil != failErr {
+        return failErr
+    }
+
+    return instance.Storage.Delete(runtimeInstance, sessionId, options)
+}
+
+func (instance *doorFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    if failErr := instance.fail("Touch"); nil != failErr {
+        return false, failErr
+    }
+
+    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *doorFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    if failErr := instance.fail("Shorten"); nil != failErr {
+        return false, failErr
+    }
+
+    return instance.Storage.Shorten(runtimeInstance, sessionId, ttl)
+}
+
+func (instance *doorFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    if failErr := instance.fail("Admit"); nil != failErr {
+        return sessioncontract.AdmitResult{}, failErr
+    }
+
+    return instance.Storage.Admit(runtimeInstance, sessionId, account, options)
+}
+
+type failingDoorCase struct {
+    door string
+    call func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error
+}
+
+func storedSessionUnder(t *testing.T, manager *Manager, account string) sessioncontract.Session {
+    t.Helper()
+
+    sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
+    sessionInstance.Set("user", "alice")
+
+    if "" == account {
+        if saveErr := manager.SaveSession(sessionRuntime(), sessionInstance); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        return sessionInstance
+    }
+
+    if admitErr := manager.AdmitSession(sessionRuntime(), sessionInstance, account); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    return sessionInstance
+}
+
+func failingDoorCases() []failingDoorCase {
+    return []failingDoorCase{
+        {door: "Session", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+            stored := storedSessionUnder(t, manager, "")
+            storage.failingDoor = "Load"
+            _, loadErr := manager.Session(runtimeInstance, stored.Id())
+
+            return loadErr
+        }},
+        {door: "NewSession", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+            storage.failingDoor = "Load"
+            _, mintErr := manager.NewSession(runtimeInstance)
+
+            return mintErr
+        }},
+        {door: "SaveSession", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+            sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
+            sessionInstance.Set("user", "alice")
+            storage.failingDoor = "Save"
+
+            return manager.SaveSession(runtimeInstance, sessionInstance)
+        }},
+        {door: "TouchSession", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+            stored := storedSessionUnder(t, manager, "")
+            loaded := mustSession(manager.Session(sessionRuntime(), stored.Id()))
+            storage.failingDoor = "Touch"
+            _, touchErr := manager.TouchSession(runtimeInstance, loaded)
+
+            return touchErr
+        }},
+        {door: "AdmitSession", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+            sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
+            storage.failingDoor = "Admit"
+
+            return manager.AdmitSession(runtimeInstance, sessionInstance, "account-1")
+        }},
+        {door: "DeleteSession", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+            stored := storedSessionUnder(t, manager, "")
+            storage.failingDoor = "Delete"
+
+            return manager.DeleteSession(runtimeInstance, stored.Id())
+        }},
+        {door: "RegenerateSession", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+            stored := storedSessionUnder(t, manager, "")
+            loaded := mustSession(manager.Session(sessionRuntime(), stored.Id()))
+            storage.failingDoor = "Delete"
+            _, regenerateErr := manager.RegenerateSession(runtimeInstance, loaded)
+
+            return regenerateErr
+        }},
+    }
+}
+
+func evictionFenceCase() failingDoorCase {
+    return failingDoorCase{door: "the eviction fence", call: func(t *testing.T, manager *Manager, storage *doorFailingStorage, runtimeInstance containercontract.Runtime) error {
+        storedSessionUnder(t, manager, "account-1")
+        newer := mustSession(manager.NewSession(sessionRuntime()))
+        storage.failingDoor = "Delete"
+
+        return manager.AdmitSession(runtimeInstance, newer, "account-1")
+    }}
+}
+
+func newDoorFailingManager(failure error) (*Manager, *doorFailingStorage) {
+    frozenClock := conformanceClock()
+    storage := &doorFailingStorage{Storage: NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), failure: failure}
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, SlidingExpiry: true, MaxSessionsPerAccount: bound.Of(1)})
+
+    return manager, storage
+}
+
+func TestManager_ADeterministicStorageRefusalIsHandedOnUnmarkedOnEveryDoor(t *testing.T) {
+    refusal := errors.New("the storage refuses the value")
+
+    for _, doorCase := range append(failingDoorCases(), evictionFenceCase()) {
+        t.Run(doorCase.door, func(t *testing.T) {
+            manager, storage := newDoorFailingManager(refusal)
+
+            doorErr := doorCase.call(t, manager, storage, sessionRuntime())
+            if nil == doorErr || false == exception.ChainIs(doorErr, refusal) {
+                t.Fatalf("expected the refusal in the chain, got %v", doorErr)
+            }
+
+            if true == exception.IsInfrastructureFailure(doorErr) {
+                t.Fatalf("expected the refusal handed on unmarked, got %v", doorErr)
+            }
+        })
+    }
+}
+
+func TestManager_AStorageOutageKeepsItsMarkOnEveryDoor(t *testing.T) {
+    outage := errors.New("the store did not answer")
+
+    for _, doorCase := range append(failingDoorCases(), evictionFenceCase()) {
+        t.Run(doorCase.door, func(t *testing.T) {
+            manager, storage := newDoorFailingManager(exception.MarkInfrastructureFailure(outage))
+
+            assertMarkedStorageError(t, doorCase.call(t, manager, storage, sessionRuntime()), outage)
+        })
+    }
+}
+
+func TestManager_AStorageErrorUnderADoneContextIsMarked(t *testing.T) {
+    for _, doorCase := range failingDoorCases() {
+        t.Run(doorCase.door, func(t *testing.T) {
+            manager, storage := newDoorFailingManager(context.Canceled)
+
+            ctx, cancel := context.WithCancel(context.Background())
+            defer cancel()
+            storage.cancel = cancel
+
+            assertMarkedStorageError(t, doorCase.call(t, manager, storage, sessionRuntimeUnder(ctx)), context.Canceled)
+        })
+    }
+}
+
+func loggedSessionRuntime(t *testing.T) (containercontract.Runtime, *recordingJournalLogger) {
+    t.Helper()
+
+    logger := &recordingJournalLogger{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    registerErr := serviceContainer.Register(
+        logging.ServiceLogger,
+        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+            return logger, nil
+        },
+        container.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected logger register error: %v", registerErr)
+    }
+
+    return runtime.NewRun(context.Background(), serviceContainer.NewScope()), logger
+}
+
+func (instance *recordingJournalLogger) count(level string, message string) int {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    count := 0
+    for _, record := range instance.records {
+        if level == record.level && message == record.message {
+            count++
+        }
+    }
+
+    return count
+}
+
+func storedEntryValues(t *testing.T, storage sessioncontract.Storage, sessionId string) map[string]any {
+    t.Helper()
+
+    data, exists, loadErr := storage.Load(sessionRuntime(), sessionId)
+    if nil != loadErr || false == exists {
+        t.Fatalf("expected %s stored, got %t (%v)", sessionId, exists, loadErr)
+    }
+
+    return data
+}
+
+func requireNotStored(t *testing.T, storage sessioncontract.Storage, sessionId string) {
+    t.Helper()
+
+    if _, exists, loadErr := storage.Load(sessionRuntime(), sessionId); nil != loadErr || true == exists {
+        t.Fatalf("expected %s not stored, got %t (%v)", sessionId, exists, loadErr)
+    }
+}
+
+func savedSession(t *testing.T, manager *Manager, runtimeInstance containercontract.Runtime) sessioncontract.Session {
+    t.Helper()
+
+    sessionInstance := mustSession(manager.NewSession(runtimeInstance))
+    sessionInstance.Set("user", "alice")
+
+    if saveErr := manager.SaveSession(runtimeInstance, sessionInstance); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    return sessionInstance
+}
+
+func signedInSession(t *testing.T, manager *Manager, runtimeInstance containercontract.Runtime, account string) sessioncontract.Session {
+    t.Helper()
+
+    sessionInstance := mustSession(manager.NewSession(runtimeInstance))
+    sessionInstance.Set("user", account)
+
+    if admitErr := manager.AdmitSession(runtimeInstance, sessionInstance, account); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    return sessionInstance
+}
+
+func rememberedSession(t *testing.T, manager *Manager, ttl time.Duration) sessioncontract.Session {
+    t.Helper()
+
+    sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
+    sessionInstance.Set("user", "alice")
+
+    if ttlErr := manager.SetSessionTtl(sessionInstance, bound.Of(ttl)); nil != ttlErr {
+        t.Fatalf("unexpected ttl error: %v", ttlErr)
+    }
+
+    if saveErr := manager.SaveSession(sessionRuntime(), sessionInstance); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    return sessionInstance
+}
+
+func TestManager_SaveSession_WritesTheInstantOfTheSaveAndSessionTakesItOutOfTheValues(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, SlidingExpiry: true})
+
+        saved := savedSession(t, manager, sessionRuntime())
+        savedAt := formatSessionInstant(frozenClock.Now())
+
+        if savedAt != storedEntryValues(t, storage, saved.Id())[SessionKeyWrittenAt] {
+            t.Fatalf("expected the instant of the save stored, got %v", storedEntryValues(t, storage, saved.Id()))
+        }
+
+        frozenClock.Advance(40 * time.Minute)
+
+        loaded := mustSession(manager.Session(sessionRuntime(), saved.Id()))
+        if true == loaded.Has(SessionKeyWrittenAt) {
+            t.Fatalf("expected the instant taken out of the values, got %v", loaded.All())
+        }
+
+        if wrote, touchErr := manager.TouchSession(sessionRuntime(), loaded); nil != touchErr || false == wrote {
+            t.Fatalf("expected the touch to write, got %t (%v)", wrote, touchErr)
+        }
+
+        if savedAt != storedEntryValues(t, storage, saved.Id())[SessionKeyWrittenAt] {
+            t.Fatalf("expected a touch to leave the instant of the save, got %v", storedEntryValues(t, storage, saved.Id()))
+        }
+    })
+}
+
+func assertSaveRefusesTheReservedKey(t *testing.T, reservedKey string) {
+    t.Helper()
+
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour)})
+
+    sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
+    sessionInstance.Set(reservedKey, "2026-03-01T12:00:00Z")
+
+    saveErr := manager.SaveSession(sessionRuntime(), sessionInstance)
+    if nil == saveErr || reservedKey != exception.LogContext(saveErr, exception.LogContextOptions{})["key"] {
+        t.Fatalf("expected the save refused naming %s, got %v", reservedKey, saveErr)
+    }
+}
+
+func TestManager_SaveSession_RefusesAValueUnderTheWrittenAtKey(t *testing.T) {
+    assertSaveRefusesTheReservedKey(t, SessionKeyWrittenAt)
+}
+
+func TestManager_SaveSession_RefusesAValueUnderTheSignedInAtKey(t *testing.T) {
+    assertSaveRefusesTheReservedKey(t, SessionKeySignedInAt)
+}
+
+func newLoweredMaximumManagers(storage sessioncontract.Storage, frozenClock *clock.FrozenClock) (*Manager, *Manager) {
+    remembering := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(720 * time.Hour)})
+    lowered := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+    return remembering, lowered
+}
+
+func TestManager_Session_ALoweredMaximumCountsFromTheLastSaveNotFromTheRead(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        remembering, lowered := newLoweredMaximumManagers(storage, frozenClock)
+
+        remembered := rememberedSession(t, remembering, 720*time.Hour)
+
+        frozenClock.Advance(40 * time.Hour)
+        mustSession(lowered.Session(sessionRuntime(), remembered.Id()))
+
+        frozenClock.Advance(8*time.Hour + time.Second)
+
+        if gone, _ := lowered.Session(sessionRuntime(), remembered.Id()); nil != gone {
+            t.Fatal("expected the entry gone 48h after its last save, not 48h after its first read")
+        }
+    })
+}
+
+func TestManager_Session_AnEntrySavedLongerAgoThanTheLoweredMaximumEndsAtItsFirstRead(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        remembering, lowered := newLoweredMaximumManagers(storage, frozenClock)
+        loggedRuntime, logger := loggedSessionRuntime(t)
+
+        remembered := rememberedSession(t, remembering, 720*time.Hour)
+
+        frozenClock.Advance(71 * time.Hour)
+        held := mustSession(remembering.Session(sessionRuntime(), remembered.Id()))
+
+        frozenClock.Advance(time.Hour)
+
+        sessionInstance, loadErr := lowered.Session(loggedRuntime, remembered.Id())
+        if nil != sessionInstance || nil != loadErr {
+            t.Fatalf("expected no session and no error, got %v, %v", sessionInstance, loadErr)
+        }
+
+        requireNotStored(t, storage, remembered.Id())
+
+        held.Set("cart", "one line")
+        if saveErr := lowered.SaveSession(sessionRuntime(), held); false == exception.ChainIs(saveErr, ErrSessionDeleted) {
+            t.Fatalf("expected the held copy's save refused as deleted, got %v", saveErr)
+        }
+
+        if 1 != logger.count("info", "the session ended at the lowered maximum session ttl") {
+            t.Fatalf("expected one info record, got %+v", logger.records)
+        }
+    })
+}
+
+func seedRememberedEntry(t *testing.T, storage sessioncontract.Storage, writtenAt any) string {
+    t.Helper()
+
+    sessionId := "0123456789abcdef0123456789abcdef"
+    values := map[string]any{SessionKeyTtl: "720h0m0s", "userId": "u-1"}
+    if nil != writtenAt {
+        values[SessionKeyWrittenAt] = writtenAt
+    }
+
+    if saveErr := storage.Save(sessionRuntime(), sessionId, values, bound.Of(720*time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    return sessionId
+}
+
+func TestManager_Session_AnEntryWithoutTheWrittenAtKeyIsShortenedFromTheRead(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        _, lowered := newLoweredMaximumManagers(storage, frozenClock)
+
+        sessionId := seedRememberedEntry(t, storage, nil)
+
+        frozenClock.Advance(100 * time.Hour)
+        mustSession(lowered.Session(sessionRuntime(), sessionId))
+
+        frozenClock.Advance(47 * time.Hour)
+        mustSession(lowered.Session(sessionRuntime(), sessionId))
+
+        frozenClock.Advance(time.Hour + time.Second)
+        if gone, _ := lowered.Session(sessionRuntime(), sessionId); nil != gone {
+            t.Fatal("expected the entry without the key gone 48h after its first read")
+        }
+    })
+}
+
+func TestManager_Session_AWrittenAtAheadOfTheClockNeverLengthens(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        _, lowered := newLoweredMaximumManagers(storage, frozenClock)
+
+        sessionId := seedRememberedEntry(t, storage, formatSessionInstant(frozenClock.Now().Add(100*time.Hour)))
+
+        mustSession(lowered.Session(sessionRuntime(), sessionId))
+
+        frozenClock.Advance(48*time.Hour + time.Second)
+        if gone, _ := lowered.Session(sessionRuntime(), sessionId); nil != gone {
+            t.Fatal("expected an instant ahead of the clock to count from the read, never past the maximum")
+        }
+    })
+}
+
+func TestManager_Session_AnUnreadableWrittenAtIsReadAsAbsent(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        _, lowered := newLoweredMaximumManagers(storage, frozenClock)
+
+        sessionId := seedRememberedEntry(t, storage, "not an instant")
+
+        loaded := mustSession(lowered.Session(sessionRuntime(), sessionId))
+        if true == loaded.Has(SessionKeyWrittenAt) {
+            t.Fatalf("expected the unreadable key taken out of the values, got %v", loaded.All())
+        }
+
+        frozenClock.Advance(47 * time.Hour)
+        mustSession(lowered.Session(sessionRuntime(), sessionId))
+
+        frozenClock.Advance(time.Hour + time.Second)
+        if gone, _ := lowered.Session(sessionRuntime(), sessionId); nil != gone {
+            t.Fatal("expected the entry gone 48h after its first read")
+        }
+    })
+}
+
+func newLifetimeManager(storage sessioncontract.Storage, frozenClock *clock.FrozenClock, ttl time.Duration, lifetime bound.Duration) *Manager {
+    return NewManager(storage, ManagerConfig{Ttl: bound.Of(ttl), Clock: frozenClock, SlidingExpiry: true, AbsoluteLifetime: lifetime})
+}
+
+func TestManager_AdmitSession_StampsTheSignInAndSaveSessionStoresIt(t *testing.T) {
+    for _, lifetime := range []bound.Duration{{}, bound.Of(8 * time.Hour)} {
+        frozenClock := conformanceClock()
+        storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+        manager := newLifetimeManager(storage, frozenClock, time.Hour, lifetime)
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+        if signedInAt, hasSignedInAt := signedIn.(*Session).SignedInAt(); false == hasSignedInAt || false == signedInAt.Equal(frozenClock.Now()) {
+            t.Fatalf("lifetime %s: expected the sign-in stamped, got %v %t", lifetime, signedInAt, hasSignedInAt)
+        }
+
+        if formatSessionInstant(frozenClock.Now()) != storedEntryValues(t, storage, signedIn.Id())[SessionKeySignedInAt] {
+            t.Fatalf("lifetime %s: expected the sign-in stored, got %v", lifetime, storedEntryValues(t, storage, signedIn.Id()))
+        }
+
+        loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+        if true == loaded.Has(SessionKeySignedInAt) {
+            t.Fatalf("lifetime %s: expected the sign-in taken out of the values, got %v", lifetime, loaded.All())
+        }
+
+        if signedInAt, _ := loaded.(*Session).SignedInAt(); false == signedInAt.Equal(frozenClock.Now()) {
+            t.Fatalf("lifetime %s: expected the loaded session to answer its sign-in, got %v", lifetime, signedInAt)
+        }
+    }
+}
+
+func TestManager_Session_AReadPastTheAbsoluteLifetimeAnswersNoSessionAndRemovesTheEntry(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+        loggedRuntime, logger := loggedSessionRuntime(t)
+
+        signedIn := signedInSession(t, manager, loggedRuntime, "account-1")
+
+        for range 15 {
+            frozenClock.Advance(30 * time.Minute)
+            loaded := mustSession(manager.Session(loggedRuntime, signedIn.Id()))
+            if _, touchErr := manager.TouchSession(loggedRuntime, loaded); nil != touchErr {
+                t.Fatalf("unexpected touch error: %v", touchErr)
+            }
+        }
+
+        frozenClock.Advance(30*time.Minute - time.Second)
+        held := mustSession(manager.Session(loggedRuntime, signedIn.Id()))
+        if nil == held {
+            t.Fatal("expected the session alive a second before its absolute lifetime")
+        }
+
+        frozenClock.Advance(time.Second)
+
+        sessionInstance, loadErr := manager.Session(loggedRuntime, signedIn.Id())
+        if nil != sessionInstance || nil != loadErr {
+            t.Fatalf("expected no session and no error at the absolute lifetime, got %v, %v", sessionInstance, loadErr)
+        }
+
+        requireNotStored(t, storage, signedIn.Id())
+
+        frozenClock.Advance(time.Second)
+        held.Set("cart", "one line")
+        saveErr := manager.SaveSession(loggedRuntime, held)
+        if false == exception.ChainIs(saveErr, ErrSessionDeleted) || false == exception.ChainIs(saveErr, ErrSessionAbsoluteLifetimeReached) {
+            t.Fatalf("expected the held copy's save refused as deleted at its absolute lifetime, got %v", saveErr)
+        }
+
+        unbounded := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock})
+        storedBeforeTheLifetime := signedInSession(t, unbounded, sessionRuntime(), "account-2")
+
+        frozenClock.Advance(8 * time.Hour)
+
+        sessionInstance, loadErr = manager.Session(loggedRuntime, storedBeforeTheLifetime.Id())
+        if nil != sessionInstance || nil != loadErr {
+            t.Fatalf("expected no session and no error for an entry the store still holds past the lifetime, got %v, %v", sessionInstance, loadErr)
+        }
+
+        requireNotStored(t, storage, storedBeforeTheLifetime.Id())
+
+        if 1 != logger.count("info", "the session reached its absolute lifetime") {
+            t.Fatalf("expected one info record, got %+v", logger.records)
+        }
+    })
+}
+
+func TestManager_Session_AFailedRemovalAtTheAbsoluteLifetimeStillAnswersNoSession(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := &doorFailingStorage{Storage: NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), failure: exception.MarkInfrastructureFailure(errors.New("the store did not answer"))}
+    unbounded := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+    loggedRuntime, logger := loggedSessionRuntime(t)
+
+    signedIn := signedInSession(t, unbounded, sessionRuntime(), "account-1")
+
+    frozenClock.Advance(8 * time.Hour)
+    storage.failingDoor = "Delete"
+
+    sessionInstance, loadErr := manager.Session(loggedRuntime, signedIn.Id())
+    if nil != sessionInstance || nil != loadErr {
+        t.Fatalf("expected no session and no error beside a failed removal, got %v, %v", sessionInstance, loadErr)
+    }
+
+    if 1 != logger.count("warning", "the session reached its absolute lifetime and could not be removed") {
+        t.Fatalf("expected one warning, got %+v", logger.records)
+    }
+}
+
+func TestManager_SaveSession_TheStoredExpiryNeverPassesTheAbsoluteEnd(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+        frozenClock.Advance(7 * time.Hour)
+        loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+        loaded.Set("cart", "one line")
+        if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        if storedTtl, _ := loaded.(*Session).StoredTtl().Value(); time.Hour != storedTtl {
+            t.Fatalf("expected the save stored under what is left of the lifetime, got %s", storedTtl)
+        }
+
+        frozenClock.Advance(time.Hour + time.Second)
+        requireNotStored(t, storage, signedIn.Id())
+    })
+}
+
+type touchRecordingStorage struct {
+    sessioncontract.Storage
+    touchTtls      []bound.Duration
+    touchIntervals []time.Duration
+    saves          int
+    admissions     int
+}
+
+func (instance *touchRecordingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+    instance.saves++
+
+    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
+}
+
+func (instance *touchRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    instance.touchTtls = append(instance.touchTtls, ttl)
+    instance.touchIntervals = append(instance.touchIntervals, interval)
+
+    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *touchRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
+    instance.admissions++
+
+    return instance.Storage.Admit(runtimeInstance, sessionId, account, options)
+}
+
+func TestManager_TouchSession_SlidesUpToTheAbsoluteEndAndNeverPastIt(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := &touchRecordingStorage{Storage: factory(t, frozenClock)}
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(30 * time.Minute), Clock: frozenClock, SlidingExpiry: true, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+        absoluteEnd := frozenClock.Now().Add(8 * time.Hour)
+
+        for range 47 {
+            frozenClock.Advance(10 * time.Minute)
+
+            loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+            if nil == loaded {
+                t.Fatalf("expected the session alive at %s", frozenClock.Now())
+            }
+
+            storage.touchTtls = nil
+            if _, touchErr := manager.TouchSession(sessionRuntime(), loaded); nil != touchErr {
+                t.Fatalf("unexpected touch error: %v", touchErr)
+            }
+
+            for _, touchTtl := range storage.touchTtls {
+                if ttl, _ := touchTtl.Value(); frozenClock.Now().Add(ttl).After(absoluteEnd.Add(time.Second)) {
+                    t.Fatalf("expected no touch past the absolute end, got %s at %s", ttl, frozenClock.Now())
+                }
+            }
+        }
+
+        frozenClock.Advance(10*time.Minute + time.Second)
+        requireNotStored(t, storage, signedIn.Id())
+    })
+}
+
+func TestManager_AdmitSession_AReLoginRestartsTheLifetime(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+    signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+    frozenClock.Advance(5 * time.Hour)
+    loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+    if admitErr := manager.AdmitSession(sessionRuntime(), loaded, "account-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    if signedInAt, _ := loaded.(*Session).SignedInAt(); false == signedInAt.Equal(frozenClock.Now()) {
+        t.Fatalf("expected the second sign-in stamped, got %v", signedInAt)
+    }
+
+    frozenClock.Advance(5 * time.Hour)
+    if alive := mustSession(manager.Session(sessionRuntime(), signedIn.Id())); nil == alive {
+        t.Fatal("expected the lifetime counted from the second sign-in")
+    }
+}
+
+func TestManager_RegenerateSession_CarriesTheSignInInstant(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+    signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+    signInText := formatSessionInstant(frozenClock.Now())
+
+    frozenClock.Advance(time.Hour)
+    loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+
+    rotated, regenerateErr := manager.RegenerateSession(sessionRuntime(), loaded)
+    if nil != regenerateErr {
+        t.Fatalf("unexpected regenerate error: %v", regenerateErr)
+    }
+
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if signInText != storedEntryValues(t, storage, rotated.Id())[SessionKeySignedInAt] {
+        t.Fatalf("expected the rotation to carry the sign-in, got %v", storedEntryValues(t, storage, rotated.Id()))
+    }
+}
+
+func seedPendingEntry(t *testing.T, storage sessioncontract.Storage, sessionId string, account string, signedInAt any) {
+    t.Helper()
+
+    values := map[string]any{SessionKeyAccount: account, SessionKeyAdmissionPending: true, "user": account}
+    if nil != signedInAt {
+        values[SessionKeySignedInAt] = signedInAt
+    }
+
+    if saveErr := storage.Save(sessionRuntime(), sessionId, values, bound.Of(24*time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+}
+
+func TestManager_SaveSession_ARecoveredAdmissionDoesNotRestartTheLifetime(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+    signInText := formatSessionInstant(frozenClock.Now().Add(-time.Hour))
+    seedPendingEntry(t, storage, "0123456789abcdef0123456789abcdef", "account-1", signInText)
+
+    loaded := mustSession(manager.Session(sessionRuntime(), "0123456789abcdef0123456789abcdef"))
+    loaded.Set("cart", "one line")
+    if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if signInText != storedEntryValues(t, storage, loaded.Id())[SessionKeySignedInAt] {
+        t.Fatalf("expected the recovered admission to keep the sign-in, got %v", storedEntryValues(t, storage, loaded.Id()))
+    }
+}
+
+func TestManager_Session_ASessionWithoutAnAccountIsNotBoundByTheAbsoluteLifetime(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(time.Hour))
+
+    anonymous := savedSession(t, manager, sessionRuntime())
+
+    frozenClock.Advance(2 * time.Hour)
+    if alive := mustSession(manager.Session(sessionRuntime(), anonymous.Id())); nil == alive {
+        t.Fatal("expected a session without an account not bound by the absolute lifetime")
+    }
+
+    if _, hasSignedInAt := storedEntryValues(t, storage, anonymous.Id())[SessionKeySignedInAt]; true == hasSignedInAt {
+        t.Fatal("expected no sign-in stored for a session without an account")
+    }
+}
+
+func TestManager_Session_AnAccountWithoutASignInInstantIsStampedAtItsNextSave(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+    sessionId := "0123456789abcdef0123456789abcdef"
+    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{SessionKeyAccount: "account-1", "user": "alice"}, bound.Of(24*time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    frozenClock.Advance(10 * time.Hour)
+
+    loaded := mustSession(manager.Session(sessionRuntime(), sessionId))
+    if nil == loaded {
+        t.Fatal("expected an account without a sign-in instant not bound before its next save")
+    }
+
+    loaded.Set("cart", "one line")
+    if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if formatSessionInstant(frozenClock.Now()) != storedEntryValues(t, storage, sessionId)[SessionKeySignedInAt] {
+        t.Fatalf("expected the save to stamp its own instant, got %v", storedEntryValues(t, storage, sessionId))
+    }
+
+    frozenClock.Advance(8 * time.Hour)
+    if gone, _ := manager.Session(sessionRuntime(), sessionId); nil != gone {
+        t.Fatal("expected the session bound from the save that stamped it")
+    }
+}
+
+func TestNewManager_RefusesAMaxSessionTtlAboveTheAbsoluteLifetimeNamingBoth(t *testing.T) {
+    for _, maxSessionTtl := range []bound.Duration{bound.Of(720 * time.Hour), bound.UnlimitedDuration()} {
+        assertSessionFieldPanic(t, "the maximum session ttl is above the absolute lifetime", "ManagerConfig.MaxSessionTtl", func() {
+            NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: maxSessionTtl, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+        })
+    }
+
+    func() {
+        defer func() {
+            recoveredErr, _ := recover().(error)
+            if "ManagerConfig.AbsoluteLifetime" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["lifetimeField"] {
+                t.Fatalf("expected the refusal to name the lifetime field, got %v", recoveredErr)
+            }
+        }()
+
+        NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.Of(9 * time.Hour), AbsoluteLifetime: bound.Of(8 * time.Hour)})
+    }()
+
+    NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.Of(8 * time.Hour), AbsoluteLifetime: bound.Of(8 * time.Hour)})
+}
+
+func TestNewManager_AdmitsAnAbsoluteLifetimeBelowTheTtl(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(24 * time.Hour), SlidingExpiry: true, TouchInterval: bound.Of(2 * time.Hour), AbsoluteLifetime: bound.Of(time.Hour)})
+
+    if lifetime := manager.absoluteLifetime; true == lifetime.Unlimited || time.Hour != lifetime.Value {
+        t.Fatalf("expected the lifetime below the ttl admitted, got %+v", lifetime)
+    }
+}
+
+func TestNewManager_AnAbsentAbsoluteLifetimeIsUnlimited(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.UnlimitedDuration()})
+
+    if false == manager.absoluteLifetime.Unlimited {
+        t.Fatalf("expected an absent lifetime unlimited, got %+v", manager.absoluteLifetime)
+    }
+}
+
+func TestNewManager_RefusesAnAbsoluteLifetimeBelowASecond(t *testing.T) {
+    assertSessionFieldPanic(t, "the limit is below its minimum", "ManagerConfig.AbsoluteLifetime", func() {
+        NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Hour), AbsoluteLifetime: bound.Of(time.Millisecond)})
+    })
+}
+
+func newPendingRecoveryFixture(t *testing.T, factory storageFactory, slidingExpiry bool) (*Manager, *touchRecordingStorage, *clock.FrozenClock, sessioncontract.Session) {
+    t.Helper()
+
+    frozenClock := conformanceClock()
+    storage := &touchRecordingStorage{Storage: factory(t, frozenClock)}
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, SlidingExpiry: slidingExpiry, MaxSessionsPerAccount: bound.Of(1)})
+
+    older := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+    frozenClock.Advance(time.Minute)
+    seedPendingEntry(t, storage.Storage, "0123456789abcdef0123456789abcdef", "account-1", nil)
+
+    storage.saves = 0
+    storage.admissions = 0
+    storage.touchTtls = nil
+
+    return manager, storage, frozenClock, older
+}
+
+func assertPendingEntryAdmittedByTheTouch(t *testing.T, manager *Manager, storage *touchRecordingStorage, older sessioncontract.Session) {
+    t.Helper()
+
+    pendingId := "0123456789abcdef0123456789abcdef"
+
+    loaded := mustSession(manager.Session(sessionRuntime(), pendingId))
+    for range 2 {
+        if _, touchErr := manager.TouchSession(sessionRuntime(), loaded); nil != touchErr {
+            t.Fatalf("unexpected touch error: %v", touchErr)
+        }
+    }
+
+    if 1 != storage.admissions || 0 != storage.saves {
+        t.Fatalf("expected one admission and no save, got %d admissions and %d saves", storage.admissions, storage.saves)
+    }
+
+    requireNotStored(t, storage, older.Id())
+
+    if true != storedEntryValues(t, storage, pendingId)[SessionKeyAdmissionPending] {
+        t.Fatalf("expected the stored mark left for the next save, got %v", storedEntryValues(t, storage, pendingId))
+    }
+
+    signedInSession(t, manager, sessionRuntime(), "account-1")
+    requireNotStored(t, storage, pendingId)
+}
+
+func TestManager_TouchSession_AdmitsAnEntrySavedAndNeverAdmitted(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        manager, storage, _, older := newPendingRecoveryFixture(t, factory, true)
+
+        assertPendingEntryAdmittedByTheTouch(t, manager, storage, older)
+    })
+}
+
+func TestManager_TouchSession_RecoversTheAdmissionWithSlidingOff(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        manager, storage, _, older := newPendingRecoveryFixture(t, factory, false)
+
+        assertPendingEntryAdmittedByTheTouch(t, manager, storage, older)
+
+        if 0 != len(storage.touchTtls) {
+            t.Fatalf("expected no touch with sliding off, got %v", storage.touchTtls)
+        }
+    })
+}
+
+func TestManager_TouchSession_AFailedRecoveredAdmissionIsReturnedAndTriedAgainAtTheNextRead(t *testing.T) {
+    frozenClock := conformanceClock()
+    inner := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    storage := &doorFailingStorage{Storage: inner, failure: exception.MarkInfrastructureFailure(errors.New("the store did not answer"))}
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, MaxSessionsPerAccount: bound.Of(1)})
+
+    older := signedInSession(t, manager, sessionRuntime(), "account-1")
+    pendingId := "0123456789abcdef0123456789abcdef"
+    seedPendingEntry(t, inner, pendingId, "account-1", nil)
+
+    storage.failingDoor = "Admit"
+    loaded := mustSession(manager.Session(sessionRuntime(), pendingId))
+    if _, touchErr := manager.TouchSession(sessionRuntime(), loaded); false == exception.IsInfrastructureFailure(touchErr) {
+        t.Fatalf("expected the failed admission returned, got %v", touchErr)
+    }
+
+    if false == AdmissionOwed(loaded) {
+        t.Fatal("expected the admission still owed after it failed")
+    }
+
+    storage.failingDoor = ""
+    reloaded := mustSession(manager.Session(sessionRuntime(), pendingId))
+    if _, touchErr := manager.TouchSession(sessionRuntime(), reloaded); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    requireNotStored(t, inner, older.Id())
+}
+
+func TestManager_TouchSession_ARecoveredAdmissionDoesNotRestartTheLifetime(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+    signedInAt := frozenClock.Now().Add(-time.Hour)
+    seedPendingEntry(t, storage, "0123456789abcdef0123456789abcdef", "account-1", formatSessionInstant(signedInAt))
+
+    loaded := mustSession(manager.Session(sessionRuntime(), "0123456789abcdef0123456789abcdef"))
+    if _, touchErr := manager.TouchSession(sessionRuntime(), loaded); nil != touchErr {
+        t.Fatalf("unexpected touch error: %v", touchErr)
+    }
+
+    if true == AdmissionOwed(loaded) {
+        t.Fatal("expected the admission settled by the touch")
+    }
+
+    if instant, _ := loaded.(*Session).SignedInAt(); false == instant.Equal(signedInAt) {
+        t.Fatalf("expected the recovered admission to keep the sign-in, got %v", instant)
+    }
+}
+
+func storeClampedEntry(t *testing.T, storage sessioncontract.Storage, sessionId string, writtenAt time.Time, signedInAt time.Time) {
+    t.Helper()
+
+    values := map[string]any{
+        SessionKeyTtl:        "720h0m0s",
+        SessionKeyWrittenAt:  formatSessionInstant(writtenAt),
+        SessionKeyAccount:    "account-1",
+        SessionKeySignedInAt: formatSessionInstant(signedInAt),
+        "user":               "account-1",
+    }
+    if saveErr := storage.Save(sessionRuntime(), sessionId, values, bound.Of(720*time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+}
+
+func TestManager_SaveSession_ACopyOfARotatedIdSavedPastTheOldLifetimeAnswersRotated(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+        frozenClock.Advance(7*time.Hour + 59*time.Minute)
+        stale := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+        reLogin := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+        rotated, regenerateErr := manager.RegenerateSession(sessionRuntime(), reLogin)
+        if nil != regenerateErr {
+            t.Fatalf("unexpected regenerate error: %v", regenerateErr)
+        }
+
+        if admitErr := manager.AdmitSession(sessionRuntime(), rotated, "account-1"); nil != admitErr {
+            t.Fatalf("unexpected admit error: %v", admitErr)
+        }
+
+        frozenClock.Advance(2 * time.Minute)
+
+        for range 2 {
+            stale.Set("cart", "one line")
+            saveErr := manager.SaveSession(sessionRuntime(), stale)
+            if false == exception.ChainIs(saveErr, ErrSessionRotated) || true == exception.ChainIs(saveErr, ErrSessionAbsoluteLifetimeReached) {
+                t.Fatalf("expected the stale copy answered as rotated, got %v", saveErr)
+            }
+        }
+
+        if alive := mustSession(manager.Session(sessionRuntime(), rotated.Id())); nil == alive {
+            t.Fatal("expected the re-signed-in session alive")
+        }
+    })
+}
+
+func TestManager_SaveSession_EveryStaleCopySavedPastTheLifetimeAfterAReLoginElsewhereAnswersTheLifetime(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        otherInstance := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+        manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+        frozenClock.Advance(7*time.Hour + 59*time.Minute)
+        firstCopy := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+        secondCopy := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+
+        reLogin := mustSession(otherInstance.Session(sessionRuntime(), signedIn.Id()))
+        rotated, regenerateErr := otherInstance.RegenerateSession(sessionRuntime(), reLogin)
+        if nil != regenerateErr {
+            t.Fatalf("unexpected regenerate error: %v", regenerateErr)
+        }
+
+        if admitErr := otherInstance.AdmitSession(sessionRuntime(), rotated, "account-1"); nil != admitErr {
+            t.Fatalf("unexpected admit error: %v", admitErr)
+        }
+
+        frozenClock.Advance(2 * time.Minute)
+
+        for index, stale := range []sessioncontract.Session{firstCopy, secondCopy} {
+            stale.Set("cart", "one line")
+            saveErr := manager.SaveSession(sessionRuntime(), stale)
+            if false == exception.ChainIs(saveErr, ErrSessionDeleted) || false == exception.ChainIs(saveErr, ErrSessionAbsoluteLifetimeReached) {
+                t.Fatalf("stale copy %d: expected the save refused at the absolute lifetime, got %v", index+1, saveErr)
+            }
+        }
+
+        if alive := mustSession(otherInstance.Session(sessionRuntime(), rotated.Id())); nil == alive {
+            t.Fatal("expected the re-signed-in session alive")
+        }
+    })
+}
+
+func TestManager_SaveSession_ACopySavedAfterASignOutBeforeTheLifetimeAnswersADeletionOnly(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+        frozenClock.Advance(7 * time.Hour)
+        held := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+        if deleteErr := manager.DeleteSession(sessionRuntime(), signedIn.Id()); nil != deleteErr {
+            t.Fatalf("unexpected delete error: %v", deleteErr)
+        }
+
+        held.Set("cart", "one line")
+        saveErr := manager.SaveSession(sessionRuntime(), held)
+        if false == exception.ChainIs(saveErr, ErrSessionDeleted) || true == exception.ChainIs(saveErr, ErrSessionAbsoluteLifetimeReached) || true == exception.ChainIs(saveErr, ErrSessionRotated) {
+            t.Fatalf("expected the save after a sign-out answered as a deletion only, got %v", saveErr)
+        }
+    })
+}
+
+func TestManager_SaveSession_ASavePastTheAbsoluteLifetimeRemovesAndBuriesTheEntryAsADeletion(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        unbounded := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock})
+        manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+        for _, pastTheEnd := range []time.Duration{0, time.Minute} {
+            signedIn := signedInSession(t, unbounded, sessionRuntime(), "account-1")
+
+            frozenClock.Advance(7 * time.Hour)
+            held := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+
+            frozenClock.Advance(time.Hour + pastTheEnd)
+            held.Set("cart", "one line")
+            saveErr := manager.SaveSession(sessionRuntime(), held)
+            if false == exception.ChainIs(saveErr, ErrSessionDeleted) || false == exception.ChainIs(saveErr, ErrSessionAbsoluteLifetimeReached) {
+                t.Fatalf("%s past the end: expected the save refused at the absolute lifetime, got %v", pastTheEnd, saveErr)
+            }
+
+            requireNotStored(t, storage, signedIn.Id())
+
+            if tombstoned, rotatedAway := manager.tombstoneStateOf(signedIn.Id()); false == tombstoned || true == rotatedAway {
+                t.Fatalf("%s past the end: expected the id buried as a deletion, got %t %t", pastTheEnd, tombstoned, rotatedAway)
+            }
+        }
+    })
+}
+
+func TestManager_Session_AReadPastTheAbsoluteLifetimeBuriesADeletion(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        unbounded := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock})
+        manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+        signedIn := signedInSession(t, unbounded, sessionRuntime(), "account-1")
+        frozenClock.Advance(8 * time.Hour)
+
+        if ended := mustSession(manager.Session(sessionRuntime(), signedIn.Id())); nil != ended {
+            t.Fatal("expected no session at the absolute lifetime")
+        }
+
+        if tombstoned, rotatedAway := manager.tombstoneStateOf(signedIn.Id()); false == tombstoned || true == rotatedAway {
+            t.Fatalf("expected the id buried as a deletion, got %t %t", tombstoned, rotatedAway)
+        }
+    })
+}
+
+func TestManager_SaveSession_ASaveInTheLastSecondOfTheLifetimeStoresOneSecond(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        manager := newLifetimeManager(storage, frozenClock, 24*time.Hour, bound.Of(8*time.Hour))
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+        frozenClock.Advance(8*time.Hour - 300*time.Millisecond)
+        loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+        loaded.Set("cart", "one line")
+        if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+            t.Fatalf("unexpected save error in the last second: %v", saveErr)
+        }
+
+        if storedTtl, _ := loaded.(*Session).StoredTtl().Value(); time.Second != storedTtl {
+            t.Fatalf("expected the storage's one second stored, got %s", storedTtl)
+        }
+    })
+}
+
+func TestManager_TouchSession_RecordsTheTtlItStored(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+        signedIn := signedInSession(t, manager, sessionRuntime(), "account-1")
+
+        touchAfter := func(advance time.Duration, expected time.Duration) {
+            t.Helper()
+
+            frozenClock.Advance(advance)
+            loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+            wrote, touchErr := manager.TouchSession(sessionRuntime(), loaded)
+            if nil != touchErr || false == wrote {
+                t.Fatalf("expected the touch to write, got %t %v", wrote, touchErr)
+            }
+
+            if storedTtl, _ := loaded.(*Session).StoredTtl().Value(); expected != storedTtl {
+                t.Fatalf("expected %s recorded, got %s", expected, storedTtl)
+            }
+        }
+
+        for range 13 {
+            touchAfter(30*time.Minute, time.Hour)
+        }
+
+        touchAfter(50*time.Minute, 40*time.Minute)
+    })
+}
+
+func TestManager_TouchSession_ACopyHeldPastTheAbsoluteLifetimeWritesNothing(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        unbounded := NewManager(storage, ManagerConfig{Ttl: bound.Of(8*time.Hour + 2*time.Minute), Clock: frozenClock})
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+        signedIn := signedInSession(t, unbounded, sessionRuntime(), "account-1")
+
+        frozenClock.Advance(7*time.Hour + 59*time.Minute)
+        held := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+
+        frozenClock.Advance(3*time.Minute - 200*time.Millisecond)
+        wrote, touchErr := manager.TouchSession(sessionRuntime(), held)
+        if nil != touchErr || true == wrote {
+            t.Fatalf("expected a touch past the absolute lifetime to write nothing, got %t %v", wrote, touchErr)
+        }
+
+        frozenClock.Advance(900 * time.Millisecond)
+        requireNotStored(t, storage, signedIn.Id())
+    })
+}
+
+func TestManager_Session_AClampedEntryIsShortenedToWhatIsLeftOfTheLifetime(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        sessionId := "0123456789abcdef0123456789abcdef"
+        storeClampedEntry(t, storage, sessionId, frozenClock.Now(), frozenClock.Now().Add(-6*time.Hour))
+
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(8 * time.Hour), AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+        frozenClock.Advance(time.Hour)
+        if loaded := mustSession(manager.Session(sessionRuntime(), sessionId)); nil == loaded {
+            t.Fatal("expected the clamped session served an hour before its lifetime ends")
+        }
+
+        frozenClock.Advance(time.Hour + time.Second)
+        requireNotStored(t, storage, sessionId)
+    })
+}
+
+func TestManager_Session_AClampedEntryEndsExactlyAtItsLastSavePlusTheMaximum(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        sessionId := "0123456789abcdef0123456789abcdef"
+        storeClampedEntry(t, storage, sessionId, frozenClock.Now(), frozenClock.Now())
+
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+        frozenClock.Advance(48 * time.Hour)
+        if ended := mustSession(manager.Session(sessionRuntime(), sessionId)); nil != ended {
+            t.Fatal("expected the clamped session ended exactly at its last save plus the maximum")
+        }
+    })
+}
+
+func TestManager_TouchSession_NeverMovesAClampedEntryPastItsClampedEnd(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        for _, hasWrittenAt := range []bool{true, false} {
+            frozenClock := conformanceClock()
+            storage := factory(t, frozenClock)
+            sessionId := "0123456789abcdef0123456789abcdef"
+            storeClampedEntry(t, storage, sessionId, frozenClock.Now(), frozenClock.Now())
+            if false == hasWrittenAt {
+                values := storedEntryValues(t, storage, sessionId)
+                delete(values, SessionKeyWrittenAt)
+                if saveErr := storage.Save(sessionRuntime(), sessionId, values, bound.Of(720*time.Hour)); nil != saveErr {
+                    t.Fatalf("unexpected save error: %v", saveErr)
+                }
+            }
+
+            manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+            frozenClock.Advance(40 * time.Hour)
+            loaded := mustSession(manager.Session(sessionRuntime(), sessionId))
+            clampEnd := frozenClock.Now().Add(48 * time.Hour)
+            if true == hasWrittenAt {
+                clampEnd = frozenClock.Now().Add(8 * time.Hour)
+            }
+
+            frozenClock.Advance(time.Hour)
+            wrote, touchErr := manager.TouchSession(sessionRuntime(), loaded)
+            if nil != touchErr || true == wrote || false == loaded.(*Session).StoredTtl().IsAbsent() {
+                t.Fatalf("written at %t: expected the touch of the shortened copy to write nothing, got %t %v %v", hasWrittenAt, wrote, touchErr, loaded.(*Session).StoredTtl())
+            }
+
+            if false == hasWrittenAt {
+                /* without the key every read re-bases the clamped end, so the touch of a later read writes up to it */
+                frozenClock.Advance(time.Hour)
+                laterRead := mustSession(manager.Session(sessionRuntime(), sessionId))
+                clampEnd = frozenClock.Now().Add(48 * time.Hour)
+
+                frozenClock.Advance(time.Minute)
+                wrote, touchErr = manager.TouchSession(sessionRuntime(), laterRead)
+                if nil != touchErr || false == wrote {
+                    t.Fatalf("expected the touch of a later read to write, got %t %v", wrote, touchErr)
+                }
+
+                if storedTtl, isBounded := laterRead.(*Session).StoredTtl().Value(); false == isBounded || clampEnd.Sub(frozenClock.Now()) != storedTtl {
+                    t.Fatalf("expected the touch cut to the clamped end, %s, got %v", clampEnd.Sub(frozenClock.Now()), laterRead.(*Session).StoredTtl())
+                }
+            }
+
+            frozenClock.Advance(clampEnd.Sub(frozenClock.Now()) - time.Second)
+            if _, exists, loadErr := storage.Load(sessionRuntime(), sessionId); nil != loadErr || false == exists {
+                t.Fatalf("written at %t: expected the entry stored up to its clamped end, got %t %v", hasWrittenAt, exists, loadErr)
+            }
+
+            frozenClock.Advance(2 * time.Second)
+            requireNotStored(t, storage, sessionId)
+        }
+    })
+}
+
+func TestManager_TouchSession_AClampedCutHalvesTheTouchInterval(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        sessionId := "0123456789abcdef0123456789abcdef"
+        storeClampedEntry(t, storage, sessionId, frozenClock.Now(), frozenClock.Now())
+        values := storedEntryValues(t, storage, sessionId)
+        delete(values, SessionKeyWrittenAt)
+        if saveErr := storage.Save(sessionRuntime(), sessionId, values, bound.Of(47*time.Hour+20*time.Minute)); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(2 * time.Hour), TouchInterval: bound.Of(time.Hour), Clock: frozenClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+        held := mustSession(manager.Session(sessionRuntime(), sessionId))
+
+        /* an hour left of the clamp and twenty minutes of the entry: written only under half the cut, not the manager's hour */
+        frozenClock.Advance(47 * time.Hour)
+        wrote, touchErr := manager.TouchSession(sessionRuntime(), held)
+        if nil != touchErr || false == wrote {
+            t.Fatalf("expected the touch near the clamped end to write, got %t %v", wrote, touchErr)
+        }
+
+        if storedTtl, isBounded := held.(*Session).StoredTtl().Value(); false == isBounded || time.Hour != storedTtl {
+            t.Fatalf("expected the touch to store what is left of the clamp, got %v", held.(*Session).StoredTtl())
+        }
+
+        frozenClock.Advance(time.Hour - time.Second)
+        if _, exists, loadErr := storage.Load(sessionRuntime(), sessionId); nil != loadErr || false == exists {
+            t.Fatalf("expected the entry stored up to its clamped end, got %t %v", exists, loadErr)
+        }
+
+        frozenClock.Advance(2 * time.Second)
+        requireNotStored(t, storage, sessionId)
+    })
+}
+
+func TestManager_SaveSession_AFenceAnswerUnderADoneContextStaysUnmarked(t *testing.T) {
+    for _, doorCase := range failingDoorCases() {
+        if "SaveSession" != doorCase.door {
+            continue
+        }
+
+        fence := exception.NewError("session was deleted and cannot be saved again", nil, ErrSessionDeleted)
+        manager, storage := newDoorFailingManager(fence)
+
+        ctx, cancel := context.WithCancel(context.Background())
+        defer cancel()
+        storage.cancel = cancel
+
+        doorErr := doorCase.call(t, manager, storage, sessionRuntimeUnder(ctx))
+        if false == exception.ChainIs(doorErr, ErrSessionDeleted) || true == exception.IsInfrastructureFailure(doorErr) {
+            t.Fatalf("expected the fence answer handed on unmarked, got %v", doorErr)
+        }
+    }
+}
+
+func TestManager_TouchSession_ACopyHeldPastItsClampedEndWritesNothingWhenTheShortenFailed(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := &doorFailingStorage{Storage: NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), failingDoor: "Shorten", failure: exception.MarkInfrastructureFailure(errors.New("the store did not answer"))}
+    sessionId := "0123456789abcdef0123456789abcdef"
+    storeClampedEntry(t, storage, sessionId, frozenClock.Now(), frozenClock.Now())
+    values := storedEntryValues(t, storage, sessionId)
+    if saveErr := storage.Storage.Save(sessionRuntime(), sessionId, values, bound.Of(48*time.Hour+200*time.Millisecond)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+    frozenClock.Advance(40 * time.Hour)
+    held := mustSession(manager.Session(sessionRuntime(), sessionId))
+
+    frozenClock.Advance(8 * time.Hour)
+    wrote, touchErr := manager.TouchSession(sessionRuntime(), held)
+    if nil != touchErr || true == wrote {
+        t.Fatalf("expected a touch at the clamped end to write nothing, got %t %v", wrote, touchErr)
     }
 }

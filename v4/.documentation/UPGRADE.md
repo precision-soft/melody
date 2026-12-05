@@ -34,6 +34,30 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Session: a storage error keeps the mark its storage gave it
+
+**What changed.** The session manager hands a storage's error on as the storage returned it, where it marked every one with `exception.MarkInfrastructureFailure`: an error the storage marked, a store that could not answer, still answers `503` with `Retry-After`; any other is a refusal and answers `500`. An error met after the runtime's context ended is marked, as the manager's contract states. The in-memory and file storages mark their own outages (a journal or snapshot write the operating system refused) and refuse a new id at `MaxSessions` with [`session.ErrStorageFull`](../session/manager.go), marked, so a full storage still answers `503`; a value that does not encode is a refusal.
+
+**Symptom.** A request meeting a closed storage, or a storage of your own that does not mark its outages, answers `500` where it answered `503`; `exception.IsInfrastructureFailure` answers false on that error.
+
+**Remedy.** A storage of your own marks the errors of a store that could not answer with `exception.MarkInfrastructureFailure`, and leaves a deterministic refusal unmarked. The rule is the [`sessioncontract.Storage`](../session/contract/storage.go) contract's; the conformance table does not check it, since it cannot make your store fail.
+
+### Security: `LoginInput.PreviousSessionId` is removed
+
+**What changed.** [`securitycontract.LoginInput`](../security/contract/login.go) carries the `Token` alone: the framework keeps the index of an account's sessions itself (`MELODY_HTTP_SESSION_MAX_PER_ACCOUNT`).
+
+**Symptom.** A login handler that read `input.PreviousSessionId` no longer compiles.
+
+**Remedy.** Drop the read. A handler that needs the id the rotation retired reads `http.RequestSession(request).Id()` in a listener of the request event that runs before the door.
+
+### Session: an absolute lifetime after the sign-in, and a lowered maximum counts from the last save
+
+**What changed.** [`session.ManagerConfig.AbsoluteLifetime`](../session/manager.go), read from `MELODY_HTTP_SESSION_ABSOLUTE_LIFETIME` (`unlimited` by default), ends a signed-in session that long after its sign-in, whatever its ttl, its own ttl or its touches; [`configcontract.HttpConfiguration`](../config/contract/http.go) declares `SessionAbsoluteLifetime() bound.Resolved[time.Duration]`. A `MELODY_HTTP_SESSION_MAX_TTL` set above a bounded lifetime fails the boot naming both keys. The manager stores the instant of every save under `session.SessionKeyWrittenAt` (`_writtenAt`) and the sign-in under `session.SessionKeySignedInAt` (`_signedInAt`), and refuses a save whose values carry either. A maximum lowered below the age of a session's last save ends the session at its next read; a session stored before this change counts from that read. An entry whose request ended between its save and its admission is admitted by the first request that reads it, with sliding expiry off too.
+
+**Symptom.** A configuration of your own no longer compiles until it declares `SessionAbsoluteLifetime`. A save whose values carry `_writtenAt` or `_signedInAt` is refused. With a lowered maximum, a remembered session last saved longer ago than the new maximum signs in again once.
+
+**Remedy.** Implement `SessionAbsoluteLifetime` (unlimited answers the previous behaviour), rename an application value stored under either key, and set `MELODY_HTTP_SESSION_MAX_TTL` at or below the lifetime when both are set. Nothing changes for a session until `MELODY_HTTP_SESSION_ABSOLUTE_LIFETIME` is set.
+
 ### Config: a name that looks like a credential marks a secret
 
 **What changed.** [`ApplicationConfig.SecretNamePatterns`](../application/application_new.go), nil being [`config.DefaultSecretNamePatterns()`](../config/secret_name.go) (`*SECRET*`, `*SECRETS*`, `*PASSWORD*`, `*PASSWORDS*`, `*PASSWD*`, `*PASSPHRASE*`, `*TOKEN*`, `*TOKENS*`, `*CREDENTIAL*`, `*CREDENTIALS*`, `*_KEY`, `*APIKEY*`, `*PRIVATE_KEY*`, `*_DSN`, `*DATABASE_URL*`), marks every environment key and parameter whose name one of them matches secret when it is registered, the mark reaching every parameter that reads it as an explicit mark does. A pattern is matched case-insensitively against the words of a name, its runs of letters of any script split at `_`, `.`, `-`, a digit and a camelCase boundary, read a second time with an acronym split before its last capital (`myAPIToken` as `MY API TOKEN`) and a lone letter glued to a digit dropped (`API_KEY_V2` as `API KEY`), a `*` standing for any number of whole words. [`Application.MarkParameterPublic`](../application/application.go)
@@ -453,9 +477,9 @@ set.
 
 ### Security: a stateless firewall's doors leave the session alone
 
-**What changed.** The sign-in and sign-out doors of a firewall whose token source answers `Stateless()`, a bearer or an hmac source among them, neither read, rotate nor clear the request's session, where they did on every sign-in and sign-out: a successful sign-in sets no session cookie and spends no storage call, a session storage outage refuses neither door `503`, and `LoginInput.PreviousSessionId` stays empty.
+**What changed.** The sign-in and sign-out doors of a firewall whose token source answers `Stateless()`, a bearer or an hmac source among them, neither read, rotate nor clear the request's session, where they did on every sign-in and sign-out: a successful sign-in sets no session cookie and spends no storage call and a session storage outage refuses neither door `503`.
 
-**Symptom.** A stateless sign-in answers without the `Set-Cookie` of the session it set before; a handler that read `LoginInput.PreviousSessionId` on such a firewall reads an empty string.
+**Symptom.** A stateless sign-in answers without the `Set-Cookie` of the session it set before.
 
 **Remedy.** None for a client of a stateless firewall, which never sent the cookie back. A login handler that keeps a session on such a firewall reads it through `http.RequestSession` itself and rotates it through `http.RegenerateRequestSession`, or the firewall's token source does not answer `Stateless()`.
 
@@ -805,7 +829,7 @@ The `Register…Service` functions of the module and of its cache package, `Serv
 
 **What changed.** The [`rueidis` lock](../../integrations/rueidis/v4/lock.go)'s `Acquire`, `Release` and `Refresh` mark an error through `exception.MarkInfrastructureFailure` when the store could not answer: a dial or network failure, the locker's call timeout, and the replies `LOADING`, `CLUSTERDOWN`, `TRYAGAIN`, `READONLY` and `MASTERDOWN`. Any other reply the store gave, a reply the lock cannot read, the process's own closed connection and the caller's cancellation or deadline stay unmarked. The [`rueidis` session storage](../../integrations/rueidis/v4/session_storage.go) marks by the same rule, where it marked every error.
 
-**Symptom.** A request whose handler meets a lock outage and returns the error answers 503 with `Retry-After` where the third major answered 500, including a `Release` that failed after the work was done; `exception.IsInfrastructureFailure` answers true on that error. The outbox relay with `LockerFailureOpen` drains without its lease on it. A direct caller of the session storage reads a deterministic redis refusal (`WRONGTYPE` and the like) as an unmarked error, answered 500 where it answered 503; a request reaching the storage through the framework's session manager still answers 503, since the manager marks every storage error it hands on.
+**Symptom.** A request whose handler meets a lock outage and returns the error answers 503 with `Retry-After` where the third major answered 500, including a `Release` that failed after the work was done; `exception.IsInfrastructureFailure` answers true on that error. The outbox relay with `LockerFailureOpen` drains without its lease on it. A direct caller of the session storage reads a deterministic redis refusal (`WRONGTYPE` and the like) as an unmarked error, answered 500 where it answered 503; a request reaching the storage through the framework's session manager answers the same, since the manager hands the storage's mark on as it came.
 
 **Remedy.** Nothing for the intended behaviour. A handler that must not invite a retry, a failed `Release` after completed work among them, handles the lock's error itself rather than returning it.
 
@@ -1472,11 +1496,11 @@ as `melody.cron.logs_dir`, naming `melody.cron.logs_directory`, after the resolv
 
 ### Security: a firewall serves the sign-in and sign-out doors it declares
 
-**What changed.** The third major validated `LoginPath`, `LogoutPath`, `LoginHandler` and `LogoutHandler` and consumed none of them: a POST on the login path reached the router. A firewall now serves them on `kernel.request`, before access control. [`FirewallConfig`](../security/config/security_module.go) carries a [`LoginConfig`](../security/config/login_config.go) and a [`LogoutConfig`](../security/config/login_config.go), each declared by `Path` and `Handler` on its own, with `Methods` (`POST`), `TargetPath` (`/`), `CsrfDisabled` and `Name`, `Attributes`; `LoginConfig` also has `Authenticator`, `Limiter`, `LimiterConfig`. `LoginInput` gains `PreviousSessionId`, `LogoutInput` gains `Token`. See [the doors](package/SECURITY.md#sign-in-and-sign-out-doors).
+**What changed.** The third major validated `LoginPath`, `LogoutPath`, `LoginHandler` and `LogoutHandler` and consumed none of them: a POST on the login path reached the router. A firewall now serves them on `kernel.request`, before access control. [`FirewallConfig`](../security/config/security_module.go) carries a [`LoginConfig`](../security/config/login_config.go) and a [`LogoutConfig`](../security/config/login_config.go), each declared by `Path` and `Handler` on its own, with `Methods` (`POST`), `TargetPath` (`/`), `CsrfDisabled` and `Name`, `Attributes`; `LoginConfig` also has `Authenticator`, `Limiter`, `LimiterConfig`. `LogoutInput` gains `Token`. See [the doors](package/SECURITY.md#sign-in-and-sign-out-doors).
 
 **Symptom.** `FirewallConfig{LoginPath: ...}` no longer compiles. Any route on a door's path, a `GET` page included, a parametrized or catch-all route too, fails the boot in the collision report, as a `firewallDoorRoute`, or as an `httpRoute` duplicate when the route has the door's very path and methods. A door outside its firewall's prefix, or inside an earlier firewall's, panics at boot. A `GET` on a door's path no longer reaches a handler, so a sign-out link answers 404 and a cross-site POST answers 403.
 
-**Remedy.** Write `Login: securityconfig.LoginConfig{Path: "/login/check", Handler: handler}` and `Logout: securityconfig.LogoutConfig{Path: "/logout", Handler: handler}`. Move a page off the door's path and delete the routes that signed in by hand, or drop the block and keep the routes. Sign out with a POST form. Move the credential reading into an [`Authenticator`](../security/contract/authenticator.go), which rotates the session for the handler: a handler that also rotates loses `PreviousSessionId`'s row, so it reads the field instead.
+**Remedy.** Write `Login: securityconfig.LoginConfig{Path: "/login/check", Handler: handler}` and `Logout: securityconfig.LogoutConfig{Path: "/logout", Handler: handler}`. Move a page off the door's path and delete the routes that signed in by hand, or drop the block and keep the routes. Sign out with a POST form. Move the credential reading into an [`Authenticator`](../security/contract/authenticator.go), which rotates the session for the handler, so the handler does not rotate it again.
 
 ### Http: one error mechanism, `kernel.exception` listeners; the error handler slot is gone
 

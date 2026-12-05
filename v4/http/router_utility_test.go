@@ -1410,6 +1410,48 @@ func TestWriteResponse_ARotatedAwaySessionKeepsTheCookieAndTheResponse(t *testin
     }
 }
 
+func TestWriteResponse_ASaveRefusedAtTheAbsoluteLifetimeIsNotMarkedPersisted(t *testing.T) {
+    netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
+    netRequest.RemoteAddr = "127.0.0.1:1234"
+
+    melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
+
+    netRecorder := httptest.NewRecorder()
+    writer := newRecordingResponseWriter(netRecorder)
+
+    sessionManager := &stubSessionManager{
+        saveErr: exception.NewError(
+            "session reached its absolute lifetime and cannot be saved again",
+            nil,
+            errors.Join(session.ErrSessionDeleted, session.ErrSessionAbsoluteLifetimeReached),
+        ),
+    }
+    sessionInstance := &stubSession{id: "session-123", isModified: true}
+
+    melodyRequest.Attributes().Set(requestAttributeSession, sessionInstance)
+
+    writeResponse(
+        sessionRuntime(),
+        melodyRequest,
+        writer,
+        TextResponse(nethttp.StatusOK, "handler body"),
+        sessionManager,
+        httpcontract.ForwardedHeadersPolicy{},
+        httpcontract.SessionCookiePolicy{Path: "/"},
+        0,
+        nil,
+    )
+
+    if 1 != sessionManager.saveCalled || true == writer.SessionPersisted() {
+        t.Fatalf("expected the refused save not marked persisted, got %d saves and persisted %t", sessionManager.saveCalled, writer.SessionPersisted())
+    }
+
+    httpResponse := netRecorder.Result()
+    if nethttp.StatusOK != httpResponse.StatusCode || 0 != len(httpResponse.Cookies()) {
+        t.Fatalf("expected the handler's response without a cookie, got %d %+v", httpResponse.StatusCode, httpResponse.Cookies())
+    }
+}
+
 func TestWriteResponse_ASaveOutageAnswersServiceUnavailableWithoutACookie(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
     netRequest.RemoteAddr = "127.0.0.1:1234"
@@ -3528,5 +3570,55 @@ func TestWriteResponse_AnOwnTtlPastTheCeilingCarriesTheCeiling(t *testing.T) {
     cookie := writeResponseOverSessionManager(t, sessionManager, sessionInstance, false)
     if nil == cookie || int(SessionCookieMaxAgeCeiling/time.Second) != cookie.MaxAge {
         t.Fatalf("expected the cookie's Max-Age capped at the ceiling, got %+v", cookie)
+    }
+}
+
+func TestWriteResponse_AnOwnTtlCookieCarriesWhatIsLeftOfTheAbsoluteLifetime(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, MaxSessionTtl: bound.Of(720 * time.Hour), AbsoluteLifetime: bound.Of(720 * time.Hour)})
+
+    signedIn, mintErr := sessionManager.NewSession(newTestRuntime())
+    if nil != mintErr {
+        t.Fatalf("unexpected mint error: %v", mintErr)
+    }
+
+    if ttlErr := sessionManager.SetSessionTtl(signedIn, bound.Of(720*time.Hour)); nil != ttlErr {
+        t.Fatalf("unexpected ttl error: %v", ttlErr)
+    }
+
+    if admitErr := sessionManager.AdmitSession(newTestRuntime(), signedIn, "account-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    frozenClock.Advance(29 * 24 * time.Hour)
+
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            sessionInstance, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            sessionInstance.Set("cart", "one line")
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionManager(sessionManager))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/page", nil)
+    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: signedIn.Id()})
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, request)
+
+    cookies := recorder.Result().Cookies()
+    if 1 != len(cookies) || signedIn.Id() != cookies[0].Value || 86400 != cookies[0].MaxAge {
+        t.Fatalf("expected the cookie to carry the day left of the absolute lifetime, got %+v", cookies)
     }
 }

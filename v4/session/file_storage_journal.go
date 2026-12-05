@@ -128,12 +128,12 @@ func openSessionJournal(path string, snapshotDigest string, sessionById map[stri
 /* a kill mid-append leaves a line without its newline or one that does not decode: the replay cuts there */
 func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById map[string]fileSessionEntry) (sessionJournalReplay, error) {
     if _, seekErr := journal.Seek(0, io.SeekStart); nil != seekErr {
-        return sessionJournalReplay{}, exception.NewError("failed to seek session storage journal", nil, seekErr)
+        return sessionJournalReplay{}, exception.NewError("failed to seek session storage journal", nil, exception.MarkInfrastructureFailure(seekErr))
     }
 
     content, readErr := io.ReadAll(journal)
     if nil != readErr {
-        return sessionJournalReplay{}, exception.NewError("failed to read session storage journal", nil, readErr)
+        return sessionJournalReplay{}, exception.NewError("failed to read session storage journal", nil, exception.MarkInfrastructureFailure(readErr))
     }
 
     headerEnd := bytes.IndexByte(content, '\n')
@@ -186,11 +186,11 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
     replay.tailCut = true
 
     if truncateErr := journal.Truncate(int64(validLength)); nil != truncateErr {
-        return sessionJournalReplay{}, exception.NewError("failed to cut the torn tail of the session storage journal", nil, truncateErr)
+        return sessionJournalReplay{}, exception.NewError("failed to cut the torn tail of the session storage journal", nil, exception.MarkInfrastructureFailure(truncateErr))
     }
 
     if syncErr := journal.Sync(); nil != syncErr {
-        return sessionJournalReplay{}, exception.NewError("failed to sync the session storage journal after cutting its torn tail", nil, syncErr)
+        return sessionJournalReplay{}, exception.NewError("failed to sync the session storage journal after cutting its torn tail", nil, exception.MarkInfrastructureFailure(syncErr))
     }
 
     return replay, nil
@@ -293,13 +293,13 @@ func (instance *FileStorage) appendJournalRecordLocked(record sessionJournalReco
 
 func (instance *FileStorage) writeJournalRecordLocked(encoded []byte) error {
     if _, writeErr := instance.journal.WriteAt(encoded, instance.journalSize); nil != writeErr {
-        return exception.NewError("failed to write session storage journal record", nil, writeErr)
+        return exception.NewError("failed to write session storage journal record", nil, exception.MarkInfrastructureFailure(writeErr))
     }
 
     instance.reachJournalPoint(journalPointRecordWritten)
 
     if syncErr := instance.journal.Sync(); nil != syncErr {
-        return exception.NewError("failed to sync session storage journal record", nil, syncErr)
+        return exception.NewError("failed to sync session storage journal record", nil, exception.MarkInfrastructureFailure(syncErr))
     }
 
     instance.reachJournalPoint(journalPointRecordSynced)

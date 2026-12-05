@@ -75,6 +75,7 @@ Keys and parameters are two tables. A key is not a parameter: `Get("MELODY_HTTP_
 | `MELODY_HTTP_SESSION_TOUCH_INTERVAL`      | `kernel.http.session_touch_interval`      | `""` (half the session ttl)                        |
 | `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT`     | `kernel.http.session_max_per_account`     | `10`                                               |
 | `MELODY_HTTP_SESSION_MAX_TTL`             | `kernel.http.session_max_ttl`             | `""` (the session ttl)                             |
+| `MELODY_HTTP_SESSION_ABSOLUTE_LIFETIME`   | `kernel.http.session_absolute_lifetime`   | `unlimited`                                        |
 | `MELODY_HTTP_SHUTDOWN_TIMEOUT`            | `kernel.http.shutdown_timeout`            | `""` (the application's, then `5s`)                |
 | `MELODY_TEARDOWN_TIMEOUT`                 | `kernel.teardown_timeout`                 | `""` (the application's, then `10s`)               |
 | `MELODY_SCOPE_TEARDOWN_TIMEOUT`           | `kernel.scope_teardown_timeout`           | `""` (the application's, then `3s`)                |
@@ -285,6 +286,16 @@ The longest lifetime one session may be given of its own, a "remember me" sign-i
 | `MELODY_HTTP_SESSION_MAX_TTL` | `kernel.http.session_max_ttl` | `""` (the session ttl) |
 
 The value is a Go duration string of at least one second, or `unlimited`. The boot is refused, naming both keys, for a maximum below `MELODY_HTTP_SESSION_TTL` and for a bounded maximum beside `MELODY_HTTP_SESSION_TTL=unlimited`.
+
+### Session absolute lifetime
+
+How long after its sign-in a session ends, whatever its ttl, its own ttl or its touches. Read through [`HttpConfiguration.SessionAbsoluteLifetime()`](../../config/contract/http.go), unlimited by default, and handed to the framework-wired manager as `ManagerConfig.AbsoluteLifetime` (see [SESSION.md](SESSION.md#absolute-lifetime)). A protection off by default: setting the key turns it on.
+
+| Environment key                         | Parameter name                          | Default     |
+|-----------------------------------------|-----------------------------------------|-------------|
+| `MELODY_HTTP_SESSION_ABSOLUTE_LIFETIME` | `kernel.http.session_absolute_lifetime` | `unlimited` |
+
+The value is a Go duration string of at least one second, or `unlimited`. The boot is refused, naming both keys, for a set `MELODY_HTTP_SESSION_MAX_TTL` above a bounded lifetime, `unlimited` included; a lifetime below `MELODY_HTTP_SESSION_TTL` is admitted, since the ttl bounds every session's idle time and the lifetime the signed-in ones from their sign-in.
 
 ### Http shutdown timeout
 

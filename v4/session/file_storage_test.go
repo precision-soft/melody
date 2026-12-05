@@ -2326,3 +2326,68 @@ func TestFileStorage_Admit_RestoresTheEntryTheOrderAndTheEvictedWhenTheFlushFail
         t.Fatal("expected the session the failed admission would have evicted restored")
     }
 }
+
+func TestFileStorage_AFailedSnapshotReplaceIsAnInfrastructureFailure(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    storage, storageErr := NewFileStorage(path, FileStorageConfig{JournalDisabled: true})
+    if nil != storageErr {
+        t.Fatalf("unexpected storage error: %v", storageErr)
+    }
+    defer storage.CloseWithContext(context.Background())
+
+    if removeErr := os.Remove(path); nil != removeErr && false == os.IsNotExist(removeErr) {
+        t.Fatalf("unexpected remove error: %v", removeErr)
+    }
+
+    if mkdirErr := os.MkdirAll(filepath.Join(path, "occupied"), 0o700); nil != mkdirErr {
+        t.Fatalf("unexpected mkdir error: %v", mkdirErr)
+    }
+
+    saveErr := storage.Save(sessionRuntime(), "refused", map[string]any{"k": "v"}, bound.Of(time.Hour))
+    if nil == saveErr || false == exception.IsInfrastructureFailure(saveErr) {
+        t.Fatalf("expected the failed snapshot replace marked as an infrastructure failure, got %v", saveErr)
+    }
+}
+
+func TestFileStorage_AFullStorageAnswersErrStorageFullMarked(t *testing.T) {
+    storage, storageErr := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{MaxSessions: bound.Of(1)})
+    if nil != storageErr {
+        t.Fatalf("unexpected storage error: %v", storageErr)
+    }
+    defer storage.CloseWithContext(context.Background())
+
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour))
+    if false == exception.ChainIs(saveErr, ErrStorageFull) || false == exception.IsInfrastructureFailure(saveErr) {
+        t.Fatalf("expected ErrStorageFull marked as an infrastructure failure, got %v", saveErr)
+    }
+}
+
+func TestFileStorage_AFlushStepFailingAfterTheDocumentIsAnInfrastructureFailure(t *testing.T) {
+    flushErr := persistedDespiteFlushFailure("failed to sync session storage file", nil, errors.New("the disk did not answer"))
+    if false == exception.IsInfrastructureFailure(flushErr) || false == exception.ChainIs(flushErr, errSessionStoragePersistedDespiteFlushFailure) {
+        t.Fatalf("expected the flush failure marked and naming the persisted document, got %v", flushErr)
+    }
+}
+
+func TestFileStorage_AFailedInPlaceWriteIsAnInfrastructureFailure(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+    if writeErr := os.WriteFile(path, []byte("{}"), 0o600); nil != writeErr {
+        t.Fatalf("unexpected write error: %v", writeErr)
+    }
+
+    readOnly, openErr := os.Open(path)
+    if nil != openErr {
+        t.Fatalf("unexpected open error: %v", openErr)
+    }
+    defer readOnly.Close()
+
+    inPlaceErr := writeSessionFileInPlace(readOnly, map[string]fileSessionEntry{})
+    if nil == inPlaceErr || false == exception.IsInfrastructureFailure(inPlaceErr) {
+        t.Fatalf("expected the failed in-place write marked as an infrastructure failure, got %v", inPlaceErr)
+    }
+}

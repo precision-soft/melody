@@ -150,7 +150,11 @@ if account then
     leaveIndex(ARGV[2] .. account, account, ARGV[1], ARGV[5], previous)
 end
 if ARGV[4] ~= "0" then
-    redis.call("set", KEYS[2], ARGV[3], "PX", ARGV[4])
+    local cause = ARGV[3]
+    if redis.call("get", KEYS[2]) == "rotated" then
+        cause = "rotated"
+    end
+    redis.call("set", KEYS[2], cause, "PX", ARGV[4])
 end
 return 1
 `)
@@ -513,7 +517,7 @@ func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, 
     }
 }
 
-/* Delete fences the id for options.Retention: unlimited is refused, absent writes no fence. */
+/* Delete fences the id for options.Retention: unlimited is refused, absent writes no fence; a deletion of an id a rotation fenced keeps the rotation as the cause. */
 func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Delete"); nil != nilErr {
         return nilErr

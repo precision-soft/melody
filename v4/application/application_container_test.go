@@ -1898,12 +1898,14 @@ func TestApplication_WiresSlidingExpiryAndTheCapPerAccountFromTheEnvironment(t *
         t.Fatalf("expected the configured touch interval handed to the storage, got %v", storage.touchIntervals)
     }
 
-    if 1 != len(storage.admitOptions) {
-        t.Fatalf("expected one admission, got %+v", storage.admitOptions)
+    if 2 != len(storage.admitOptions) {
+        t.Fatalf("expected the sign-in's admission and the one the read recovers for an entry still stored pending, got %+v", storage.admitOptions)
     }
 
-    if limit, isSet := storage.admitOptions[0].Limit.Value(); false == isSet || 1 != limit {
-        t.Fatalf("expected the configured cap handed to the storage, got %+v", storage.admitOptions[0])
+    for _, admitOptions := range storage.admitOptions {
+        if limit, isSet := admitOptions.Limit.Value(); false == isSet || 1 != limit {
+            t.Fatalf("expected the configured cap handed to the storage, got %+v", admitOptions)
+        }
     }
 }
 
@@ -1997,5 +1999,33 @@ func TestApplication_WiresTheMaximumSessionTtlFromTheEnvironment(t *testing.T) {
 
     if setErr := manager.SetSessionTtl(remembered, bound.Of(721*time.Hour)); nil == setErr {
         t.Fatal("expected a ttl past the configured maximum refused")
+    }
+}
+
+func TestApplication_WiresTheAbsoluteLifetimeFromTheEnvironment(t *testing.T) {
+    applicationInstance := newSessionTestApplicationFromValues(t, map[string]string{
+        config.HttpSessionAbsoluteLifetimeKey: "8h",
+    })
+
+    applicationInstance.RegisterService(
+        session.ServiceSessionStorage,
+        func(resolver containercontract.Resolver) (sessioncontract.Storage, error) {
+            return session.NewInMemoryStorage(session.InMemoryStorageConfig{}), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    registerSessionCollaborators(applicationInstance)
+    applicationInstance.registerHttpSession()
+
+    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+
+    signedIn := mustSession(manager.NewSession(sessionRuntime()))
+    if admitErr := manager.AdmitSession(sessionRuntime(), signedIn, "account-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    if storedTtl, _ := signedIn.(*session.Session).StoredTtl().Value(); storedTtl > 8*time.Hour || storedTtl < 7*time.Hour {
+        t.Fatalf("expected the sign-in stored under the configured lifetime, got %s", storedTtl)
     }
 }

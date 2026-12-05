@@ -10,7 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
 )
 
-/* main runs the v4 library sections; a cleared backend variable skips the sections of that backend by name */
+/* a cleared backend variable skips that backend's sections */
 func main() {
     ran := 0
 
@@ -32,6 +32,10 @@ func main() {
 
     section("V4 SESSION TOMBSTONE")
     runSessionTombstoneCheck()
+    ran++
+
+    section("V4 SESSION ABSOLUTE LIFETIME")
+    runSessionAbsoluteLifetimeCheck()
     ran++
 
     if address := os.Getenv("REDIS_ADDRESS"); "" != address {

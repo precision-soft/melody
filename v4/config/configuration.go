@@ -135,13 +135,10 @@ type Configuration struct {
     kernel      *kernelConfiguration
     http        *httpConfiguration
 
-    /* the application's public base, read when the key is unset */
     httpPublicUrl string
 
-    /* the application's namespace, read when the key is unset */
     namespace string
 
-    /* the format versions the application declared, resolved with the kernel section */
     supportedFormatVersions []serializercontract.FormatVersion
 
     resolved bool
@@ -149,7 +146,6 @@ type Configuration struct {
     /* written and read under the write lock; the atomic is for lock-free readers, not the synchronization */
     serving atomic.Bool
 
-    /* the framework's keys and every declared one */
     declaredEnvironmentKeys       map[string]declaredEnvironmentKey
     declaredEnvironmentParameters map[string]string
 
@@ -367,7 +363,7 @@ func (instance *Configuration) MarkSecret(name string) bool {
     return true
 }
 
-/* a mark travels over two tables: a parameter to the parameters and keys reading it, a key to the parameters and keys reading it and the keys a .env value assembled from it; a match inside doubled-percent escaped text over-marks, which errs toward redacting more */
+/* a match inside doubled-percent escaped text over-marks, which errs toward redacting more */
 func (instance *Configuration) propagateSecretMarkLocked(markedName string) {
     instance.propagateSecretMarksLocked(liveSecretMarks{configuration: instance}, []string{markedName}, nil)
 }
@@ -799,7 +795,7 @@ func (instance *Configuration) buildKernelConfiguration() error {
     return nil
 }
 
-/* resolveNamespace answers the key when the deployment set it, the application's field otherwise and DefaultNamespace when both are empty; the field is judged even under a key, so a malformed one never waits for the key to go */
+/* the field is judged even under a key, so a malformed one never waits for the key to go */
 func (instance *Configuration) resolveNamespace() (string, error) {
     if "" != instance.namespace {
         if refusal := namespaceRefusal(instance.namespace, "field", "ApplicationConfig.Namespace"); nil != refusal {
@@ -940,6 +936,14 @@ func (instance *Configuration) buildHttpConfiguration() error {
     }
 
     if serverLimitErr = checkedSessionMaxTtl(serverLimits.sessionMaxTtl, sessionTtl); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
+    if serverLimits.sessionAbsoluteLifetime, serverLimitErr = checkedParameterLimit(instance.MustGet(KernelHttpSessionAbsoluteLifetime), HttpSessionAbsoluteLifetimeKey, SessionAbsoluteLifetimeRule()); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
+    if serverLimitErr = checkedSessionAbsoluteLifetime(serverLimits.sessionAbsoluteLifetime, serverLimits.sessionMaxTtl); nil != serverLimitErr {
         return serverLimitErr
     }
 

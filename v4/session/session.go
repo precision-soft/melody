@@ -4,6 +4,7 @@ import (
     "crypto/rand"
     "encoding/hex"
     "sync"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
@@ -26,6 +27,13 @@ type Session struct {
     admissionRecovered bool
     /* ttl is the manager's, persisted under SessionKeyTtl and never among the values; absent is the manager's Ttl */
     ttl bound.Duration
+    /* signedInAt is the manager's, persisted under SessionKeySignedInAt and never among the values */
+    signedInAt    time.Time
+    hasSignedInAt bool
+    storedTtl     bound.Duration
+    /* clampedUntil is the end a load under a lowered maximum gave the entry, so a touch never moves the expiry past it */
+    clampedUntil    time.Time
+    hasClampedUntil bool
 }
 
 /* Ttl answers the session's own lifetime, set through Manager.SetSessionTtl and carried by its saves, touches and rotations; absent when the session lives by the manager's Ttl. */
@@ -36,12 +44,58 @@ func (instance *Session) Ttl() bound.Duration {
     return instance.ttl
 }
 
+/* SignedInAt answers the instant AdmitSession recorded the session's account at, carried by its saves and rotations, and whether the session has one. */
+func (instance *Session) SignedInAt() (time.Time, bool) {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.signedInAt, instance.hasSignedInAt
+}
+
+/* StoredTtl answers the ttl the session's last save or touch through the manager stored it under, its own or the manager's cut to what is left of the absolute lifetime; absent before the first save or touch. */
+func (instance *Session) StoredTtl() bound.Duration {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.storedTtl
+}
+
+func (instance *Session) recordSignIn(signedInAt time.Time) {
+    instance.mutex.Lock()
+    instance.signedInAt = signedInAt
+    instance.hasSignedInAt = true
+    instance.mutex.Unlock()
+}
+
+func (instance *Session) clampEnd() (time.Time, bool) {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.clampedUntil, instance.hasClampedUntil
+}
+
+func (instance *Session) recordStoredTtl(ttl bound.Duration) {
+    instance.mutex.Lock()
+    instance.storedTtl = ttl
+    instance.mutex.Unlock()
+}
+
 /* recordTtl marks the session modified, so the save that follows persists the ttl */
 func (instance *Session) recordTtl(ttl bound.Duration) {
     instance.mutex.Lock()
     instance.ttl = ttl
     instance.modified = true
     instance.mutex.Unlock()
+}
+
+/* AdmissionOwed answers whether the session is one the manager loaded with an admission its request never completed, which a read that changes nothing settles through Manager.TouchSession; false for every other session, a decorator included. */
+func AdmissionOwed(sessionInstance sessioncontract.Session) bool {
+    concreteSession, isConcrete := sessionInstance.(*Session)
+    if false == isConcrete {
+        return false
+    }
+
+    return "" != concreteSession.accountOf() && true == concreteSession.recoversAdmission()
 }
 
 func (instance *Session) isMinted() bool {

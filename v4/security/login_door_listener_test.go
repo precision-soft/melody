@@ -10,6 +10,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
@@ -99,11 +100,12 @@ func (instance *doorLogoutHandler) Logout(
 }
 
 type doorAuthenticator struct {
-    calls       int
-    unsupported bool
-    token       securitycontract.Token
-    err         error
-    runtimes    []containercontract.Runtime
+    calls                     int
+    unsupported               bool
+    token                     securitycontract.Token
+    err                       error
+    runtimes                  []containercontract.Runtime
+    sessionIdAtAuthentication string
 }
 
 func (instance *doorAuthenticator) Supports(request httpcontract.Request) bool {
@@ -114,11 +116,17 @@ func (instance *doorAuthenticator) Authenticate(runtimeInstance containercontrac
     instance.calls++
     instance.runtimes = append(instance.runtimes, runtimeInstance)
 
+    if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
+        instance.sessionIdAtAuthentication = sessionInstance.Id()
+    }
+
     return instance.token, instance.err
 }
 
 type doorTokenSource struct {
-    token securitycontract.Token
+    token              securitycontract.Token
+    recordsSession     bool
+    sessionIdAtResolve string
 }
 
 func (instance *doorTokenSource) Name() string { return "door" }
@@ -126,6 +134,12 @@ func (instance *doorTokenSource) Name() string { return "door" }
 func (instance *doorTokenSource) Stateless() bool { return false }
 
 func (instance *doorTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    if true == instance.recordsSession {
+        if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
+            instance.sessionIdAtResolve = sessionInstance.Id()
+        }
+    }
+
     if nil != instance.token {
         return instance.token, nil
     }
@@ -287,8 +301,10 @@ func TestLoginDoor_AnotherFirewallsPathIsNotServed(t *testing.T) {
 func TestLoginDoor_WithoutAnAuthenticatorTheHandlerGetsTheSourcesTokenAndNoRotation(t *testing.T) {
     sourceToken := NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)
 
+    tokenSource := &doorTokenSource{token: sourceToken, recordsSession: true}
+
     fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
-        config.TokenSource = &doorTokenSource{token: sourceToken}
+        config.TokenSource = tokenSource
     })
 
     fixture.serve(t, nethttp.MethodPost, doorLoginPath, nil)
@@ -297,8 +313,8 @@ func TestLoginDoor_WithoutAnAuthenticatorTheHandlerGetsTheSourcesTokenAndNoRotat
         t.Fatalf("expected the source's token, got %q", fixture.login.input.Token.UserIdentifier())
     }
 
-    if "" != fixture.login.input.PreviousSessionId {
-        t.Fatalf("expected no rotation, got previous id %q", fixture.login.input.PreviousSessionId)
+    if "" == tokenSource.sessionIdAtResolve || tokenSource.sessionIdAtResolve != fixture.login.sessionWrittenTo {
+        t.Fatalf("expected the handler to write to the session id at the door, at the door %q, written %q", tokenSource.sessionIdAtResolve, fixture.login.sessionWrittenTo)
     }
 }
 
@@ -315,7 +331,7 @@ func TestLoginDoor_AnAuthenticatedRequestIsRotatedBeforeTheHandlerWrites(t *test
         t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
     }
 
-    previousId := fixture.login.input.PreviousSessionId
+    previousId := authenticator.sessionIdAtAuthentication
     if "" == previousId || previousId == fixture.login.sessionWrittenTo {
         t.Fatalf("expected the handler to write to a rotated id, previous %q, written %q", previousId, fixture.login.sessionWrittenTo)
     }
@@ -2110,7 +2126,6 @@ type concurrentRotationSessionManager struct {
     firstDeletes bool
 }
 
-/* the client's session was stored by an earlier visit, so both requests of the double submit read it */
 func (instance *concurrentRotationSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (sessioncontract.Session, error) {
     sessionInstance, sessionErr := instance.Manager.Session(runtimeInstance, sessionId)
     if nil != sessionErr || true == instance.seeded {
@@ -2133,7 +2148,6 @@ func (instance *concurrentRotationSessionManager) Session(runtimeInstance contai
     return instance.Manager.Session(runtimeInstance, sessionInstance.Id())
 }
 
-/* the first request of the double submit rotates its own copy, or a concurrent sign-out ends the session, before this one rotates */
 func (instance *concurrentRotationSessionManager) RegenerateSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (sessioncontract.Session, error) {
     if true == instance.firstDeletes {
         if deleteErr := instance.Manager.DeleteSession(runtimeInstance, sessionInstance.Id()); nil != deleteErr {
@@ -2365,8 +2379,74 @@ func TestSignIn_AnAdmissionOfASessionEndedConcurrentlyIsAnsweredAsAConflict(t *t
     }
 }
 
+func TestSignIn_AnUnmarkedAdmissionRefusalIsAnsweredAs500(t *testing.T) {
+    _, recorder, fixture := serveLoginOverAdmissionRecorder(t, exception.NewError("the storage refuses the value", nil, nil))
+
+    if nethttp.StatusInternalServerError != recorder.Code || "" != recorder.Header().Get("Retry-After") || 0 != *fixture.successes {
+        t.Fatalf("expected 500 without Retry-After and no login success, got %d %q: %s", recorder.Code, recorder.Header().Get("Retry-After"), recorder.Body.String())
+    }
+
+    if cookie := doorSessionCookie(recorder); nil != cookie && "" != cookie.Value && 0 <= cookie.MaxAge {
+        t.Fatalf("expected no signed-in cookie, got %+v", cookie)
+    }
+}
+
 func TestSessionAccount_TwoFirewallsNeverShareAnAccount(t *testing.T) {
     if SessionAccount("admin", "7") == SessionAccount("shop", "7") || "shop\x007" != SessionAccount("shop", "7") {
         t.Fatal("expected the firewall name to separate the accounts")
+    }
+}
+
+func TestLoginDoor_ASignInStartsTheAbsoluteLifetimeAndASecondOneRestartsIt(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
+    manager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+
+    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+        config.LoginAuthenticator = &doorAuthenticator{token: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}
+        config.LoginCsrfDisabled = true
+    })
+
+    signIn := func(cookie string) time.Time {
+        t.Helper()
+
+        serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
+        serviceContainer.MustOverrideProtectedInstance(session.ServiceSessionManager, manager, container.OverrideOptions{})
+
+        request := httptest.NewRequest(nethttp.MethodPost, doorLoginPath, strings.NewReader(""))
+        request.Header.Set("Accept", "application/json")
+        if "" != cookie {
+            request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: cookie})
+        }
+
+        recorder := httptest.NewRecorder()
+        fixture.kernel.httpKernel.ServeHttp(serviceContainer).ServeHTTP(recorder, request)
+
+        if nethttp.StatusOK != recorder.Code {
+            t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
+        }
+
+        signedIn, loadErr := manager.Session(newTestRuntime(), fixture.login.sessionWrittenTo)
+        if nil != loadErr || nil == signedIn {
+            t.Fatalf("expected the signed-in session stored, got %v, %v", signedIn, loadErr)
+        }
+
+        signedInAt, hasSignedInAt := signedIn.(*session.Session).SignedInAt()
+        if false == hasSignedInAt {
+            t.Fatal("expected the sign-in instant stored")
+        }
+
+        return signedInAt
+    }
+
+    if first := signIn(""); false == first.Equal(frozenClock.Now()) {
+        t.Fatalf("expected the first sign-in to start the lifetime, got %v", first)
+    }
+
+    firstId := fixture.login.sessionWrittenTo
+    frozenClock.Advance(time.Hour)
+
+    if second := signIn(firstId); false == second.Equal(frozenClock.Now()) || firstId == fixture.login.sessionWrittenTo {
+        t.Fatalf("expected the second sign-in to restart the lifetime on a rotated id, got %v", second)
     }
 }

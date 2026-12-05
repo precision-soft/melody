@@ -10,7 +10,7 @@ import (
 
 /* Manager is the door to the sessions of one storage: every operation but StorageTimeout and CloseWithContext takes the runtime it runs under first, a nil runtime, a typed nil and one carrying no context refused first, and a done context answers an error carrying it, marked with exception.MarkInfrastructureFailure. */
 type Manager interface {
-    /* Session answers the stored session, nil when the id names none; a storage outage is marked with exception.MarkInfrastructureFailure. */
+    /* Session answers the stored session, nil when the id names none; a storage error keeps the mark the storage gave it, a store that could not answer marked with exception.MarkInfrastructureFailure and a refusal unmarked. */
     Session(runtimeInstance containercontract.Runtime, sessionId string) (Session, error)
 
     /* NewSession answers a session under an id the storage does not hold. */
@@ -21,10 +21,10 @@ type Manager interface {
 
     DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error
 
-    /* TouchSession answers whether it moved the stored expiry; it writes nothing with sliding off, for a minted, modified, cleared or unavailable session, and for an id deleted or rotated away. */
+    /* TouchSession admits a session that owes its admission, sliding expiry on or off, and with sliding on moves the stored expiry, answering whether it moved it; it moves nothing with sliding off, for a minted, modified, cleared or unavailable session, for an id deleted or rotated away, and never past the session's absolute lifetime or the end a lowered maximum gave it at load. */
     TouchSession(runtimeInstance containercontract.Runtime, session Session) (bool, error)
 
-    /* SlidingExpiry answers whether TouchSession can write. */
+    /* SlidingExpiry answers whether TouchSession moves the stored expiry; the kernel calls TouchSession also for a session that owes its admission, session.AdmissionOwed. */
     SlidingExpiry() bool
 
     /* AdmitSession stores the session if it is minted or modified, records it under the account, and ends the account's oldest sessions past the manager's cap. */

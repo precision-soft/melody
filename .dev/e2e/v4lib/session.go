@@ -39,7 +39,6 @@ const (
     sessionProbeJoin    = "|"
 )
 
-/* sessionHarness is one kernel over one on-disk store, served on loopback */
 type sessionHarness struct {
     directory   string
     storagePath string
@@ -92,7 +91,6 @@ func (instance *sessionHarness) close() {
     _ = os.RemoveAll(instance.directory)
 }
 
-/* stored reads the manager's answer for an id, nil when none */
 func (instance *sessionHarness) stored(sessionId string) sessioncontract.Session {
     sessionInstance, sessionErr := instance.manager.Session(newRuntime(), sessionId)
     if nil != sessionErr {
@@ -102,7 +100,7 @@ func (instance *sessionHarness) stored(sessionId string) sessioncontract.Session
     return sessionInstance
 }
 
-/* fileHolds replays the store as the disk holds it: an id is live when the journal's last record for it is a save, or, with none there, when the snapshot holds it; the append-only journal keeps a delete record naming the id it removed */
+/* an id is live when the journal's last record for it is a save, else when the snapshot holds it */
 func (instance *sessionHarness) fileHolds(sessionId string) bool {
     snapshot, snapshotErr := os.ReadFile(instance.storagePath)
     if nil != snapshotErr && false == os.IsNotExist(snapshotErr) {
@@ -131,7 +129,7 @@ func (instance *sessionHarness) fileHolds(sessionId string) bool {
     return live
 }
 
-/* runSessionRotationCheck drives melodyhttp.RegenerateRequestSession through a real v4 kernel over an on-disk store with a cookie-jar client: the rotation changes the id, carries the values and advertises the new id; the old id is gone from the store and buys nothing; a rotation not republished on the request clears the client's cookie and stores neither id. In process, since no example door writes the session before the sign-in, so a fixation window cannot be opened from outside */
+/* in process: no example door writes the session before the sign-in, so a fixation window cannot be opened from outside */
 func runSessionRotationCheck() {
     harness := newSessionHarness("rotation")
     defer harness.close()
@@ -216,7 +214,7 @@ func runSessionRotationCheck() {
     pass("v4 session rotation (5) the logged-out client came back anonymous under a fresh id")
 }
 
-/* runSessionTombstoneCheck: two CONCURRENT requests on one session through one kernel and one on-disk store, a barrier fixing the interleaving: one loads the session, the other ends it, the first then saves. The save is refused under ErrSessionDeleted, the id never returns to disk, the client gets the handler's own response with an expiring cookie, and an id retired by a rotation is refused the same way. Mutation cannot reach this guard, since a check moved outside the critical section survives every sequential run */
+/* a barrier fixes the interleaving: a check moved outside the critical section survives every sequential run */
 func runSessionTombstoneCheck() {
     harness := newSessionHarness("tombstone")
     defer harness.close()
@@ -389,7 +387,6 @@ func jarSessionId(jar nethttp.CookieJar, serverUrl *url.URL) string {
     return ""
 }
 
-/* newSessionServiceContainer registers what the kernel resolves while it serves: the logger, the configuration, the session manager and the event dispatcher */
 func newSessionServiceContainer(manager sessioncontract.Manager, projectDirectory string) containercontract.Container {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
@@ -427,7 +424,6 @@ func (instance *staticEnvironmentSource) Load(ctx context.Context) (map[string]s
     return copied, nil
 }
 
-/* runSessionOwnTtlCheck drives http.SetRequestSessionTtl through a real v4 kernel over an on-disk store: a remembered session is stored with its own ttl, read back with it, and its cookie carries that ttl as Max-Age; a ttl past ManagerConfig.MaxSessionTtl is refused and a session on the manager's ttl keeps a cookie without Max-Age */
 func runSessionOwnTtlCheck() {
     rememberedTtl := 7 * 24 * time.Hour
 
@@ -483,4 +479,76 @@ func runSessionOwnTtlCheck() {
         fail("v4 session own ttl: a session on the manager's ttl wanted a browser-session cookie, got %v", cookie)
     }
     pass("v4 session own ttl (3) a session on the manager's ttl keeps a cookie without Max-Age")
+}
+
+func runSessionAbsoluteLifetimeCheck() {
+    lifetime := 8 * time.Hour
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+
+    directory, directoryErr := os.MkdirTemp("", "melody-e2e-v4-absolute-lifetime")
+    if nil != directoryErr {
+        fail("v4 session absolute lifetime: temporary directory: %v", directoryErr)
+    }
+
+    storage, storageErr := session.NewFileStorage(filepath.Join(directory, "sessions.json"), session.FileStorageConfig{Clock: frozenClock})
+    if nil != storageErr {
+        _ = os.RemoveAll(directory)
+        fail("v4 session absolute lifetime: file storage: %v", storageErr)
+    }
+
+    harness := &sessionHarness{
+        directory:   directory,
+        storagePath: filepath.Join(directory, "sessions.json"),
+        manager:     session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, OwnsStorage: true, AbsoluteLifetime: bound.Of(lifetime)}),
+        router:      melodyhttp.NewRouter(),
+    }
+    defer harness.close()
+
+    harness.handle("/sign-in", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        currentSession := requestSession(request)
+        currentSession.Set(sessionIdentityKey, sessionIdentity)
+
+        if admitErr := melodyhttp.AdmitRequestSession(request, sessionIdentity); nil != admitErr {
+            return nil, admitErr
+        }
+
+        return sessionProbeResponse(currentSession.Id()), nil
+    })
+    harness.handle("/read", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        currentSession := requestSession(request)
+
+        return sessionProbeResponse(currentSession.Id(), currentSession.String(sessionIdentityKey)), nil
+    })
+
+    server := harness.serve()
+    defer server.Close()
+
+    client := &nethttp.Client{Timeout: 10 * time.Second}
+
+    _, signInFields := sessionProbe(client, server.URL+"/sign-in", "", 1)
+    signedInId := signInFields[0]
+
+    signedIn, isConcrete := harness.stored(signedInId).(*session.Session)
+    if false == isConcrete {
+        fail("v4 session absolute lifetime: the signed-in session %q is not stored", signedInId)
+    }
+    if signedInAt, hasSignedInAt := signedIn.SignedInAt(); false == hasSignedInAt || false == signedInAt.Equal(frozenClock.Now()) {
+        fail("v4 session absolute lifetime: wanted the sign-in instant %v stored, got %v %t", frozenClock.Now(), signedInAt, hasSignedInAt)
+    }
+    pass("v4 session absolute lifetime (1) the sign-in stored its instant")
+
+    frozenClock.Advance(lifetime - time.Second)
+    if _, readFields := sessionProbe(client, server.URL+"/read", signedInId, 2); signedInId != readFields[0] || sessionIdentity != readFields[1] {
+        fail("v4 session absolute lifetime: a second before the end wanted %q carrying the identity, got %v", signedInId, readFields)
+    }
+    pass("v4 session absolute lifetime (2) a second before its end the session is read back signed in")
+
+    frozenClock.Advance(2 * time.Second)
+    if _, readFields := sessionProbe(client, server.URL+"/read", signedInId, 2); signedInId == readFields[0] || "" != readFields[1] {
+        fail("v4 session absolute lifetime: a second past the end wanted a fresh session without the identity, got %v", readFields)
+    }
+    if nil != harness.stored(signedInId) {
+        fail("v4 session absolute lifetime: the store still answers %q past its lifetime", signedInId)
+    }
+    pass("v4 session absolute lifetime (3) a second past its end the cookie meets a fresh session and the store holds the signed-in one no more")
 }
