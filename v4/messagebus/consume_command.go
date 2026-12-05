@@ -21,7 +21,6 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
@@ -283,7 +282,7 @@ func failureTransportOf(transportName string, transports map[string]messagebusco
     }
 
     transport, exists := transports[transportName]
-    if false == exists || true == internal.IsNilInterface(transport) {
+    if false == exists || true == exception.IsNil(transport) {
         return nil, exception.NewError(
             "the retry policy's failure transport names no registered transport",
             exceptioncontract.Context{
@@ -318,7 +317,7 @@ func (instance *consumeSession) consumeFrom(
         return receiveErr
     }
 
-    if true == internal.IsNilInterface(subscription) {
+    if true == exception.IsNil(subscription) {
         return exception.NewError("the transport answered no subscription", nil, nil)
     }
 
@@ -477,7 +476,7 @@ func (instance *consumeSession) consume(
 
     /* a message exhausted on the failure transport itself is not sent back to it: it would be received exhausted again, without end */
     if true == instance.consumesTheFailureTransport(transport) {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
+        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
             logger.Warning(
                 "the message is exhausted on the failure transport itself; it is discarded unless the transport dead-letters it",
                 nil,
@@ -491,7 +490,7 @@ func (instance *consumeSession) consume(
         return
     }
 
-    if false == internal.IsNilInterface(instance.failureTransport) {
+    if false == exception.IsNil(instance.failureTransport) {
         /* the replay from the failure transport starts a fresh retry budget, not the one this transport spent */
         routed := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay)
         if sendErr := instance.failureTransport.Send(runtimeInstance, routed); nil != sendErr {
@@ -526,7 +525,7 @@ func (instance *consumeSession) consume(
         return
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
+    if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
         logger.Warning(
             "no failure transport configured; the exhausted message is discarded unless the transport dead-letters it",
             nil,
@@ -549,7 +548,7 @@ func (instance *consumeSession) consumesTheFailureTransport(transport messagebus
 
 /* isSameTransport reports two transports that are one pointer; a transport of another kind is never read as the same. */
 func isSameTransport(first messagebuscontract.Transport, second messagebuscontract.Transport) bool {
-    if true == internal.IsNilInterface(first) || true == internal.IsNilInterface(second) {
+    if true == exception.IsNil(first) || true == exception.IsNil(second) {
         return false
     }
 
@@ -588,7 +587,7 @@ func (instance *consumeSession) messageRuntime(
 
     closeScope := func() {
         scopeCloseErr := messageScope.CloseWithContext(context.Background())
-        if nil != scopeCloseErr && false == internal.IsNilInterface(baseLogger) {
+        if nil != scopeCloseErr && false == exception.IsNil(baseLogger) {
             baseLogger.Error(
                 "failed to close message scope",
                 exception.LogContext(scopeCloseErr, exception.LogContextOptions{}),
@@ -596,7 +595,7 @@ func (instance *consumeSession) messageRuntime(
         }
     }
 
-    if false == internal.IsNilInterface(baseLogger) {
+    if false == exception.IsNil(baseLogger) {
         messageId, hasMessageId := MessageId(envelopeInstance)
         if false == hasMessageId || "" == messageId {
             messageId = "-"
@@ -673,7 +672,7 @@ func (instance *consumeSession) logError(
     err error,
 ) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         /* these records include the only trace of a recovered panic outside the handler, so a runtime without a logger falls back rather than dropping them */
         logger = logging.EmergencyLogger()
     }

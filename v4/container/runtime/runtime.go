@@ -8,7 +8,6 @@ import (
     "github.com/precision-soft/melody/v4/container/internal/runtimeseam"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* NewRequest builds the runtime of one http request and binds KindRequest to its scope; a scope bound to another kind panics. */
@@ -23,11 +22,11 @@ func NewRun(ctx context.Context, scope containercontract.Scope) containercontrac
 
 /* NewChildRun opens a new scope of the container behind the parent's scope and builds a run runtime over it: the runtime of one message delivery or one cron tick. The caller closes the child through child.Scope().CloseWithContext(closeContext). A nil parent or context, a boot parent, a parent whose scope is closed, or whose scope is not the container's own, answers an error. */
 func NewChildRun(parent containercontract.Runtime, ctx context.Context) (containercontract.Runtime, error) {
-    if true == internal.IsNilInterface(parent) {
+    if true == exception.IsNil(parent) {
         return nil, exception.NewError("parent runtime may not be nil on child run", exceptioncontract.Context{"argument": "parent"}, nil)
     }
 
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         return nil, exception.NewError("context may not be nil on child run", exceptioncontract.Context{"argument": "ctx"}, nil)
     }
 
@@ -58,13 +57,13 @@ func NewChildRun(parent containercontract.Runtime, ctx context.Context) (contain
 
 /* NewBoot opens the runtime of the application's boot over a boot scope of the container: finish closes the scope, then ends the context with ErrBootFinished as its cause, and answers the close's error; a second finish answers nil. */
 func NewBoot(ctx context.Context, serviceContainer containercontract.Container) (containercontract.Runtime, func() error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         exception.Panic(
             exception.NewError("context may not be nil on runtime", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(serviceContainer) {
+    if true == exception.IsNil(serviceContainer) {
         exception.Panic(
             exception.NewError("container may not be nil on boot runtime", nil, nil),
         )
@@ -90,7 +89,7 @@ func NewBoot(ctx context.Context, serviceContainer containercontract.Container) 
 
 /* WithContext answers the same runtime over another context: the kind and the scope are kept. */
 func WithContext(runtimeInstance containercontract.Runtime, ctx context.Context) containercontract.Runtime {
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         exception.Panic(
             exception.NewError("runtime may not be nil on with context", nil, nil),
         )
@@ -115,13 +114,13 @@ func newBoundRuntime(ctx context.Context, scope containercontract.Scope, kind co
 }
 
 func newRuntime(ctx context.Context, scope containercontract.Scope, kind containercontract.Kind) containercontract.Runtime {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         exception.Panic(
             exception.NewError("context may not be nil on runtime", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(scope) {
+    if true == exception.IsNil(scope) {
         exception.Panic(
             exception.NewError("scope may not be nil on runtime", nil, nil),
         )

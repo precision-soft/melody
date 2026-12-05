@@ -12,7 +12,6 @@ import (
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -62,7 +61,7 @@ func NewHmacEnvelopeSigner(
         exception.Panic(exception.NewError("hmac signer application is empty", map[string]any{"argument": "application"}, nil))
     }
 
-    if true == internal.IsNilInterface(secrets) {
+    if true == exception.IsNil(secrets) {
         exception.Panic(exception.NewError("hmac signer secrets provider is nil", map[string]any{"argument": "secrets"}, nil))
     }
 

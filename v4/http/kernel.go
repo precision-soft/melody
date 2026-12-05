@@ -782,7 +782,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         finalHandlerErr = normalizeBodyLimitError(finalHandlerErr, melodyRequest.MaxBodyBytes())
 
         /* the request keeps the failure, so a reader that dropped it is journaled; the response stands */
-        if formErr := melodyRequest.failedForm(); nil == finalHandlerErr && nil != formErr && false == internal.IsNilInterface(response) && 200 <= response.StatusCode() && 300 > response.StatusCode() {
+        if formErr := melodyRequest.failedForm(); nil == finalHandlerErr && nil != formErr && false == exception.IsNil(response) && 200 <= response.StatusCode() && 300 > response.StatusCode() {
             requestLogger.Warning(
                 "a handler answered over a request form that failed to parse",
                 exception.LogContext(
@@ -813,7 +813,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         }
 
         /* a nil response becomes an empty 204, so kernel.response listeners decorate it too */
-        if true == internal.IsNilInterface(response) {
+        if true == exception.IsNil(response) {
             response = EmptyResponse(nethttp.StatusNoContent)
         }
 
@@ -922,7 +922,7 @@ func (instance *Kernel) dispatchGuarded(
         closedResponses := warnAfterFailureWrites(requestLogger, door.takeAfterFailureWrites(), afterFailureVerdict{refusedBy: afterFailureRefusedByExit})
 
         abandoned := exitAbandoned()
-        if false == internal.IsNilInterface(abandoned) && false == slices.Contains(closedResponses, abandoned) {
+        if false == exception.IsNil(abandoned) && false == slices.Contains(closedResponses, abandoned) {
             closeDiscardedResponseBody(abandoned, requestLogger)
         }
     }()
@@ -1106,7 +1106,7 @@ type loggedOccurrence struct {
 }
 
 func newLoggedOccurrence(err error) error {
-    if true == internal.IsNilInterface(err) {
+    if true == exception.IsNil(err) {
         return err
     }
 

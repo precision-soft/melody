@@ -15,7 +15,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
 )
@@ -351,7 +350,7 @@ func (instance *SmtpTransport) deliver(runtimeInstance containercontract.Runtime
 
     /* the message is accepted from here, so a later failure is only logged, never returned as an invitation to retry; a deadline that cannot be re-armed skips the quit and lets the deferred close drop the connection */
     if deadlineErr := instance.resetSessionDeadline(connection); nil != deadlineErr {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
+        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
             logger.Warning(
                 "smtp session deadline reset failed after the message was accepted; skipping quit",
                 exception.LogContext(deadlineErr, exception.LogContextOptions{Extra: map[string]any{"address": instance.address}}),
@@ -362,7 +361,7 @@ func (instance *SmtpTransport) deliver(runtimeInstance containercontract.Runtime
     }
 
     if quitErr := client.Quit(); nil != quitErr {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
+        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
             /* log-only, since the message is accepted, and the record carries the cause */
             logger.Warning(
                 "smtp quit failed after the message was accepted",

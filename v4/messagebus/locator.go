@@ -6,7 +6,6 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
@@ -27,7 +26,7 @@ func (instance *HandlerLocator) Register(messageType reflect.Type, handler messa
         exception.Panic(exception.NewError("message handler type is nil", nil, nil))
     }
 
-    if true == internal.IsNilInterface(handler) {
+    if true == exception.IsNil(handler) {
         exception.Panic(exception.NewError("message handler is nil", map[string]any{"messageType": messageType.String()}, nil))
     }
 
@@ -68,7 +67,7 @@ type functionHandler[T any] struct {
 
 func (instance *functionHandler[T]) Handle(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) error {
     var message any
-    if false == internal.IsNilInterface(envelope) {
+    if false == exception.IsNil(envelope) {
         message = envelope.Message()
     }
 

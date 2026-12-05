@@ -103,7 +103,7 @@ func NewHttpClient(config HttpClientConfig) (*HttpClient, error) {
         DisableKeepAlives:     transportConfig.DisableKeepAlives,
     }
 
-    if nil != config.Signer && true == internal.IsNilInterface(config.Signer) {
+    if nil != config.Signer && true == exception.IsNil(config.Signer) {
         return nil, exception.NewError(
             "the request signer is a typed nil",
             exceptioncontract.Context{
@@ -159,7 +159,7 @@ func decorateRoundTripper(transport *nethttp.Transport, decorators []RoundTrippe
         }
 
         decorated := decorator(roundTripper)
-        if true == internal.IsNilInterface(decorated) {
+        if true == exception.IsNil(decorated) {
             return nil, exception.NewError(
                 "http client round tripper decorator answered nil",
                 exceptioncontract.Context{

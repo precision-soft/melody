@@ -1,6 +1,7 @@
 package config
 
 import (
+    "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/security"
@@ -57,7 +58,7 @@ func roleHierarchyNotAppliedWarnings(firewalls []*security.CompiledFirewall) []B
     warnings := make([]BootWarning, 0)
 
     for _, firewall := range firewalls {
-        if nil == firewall || nil == firewall.RoleHierarchy() || true == internal.IsNilInterface(firewall.AccessDecisionManager()) {
+        if nil == firewall || nil == firewall.RoleHierarchy() || true == exception.IsNil(firewall.AccessDecisionManager()) {
             continue
         }
 
@@ -98,7 +99,7 @@ func attributeOutsideRolePrefixWarnings(firewalls []*security.CompiledFirewall) 
     warnings := make([]BootWarning, 0)
 
     for _, firewall := range firewalls {
-        if nil == firewall || nil == firewall.AccessControl() || true == internal.IsNilInterface(firewall.AccessDecisionManager()) {
+        if nil == firewall || nil == firewall.AccessControl() || true == exception.IsNil(firewall.AccessDecisionManager()) {
             continue
         }
 

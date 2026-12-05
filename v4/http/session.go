@@ -5,14 +5,13 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/session"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 /* RegenerateRequestSession rotates the id of the request's session, drops its csrf secret and publishes the rotated session on the request; write the authenticated identity to the session it returns. */
 func RegenerateRequestSession(request httpcontract.Request) (sessioncontract.Session, error) {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return nil, exception.NewError("request is nil in regenerate request session", nil, nil)
     }
 
@@ -69,7 +68,7 @@ func RegenerateRequestSession(request httpcontract.Request) (sessioncontract.Ses
 
 /* AdmitRequestSession records the request's session under the account and ends the account's oldest sessions past the manager's cap; an application that signs in by hand passes security.SessionAccount of the firewall and the identifier, the account the login door uses. */
 func AdmitRequestSession(request httpcontract.Request, account string) error {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return exception.NewError("request is nil in admit request session", nil, nil)
     }
 
@@ -116,7 +115,7 @@ func AdmitRequestSession(request httpcontract.Request, account string) error {
 
 /* SetRequestSessionTtl gives the request's session a lifetime of its own, a "remember me" sign-in, through the session manager's SetSessionTtl: persisted with it, carried across a rotation and written as the cookie's Max-Age; absent goes back to the manager's ttl, and a ttl past ManagerConfig.MaxSessionTtl is refused. It touches no storage: the response's save stores it. */
 func SetRequestSessionTtl(request httpcontract.Request, ttl bound.Duration) error {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return exception.NewError("request is nil in set request session ttl", nil, nil)
     }
 

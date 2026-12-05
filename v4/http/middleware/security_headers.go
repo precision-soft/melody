@@ -171,7 +171,7 @@ func (instance *SecurityHeaders) Apply(headers nethttp.Header, request httpcontr
     https := false
     disabledNames := []string(nil)
 
-    if false == internal.IsNilInterface(request) && false == internal.IsNilInterface(request.Attributes()) {
+    if false == exception.IsNil(request) && false == exception.IsNil(request.Attributes()) {
         if schemeValue, published := request.Attributes().Get(http.RequestAttributeScheme); true == published {
             scheme, _ := schemeValue.(string)
             https = true == strings.EqualFold("https", scheme)
@@ -215,7 +215,7 @@ func (instance *SecurityHeaders) Middleware() httpcontract.Middleware {
 
             response, nextErr := next(runtimeInstance, writer, request)
             /* a typed nil is handed on as nil, so the kernel answers its empty 204 */
-            if true == internal.IsNilInterface(response) {
+            if true == exception.IsNil(response) {
                 return nil, nextErr
             }
 

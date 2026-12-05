@@ -102,8 +102,8 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 return nil
             }
 
-            /* IsNilInterface and not `nil ==`: a nil pointer of a request type is a non-nil interface, and the path read below dereferences it */
-            if nil == requestEvent || true == internal.IsNilInterface(requestEvent.Request()) {
+            /* IsNil and not `nil ==`: a nil pointer of a request type is a non-nil interface, and the path read below dereferences it */
+            if nil == requestEvent || true == exception.IsNil(requestEvent.Request()) {
                 return nil
             }
 
@@ -211,8 +211,8 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
 
             token := securityContext.Token()
 
-            /* IsNilInterface: a typed nil token of the application's own type would read as an authenticated caller */
-            if true == internal.IsNilInterface(token) {
+            /* IsNil: a typed nil token of the application's own type would read as an authenticated caller */
+            if true == exception.IsNil(token) {
                 _, eventSecurityAuthorizationDeniedErr := eventDispatcher.DispatchName(
                     runtimeInstance,
                     securitycontract.EventSecurityAuthorizationDenied,
@@ -283,8 +283,8 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                     return eventSecurityAuthorizationDeniedErr
                 }
 
-                /* IsNilInterface: the entry point comes through NewCompiledFirewall unvalidated, and Start below dereferences it */
-                if false == internal.IsNilInterface(entryPoint) {
+                /* IsNil: the entry point comes through NewCompiledFirewall unvalidated, and Start below dereferences it */
+                if false == exception.IsNil(entryPoint) {
                     response, startErr := entryPoint.Start(runtimeInstance, requestEvent.Request())
                     if nil != startErr {
                         http.CloseDiscardedResponseBody(response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
@@ -294,8 +294,8 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                         return nil
                     }
 
-                    /* an entry point that produced no response falls through to the refusal below, since the kernel reads a nil response as "no decision"; IsNilInterface catches the typed nil SetResponse would normalize to nil */
-                    if false == internal.IsNilInterface(response) {
+                    /* an entry point that produced no response falls through to the refusal below, since the kernel reads a nil response as "no decision"; IsNil catches the typed nil SetResponse would normalize to nil */
+                    if false == exception.IsNil(response) {
                         requestEvent.SetResponse(response)
                         return nil
                     }
@@ -306,7 +306,7 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 return nil
             }
 
-            if true == internal.IsNilInterface(accessDecisionManager) {
+            if true == exception.IsNil(accessDecisionManager) {
                 requestEvent.Refuse(exception.NewError("security access decision manager is missing", nil, nil))
 
                 return nil
@@ -369,16 +369,16 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 return nil
             }
 
-            /* IsNilInterface: the handler comes through NewCompiledFirewall unvalidated, and Handle dereferences it on the refusal path */
-            if false == internal.IsNilInterface(accessDeniedHandler) {
+            /* IsNil: the handler comes through NewCompiledFirewall unvalidated, and Handle dereferences it on the refusal path */
+            if false == exception.IsNil(accessDeniedHandler) {
                 response, handlerErr := accessDeniedHandler.Handle(runtimeInstance, requestEvent.Request(), decisionErr)
-                /* IsNilInterface: SetResponse would normalize a typed nil response to nil and serve the denial as a grant; the nil-response branch below catches the same typed nil */
-                if nil == handlerErr && false == internal.IsNilInterface(response) {
+                /* IsNil: SetResponse would normalize a typed nil response to nil and serve the denial as a grant; the nil-response branch below catches the same typed nil */
+                if nil == handlerErr && false == exception.IsNil(response) {
                     requestEvent.SetResponse(response)
                     return nil
                 }
 
-                if nil == handlerErr && true == internal.IsNilInterface(response) {
+                if nil == handlerErr && true == exception.IsNil(response) {
                     decisionErr = exception.NewError(
                         "access denied handler returned nil response",
                         exceptioncontract.Context{

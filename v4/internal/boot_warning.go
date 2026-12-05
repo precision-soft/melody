@@ -1,6 +1,7 @@
 package internal
 
 import (
+    "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -82,7 +83,7 @@ type BootWarning struct {
 
 /* WriteBootWarning writes the warning at WARNING, its name added under BootWarningContextKey; a nil logger writes nothing */
 func WriteBootWarning(logger loggingcontract.Logger, warning BootWarning) {
-    if true == IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         return
     }
 

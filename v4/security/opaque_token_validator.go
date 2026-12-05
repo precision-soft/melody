@@ -3,12 +3,11 @@ package security
 import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 func NewOpaqueTokenValidator(store securitycontract.TokenStore) *OpaqueTokenValidator {
-    if true == internal.IsNilInterface(store) {
+    if true == exception.IsNil(store) {
         exception.Panic(exception.NewError("token store is nil", nil, nil))
     }
 

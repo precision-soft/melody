@@ -3,7 +3,6 @@ package output
 import (
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -34,7 +33,7 @@ func MergeFlags(
     seenFlagNames := map[string]bool{}
     for _, flag := range merged {
         /* read through the interface: a typed nil flag would pass a plain comparison, and the next line dereferences it */
-        if true == internal.IsNilInterface(flag) {
+        if true == exception.IsNil(flag) {
             exception.Panic(
                 exception.NewError("cli flag may not be nil in merge", nil, nil),
             )

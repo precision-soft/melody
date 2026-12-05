@@ -59,7 +59,7 @@ func ExposedRouteAttributes(zone string) map[string]any {
 
 /* RouteProtection answers the protections the matched route turned off, the zero value when it turned none off or no route matched. */
 func RouteProtection(request httpcontract.Request) httpcontract.RouteProtectionConfig {
-    if true == internal.IsNilInterface(request) || true == internal.IsNilInterface(request.Attributes()) {
+    if true == exception.IsNil(request) || true == exception.IsNil(request.Attributes()) {
         return httpcontract.RouteProtectionConfig{}
     }
 

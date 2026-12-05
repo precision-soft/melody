@@ -21,7 +21,6 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 )
 
@@ -518,7 +517,7 @@ type rateLimitSettings struct {
 }
 
 func resolveRateLimitConfig(limiter httpcontract.RateLimiter, config RateLimitConfig, refusalMessage string, door string) rateLimitSettings {
-    if true == internal.IsNilInterface(limiter) {
+    if true == exception.IsNil(limiter) {
         exception.Panic(
             exception.NewError(
                 refusalMessage,
@@ -596,7 +595,7 @@ func RateLimitMiddleware(limiter httpcontract.RateLimiter, config RateLimitConfi
                 }
 
                 /* a limit handler that answered neither response nor error still refused the request, as the listener door reads it */
-                if true == internal.IsNilInterface(response) {
+                if true == exception.IsNil(response) {
                     response = http.JsonErrorResponse(nethttp.StatusTooManyRequests, "too many requests")
                 }
 

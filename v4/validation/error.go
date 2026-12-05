@@ -8,7 +8,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
@@ -140,7 +139,7 @@ func IsRuleWiringErrorCode(code string) bool {
 /* HasRuleWiringError reports whether any member of the collection blames the declaration rather than the value. */
 func (instance ValidationErrors) HasRuleWiringError() bool {
     for _, validationError := range instance {
-        if true == internal.IsNilInterface(validationError) {
+        if true == exception.IsNil(validationError) {
             continue
         }
 
@@ -157,7 +156,7 @@ func (instance ValidationErrors) WithoutRuleWiringContext() ValidationErrors {
     projected := make(ValidationErrors, 0, len(instance))
 
     for _, validationError := range instance {
-        if true == internal.IsNilInterface(validationError) || false == IsRuleWiringErrorCode(validationError.Code()) {
+        if true == exception.IsNil(validationError) || false == IsRuleWiringErrorCode(validationError.Code()) {
             projected = append(projected, validationError)
 
             continue

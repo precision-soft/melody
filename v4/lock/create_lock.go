@@ -3,7 +3,6 @@ package lock
 import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
 
@@ -14,7 +13,7 @@ func CreateLock(locker lockcontract.Locker, name string, options lockcontract.Cr
         return nil, createErr
     }
 
-    if true == internal.IsNilInterface(createdLock) {
+    if true == exception.IsNil(createdLock) {
         return nil, exception.NewError(
             "the locker answered no lock",
             exceptioncontract.Context{

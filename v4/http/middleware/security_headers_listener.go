@@ -8,7 +8,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
-    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -39,7 +38,7 @@ func RegisterSecurityHeadersResponseListener(eventDispatcher eventcontract.Event
             }
 
             response := responseEvent.Response()
-            if true == internal.IsNilInterface(response) {
+            if true == exception.IsNil(response) {
                 return nil
             }
 

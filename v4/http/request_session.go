@@ -62,7 +62,7 @@ func storageCallRuntime(requestRuntime containercontract.Runtime, manager sessio
 
 /* an absent runtime reads as a context that never ends, so the classification of its refusal names no bound */
 func contextOfRuntime(runtimeInstance containercontract.Runtime) context.Context {
-    if true == internal.IsNilInterface(runtimeInstance) || true == internal.IsNilInterface(runtimeInstance.Context()) {
+    if true == exception.IsNil(runtimeInstance) || true == exception.IsNil(runtimeInstance.Context()) {
         return context.Background()
     }
 
@@ -135,22 +135,22 @@ func (instance *requestSession) load() (sessioncontract.Session, error) {
     }
 
     /* a replaceable manager may answer a typed-nil session or a typed-nil error, which a bare comparison misreads */
-    if true == internal.IsNilInterface(loadErr) && true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(loadErr) && true == exception.IsNil(sessionInstance) {
         sessionInstance, loadErr = instance.manager.NewSession(loadRuntime)
     }
 
-    if false == internal.IsNilInterface(loadErr) {
+    if false == exception.IsNil(loadErr) {
         loadErr = namedStorageBound(contextOfRuntime(instance.requestRuntime), contextOfRuntime(loadRuntime), loadErr)
     }
 
-    if false == internal.IsNilInterface(loadErr) {
+    if false == exception.IsNil(loadErr) {
         /* a session answered beside an error is half made and neither served nor persisted */
         sessionInstance = nil
 
         servedEmpty := true == instance.policy.EmptyOnOutage && true == exception.AnswersUnavailable(loadErr)
 
         /* without a logger the error is not marked logged, so its answerer files it */
-        if false == internal.IsNilInterface(instance.logger) {
+        if false == exception.IsNil(instance.logger) {
             if true == servedEmpty {
                 loadErr = recordOccurrence(
                     instance.logger,
@@ -179,7 +179,7 @@ func (instance *requestSession) load() (sessioncontract.Session, error) {
     } else {
         loadErr = nil
 
-        if true == internal.IsNilInterface(sessionInstance) {
+        if true == exception.IsNil(sessionInstance) {
             loadErr = exception.NewError("the session manager answered no session and no error", nil, nil)
             sessionInstance = nil
         }
@@ -222,7 +222,7 @@ func RequestSession(request httpcontract.Request) (sessioncontract.Session, erro
 
         return typed.load()
     case sessioncontract.Session:
-        if false == internal.IsNilInterface(typed) {
+        if false == exception.IsNil(typed) {
             return typed, nil
         }
     }
@@ -232,7 +232,7 @@ func RequestSession(request httpcontract.Request) (sessioncontract.Session, erro
 
 /* RequestCarriesSessionCookie answers whether the client presented the session cookie, under the name the kernel's SessionCookiePolicy gives it, whatever the storage holds under it; a request no kernel served is read under session.DefaultSessionCookieName. */
 func RequestCarriesSessionCookie(request httpcontract.Request) bool {
-    if true == internal.IsNilInterface(request) || nil == request.HttpRequest() {
+    if true == exception.IsNil(request) || nil == request.HttpRequest() {
         return false
     }
 
@@ -242,7 +242,7 @@ func RequestCarriesSessionCookie(request httpcontract.Request) bool {
 }
 
 func requestSessionCookieName(request httpcontract.Request) string {
-    if attributes := request.Attributes(); false == internal.IsNilInterface(attributes) {
+    if attributes := request.Attributes(); false == exception.IsNil(attributes) {
         if value, exists := attributes.Get(requestAttributeSessionCookieName); true == exists {
             if name, isName := value.(string); true == isName && "" != name {
                 return name
@@ -255,11 +255,11 @@ func requestSessionCookieName(request httpcontract.Request) string {
 
 /* SetRequestSession publishes a session on the request, saved and given its cookie by the response path; a nil session is refused. */
 func SetRequestSession(request httpcontract.Request, sessionInstance sessioncontract.Session) error {
-    if true == internal.IsNilInterface(request) || true == internal.IsNilInterface(request.Attributes()) {
+    if true == exception.IsNil(request) || true == exception.IsNil(request.Attributes()) {
         return exception.NewError("request is nil in set request session", nil, nil)
     }
 
-    if true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(sessionInstance) {
         return exception.NewError("session is nil in set request session", map[string]any{"argument": "sessionInstance"}, nil)
     }
 
@@ -282,7 +282,7 @@ func effectiveRequestSession(request httpcontract.Request) sessioncontract.Sessi
 
         return typed.loadedSession()
     case sessioncontract.Session:
-        if false == internal.IsNilInterface(typed) {
+        if false == exception.IsNil(typed) {
             return typed
         }
     }
@@ -291,12 +291,12 @@ func effectiveRequestSession(request httpcontract.Request) sessioncontract.Sessi
 }
 
 func requestSessionAttribute(request httpcontract.Request) (any, bool) {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return nil, false
     }
 
     attributes := request.Attributes()
-    if true == internal.IsNilInterface(attributes) {
+    if true == exception.IsNil(attributes) {
         return nil, false
     }
 

@@ -17,7 +17,6 @@ import (
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     httpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
-    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
@@ -591,7 +590,7 @@ func TestLogoutDoor_EndsTheSessionEvenWhenTheHandlerDidNot(t *testing.T) {
         t.Fatalf("expected the cookie expired, got %+v", cookie)
     }
 
-    if stored := mustSession(sessionManager.Session(sessionRuntime(), live.Id())); false == internal.IsNilInterface(stored) {
+    if stored := mustSession(sessionManager.Session(sessionRuntime(), live.Id())); false == exception.IsNil(stored) {
         t.Fatalf("expected the session gone, got %+v", stored)
     }
 
@@ -651,7 +650,7 @@ func TestLogoutDoor_AFailedSuccessListenerStillEndsTheSession(t *testing.T) {
         t.Fatalf("expected the error answer to keep the expired cookie, got %+v", cookie)
     }
 
-    if stored := mustSession(sessionManager.Session(sessionRuntime(), live.Id())); false == internal.IsNilInterface(stored) {
+    if stored := mustSession(sessionManager.Session(sessionRuntime(), live.Id())); false == exception.IsNil(stored) {
         t.Fatalf("expected the session gone, got %+v", stored)
     }
 }
@@ -1533,7 +1532,7 @@ func recordLogoutEvents(fixture *doorFixture, sessionManager sessioncontract.Man
         record.successes++
 
         stored, _ := sessionManager.Session(sessionRuntime(), sessionId)
-        record.storedAtSignal = append(record.storedAtSignal, false == internal.IsNilInterface(stored))
+        record.storedAtSignal = append(record.storedAtSignal, false == exception.IsNil(stored))
 
         return nil
     }, eventcontract.ListenerConfig{})
@@ -1675,7 +1674,7 @@ func TestLogoutDoor_A503ThenARetryRaisesOneSuccess(t *testing.T) {
         t.Fatalf("expected one success over the 503 and its retry, got %d successes and %d failures", record.successes, len(record.failures))
     }
 
-    if remaining := mustSession(stored.manager.Session(sessionRuntime(), stored.sessionId)); false == internal.IsNilInterface(remaining) {
+    if remaining := mustSession(stored.manager.Session(sessionRuntime(), stored.sessionId)); false == exception.IsNil(remaining) {
         t.Fatalf("expected the retry to remove the session, got %+v", remaining)
     }
 }

@@ -9,7 +9,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 )
 
@@ -126,7 +125,7 @@ func jsonHandlerError(
         return nil, responderErr
     }
 
-    if true == internal.IsNilInterface(response) {
+    if true == exception.IsNil(response) {
         return nil, refusalErr
     }
 

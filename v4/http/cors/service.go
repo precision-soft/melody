@@ -10,7 +10,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 type Service struct {
@@ -228,7 +227,7 @@ func (instance *Service) ExposeHeadersString() string { return instance.exposeHe
 /* OriginAllowed reads a scheme-less entry, "example.com" or "*.example.com", as admitting that host under any scheme, "http://" included; an entry that writes the scheme out has it compared. The frozen majors read entries identically. */
 func (instance *Service) OriginAllowed(request httpcontract.Request, origin string) bool {
     if nil != instance.allowOrigin {
-        if true == internal.IsNilInterface(request) {
+        if true == exception.IsNil(request) {
             exception.Panic(exception.NewError("cors.Service.OriginAllowed is handed no request", nil, nil))
         }
 
@@ -336,7 +335,7 @@ func (instance *Service) ApplyPreflightHeaders(origin string, headers nethttp.He
 }
 
 func (instance *Service) IsPreflight(request httpcontract.Request) bool {
-    if true == internal.IsNilInterface(request) || nil == request.HttpRequest() {
+    if true == exception.IsNil(request) || nil == request.HttpRequest() {
         return false
     }
 
@@ -348,7 +347,7 @@ func (instance *Service) IsPreflight(request httpcontract.Request) bool {
 }
 
 func (instance *Service) RequestOrigin(request httpcontract.Request) string {
-    if true == internal.IsNilInterface(request) || nil == request.HttpRequest() {
+    if true == exception.IsNil(request) || nil == request.HttpRequest() {
         return ""
     }
 

@@ -11,7 +11,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -314,7 +313,7 @@ func (instance *ServerSentEventHub) removeSubscriberLocked(subscriber *ServerSen
 
 /* SetBackplane installs the cross-node fan-out. A nil or typed-nil backplane is refused naming ClearBackplane, the clear under the caller's deadline. Installing a different backplane over a live one, or any backplane into a hub that has closed, is refused — re-installing the very one already installed changes nothing —: clear first, close what was taken out, then install. */
 func (instance *ServerSentEventHub) SetBackplane(backplane ServerSentEventBackplane) {
-    if true == internal.IsNilInterface(backplane) {
+    if true == exception.IsNil(backplane) {
         exception.Panic(
             exception.NewError(
                 "the server-sent event hub is handed a nil backplane",

@@ -422,7 +422,7 @@ func (instance *EventDispatcher) dispatchSafely(runtimeInstance containercontrac
         eventType := "-"
 
         /* the test reads through the interface, since a typed nil would dereference on Name() below, a second panic inside the recovery */
-        if false == internal.IsNilInterface(eventValue) {
+        if false == exception.IsNil(eventValue) {
             eventName = eventValue.Name()
 
             eventTypeValue := reflect.TypeOf(eventValue)
@@ -453,7 +453,7 @@ func (instance *EventDispatcher) dispatchSafely(runtimeInstance containercontrac
 }
 
 func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) (eventcontract.Event, error) {
-    if true == internal.IsNilInterface(eventValue) {
+    if true == exception.IsNil(eventValue) {
         exception.Panic(
             exception.NewError("event may not be nil", nil, nil),
         )
@@ -592,7 +592,7 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
                 }
 
                 afterFailureErr := func() error {
-                    if true == guards && false == internal.IsNilInterface(afterFailureGuard) {
+                    if true == guards && false == exception.IsNil(afterFailureGuard) {
                         leave := afterFailureGuard.EnterAfterFailureListener(eventseam.NewToken(), eventseam.AfterFailureListener{
                             EventName:        eventName,
                             ListenerName:     entryNameOf(entry),
@@ -716,7 +716,7 @@ func isEventPropagationStopped(eventValue eventcontract.Event) bool {
 
     stopper, isStopper := eventValue.Payload().(eventcontract.PropagationStopper)
 
-    return true == isStopper && false == internal.IsNilInterface(stopper) && true == stopper.IsPropagationStopped()
+    return true == isStopper && false == exception.IsNil(stopper) && true == stopper.IsPropagationStopped()
 }
 
 /* listenerNameOf answers the qualified function name of a listener, and the dash for one the runtime cannot name or for nil. It is called only where the name is used, since the reflection behind it runs per listener per dispatch. */
@@ -814,7 +814,7 @@ func (instance *EventDispatcher) callListenerSafely(
         /* an error-shaped panic value travels as the cause, so its context and chain reach the record; a typed nil reads as no cause */
         var panicCause error
         recoveredErr, isRecoveredError := recoveredValue.(error)
-        if true == isRecoveredError && false == internal.IsNilInterface(recoveredErr) {
+        if true == isRecoveredError && false == exception.IsNil(recoveredErr) {
             panicCause = recoveredErr
         }
 
@@ -836,7 +836,7 @@ func (instance *EventDispatcher) callListenerSafely(
     listenerErr := listener(runtimeInstance, listenerEvent)
 
     /* the test reads through the interface, since a typed-nil error from a listener reports success, and reading it as a failure would fail the request closed */
-    if true == internal.IsNilInterface(listenerErr) {
+    if true == exception.IsNil(listenerErr) {
         return nil
     }
 
@@ -868,12 +868,12 @@ func (instance *EventDispatcher) callListenerSafely(
 /* recoveredValueIsAlreadyLogged reads the mark at the depth MarkLogged writes it, as the returned-error path and the logging package's recover helpers do. */
 func recoveredValueIsAlreadyLogged(recoveredValue any) bool {
     recoveredErr, isError := recoveredValue.(error)
-    if true == isError && false == internal.IsNilInterface(recoveredErr) {
+    if true == isError && false == exception.IsNil(recoveredErr) {
         return exception.IsAlreadyLogged(recoveredErr)
     }
 
     alreadyLogged, ok := recoveredValue.(exceptioncontract.AlreadyLogged)
-    if false == ok || true == internal.IsNilInterface(alreadyLogged) {
+    if false == ok || true == exception.IsNil(alreadyLogged) {
         return false
     }
 
@@ -939,7 +939,7 @@ func requireEventSubscriber(
     subscriber eventcontract.EventSubscriber,
     action string,
 ) string {
-    if true == internal.IsNilInterface(subscriber) {
+    if true == exception.IsNil(subscriber) {
         exception.Panic(
             exception.NewError(
                 "event subscriber may not be nil",
@@ -1019,7 +1019,7 @@ func planSubscriberRegistrations(subscriber eventcontract.EventSubscriber) []pla
         }
 
         for index, subscribedEvent := range subscribedEventList {
-            if true == internal.IsNilInterface(subscribedEvent) {
+            if true == exception.IsNil(subscribedEvent) {
                 exception.Panic(
                     exception.NewError(
                         "subscribed event may not be nil",

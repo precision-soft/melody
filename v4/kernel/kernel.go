@@ -8,7 +8,6 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/kernelseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
@@ -28,31 +27,31 @@ func NewKernel(
         )
     }
 
-    if true == internal.IsNilInterface(applicationConfiguration) {
+    if true == exception.IsNil(applicationConfiguration) {
         exception.Panic(
             exception.NewError("application configuration is required for new kernel", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(serviceContainer) {
+    if true == exception.IsNil(serviceContainer) {
         exception.Panic(
             exception.NewError("service container is required for new kernel", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(httpRouter) {
+    if true == exception.IsNil(httpRouter) {
         exception.Panic(
             exception.NewError("http router is required for new kernel", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(eventDispatcher) {
+    if true == exception.IsNil(eventDispatcher) {
         exception.Panic(
             exception.NewError("event dispatcher is required for new kernel", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(clock) {
+    if true == exception.IsNil(clock) {
         exception.Panic(
             exception.NewError("clock is required for new kernel", nil, nil),
         )

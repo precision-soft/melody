@@ -13,7 +13,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 const NamespaceSeparator = ":"
@@ -35,7 +34,7 @@ type NamespacedBackend struct {
 
 /* NewNamespacedBackend refuses an empty namespace or one holding NamespaceSeparator, either of which would reach keys outside it, and one that leaves no byte for a key under the inner backend's limit; an inner backend answering a MaxKeyLength below 1 is refused as breaking the contract. */
 func NewNamespacedBackend(backend cachecontract.Backend, namespace string, config NamespacedBackendConfig) (*NamespacedBackend, error) {
-    if true == internal.IsNilInterface(backend) {
+    if true == exception.IsNil(backend) {
         return nil, exception.NewError(
             "cache backend is nil",
             exceptioncontract.Context{"argument": "backend"},

@@ -122,7 +122,7 @@ func (instance *PlainTextSerializer) Serialize(value any) (payload []byte, seria
 
 func (instance *PlainTextSerializer) Deserialize(payload []byte, target any) error {
     /* a typed-nil pointer target is refused as the untyped nil is, as the json serializer refuses it */
-    if true == internal.IsNilInterface(target) {
+    if true == exception.IsNil(target) {
         return exception.NewError("deserialize target is nil", nil, nil)
     }
 

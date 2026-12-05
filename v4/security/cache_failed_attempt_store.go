@@ -13,7 +13,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -120,7 +119,7 @@ func (instance *CacheFailedAttemptStore) Reset(runtimeInstance containercontract
 }
 
 func (instance *CacheFailedAttemptStore) cacheOf(runtimeInstance containercontract.Runtime) cachecontract.Cache {
-    if false == internal.IsNilInterface(instance.cache) {
+    if false == exception.IsNil(instance.cache) {
         return instance.cache
     }
 

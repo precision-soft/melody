@@ -7,14 +7,13 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 /* NewAuthenticatorManager tries the authenticators in order; a nil entry is refused by its index, and the caller's slice is copied. */
 func NewAuthenticatorManager(authenticators []securitycontract.Authenticator) *AuthenticatorManager {
     for index, authenticator := range authenticators {
-        if true == internal.IsNilInterface(authenticator) {
+        if true == exception.IsNil(authenticator) {
             exception.Panic(
                 exception.NewError(
                     fmt.Sprintf(
@@ -53,8 +52,8 @@ func (instance *AuthenticatorManager) Authenticate(runtimeInstance containercont
             return nil, true, err
         }
 
-        /* IsNilInterface: a typed nil token from the application's authenticator is how "no user" is written by hand, and it yields the anonymous token instead of reading as authenticated */
-        if true == internal.IsNilInterface(token) {
+        /* IsNil: a typed nil token from the application's authenticator is how "no user" is written by hand, and it yields the anonymous token instead of reading as authenticated */
+        if true == exception.IsNil(token) {
             return NewAnonymousToken(), true, nil
         }
 

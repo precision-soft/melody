@@ -25,7 +25,7 @@ func (instance *Application) registerModuleAtDepth(moduleInstance applicationcon
     instance.refuseModuleRegistrationDuringBoot()
 
     /* read through the interface: a typed nil passes a plain comparison and would fail later inside the module's own hook */
-    if true == internal.IsNilInterface(moduleInstance) {
+    if true == exception.IsNil(moduleInstance) {
         exception.Panic(
             exception.NewError("module instance may not be nil", nil, nil),
         )
@@ -99,7 +99,7 @@ func (instance *Application) RegisterModuleProvider(provider applicationcontract
     instance.refuseModuleRegistrationDuringBoot()
 
     /* read through the interface: a typed nil reaches the type assertion on the next line */
-    if true == internal.IsNilInterface(provider) {
+    if true == exception.IsNil(provider) {
         exception.Panic(
             exception.NewError("module provider may not be nil", nil, nil),
         )
@@ -210,7 +210,7 @@ func (instance *Application) bootModulesPostConfigurationResolve() {
             commands := cliModule.RegisterCliCommands(instance.kernel)
 
             for index, command := range commands {
-                if true == internal.IsNilInterface(command) {
+                if true == exception.IsNil(command) {
                     exception.Panic(exception.NewError(
                         "a module answered a nil cli command",
                         exceptioncontract.Context{"module": moduleInstance.Name(), "index": index},

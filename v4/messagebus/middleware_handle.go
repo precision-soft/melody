@@ -5,7 +5,6 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
@@ -21,7 +20,7 @@ func NewHandleMessageMiddleware(
     locator messagebuscontract.HandlerLocator,
     config HandleMiddlewareConfig,
 ) messagebuscontract.Middleware {
-    if true == internal.IsNilInterface(locator) {
+    if true == exception.IsNil(locator) {
         exception.Panic(exception.NewError("message handler locator is nil", nil, nil))
     }
 
@@ -75,7 +74,7 @@ func noHandler(
         )
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
+    if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
         logger.Warning(
             "no handler is registered for the message; it passes through unhandled",
             map[string]any{"type": messageType},

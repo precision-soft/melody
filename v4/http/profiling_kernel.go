@@ -5,8 +5,8 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
+    "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -27,7 +27,7 @@ func RegisterKernelHttpProfilerListener(eventDispatcher eventcontract.EventDispa
                 return nil
             }
 
-            if true == internal.IsNilInterface(responseEvent.Request()) {
+            if true == exception.IsNil(responseEvent.Request()) {
                 return nil
             }
 
@@ -40,7 +40,7 @@ func RegisterKernelHttpProfilerListener(eventDispatcher eventcontract.EventDispa
             routePattern := ""
 
             /* the application's attribute bag may be a typed nil, read through the interface as router_utility reads it */
-            if false == internal.IsNilInterface(responseEvent.Request().Attributes()) {
+            if false == exception.IsNil(responseEvent.Request().Attributes()) {
                 routeNameValue, exists := responseEvent.Request().Attributes().Get(RouteAttributeName)
                 if true == exists {
                     routeName, _ = routeNameValue.(string)

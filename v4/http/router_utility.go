@@ -354,7 +354,7 @@ func writeResponse(
     unavailableRetryAfter time.Duration,
     raiseCallbackError func(error) httpcontract.Response,
 ) httpcontract.Response {
-    if true == internal.IsNilInterface(response) {
+    if true == exception.IsNil(response) {
         response = &Response{
             statusCode: nethttp.StatusNoContent,
             headers:    make(nethttp.Header),
@@ -394,7 +394,7 @@ func writeResponse(
 
     var persistErr error
 
-    if false == sessionAlreadyPersisted && false == internal.IsNilInterface(sessionManager) && false == internal.IsNilInterface(sessionInstance) {
+    if false == sessionAlreadyPersisted && false == exception.IsNil(sessionManager) && false == exception.IsNil(sessionInstance) {
         sessionPersistFailed := false
 
         /* released by the defer too, so a panicking foreign door leaves no timer armed */
@@ -550,7 +550,7 @@ func writeResponse(
         logger := logging.LoggerFromRuntime(runtimeInstance)
         if nil != logger {
             writeLogContext := exceptioncontract.Context{}
-            if false == internal.IsNilInterface(request) && nil != request.HttpRequest() {
+            if false == exception.IsNil(request) && nil != request.HttpRequest() {
                 writeLogContext["method"] = internal.BoundDiagnosticText(request.HttpRequest().Method)
                 writeLogContext["path"] = internal.BoundDiagnosticText(request.HttpRequest().URL.Path)
             }
@@ -597,7 +597,7 @@ func isClientAbortWriteError(request httpcontract.Request, err error) bool {
         return true
     }
 
-    if true == internal.IsNilInterface(request) || nil == request.HttpRequest() {
+    if true == exception.IsNil(request) || nil == request.HttpRequest() {
         return false
     }
 
@@ -618,7 +618,7 @@ func sessionUnavailableResponse(runtimeInstance containercontract.Runtime, reque
 
 /* a call the kernel's own bound cut is an outage whatever the manager answered, so a bare deadline from a replaced manager still answers 503 */
 func classifySessionPersistenceFailure(persistenceRuntime containercontract.Runtime, err error) (error, bool) {
-    if false == internal.IsNilInterface(persistenceRuntime) && true == storageBoundExpired(persistenceRuntime.Context()) {
+    if false == exception.IsNil(persistenceRuntime) && true == storageBoundExpired(persistenceRuntime.Context()) {
         return exception.NewError(
             "the session storage call was cut by its bound",
             exceptioncontract.Context{"bound": session.StorageTimeoutRule().Name},
@@ -671,7 +671,7 @@ func sessionPersistenceRuntime(
 }
 
 func requestNamesSession(request httpcontract.Request, sessionCookiePolicy httpcontract.SessionCookiePolicy, sessionId string) bool {
-    if true == internal.IsNilInterface(request) || "" == sessionId {
+    if true == exception.IsNil(request) || "" == sessionId {
         return false
     }
 
@@ -796,7 +796,7 @@ func resolveSessionCookieSecure(
         return true
     }
 
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return false
     }
 
@@ -824,7 +824,7 @@ func logSessionPersistenceEvent(
         recordContext["sessionReference"] = sessionIdLogReference(sessionId)
     }
 
-    if false == internal.IsNilInterface(request) && nil != request.HttpRequest() {
+    if false == exception.IsNil(request) && nil != request.HttpRequest() {
         recordContext["method"] = internal.BoundDiagnosticText(request.HttpRequest().Method)
         recordContext["path"] = internal.BoundDiagnosticText(request.HttpRequest().URL.Path)
     }
@@ -839,7 +839,7 @@ func logSessionPersistenceEvent(
 }
 
 func markResponsePrivateForSessionCookie(response httpcontract.Response) {
-    if true == internal.IsNilInterface(response) {
+    if true == exception.IsNil(response) {
         return
     }
 
@@ -954,7 +954,7 @@ func CloseDiscardedResponseBody(response httpcontract.Response, options Discarde
 
 func closeDiscardedResponseBody(response httpcontract.Response, logger loggingcontract.Logger) {
     /* read through, not compared: a typed nil dereferenced inside the recovery defer would panic past recover */
-    if true == internal.IsNilInterface(response) {
+    if true == exception.IsNil(response) {
         return
     }
 

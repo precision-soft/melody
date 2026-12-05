@@ -19,7 +19,6 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* ContainerCommand describes the container it was built over: the application hands it its own at registration, since a runtime reaches no container. */
@@ -28,7 +27,7 @@ type ContainerCommand struct {
 }
 
 func NewContainerCommand(serviceContainer containercontract.Container) *ContainerCommand {
-    if true == internal.IsNilInterface(serviceContainer) {
+    if true == exception.IsNil(serviceContainer) {
         exception.Panic(
             exception.NewError("container may not be nil on the container command", nil, nil),
         )
@@ -88,7 +87,7 @@ func (instance *ContainerCommand) Run(
     envelope := output.NewEnvelope(meta)
 
     /* the zero value is constructible without a container; the refusal travels through the envelope, as debug:middleware's does */
-    if true == internal.IsNilInterface(instance.serviceContainer) {
+    if true == exception.IsNil(instance.serviceContainer) {
         envelope.SetError("debug.containerNil", "the container command was built without a container: build it with NewContainerCommand", output.ErrorConfig{})
         envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
 
@@ -922,7 +921,7 @@ func resolveServiceForLifetime(
     serviceName string,
     lifetime string,
 ) (any, error) {
-    if containercontract.ServiceLifetimeScoped == lifetime && false == internal.IsNilInterface(runScope) {
+    if containercontract.ServiceLifetimeScoped == lifetime && false == exception.IsNil(runScope) {
         return runScope.Get(ctx, serviceName)
     }
 

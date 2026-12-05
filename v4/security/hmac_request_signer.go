@@ -7,7 +7,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -50,7 +49,7 @@ func (instance *HmacRequestSigner) SignRequest(
             return httpclientcontract.SignedHeader{}, actorErr
         }
 
-        if false == internal.IsNilInterface(resolvedActor) {
+        if false == exception.IsNil(resolvedActor) {
             actor = resolvedActor
         }
     }

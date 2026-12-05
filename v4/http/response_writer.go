@@ -9,7 +9,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -21,7 +20,7 @@ func WriteToHttpResponseWriter(
     response httpcontract.Response,
 ) error {
     /* read through, not compared, so a typed-nil response is refused */
-    if true == internal.IsNilInterface(response) {
+    if true == exception.IsNil(response) {
         return nil
     }
 
@@ -33,7 +32,7 @@ func WriteToHttpResponseWriter(
     /* refused before any header is written: outside [200, 999] panics, and an informational status is not final */
     if false == isFinalStatusCode(statusCode) {
         var logger loggingcontract.Logger
-        if false == internal.IsNilInterface(runtimeInstance) {
+        if false == exception.IsNil(runtimeInstance) {
             logger = logging.LoggerFromRuntime(runtimeInstance)
         }
         closeDiscardedResponseBody(response, logger)
@@ -84,7 +83,7 @@ func WriteToHttpResponseWriter(
         }(closer)
     }
 
-    if false == internal.IsNilInterface(request) && nil != request.HttpRequest() && nethttp.MethodHead == request.HttpRequest().Method {
+    if false == exception.IsNil(request) && nil != request.HttpRequest() && nethttp.MethodHead == request.HttpRequest().Method {
         return nil
     }
 

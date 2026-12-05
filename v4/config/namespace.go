@@ -4,7 +4,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* DefaultNamespace is the application namespace when neither MELODY_NAMESPACE nor ApplicationConfig.Namespace names one, so every store name keeps its spelling of the third major. */
@@ -15,12 +14,12 @@ const namespaceMaximumLength = 32
 /* NamespaceFromRuntime answers the application namespace of the runtime's configuration, DefaultNamespace on any resolution failure, none registered, a closed scope or a wiring error alike, on a typed-nil configuration a foreign scope answers, or when its kernel configuration names none, so a component deriving a default name from the namespace never derives it from an empty one. */
 func NamespaceFromRuntime(runtimeInstance containercontract.Runtime) string {
     configuration, configurationErr := ConfigFromRuntime(runtimeInstance)
-    if nil != configurationErr || true == internal.IsNilInterface(configuration) {
+    if nil != configurationErr || true == exception.IsNil(configuration) {
         return DefaultNamespace
     }
 
     kernelConfiguration := configuration.Kernel()
-    if true == internal.IsNilInterface(kernelConfiguration) || "" == kernelConfiguration.Namespace() {
+    if true == exception.IsNil(kernelConfiguration) || "" == kernelConfiguration.Namespace() {
         return DefaultNamespace
     }
 

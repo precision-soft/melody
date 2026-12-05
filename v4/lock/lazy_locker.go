@@ -7,7 +7,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
 
@@ -61,7 +60,7 @@ func (instance *lazyLocker) resolveLocker(runtimeInstance containercontract.Runt
         return nil, resolveErr
     }
 
-    if true == internal.IsNilInterface(locker) {
+    if true == exception.IsNil(locker) {
         return nil, exception.NewError(
             "lazy locker resolved to nil",
             exceptioncontract.Context{

@@ -5,7 +5,6 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* RegisterScoped is Register for a service whose lifetime is one scope. It takes a ScopedRegistrar only, and the two registrar interfaces share no method, so a registration handed the wrong registrar does not compile. */
@@ -15,7 +14,7 @@ func RegisterScoped[T any](
     provider containercontract.Provider[T],
     options containercontract.RegisterOptions,
 ) error {
-    if true == internal.IsNilInterface(registrar) {
+    if true == exception.IsNil(registrar) {
         return exception.NewError(
             "scoped registrar is nil",
             nil,

@@ -277,7 +277,7 @@ func (instance *ReopenableFileWriter) watchReopenSignals() {
 
 /* CloseWithContext disarms the signal watcher before it surrenders the descriptor, in that order, so no signal reopens a file nobody owns, and is safe to call more than once. The disarm waits for the watcher, which may be inside a reopen on a stuck filesystem: the call stops waiting when the context ends first, answering the context's error, and the close goes on finishing in the background. */
 func (instance *ReopenableFileWriter) CloseWithContext(closeContext context.Context) error {
-    if true == internal.IsNilInterface(closeContext) {
+    if true == exception.IsNil(closeContext) {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "ReopenableFileWriter.CloseWithContext"}, nil)
     }
 

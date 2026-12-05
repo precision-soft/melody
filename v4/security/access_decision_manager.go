@@ -6,7 +6,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -250,8 +249,8 @@ func (instance *AccessDecisionManager) decideSingleAttribute(runtimeInstance con
 /* castVote: a 4xx is the voter's own refusal; a 5xx or no status is a decision that could not be made, marked */
 func castVote(runtimeInstance containercontract.Runtime, voter securitycontract.Voter, token securitycontract.Token, attribute string, subject any) (securitycontract.VoteResult, error) {
     result, err := voter.Vote(runtimeInstance, token, attribute, subject)
-    /* IsNilInterface: a typed nil error is no error, as the kernel reads it */
-    if true == internal.IsNilInterface(err) {
+    /* IsNil: a typed nil error is no error, as the kernel reads it */
+    if true == exception.IsNil(err) {
         return result, nil
     }
 
@@ -270,7 +269,7 @@ var _ securitycontract.AccessDecisionManager = (*AccessDecisionManager)(nil)
 
 func copyVoters(voters []securitycontract.Voter) []securitycontract.Voter {
     for index, voter := range voters {
-        if true == internal.IsNilInterface(voter) {
+        if true == exception.IsNil(voter) {
             exception.Panic(
                 exception.NewError(
                     "security voter is nil",

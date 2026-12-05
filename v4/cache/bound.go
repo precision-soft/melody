@@ -6,7 +6,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* Bound is a cache bound to one runtime: every door runs under it. It is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field: a service holds the cache and binds it at the top of each method. A call that needs another deadline binds again over runtime.WithContext. */
@@ -137,7 +136,7 @@ func (instance Bound) GetCounter(key string) (int64, bool, error) {
 
 /* a typed-nil Cache passes a plain comparison and panics on its first method call */
 func (instance Bound) refuseNilCache() error {
-    if true == internal.IsNilInterface(instance.cacheInstance) {
+    if true == exception.IsNil(instance.cacheInstance) {
         return exception.NewError("cache instance is nil", nil, nil)
     }
 

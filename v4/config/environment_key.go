@@ -65,7 +65,7 @@ func (instance *Configuration) DeclareEnvironmentKey(owner string, key configcon
         return exception.NewError("a default is declared for a secret environment key", context, nil)
     }
 
-    if false == internal.IsNilInterface(key.Rule) && false == templateCarriesConstruct(key.Default) {
+    if false == exception.IsNil(key.Rule) && false == templateCarriesConstruct(key.Default) {
         if ruleErr := key.Rule.Check(key.Default, key.Field); nil != ruleErr {
             return exception.NewError("a declared environment key's default is refused by its own rule", context, ruleErr)
         }
@@ -111,7 +111,7 @@ func (instance *Configuration) DeclareEnvironmentKey(owner string, key configcon
     if nil != instance.environment {
         line, isSet = instance.environment.Get(key.Key)
     }
-    speaksDefault := false == isSet || (false == internal.IsNilInterface(key.Rule) && "" == strings.TrimSpace(line))
+    speaksDefault := false == isSet || (false == exception.IsNil(key.Rule) && "" == strings.TrimSpace(line))
 
     template := environmentPlaceholder(key.Key)
     parameter := newParameter(key.Key, template, nil, speaksDefault)
@@ -280,7 +280,7 @@ func (instance *Configuration) CheckEnvironmentKeys() error {
     /* the rules run outside the lock, since a rule is its owner's code and may read the configuration */
     for index, key := range keys {
         declared := declarations[index]
-        if true == internal.IsNilInterface(declared.declaration.Rule) {
+        if true == exception.IsNil(declared.declaration.Rule) {
             continue
         }
 

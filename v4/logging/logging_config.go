@@ -4,7 +4,6 @@ import (
     "fmt"
 
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -41,7 +40,7 @@ func LoggingConfigurationFromModules(moduleConfigurations map[string]any) loggin
     }
 
     /* the typed nil is refused before the assertion, so the boot names the configuration registered wrong rather than service.logger */
-    if true == internal.IsNilInterface(raw) {
+    if true == exception.IsNil(raw) {
         actualType := "<nil>"
         if nil != raw {
             actualType = fmt.Sprintf("%T", raw)

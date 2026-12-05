@@ -11,14 +11,13 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* NewEventDispatcherAdapter wraps a dispatcher; a nil one is refused. */
 func NewEventDispatcherAdapter(
     eventDispatcher eventcontract.EventDispatcher,
 ) *EventDispatcherAdapter {
-    if true == internal.IsNilInterface(eventDispatcher) {
+    if true == exception.IsNil(eventDispatcher) {
         exception.Panic(
             exception.NewError("event dispatcher may not be nil", nil, nil),
         )

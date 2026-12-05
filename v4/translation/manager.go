@@ -6,7 +6,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     translationcontract "github.com/precision-soft/melody/v4/translation/contract"
 )
 
@@ -28,7 +27,7 @@ func NewManager(config ManagerConfig) *Manager {
     spellingByLocale := make(map[string]string)
     for _, catalog := range catalogs {
         /* a nil catalog is refused, since skipping it would build a translator answering raw ids for a whole locale */
-        if true == internal.IsNilInterface(catalog) {
+        if true == exception.IsNil(catalog) {
             exception.Panic(exception.NewError("translation catalog is nil", nil, nil))
         }
 

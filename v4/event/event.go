@@ -5,7 +5,6 @@ import (
 
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* NewEvent builds an event stamped with the instant its caller read; the dispatcher stamps one with its own clock's reading. */
@@ -25,7 +24,7 @@ func NewEvent(name string, payload any, timestamp time.Time) *Event {
 
 func NewEventFromEvent(event eventcontract.Event) *Event {
     /* the parameter is an interface, so a nil *Event passes a plain comparison and would dereference on the first accessor below */
-    if true == internal.IsNilInterface(event) {
+    if true == exception.IsNil(event) {
         exception.Panic(
             exception.NewError("event value may not be nil", nil, nil),
         )

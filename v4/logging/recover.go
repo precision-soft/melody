@@ -78,7 +78,7 @@ func LogOnRecover(
         err = newRecoveredPanicError(value)
 
     case error:
-        if true == internal.IsNilInterface(value) {
+        if true == exception.IsNil(value) {
             err = newRecoveredPanicError(value)
         } else {
             err = exception.NewError(
@@ -449,7 +449,7 @@ func resolveRecoveredExit(
         err = newRecoveredPanicError(value)
 
     case error:
-        if true == internal.IsNilInterface(value) {
+        if true == exception.IsNil(value) {
             err = newRecoveredPanicError(value)
         } else {
             err = exception.NewError(
@@ -470,7 +470,7 @@ func resolveRecoveredExit(
 
 /* writeExitCertificate writes the record that says the process is exiting and why, at emergency level, so it passes every threshold; the error travels in the context, since the record's subject is the exit. */
 func writeExitCertificate(logger loggingcontract.Logger, err *exception.Error, exitCode int) {
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         return
     }
 

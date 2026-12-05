@@ -139,7 +139,7 @@ func jsonErrorResponseFromPayload(statusCode int, message string, payload map[st
 
 /* joinedAcceptHeader joins every Accept line before parsing, as the success path does. */
 func joinedAcceptHeader(request httpcontract.Request) string {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return ""
     }
 
@@ -152,7 +152,7 @@ func joinedAcceptHeader(request httpcontract.Request) string {
 }
 
 func requestIdFromRequest(request httpcontract.Request) string {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return ""
     }
 

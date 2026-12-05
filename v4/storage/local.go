@@ -354,7 +354,7 @@ func removeEmptiedStorageDirectories(root *os.Root, directory string) {
 /* journalStorageDirectoryFlushFailure records an object persisted despite its directory flush failing, on the runtime's logger or the emergency logger when it has none */
 func journalStorageDirectoryFlushFailure(runtimeInstance containercontract.Runtime, key string, directory string, flushErr error) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 

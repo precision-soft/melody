@@ -8,7 +8,6 @@ import (
     melodyconfig "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -44,11 +43,11 @@ func NewExclusiveCommand(
     locker lockcontract.Locker,
     config ExclusiveCommandConfig,
 ) *ExclusiveCommand {
-    if true == internal.IsNilInterface(command) {
+    if true == exception.IsNil(command) {
         exception.Panic(exception.NewError("exclusive command is nil", nil, nil))
     }
 
-    if true == internal.IsNilInterface(locker) {
+    if true == exception.IsNil(locker) {
         exception.Panic(exception.NewError("exclusive command locker is nil", nil, nil))
     }
 
@@ -152,7 +151,7 @@ func (instance *ExclusiveCommand) Run(
 
     if false == ran {
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if false == internal.IsNilInterface(logger) {
+        if false == exception.IsNil(logger) {
             /* RunExclusive answers (false, nil) both for a lock held elsewhere and for a shutdown during the acquire, and this log line is the one record of "did not run", so the two get distinct messages */
             skipMessage := "command skipped: an exclusive run is already in progress on another instance"
             if nil != runtimeInstance.Context().Err() {

@@ -8,7 +8,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* LockTtlRule is the reading every locker gives CreateLockOptions.Ttl: 30s when left out, at least 1ms, unlimited the session-style lock that holds until its connection drops, which a lease locker refuses through ResolveLeaseTtl and ResolveLeaseRefreshTtl, since its lease would never lapse. */
@@ -93,7 +92,7 @@ type SharedLeaseLocker interface {
 
 /* LeasesAcrossReplicas answers what the locker says of itself, false for one that does not answer SharedLeaseLocker; the error is the one a wrapping locker met reaching the wrapped one. */
 func LeasesAcrossReplicas(runtimeInstance containercontract.Runtime, locker Locker) (bool, error) {
-    if true == internal.IsNilInterface(locker) {
+    if true == exception.IsNil(locker) {
         return false, nil
     }
 

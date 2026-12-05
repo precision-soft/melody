@@ -5,13 +5,12 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 /* NewTwoFactorPendingToken wraps the principal whose primary credential was accepted but who still owes a second factor. The resulting token reports IsAuthenticated()=false and an empty identifier/roles, so authorization treats the request as unauthenticated, while the pending principal stays readable through the TwoFactorPending interface so the application can prompt for a code. */
 func NewTwoFactorPendingToken(pending securitycontract.Token) *TwoFactorPendingToken {
-    if true == internal.IsNilInterface(pending) {
+    if true == exception.IsNil(pending) {
         exception.Panic(exception.NewError("can not build a two-factor pending token from nil", nil, nil))
     }
 
@@ -87,7 +86,7 @@ func (instance *TwoFactorPendingToken) SecondFactorRetryAfter() time.Duration {
 
 /* PendingUserFromToken reports the user awaiting a second factor, returning (\"\", false) for a nil token or one that is not a two-factor challenge. */
 func PendingUserFromToken(token securitycontract.Token) (string, bool) {
-    if true == internal.IsNilInterface(token) {
+    if true == exception.IsNil(token) {
         return "", false
     }
 

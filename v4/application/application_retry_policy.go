@@ -1,6 +1,7 @@
 package application
 
 import (
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -10,7 +11,7 @@ const retiredRetryPolicyServiceName = "service.messagebus.retry_policy"
 
 /* a policy still registered under the third major's name changes nothing, so the boot names it rather than let a deployment believe it is read */
 func (instance *Application) collectIgnoredRetryPolicyService() {
-    if nil == instance.kernel || true == internal.IsNilInterface(instance.kernel.ServiceContainer()) {
+    if nil == instance.kernel || true == exception.IsNil(instance.kernel.ServiceContainer()) {
         return
     }
 

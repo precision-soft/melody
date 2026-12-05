@@ -104,7 +104,7 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
             return nil, typedNilErr
         }
 
-        if nil != effectiveRoleHierarchy && false == internal.IsNilInterface(effectiveDecisionManager) {
+        if nil != effectiveRoleHierarchy && false == exception.IsNil(effectiveDecisionManager) {
             if decisionManager, ok := effectiveDecisionManager.(*security.AccessDecisionManager); true == ok {
                 upgradedVoters := make([]securitycontract.Voter, 0, len(decisionManager.Voters()))
                 upgraded := false
@@ -316,7 +316,7 @@ func refuseTypedNilDependency(firewallName string, dependencyName string, source
         return nil
     }
 
-    if false == internal.IsNilInterface(dependency) {
+    if false == exception.IsNil(dependency) {
         return nil
     }
 
@@ -334,7 +334,7 @@ func refuseTypedNilDependency(firewallName string, dependencyName string, source
 
 /* a rule that is not PUBLIC_ACCESS with no manager would answer every request it matches with the runtime refusal, a 500 */
 func refuseProtectedRuleWithoutDecisionManager(firewallName string, accessControl *security.AccessControl, decisionManager securitycontract.AccessDecisionManager) error {
-    if false == internal.IsNilInterface(decisionManager) || nil == accessControl {
+    if false == exception.IsNil(decisionManager) || nil == accessControl {
         return nil
     }
 

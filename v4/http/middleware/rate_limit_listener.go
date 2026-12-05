@@ -5,9 +5,9 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
 )
@@ -28,7 +28,7 @@ func RegisterRateLimitRequestListener(
         kernelcontract.EventKernelRequest,
         func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
             requestEvent, ok := eventValue.Payload().(*http.KernelRequestEvent)
-            if false == ok || nil == requestEvent || true == internal.IsNilInterface(requestEvent.Request()) {
+            if false == ok || nil == requestEvent || true == exception.IsNil(requestEvent.Request()) {
                 return nil
             }
 
@@ -72,7 +72,7 @@ func (instance *RateLimitGate) Apply(runtimeInstance containercontract.Runtime, 
 
     response, limitErr := instance.settings.onLimitExceeded(request, decision)
 
-    if false == internal.IsNilInterface(limitErr) {
+    if false == exception.IsNil(limitErr) {
         http.CloseDiscardedResponseBody(response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
 
         requestEvent.Refuse(withDecisionRetryAfterError(limitErr, decision))
@@ -80,8 +80,8 @@ func (instance *RateLimitGate) Apply(runtimeInstance containercontract.Runtime, 
         return true
     }
 
-    /* IsNilInterface, since the application's handler may answer a typed-nil response, which would leave the refused request served */
-    if false == internal.IsNilInterface(response) {
+    /* IsNil, since the application's handler may answer a typed-nil response, which would leave the refused request served */
+    if false == exception.IsNil(response) {
         requestEvent.SetResponse(withDecisionRetryAfter(response, decision))
 
         return true

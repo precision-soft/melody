@@ -9,7 +9,6 @@ import (
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 func newEnvironmentSource(
@@ -20,7 +19,7 @@ func newEnvironmentSource(
     _ = projectDirectory
 
     /* read through the interface: a typed-nil fs.FS passes the plain comparison and would die later inside fs.Stat instead of in this refusal that names the argument */
-    if true == internal.IsNilInterface(embeddedEnvironmentFiles) {
+    if true == exception.IsNil(embeddedEnvironmentFiles) {
         exception.Panic(
             exception.NewError(
                 "embedded environment files are not provided",

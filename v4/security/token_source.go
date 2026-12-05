@@ -8,7 +8,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -41,12 +40,12 @@ func (instance *ResolverTokenSource) Stateless() bool {
 
 func (instance *ResolverTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
     token, resolveErr := instance.resolver(runtimeInstance, request)
-    if false == internal.IsNilInterface(resolveErr) {
+    if false == exception.IsNil(resolveErr) {
         return nil, resolveErr
     }
 
-    /* IsNilInterface: a typed nil token from the application's resolver would be published into the security context as live */
-    if true == internal.IsNilInterface(token) {
+    /* IsNil: a typed nil token from the application's resolver would be published into the security context as live */
+    if true == exception.IsNil(token) {
         return NewAnonymousToken(), nil
     }
 
@@ -124,8 +123,8 @@ func (instance *AuthenticatorTokenSource) Resolve(runtimeInstance containercontr
         return nil, err
     }
 
-    /* IsNilInterface: a typed nil token falls through to the anonymous one */
-    if true == internal.IsNilInterface(token) {
+    /* IsNil: a typed nil token falls through to the anonymous one */
+    if true == exception.IsNil(token) {
         token = NewAnonymousToken()
     }
 

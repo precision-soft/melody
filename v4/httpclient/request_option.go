@@ -9,7 +9,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* RequestOptions is the contract's options struct, named here so a caller of the client needs no second import. */
@@ -118,7 +117,7 @@ func resolveRequestOptions(options RequestOptions, positionalJson any, hasPositi
         }
     }
 
-    if nil != options.Signer && true == internal.IsNilInterface(options.Signer) {
+    if nil != options.Signer && true == exception.IsNil(options.Signer) {
         return resolvedRequestOptions{}, exception.NewError(
             "the request signer is a typed nil",
             exceptioncontract.Context{

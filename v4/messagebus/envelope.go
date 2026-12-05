@@ -3,7 +3,7 @@ package messagebus
 import (
     "slices"
 
-    "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/exception"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
@@ -58,7 +58,7 @@ func withReplacedStamp(envelopeInstance messagebuscontract.Envelope, stamp messa
 
     kept := make([]messagebuscontract.Stamp, 0, len(concrete.stamps)+1)
     for _, existing := range concrete.stamps {
-        if false == internal.IsNilInterface(existing) && stamp.StampName() == existing.StampName() {
+        if false == exception.IsNil(existing) && stamp.StampName() == existing.StampName() {
             continue
         }
 
@@ -75,7 +75,7 @@ func withReplacedStamp(envelopeInstance messagebuscontract.Envelope, stamp messa
 func withoutStamps(envelopeInstance messagebuscontract.Envelope, stampNames ...string) messagebuscontract.Envelope {
     kept := make([]messagebuscontract.Stamp, 0, len(envelopeInstance.Stamps()))
     for _, existing := range envelopeInstance.Stamps() {
-        if false == internal.IsNilInterface(existing) && true == slices.Contains(stampNames, existing.StampName()) {
+        if false == exception.IsNil(existing) && true == slices.Contains(stampNames, existing.StampName()) {
             continue
         }
 

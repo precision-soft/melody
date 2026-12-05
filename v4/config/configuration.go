@@ -207,7 +207,7 @@ func (instance *Configuration) Parameters() ParameterMap {
 
 func (instance *Configuration) projectDirectoryParameterValue() string {
     parameter := instance.Get(KernelProjectDirectory)
-    if true == internal.IsNilInterface(parameter) {
+    if true == exception.IsNil(parameter) {
         return ""
     }
 
@@ -233,7 +233,7 @@ func (instance *Configuration) Get(name string) configcontract.Parameter {
 
 func (instance *Configuration) MustGet(name string) configcontract.Parameter {
     parameter := instance.Get(name)
-    if true == internal.IsNilInterface(parameter) {
+    if true == exception.IsNil(parameter) {
         exception.Panic(
             exception.NewError(
                 "parameter does not exist",

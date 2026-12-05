@@ -49,7 +49,7 @@ func (instance *Application) RegisterCliCommand(command clicontract.Command) {
     }
 
     /* read through the interface: a typed nil passes a plain comparison and reaches command.Name() below */
-    if true == internal.IsNilInterface(command) {
+    if true == exception.IsNil(command) {
         exception.Panic(
             exception.NewError(
                 "cli command may not be nil",

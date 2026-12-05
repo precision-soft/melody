@@ -292,7 +292,7 @@ func (instance *container) serviceWithCreationGuardLocked(
             recoveredErr, _ = recoveredValue.(error)
 
             /* a typed-nil error panic value is normalized away and its context rendered under its own containment: this runs with the mutex unlocked, where a second panic would unwind through the caller's deferred Unlock */
-            if true == internal.IsNilInterface(recoveredErr) {
+            if true == exception.IsNil(recoveredErr) {
                 recoveredErr = nil
             }
 
@@ -331,7 +331,7 @@ func (instance *container) serviceWithCreationGuardLocked(
             return create(providerResolver)
         }()
 
-        if true == internal.IsNilInterface(createdValue) {
+        if true == exception.IsNil(createdValue) {
             /* a nil value with an error is the provider's reason, and is kept; the generic report is for a silent (nil, nil) */
             if nil != err {
                 return nil, err

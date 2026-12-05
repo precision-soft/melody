@@ -8,7 +8,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     "github.com/precision-soft/melody/v4/serializer"
 )
@@ -46,7 +45,7 @@ func NormalizeResultToResponse(
     /* a value implementing the Response contract is served with its own status and headers, not serialized; a typed nil is read through the interface */
     responseInstance, ok := value.(httpcontract.Response)
     if true == ok {
-        if true == internal.IsNilInterface(responseInstance) {
+        if true == exception.IsNil(responseInstance) {
             return nil, nil
         }
 
@@ -115,7 +114,7 @@ func NormalizeResultToResponse(
         serializerInstance, serializerErr := serializer.SerializerFromRuntime(runtimeInstance)
         logUnresolvedSerializer(runtimeInstance, "failed to resolve the serializer", serializerErr)
 
-        if nil == serializerErr && false == internal.IsNilInterface(serializerInstance) {
+        if nil == serializerErr && false == exception.IsNil(serializerInstance) {
             serializedBytes, err := serializerInstance.Serialize(value)
             if nil != err {
                 return nil, exception.NewError("failed to serialize controller result", map[string]any{}, err)
@@ -145,7 +144,7 @@ func logUnresolvedSerializer(runtimeInstance containercontract.Runtime, message 
         return
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
+    if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
         logger.Error(message, exception.LogContext(resolveErr, exception.LogContextOptions{}))
     }
 }

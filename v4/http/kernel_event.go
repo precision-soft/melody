@@ -10,13 +10,12 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/eventseam"
 )
 
 /* normalizedEventResponse stores a typed-nil response as nil, since every reader of these events asks `nil == Response()`. */
 func normalizedEventResponse(response httpcontract.Response) httpcontract.Response {
-    if true == internal.IsNilInterface(response) {
+    if true == exception.IsNil(response) {
         return nil
     }
 
@@ -92,7 +91,7 @@ func (instance *KernelRequestEvent) SetResponse(response httpcontract.Response) 
 
 /* Refuse ends the request with the error and the dispatch: the handler never runs and the kernel raises the error through kernel.exception. The first refusal is the decision, so a later one is ignored; a listener running after a failure refuses only through ListenerConfig.Failure.ReplacesResponseAfterFailure, its refusal replacing the decision standing. A nil or typed-nil error is refused by name, since reading it as no refusal would serve a request the caller meant to refuse. */
 func (instance *KernelRequestEvent) Refuse(err error) {
-    if true == internal.IsNilInterface(err) {
+    if true == exception.IsNil(err) {
         instance.decisionRefused = true
 
         exception.Panic(

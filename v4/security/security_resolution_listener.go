@@ -31,8 +31,8 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
                 return nil
             }
 
-            /* IsNilInterface: a nil pointer of a request type is a non-nil interface, and the firewall walk below dereferences it */
-            if nil == requestEvent || true == internal.IsNilInterface(requestEvent.Request()) {
+            /* IsNil: a nil pointer of a request type is a non-nil interface, and the firewall walk below dereferences it */
+            if nil == requestEvent || true == exception.IsNil(requestEvent.Request()) {
                 return nil
             }
 
@@ -95,7 +95,7 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
             }
 
             /* a typed nil token from the application's source is the nil it means, not a live token published into the security context */
-            if true == internal.IsNilInterface(token) {
+            if true == exception.IsNil(token) {
                 token = NewAnonymousToken()
             }
 
@@ -166,7 +166,7 @@ func resolveTokenSourceSafely(
 
         /* the recovered value may be a nil token source panicking on Resolve: its name is read only when it is present, or the deferred function would panic again after recover */
         tokenSourceName := ""
-        if false == internal.IsNilInterface(tokenSource) {
+        if false == exception.IsNil(tokenSource) {
             tokenSourceName = tokenSource.Name()
         }
 

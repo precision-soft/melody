@@ -5,7 +5,6 @@ import (
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* AssertPanicsWithError requires the recovered value to be an error whose message contains expectedMessage, a substring so that a wrapper appending a cause stays expressible. */
@@ -46,7 +45,7 @@ func AssertPanicsWithError(t *testing.T, callback func(), expectedMessage string
         }
 
         /* a typed-nil error would dereference its nil receiver in Error() */
-        if true == internal.IsNilInterface(recoveredErr) {
+        if true == exception.IsNil(recoveredErr) {
             t.Fatalf(
                 "expected panic with error message %q, got a typed-nil error panic value of type %T",
                 expectedMessage,

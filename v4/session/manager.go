@@ -15,7 +15,6 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
@@ -152,7 +151,7 @@ func StorageTimeoutRule() bound.Rule[time.Duration] {
 
 /* NewManager panics on a nil storage and on a field below its minimum, by name. */
 func NewManager(storage sessioncontract.Storage, config ManagerConfig) *Manager {
-    if true == internal.IsNilInterface(storage) {
+    if true == exception.IsNil(storage) {
         exception.Panic(exception.NewError("session storage is nil", nil, nil))
     }
 
@@ -313,7 +312,7 @@ func (instance *Manager) sessionTtlOf(sessionInstance sessioncontract.Session) b
 
 /* SetSessionTtl gives the session a lifetime of its own, a "remember me" sign-in: persisted with the entry, never among its values, used by every save and touch and carried across a rotation; absent goes back to the manager's Ttl. The ttl is judged by the storage ttl rule and refused past MaxSessionTtl; the session is marked modified, so the response stores it and its cookie's Max-Age follows the ttl. A session the manager did not answer, an unavailable one and a nil one are refused. */
 func (instance *Manager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
-    if true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(sessionInstance) {
         return exception.NewError("session is nil in set session ttl", nil, nil)
     }
 
@@ -403,7 +402,7 @@ func (instance *Manager) StorageTimeout() bound.Duration {
 
 /* ResolveStorageTimeout judges a declared bound by StorageTimeoutRule: absent is the default, a refused bound an error naming the field. */
 func ResolveStorageTimeout(manager sessioncontract.Manager) (bound.Resolved[time.Duration], error) {
-    if true == internal.IsNilInterface(manager) {
+    if true == exception.IsNil(manager) {
         return bound.Resolved[time.Duration]{}, exception.NewError("session manager is nil", nil, nil)
     }
 
@@ -482,7 +481,7 @@ func (instance *Manager) shortenClampedSession(runtimeInstance containercontract
         return
     }
 
-    if logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == loggerErr && false == internal.IsNilInterface(logger) {
+    if logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == loggerErr && false == exception.IsNil(logger) {
         logger.Warning(
             "could not shorten the session to the maximum session ttl",
             exception.LogContext(
@@ -527,7 +526,7 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
         return nil, nilErr
     }
 
-    if true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(sessionInstance) {
         return nil, exception.NewError("session is nil in regenerate session", nil, nil)
     }
 
@@ -607,7 +606,7 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
     ctx := runtimeInstance.Context()
 
     /* a typed-nil session would panic in the snapshot below, inside the response path's recovery defer */
-    if true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(sessionInstance) {
         return exception.NewError("session is nil in save session", nil, nil)
     }
 
@@ -766,7 +765,7 @@ func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime,
         return false, nilErr
     }
 
-    if true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(sessionInstance) {
         return false, exception.NewError("session is nil in touch session", nil, nil)
     }
 
@@ -826,7 +825,7 @@ func (instance *Manager) AdmitSession(runtimeInstance containercontract.Runtime,
         return nilErr
     }
 
-    if true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(sessionInstance) {
         return exception.NewError("session is nil in admit session", nil, nil)
     }
 
@@ -881,7 +880,7 @@ func (instance *Manager) admitStored(runtimeInstance containercontract.Runtime, 
     }
 
     if 0 < admission.EvictedCount {
-        if logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == loggerErr && false == internal.IsNilInterface(logger) {
+        if logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == loggerErr && false == exception.IsNil(logger) {
             logger.Info(
                 "the sign-in ended the account's oldest sessions past its cap",
                 loggingcontract.Context{
@@ -1091,7 +1090,7 @@ func (instance *Manager) entryWentAfterFailedRemoval(runtimeInstance containerco
 
 /* the burial read derives a runtime over the caller's scope, which a runtime of another implementation may not carry */
 func refuseScopelessRuntime(runtimeInstance containercontract.Runtime) error {
-    if true == internal.IsNilInterface(runtimeInstance.Scope()) {
+    if true == exception.IsNil(runtimeInstance.Scope()) {
         return exception.NewError(
             "the runtime carries no scope",
             exceptioncontract.Context{"argument": "runtimeInstance"},

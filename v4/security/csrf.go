@@ -145,7 +145,7 @@ func RequestIsCrossSite(request httpcontract.Request) bool {
 
 /* requestOriginStatement answers whether the browser stated an origin and whether it is another one than the request's own or a trusted one */
 func requestOriginStatement(request httpcontract.Request, trustedOrigins []string) (bool, bool) {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return false, false
     }
 
@@ -337,7 +337,7 @@ func presentedCsrfToken(request httpcontract.Request, config CsrfConfig) (string
         return "", formErr
     }
 
-    if true == internal.IsNilInterface(postBag) {
+    if true == exception.IsNil(postBag) {
         return "", nil
     }
 

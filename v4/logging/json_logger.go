@@ -58,7 +58,7 @@ func NewJsonLogger(output io.Writer, config JsonLoggerConfig) loggingcontract.Lo
 }
 
 func newJsonLogger(output io.Writer, config JsonLoggerConfig) *jsonLogger {
-    if true == internal.IsNilInterface(output) {
+    if true == exception.IsNil(output) {
         exception.Panic(
             exception.NewError("json logger output is not provided", nil, nil),
         )
@@ -69,7 +69,7 @@ func newJsonLogger(output io.Writer, config JsonLoggerConfig) *jsonLogger {
         minLevel = loggingcontract.LevelInfo
     }
 
-    if nil != config.Clock && true == internal.IsNilInterface(config.Clock) {
+    if nil != config.Clock && true == exception.IsNil(config.Clock) {
         exception.Panic(
             exception.NewError(
                 "json logger clock is a typed nil",
@@ -296,10 +296,10 @@ func (instance *jsonLogger) CloseWithContext(closeContext context.Context) error
     /* a writer that bounds its own close, the reopenable file writer joining its watcher, is closed under the teardown's deadline */
     if contextCloser, isContextCloser := instance.output.(interface {
         CloseWithContext(closeContext context.Context) error
-    }); true == isContextCloser && false == internal.IsNilInterface(contextCloser) {
+    }); true == isContextCloser && false == exception.IsNil(contextCloser) {
         instance.closed.Store(true)
 
-        if true == internal.IsNilInterface(closeContext) {
+        if true == exception.IsNil(closeContext) {
             return contextCloser.CloseWithContext(context.Background())
         }
 
@@ -307,7 +307,7 @@ func (instance *jsonLogger) CloseWithContext(closeContext context.Context) error
     }
 
     closer, isCloser := instance.output.(io.Closer)
-    if false == isCloser || true == internal.IsNilInterface(closer) {
+    if false == isCloser || true == exception.IsNil(closer) {
         return nil
     }
 
@@ -490,7 +490,7 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
 
     if 0 >= remainingDepth {
         /* the floor bounds the descent, not the conversion: an error at the floor still renders as its message */
-        if err, ok := value.(error); true == ok && false == internal.IsNilInterface(err) {
+        if err, ok := value.(error); true == ok && false == exception.IsNil(err) {
             if _, isMarshaler := value.(json.Marshaler); false == isMarshaler {
                 return recoveredErrorMessage(err)
             }
@@ -505,7 +505,7 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
     }
 
     if err, ok := value.(error); true == ok {
-        if true == internal.IsNilInterface(err) {
+        if true == exception.IsNil(err) {
             return nil
         }
 

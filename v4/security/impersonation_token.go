@@ -24,11 +24,11 @@ func NewImpersonationToken(
     impersonator securitycontract.Token,
     roleMode ImpersonationRoleMode,
 ) *ImpersonationToken {
-    if true == internal.IsNilInterface(impersonated) {
+    if true == exception.IsNil(impersonated) {
         exception.Panic(exception.NewError("can not impersonate with a nil impersonated token", nil, nil))
     }
 
-    if true == internal.IsNilInterface(impersonator) {
+    if true == exception.IsNil(impersonator) {
         exception.Panic(exception.NewError("can not impersonate with a nil impersonator token", nil, nil))
     }
 
@@ -116,7 +116,7 @@ func (instance *ImpersonationToken) OnBehalfOf() (securitycontract.Actor, bool) 
 /* impersonatorActor answers the impersonator's own originating actor when it names the impersonator, which is how a nested impersonation keeps its chain; an actor naming somebody else, such as the user an upstream service acts for, is not the impersonator's identity, and the flat actor is built instead. */
 func (instance *ImpersonationToken) impersonatorActor() securitycontract.Actor {
     if aware, isAware := instance.impersonator.(securitycontract.ActorAware); true == isAware {
-        if actor, present := aware.OnBehalfOf(); true == present && false == internal.IsNilInterface(actor) && instance.impersonator.UserIdentifier() == actor.Identifier() {
+        if actor, present := aware.OnBehalfOf(); true == present && false == exception.IsNil(actor) && instance.impersonator.UserIdentifier() == actor.Identifier() {
             return actor
         }
     }
@@ -132,7 +132,7 @@ func (instance *ImpersonationToken) impersonatorActor() securitycontract.Actor {
 
 /* ImpersonatorFromToken reads the impersonating (admin) principal behind a token, returning (nil, false) for a nil token, a token that is not Impersonating, or one not currently impersonating. */
 func ImpersonatorFromToken(token securitycontract.Token) (securitycontract.Token, bool) {
-    if true == internal.IsNilInterface(token) {
+    if true == exception.IsNil(token) {
         return nil, false
     }
 

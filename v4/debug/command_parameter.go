@@ -9,7 +9,6 @@ import (
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -104,7 +103,7 @@ func (instance *ParameterCommand) Run(
 
     for _, name := range names {
         parameter := applicationConfiguration.Get(name)
-        if true == internal.IsNilInterface(parameter) {
+        if true == exception.IsNil(parameter) {
             continue
         }
 
@@ -196,7 +195,7 @@ func redactedParameterValue(value any, isSecret bool) string {
     }
 
     /* a nil value carries nothing, though fmt would render a placeholder */
-    if true == internal.IsNilInterface(value) {
+    if true == exception.IsNil(value) {
         return redactedEmptyPlaceholder
     }
 

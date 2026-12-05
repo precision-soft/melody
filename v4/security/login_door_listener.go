@@ -261,7 +261,7 @@ func serveLoginDoor(
     }
 
     /* without an authenticator the handler reads the source's token, and would answer "invalid credentials" for a credential nobody could check */
-    if true == internal.IsNilInterface(firewall.loginAuthenticator) {
+    if true == exception.IsNil(firewall.loginAuthenticator) {
         if cause, unavailable := AuthenticationUnavailableCause(token); true == unavailable {
             if true == exception.ChainIs(cause, session.ErrSessionUnavailable) {
                 requestEvent.Refuse(newSessionUnavailableRefusal(firewall, cause))
@@ -291,7 +291,7 @@ func serveLoginDoor(
         sessionIdAtDoor = sessionInstance.Id()
     }
 
-    if false == internal.IsNilInterface(firewall.loginAuthenticator) {
+    if false == exception.IsNil(firewall.loginAuthenticator) {
         authenticatedToken, refusal := authenticateAtLoginDoor(runtimeInstance, requestEvent, firewall)
         if nil != refusal {
             requestEvent.Refuse(refusal)
@@ -433,7 +433,7 @@ func authenticateAtLoginDoor(
         }
 
         /* a typed nil token is how "no user" is written by hand */
-        if false == internal.IsNilInterface(authenticatedToken) {
+        if false == exception.IsNil(authenticatedToken) {
             token = authenticatedToken
         }
     }
@@ -600,7 +600,7 @@ func refuseSessionOperationErrorAtFirewallDoor(
                 },
             )
 
-            if false == internal.IsNilInterface(runtimeInstance) && true == internal.IsClientHangup(runtimeInstance.Context(), sessionErr) {
+            if false == exception.IsNil(runtimeInstance) && true == internal.IsClientHangup(runtimeInstance.Context(), sessionErr) {
                 logger.Warning("security firewall door could not "+operation+" the session: the client hung up", logContext)
             } else {
                 logger.Error("security firewall door could not "+operation+" the session: its storage is unavailable", logContext)
@@ -720,7 +720,7 @@ func answerFirewallDoor(
     targetPath string,
     apiAnswer func() (httpcontract.Response, error),
 ) {
-    if false == internal.IsNilInterface(response) {
+    if false == exception.IsNil(response) {
         requestEvent.SetResponse(response)
 
         return

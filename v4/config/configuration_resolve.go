@@ -7,7 +7,6 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* errUndefinedParameterReference is the cause of the undefined-parameter error, so the constructor's tolerant pass recognizes exactly this failure: the composition root registers its parameters between construction and boot. */
@@ -432,7 +431,7 @@ func (instance *Configuration) environmentKeyText(environmentKey string, include
     if nil != instance.environment {
         line, isSet := instance.environment.Get(environmentKey)
         if true == isSet {
-            blankUnderARule := true == isDeclared && false == internal.IsNilInterface(declared.declaration.Rule) && "" == strings.TrimSpace(line)
+            blankUnderARule := true == isDeclared && false == exception.IsNil(declared.declaration.Rule) && "" == strings.TrimSpace(line)
             if false == blankUnderARule {
                 return line, true
             }

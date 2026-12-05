@@ -8,7 +8,6 @@ import (
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* DispatchOptions.ApplicationVersion is what the dispatched command reads as the application's version, "" undeclared. */
@@ -25,13 +24,13 @@ func DispatchCommand(
     writer io.Writer,
     options DispatchOptions,
 ) error {
-    if true == internal.IsNilInterface(command) {
+    if true == exception.IsNil(command) {
         exception.Panic(
             exception.NewError("cli command may not be nil", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         exception.Panic(
             exception.NewError("runtime instance may not be nil in cli dispatch", nil, nil),
         )
@@ -49,7 +48,7 @@ func DispatchCommand(
         )
     }
 
-    if true == internal.IsNilInterface(writer) {
+    if true == exception.IsNil(writer) {
         writer = io.Discard
     }
 

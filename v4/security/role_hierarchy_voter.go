@@ -3,7 +3,6 @@ package security
 import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -40,8 +39,8 @@ func (instance *RoleHierarchyVoter) Vote(runtimeInstance containercontract.Runti
         return securitycontract.VoteAbstain, nil
     }
 
-    /* IsNilInterface: a typed nil token of the application's type answers IsAuthenticated true without its receiver, and Roles() below would dereference it */
-    if true == internal.IsNilInterface(token) {
+    /* IsNil: a typed nil token of the application's type answers IsAuthenticated true without its receiver, and Roles() below would dereference it */
+    if true == exception.IsNil(token) {
         return securitycontract.VoteDenied, nil
     }
 

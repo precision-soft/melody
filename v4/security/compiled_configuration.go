@@ -80,7 +80,7 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         exception.Panic(exception.NewError("security firewall name may not be empty", exceptioncontract.Context{"field": "CompiledFirewallConfig.Name"}, nil))
     }
 
-    if true == internal.IsNilInterface(config.Matcher) {
+    if true == exception.IsNil(config.Matcher) {
         exception.Panic(
             exception.NewError(
                 "security firewall matcher is nil",
@@ -94,7 +94,7 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
 
     /* the firewall's name is in hand here, so the refusal names it beside the index, as the builder and Compile do; NewFirewall alone knows only the index */
     for ruleIndex, rule := range config.Rules {
-        if true == internal.IsNilInterface(rule) {
+        if true == exception.IsNil(rule) {
             exception.Panic(
                 exception.NewError(
                     "security firewall rule is nil",
@@ -109,11 +109,11 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
     }
 
     tokenSource := config.TokenSource
-    if true == internal.IsNilInterface(tokenSource) {
+    if true == exception.IsNil(tokenSource) {
         tokenSource = NewAnonymousTokenSource()
     }
 
-    if "" != config.LoginPath && true == internal.IsNilInterface(config.LoginHandler) {
+    if "" != config.LoginPath && true == exception.IsNil(config.LoginHandler) {
         exception.Panic(
             exception.NewError(
                 "a security firewall door declares a path without a handler",
@@ -127,7 +127,7 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         )
     }
 
-    if "" != config.LogoutPath && true == internal.IsNilInterface(config.LogoutHandler) {
+    if "" != config.LogoutPath && true == exception.IsNil(config.LogoutHandler) {
         exception.Panic(
             exception.NewError(
                 "a security firewall door declares a path without a handler",
@@ -406,7 +406,7 @@ func (instance *CompiledFirewall) runLoginHandler(
     input securitycontract.LoginInput,
 ) (*securitycontract.LoginResult, error) {
     /* a firewall with no login path holds no handler, and Login is exported, so a typed nil must not reach the call below */
-    if true == internal.IsNilInterface(instance.loginHandler) {
+    if true == exception.IsNil(instance.loginHandler) {
         return nil, exception.NewError(
             "firewall login handler is nil",
             exceptioncontract.Context{
@@ -443,7 +443,7 @@ func (instance *CompiledFirewall) runLoginHandler(
     }
 
     /* refused as the nil result is, so security.login.success never carries a token its listeners cannot read */
-    if true == internal.IsNilInterface(result.Token) {
+    if true == exception.IsNil(result.Token) {
         return nil, exception.NewError(
             "firewall login handler returned nil token",
             exceptioncontract.Context{
@@ -492,8 +492,8 @@ func (instance *CompiledFirewall) runLogoutHandler(
     request httpcontract.Request,
     input securitycontract.LogoutInput,
 ) (*securitycontract.LogoutResult, error) {
-    /* IsNilInterface, as for the login handler */
-    if true == internal.IsNilInterface(instance.logoutHandler) {
+    /* IsNil, as for the login handler */
+    if true == exception.IsNil(instance.logoutHandler) {
         return nil, exception.NewError(
             "firewall logout handler is nil",
             exceptioncontract.Context{

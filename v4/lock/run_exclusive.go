@@ -12,7 +12,6 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/precision-soft/melody/v4/logging"
 )
@@ -90,11 +89,11 @@ func RunExclusive(
     options ExclusiveOptions,
     callback func(containercontract.Runtime) error,
 ) (bool, error) {
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         exception.Panic(exception.NewError("run exclusive runtime is nil", nil, nil))
     }
 
-    if true == internal.IsNilInterface(locker) {
+    if true == exception.IsNil(locker) {
         exception.Panic(exception.NewError("run exclusive locker is nil", nil, nil))
     }
 
@@ -577,7 +576,7 @@ func refreshOnce(
 
 /* refuseARuntimeThatCannotBeRewrapped refuses, before any lock is taken, a runtime whose scope is a typed nil. The runtime is re-wrapped through runtime.WithContext, which refuses a typed nil, and one of those re-wraps runs the release in a defer, where the refusal would be a second panic with the lock still held. */
 func refuseARuntimeThatCannotBeRewrapped(runtimeInstance containercontract.Runtime, door string) {
-    if true == internal.IsNilInterface(runtimeInstance.Scope()) {
+    if true == exception.IsNil(runtimeInstance.Scope()) {
         exception.Panic(exception.NewError(door+" runtime scope is nil", nil, nil))
     }
 }
@@ -586,7 +585,7 @@ func refuseARuntimeThatCannotBeRewrapped(runtimeInstance containercontract.Runti
 func releaseDetached(runtimeInstance containercontract.Runtime, lock lockcontract.Lock, name string) {
     releaseContext := runtimeInstance.Context()
     /* a runtime that answers no context still releases, under one that never ends */
-    if true == internal.IsNilInterface(releaseContext) {
+    if true == exception.IsNil(releaseContext) {
         releaseContext = context.Background()
     }
 
@@ -598,7 +597,7 @@ func releaseDetached(runtimeInstance containercontract.Runtime, lock lockcontrac
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 

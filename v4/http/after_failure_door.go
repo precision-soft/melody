@@ -3,6 +3,7 @@ package http
 import (
     "slices"
 
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/eventseam"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -176,7 +177,7 @@ func warnAfterFailureWrites(logger loggingcontract.Logger, writes []afterFailure
         }
 
         for _, discarded := range discardedList {
-            if true == internal.IsNilInterface(discarded) || true == slices.Contains(verdict.held, discarded) || true == slices.Contains(closedResponses, discarded) {
+            if true == exception.IsNil(discarded) || true == slices.Contains(verdict.held, discarded) || true == slices.Contains(closedResponses, discarded) {
                 continue
             }
 
@@ -190,7 +191,7 @@ func warnAfterFailureWrites(logger loggingcontract.Logger, writes []afterFailure
 
 /* afterFailureStatusOf answers the status of a response, nilResponseStatus for none */
 func afterFailureStatusOf(response httpcontract.Response, nilResponseStatus int) int {
-    if true == internal.IsNilInterface(response) {
+    if true == exception.IsNil(response) {
         return nilResponseStatus
     }
 
@@ -199,7 +200,7 @@ func afterFailureStatusOf(response httpcontract.Response, nilResponseStatus int)
 
 /* addAfterFailureStatus writes the status under key, leaving the key out for no response when the event reports none for it */
 func addAfterFailureStatus(logContext loggingcontract.Context, key string, response httpcontract.Response, nilResponseStatus int) {
-    if true == internal.IsNilInterface(response) && 0 == nilResponseStatus {
+    if true == exception.IsNil(response) && 0 == nilResponseStatus {
         return
     }
 

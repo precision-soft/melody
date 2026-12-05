@@ -7,7 +7,6 @@ import (
     melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/security"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -267,7 +266,7 @@ func validateFirewallCsrf(declaration firewallDeclaration) error {
         }
     }
 
-    if true == csrf.TokenUnmetered && false == internal.IsNilInterface(declaration.config.Login.Limiter) {
+    if true == csrf.TokenUnmetered && false == exception.IsNil(declaration.config.Login.Limiter) {
         return firewallDoorRefusal("a security firewall csrf token door declared unmetered may not stand next to a login door that declares a limiter, which meters it", declaration.name, "FirewallConfig.Csrf.TokenUnmetered", csrf.TokenPath)
     }
 
@@ -316,7 +315,7 @@ func validateFirewallIdentity(declaration firewallDeclaration) error {
         return exception.NewError("security firewall name may not be empty", nil, nil)
     }
 
-    if true == internal.IsNilInterface(declaration.matcher) {
+    if true == exception.IsNil(declaration.matcher) {
         return exception.NewError(
             "security firewall matcher is nil",
             exceptioncontract.Context{
@@ -327,7 +326,7 @@ func validateFirewallIdentity(declaration firewallDeclaration) error {
     }
 
     for ruleIndex, rule := range declaration.config.Rules {
-        if true == internal.IsNilInterface(rule) {
+        if true == exception.IsNil(rule) {
             return exception.NewError(
                 "security firewall rule is nil",
                 exceptioncontract.Context{
@@ -343,7 +342,7 @@ func validateFirewallIdentity(declaration firewallDeclaration) error {
 }
 
 func validateFirewallDeclaration(declaration firewallDeclaration) error {
-    if true == internal.IsNilInterface(declaration.tokenSource) {
+    if true == exception.IsNil(declaration.tokenSource) {
         return exception.NewError(
             "security firewall token source is nil",
             exceptioncontract.Context{
@@ -374,7 +373,7 @@ func refuseTypedNilGlobalDependency(dependencyName string, field string, depende
         return
     }
 
-    if false == internal.IsNilInterface(dependency) {
+    if false == exception.IsNil(dependency) {
         return
     }
 
@@ -397,7 +396,7 @@ func refuseTypedNilOverrideDependency(firewallName string, dependencyName string
         return
     }
 
-    if false == internal.IsNilInterface(dependency) {
+    if false == exception.IsNil(dependency) {
         return
     }
 

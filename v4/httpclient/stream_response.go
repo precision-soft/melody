@@ -7,7 +7,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* StreamResponseConfig is what a stream response carries beside its status code and body; a field left out is empty. */
@@ -43,7 +42,7 @@ func (instance *StreamResponse) Body() io.ReadCloser {
     instance.bodyMutex.Lock()
     defer instance.bodyMutex.Unlock()
 
-    if true == internal.IsNilInterface(instance.body) {
+    if true == exception.IsNil(instance.body) {
         return closedStreamBody{}
     }
 
@@ -56,7 +55,7 @@ func (instance *StreamResponse) Close() error {
     instance.body = nil
     instance.bodyMutex.Unlock()
 
-    if true == internal.IsNilInterface(body) {
+    if true == exception.IsNil(body) {
         return nil
     }
 

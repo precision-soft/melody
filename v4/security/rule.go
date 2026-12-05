@@ -6,7 +6,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -18,7 +17,7 @@ type ApiKeyHeaderRuleConfig struct {
 
 /* NewApiKeyHeaderRule checks that the header carries expectedValue on the requests the matcher claims; a nil matcher, an empty expectedValue or one shorter than MinimumKeyLength panics naming the argument. */
 func NewApiKeyHeaderRule(matcher securitycontract.Matcher, expectedValue string, config ApiKeyHeaderRuleConfig) *ApiKeyHeaderRule {
-    if true == internal.IsNilInterface(matcher) {
+    if true == exception.IsNil(matcher) {
         exception.Panic(exception.NewError("api key header rule matcher is nil", exceptioncontract.Context{"argument": "matcher"}, nil))
     }
 
@@ -55,8 +54,8 @@ func (instance *ApiKeyHeaderRule) Check(runtimeInstance containercontract.Runtim
         return nil
     }
 
-    /* IsNilInterface: a custom matcher may claim a request the framework's matcher would refuse, and the header read below dereferences it */
-    if true == internal.IsNilInterface(request) {
+    /* IsNil: a custom matcher may claim a request the framework's matcher would refuse, and the header read below dereferences it */
+    if true == exception.IsNil(request) {
         return exception.Forbidden("forbidden")
     }
 

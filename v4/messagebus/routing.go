@@ -4,7 +4,6 @@ import (
     "reflect"
 
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
@@ -20,7 +19,7 @@ type Routing struct {
 
 func RouteType[T any](routing *Routing, name string, transport messagebuscontract.Transport) *Routing {
     /* a nil or typed-nil transport is refused at registration, as RegisterTransports refuses a nil entry, so a mis-wired route fails at boot rather than on its first message */
-    if true == internal.IsNilInterface(transport) {
+    if true == exception.IsNil(transport) {
         exception.Panic(exception.NewError("messagebus route transport is nil", map[string]any{"name": name}, nil))
     }
 

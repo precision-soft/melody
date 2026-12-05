@@ -676,12 +676,12 @@ func (instance *Application) resolveExitLogger() loggingcontract.Logger {
     logger := logging.EmergencyLogger()
 
     /* read through the interface: this runs as an argument, before the exit handler's shield begins, so a nil receiver here would replace the reported panic with a bare traceback */
-    if true == internal.IsNilInterface(instance.kernel) {
+    if true == exception.IsNil(instance.kernel) {
         return instance.exitFileLogger(logger)
     }
 
     containerLogger, loggerErr := logging.LoggerFromResolver(instance.ctx, instance.kernel.ServiceContainer())
-    if nil != loggerErr || true == internal.IsNilInterface(containerLogger) {
+    if nil != loggerErr || true == exception.IsNil(containerLogger) {
         /* the typed-nil clause keeps the Closed probe below off a nil receiver in the one handler that must not panic */
         return instance.exitFileLogger(logger)
     }
@@ -764,7 +764,7 @@ func (instance *Application) teardownBudget() (teardownBudget bound.Duration) {
         }
     }()
 
-    if true == internal.IsNilInterface(instance.configuration) {
+    if true == exception.IsNil(instance.configuration) {
         return bound.Of(config.DefaultTeardownTimeout)
     }
 
@@ -799,7 +799,7 @@ func (instance *Application) writeBootWarnings(logger loggingcontract.Logger) {
 
     ignored := make([]string, 0)
 
-    if nil != instance.configuration && false == internal.IsNilInterface(instance.configuration.Kernel()) {
+    if nil != instance.configuration && false == exception.IsNil(instance.configuration.Kernel()) {
         ignored = instance.configuration.Kernel().BootWarningsIgnored()
     }
 

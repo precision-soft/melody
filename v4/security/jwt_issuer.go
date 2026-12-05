@@ -11,7 +11,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -61,7 +60,7 @@ type JwtIssueOptions struct {
 
 /* NewJwtIssuer builds the issuer of tokens the framework's JwtTokenValidator verifies, signed with the key its source answers, panicking on a nil source by the argument's name and on a ttl or a clock its rule refuses and a SubjectClaim the validator's rule refuses by the field's name. */
 func NewJwtIssuer(keys securitycontract.JwtSigningKeySource, config JwtIssuerConfig) *JwtIssuer {
-    if true == internal.IsNilInterface(keys) {
+    if true == exception.IsNil(keys) {
         exception.Panic(exception.NewError("jwt issuer signing key source is nil", exceptioncontract.Context{"argument": "keys"}, nil))
     }
 

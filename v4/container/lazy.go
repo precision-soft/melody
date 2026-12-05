@@ -7,7 +7,6 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* LazyService defers resolving a container service until its first use and memoizes success only; a failed or nil resolution is retried. A handle built over a provider's resolver records the dependency when it resolves, so the teardown closes the holder first; one built over the container has no owner and orders nothing. A handle follows the scope of its resolver: once that scope reports itself closed, the handle answers the scope-is-closed error and drops the value, the closure and the resolver; a handle whose resolver reads the container turns terminal once the container's teardown finished and answers ErrContainerClosed. The handle is used with the runtime of each call. Code shared across requests resolves per call through FromRuntime instead. */
@@ -58,7 +57,7 @@ func (instance *LazyService[T]) Get(runtimeInstance containercontract.Runtime) T
         exception.Panic(exception.FromError(resolveErr))
     }
 
-    if true == internal.IsNilInterface(value) {
+    if true == exception.IsNil(value) {
         exception.Panic(exception.NewError("lazy service resolved to nil", nil, nil))
     }
 
@@ -114,7 +113,7 @@ func (instance *LazyService[T]) Resolve(runtimeInstance containercontract.Runtim
         return zero, resolveErr
     }
 
-    if true == internal.IsNilInterface(value) {
+    if true == exception.IsNil(value) {
         return value, nil
     }
 

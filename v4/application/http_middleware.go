@@ -12,7 +12,6 @@ import (
     "github.com/precision-soft/melody/v4/http/middleware"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/http/static"
-    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -87,7 +86,7 @@ func (instance *httpMiddlewareRegistry) useMiddlewares(moduleName string, priori
     for middlewareIndex, currentMiddleware := range middlewares {
         middlewareInstance := currentMiddleware
 
-        if true == internal.IsNilInterface(middlewareInstance) {
+        if true == exception.IsNil(middlewareInstance) {
             exception.Panic(exception.NewError("middleware is nil in a middleware registration", registrationContext(moduleName, "MiddlewareRegistration.Middlewares", middlewareIndex), nil))
         }
 
@@ -133,7 +132,7 @@ func (instance *httpMiddlewareRegistry) useFactories(moduleName string, priority
                     return nil, factoryErr
                 }
 
-                if true == internal.IsNilInterface(middlewareInstance) {
+                if true == exception.IsNil(middlewareInstance) {
                     nilContext := exceptioncontract.Context{
                         "middlewareName": name,
                     }

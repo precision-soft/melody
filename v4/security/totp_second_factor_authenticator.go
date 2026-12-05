@@ -10,7 +10,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/precision-soft/melody/v4/security/totp"
@@ -64,11 +63,11 @@ var totpLockoutWindowRule = bound.Rule[time.Duration]{
 
 /* NewTotpSecondFactorAuthenticator requires a TOTP code from the users enrollments holds once primary accepted them; a nil primary or enrollments panics naming the argument, a limit outside its rule or a typed nil FailedAttemptStore naming the field. */
 func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, enrollments securitycontract.TwoFactorEnrollmentStore, config TotpSecondFactorAuthenticatorConfig) *TotpSecondFactorAuthenticator {
-    if true == internal.IsNilInterface(primary) {
+    if true == exception.IsNil(primary) {
         exception.Panic(exception.NewError("totp second factor primary authenticator is nil", exceptioncontract.Context{"argument": "primary"}, nil))
     }
 
-    if true == internal.IsNilInterface(enrollments) {
+    if true == exception.IsNil(enrollments) {
         exception.Panic(exception.NewError("totp second factor enrollment store is nil", exceptioncontract.Context{"argument": "enrollments"}, nil))
     }
 
@@ -108,7 +107,7 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
     }
 
     var replayGuard securitycontract.NonceGuard = config.ReplayGuard
-    if true == internal.IsNilInterface(replayGuard) {
+    if true == exception.IsNil(replayGuard) {
         replayGuard = NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: clockInstance})
     }
 
@@ -176,7 +175,7 @@ func (instance *TotpSecondFactorAuthenticator) Authenticate(runtimeInstance cont
         return nil, authenticateErr
     }
 
-    if true == internal.IsNilInterface(token) || false == token.IsAuthenticated() {
+    if true == exception.IsNil(token) || false == token.IsAuthenticated() {
         return token, nil
     }
 

@@ -3,7 +3,6 @@ package logging
 import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -13,7 +12,7 @@ func ResolveOptionalLogger(logger loggingcontract.Logger, component string, fiel
         return emergencyLoggerProxyInstance, nil
     }
 
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         return nil, exception.NewError(
             component+" logger is a typed nil",
             exceptioncontract.Context{

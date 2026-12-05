@@ -4,7 +4,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
@@ -43,7 +42,7 @@ func (instance *LogTransport) Send(runtimeInstance containercontract.Runtime, me
         logger = resolved
     }
 
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 

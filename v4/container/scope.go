@@ -14,7 +14,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 func newScope(containerInstance *container, plan *scopePlan) containercontract.Scope {
@@ -328,7 +327,7 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
         )
     }
 
-    if true == internal.IsNilInterface(value) {
+    if true == exception.IsNil(value) {
         return exception.NewError(
             "value is nil in override instance",
             map[string]any{
@@ -519,7 +518,7 @@ func (instance *scope) Closed() bool {
 
 /* CloseWithContext ends the request the scope stands for and closes only the services the scope built: overrides belong to their installers, but one installed ClosedWithScope, and singletons to the root container. The caller's context and the container's ScopeTeardownTimeout bound it, the earlier ending it, and each scoped service carrying CloseWithContext is handed that bound; a failure past the configured bound names it. */
 func (instance *scope) CloseWithContext(closeContext context.Context) error {
-    if true == internal.IsNilInterface(closeContext) {
+    if true == exception.IsNil(closeContext) {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "Scope.CloseWithContext"}, nil)
     }
 

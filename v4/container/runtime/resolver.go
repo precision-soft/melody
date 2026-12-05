@@ -6,7 +6,6 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 func FromRuntime[T any](runtimeInstance containercontract.Runtime, serviceName string) (T, error) {
@@ -87,11 +86,11 @@ func MustAllImplementingFromRuntime[T any](runtimeInstance containercontract.Run
 
 /* selectRuntimeResolver answers the runtime's scope; a nil runtime and a typed-nil scope are refused. */
 func selectRuntimeResolver(runtimeInstance containercontract.Runtime) (containercontract.Resolver, error) {
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         return nil, exception.NewError("runtime may not be nil", nil, nil)
     }
 
-    if true == internal.IsNilInterface(runtimeInstance.Scope()) {
+    if true == exception.IsNil(runtimeInstance.Scope()) {
         return nil, exception.NewError("runtime resolver may not be nil", nil, nil)
     }
 

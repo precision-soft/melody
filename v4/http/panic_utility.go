@@ -16,7 +16,7 @@ func RecoverToError(recoveredValue any) error {
 
     /* a typed-nil error takes the generic branch, as the exit handler's resolver reads it, so no reader dereferences its nil receiver inside the recovery defer */
     err, ok := recoveredValue.(error)
-    if true == ok && false == internal.IsNilInterface(err) {
+    if true == ok && false == exception.IsNil(err) {
         return err
     }
 
@@ -57,13 +57,13 @@ func debugKernelRequestFailureMessage(refusal error, dispatchErr error) string {
         if true == exception.ChainAs(skippedErr, &melodyError) && nil != melodyError {
             failurePart = failurePart + fmt.Sprintf(" (stopped by %v)", melodyError.Context()["stoppedByListener"])
 
-            if causeErr := melodyError.CauseErr(); false == internal.IsNilInterface(causeErr) {
+            if causeErr := melodyError.CauseErr(); false == exception.IsNil(causeErr) {
                 failurePart = failurePart + ": " + debugCauseChainMessage(causeErr)
             }
         }
     }
 
-    if true == internal.IsNilInterface(refusal) {
+    if true == exception.IsNil(refusal) {
         return failurePart
     }
 

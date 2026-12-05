@@ -86,11 +86,11 @@ func recordOccurrence(loggerInstance loggingcontract.Logger, request httpcontrac
     path := ""
     method := ""
 
-    if false == internal.IsNilInterface(request) && nil != request.RequestContext() {
+    if false == exception.IsNil(request) && nil != request.RequestContext() {
         requestId = request.RequestContext().RequestId()
     }
 
-    if false == internal.IsNilInterface(request) && nil != request.HttpRequest() {
+    if false == exception.IsNil(request) && nil != request.HttpRequest() {
         method = internal.BoundDiagnosticText(request.HttpRequest().Method)
         if nil != request.HttpRequest().URL {
             path = internal.BoundDiagnosticText(request.HttpRequest().URL.Path)
@@ -132,7 +132,7 @@ func recordOccurrence(loggerInstance loggingcontract.Logger, request httpcontrac
 }
 
 func exceptionListenerDebugMode(runtimeInstance containercontract.Runtime) bool {
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         return false
     }
 

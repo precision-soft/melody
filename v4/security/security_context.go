@@ -2,7 +2,6 @@ package security
 
 import (
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -19,7 +18,7 @@ func NewSecurityContext(
     firewall *CompiledFirewall,
     token securitycontract.Token,
 ) *SecurityContext {
-    if true == internal.IsNilInterface(firewall) {
+    if true == exception.IsNil(firewall) {
         exception.Panic(
             exception.NewError("the firewall is required for the security context", nil, nil),
         )
@@ -95,7 +94,7 @@ func (instance *SecurityContext) IsGranted(role string) bool {
     token := instance.Token()
 
     /* NewSecurityContext does not refuse a typed-nil token, and Roles() below would dereference it */
-    if true == internal.IsNilInterface(token) {
+    if true == exception.IsNil(token) {
         return false
     }
 

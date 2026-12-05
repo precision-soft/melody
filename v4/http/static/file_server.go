@@ -113,7 +113,7 @@ func (instance *FileServer) ServeReader(
 ) (int, nethttp.Header, io.ReadCloser, bool) {
     logger := resolveServeLogger(options.Logger)
 
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         logger.Warning("static serve reader skipped because request is nil", nil)
 
         return 0, nil, nil, false
@@ -178,7 +178,7 @@ func (instance *FileServer) Serve(
 ) (int, nethttp.Header, []byte, bool) {
     logger := resolveServeLogger(options.Logger)
 
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         logger.Warning("static serve skipped because request is nil", nil)
 
         return 0, nil, nil, false
@@ -571,7 +571,7 @@ func (instance *FileServer) serveForStreaming(
     request httpcontract.Request,
     logger loggingcontract.Logger,
 ) (int, nethttp.Header, fs.File, fs.FileInfo, bool) {
-    if true == internal.IsNilInterface(request) {
+    if true == exception.IsNil(request) {
         return 0, nil, nil, nil, false
     }
 

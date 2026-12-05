@@ -13,7 +13,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -83,7 +82,7 @@ func judgeJwtKey(key securitycontract.JwtKey, requirePrivate bool) error {
         }
 
         /* a typed-nil private half would reach Public as a nil dereference; a typed-nil public half is refused below as no public key */
-        if nil != key.PrivateKey && true == internal.IsNilInterface(key.PrivateKey) {
+        if nil != key.PrivateKey && true == exception.IsNil(key.PrivateKey) {
             return exception.NewError("jwt key private half is a typed nil", keyContext("JwtKey.PrivateKey"), nil)
         }
 
@@ -101,7 +100,7 @@ func judgeJwtKey(key securitycontract.JwtKey, requirePrivate bool) error {
         }
 
         publicKey := jwtVerificationKey(key)
-        if true == internal.IsNilInterface(publicKey) {
+        if true == exception.IsNil(publicKey) {
             return exception.NewError("jwt asymmetric key carries no public key", keyContext(publicKeyField), nil)
         }
 

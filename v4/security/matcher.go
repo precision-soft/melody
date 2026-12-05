@@ -157,8 +157,8 @@ func refuseSegmentPrefix(message string, prefix string) {
 
 /* matchedRequestPath reads the routed spelling, "/" prepended to a target without one, as the router and the access-control matcher do */
 func matchedRequestPath(request httpcontract.Request) (string, bool) {
-    /* IsNilInterface: the request is an application-implementable contract, and the next line dereferences it */
-    if true == internal.IsNilInterface(request) {
+    /* IsNil: the request is an application-implementable contract, and the next line dereferences it */
+    if true == exception.IsNil(request) {
         return "", false
     }
 

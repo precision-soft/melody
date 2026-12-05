@@ -7,7 +7,7 @@ import (
 )
 
 func NewToken(user securitycontract.Token) *Token {
-    if true == internal.IsNilInterface(user) {
+    if true == exception.IsNil(user) {
         exception.Panic(
             exception.NewError("can not create a security token from nil", nil, nil),
         )

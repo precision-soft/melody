@@ -5,7 +5,6 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
 )
 
@@ -13,7 +12,7 @@ import (
 type ManagerConfig struct{}
 
 func NewManager(transport mailercontract.Transport, config ManagerConfig) *Manager {
-    if true == internal.IsNilInterface(transport) {
+    if true == exception.IsNil(transport) {
         exception.Panic(exception.NewError("mailer transport is nil", nil, nil))
     }
 

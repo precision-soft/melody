@@ -6,17 +6,16 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 func FromResolver[T any](ctx context.Context, resolver containercontract.Resolver, serviceName string) (T, error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         var zero T
 
         return zero, exception.NewError("context is required in from resolver", map[string]any{"serviceName": serviceName}, nil)
     }
 
-    if true == internal.IsNilInterface(resolver) {
+    if true == exception.IsNil(resolver) {
         var zero T
 
         return zero, exception.NewError(
@@ -35,7 +34,7 @@ func FromResolver[T any](ctx context.Context, resolver containercontract.Resolve
 
 func resolvedAs[T any](serviceName string, value any, getErr error) (T, error) {
     /* a foreign resolver can report success with a typed-nil error */
-    if true == internal.IsNilInterface(getErr) {
+    if true == exception.IsNil(getErr) {
         getErr = nil
     }
     if nil != getErr {
@@ -81,7 +80,7 @@ func resolvedAs[T any](serviceName string, value any, getErr error) (T, error) {
     }
 
     /* a resolver of another implementation may answer a typed nil the framework's container refuses, and the caller's nil check would not see it */
-    if true == internal.IsNilInterface(typedValue) {
+    if true == exception.IsNil(typedValue) {
         var zero T
 
         return zero, exception.NewError("resolver returned nil value", map[string]any{"serviceName": serviceName}, nil)
@@ -102,7 +101,7 @@ func MustFromResolver[T any](ctx context.Context, resolver containercontract.Res
 }
 
 func FromResolverByType[T any](ctx context.Context, resolver containercontract.Resolver) (T, error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         var zero T
 
         return zero, exception.NewError("context is required in from resolver by type", map[string]any{"serviceType": reflect.TypeOf((*T)(nil)).Elem().String()}, nil)
@@ -111,7 +110,7 @@ func FromResolverByType[T any](ctx context.Context, resolver containercontract.R
     targetType := reflect.TypeOf((*T)(nil)).Elem()
     canonicalTargetType := canonicalServiceType(targetType)
 
-    if true == internal.IsNilInterface(resolver) {
+    if true == exception.IsNil(resolver) {
         var zero T
 
         return zero, exception.NewError(
@@ -133,7 +132,7 @@ func resolvedByTypeAs[T any](value any, getByTypeErr error) (T, error) {
     canonicalTargetType := canonicalServiceType(targetType)
 
     /* a foreign resolver can report success with a typed-nil error */
-    if true == internal.IsNilInterface(getByTypeErr) {
+    if true == exception.IsNil(getByTypeErr) {
         getByTypeErr = nil
     }
     if nil != getByTypeErr {
@@ -175,7 +174,7 @@ func resolvedByTypeAs[T any](value any, getByTypeErr error) (T, error) {
         )
     }
 
-    if true == internal.IsNilInterface(typedValue) {
+    if true == exception.IsNil(typedValue) {
         var zero T
 
         return zero, exception.NewError("resolver returned nil value", map[string]any{"type": reflect.TypeOf((*T)(nil)).Elem().String()}, nil)
@@ -223,7 +222,7 @@ func failureNamesAnotherType(melodyErr *exception.Error, ownKey string, requeste
 
 /* ForGoroutine answers the resolver a goroutine started by a provider resolves through, through containercontract.GoroutineResolver: build a Lazy handle over it, or call it, from that goroutine, so its resolutions never share the chain the provider is still resolving on; while the resolution that started the provider is still building, a use that would wait on a creation that resolution holds is refused as circular. A resolver without the capability, the container and a scope among them, has no such chain and is answered as it is. */
 func ForGoroutine(resolver containercontract.Resolver) containercontract.Resolver {
-    if goroutineResolver, isGoroutineResolver := resolver.(containercontract.GoroutineResolver); true == isGoroutineResolver && false == internal.IsNilInterface(goroutineResolver) {
+    if goroutineResolver, isGoroutineResolver := resolver.(containercontract.GoroutineResolver); true == isGoroutineResolver && false == exception.IsNil(goroutineResolver) {
         return goroutineResolver.ForGoroutine()
     }
 

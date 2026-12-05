@@ -5,8 +5,8 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
-    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -33,7 +33,7 @@ func RegisterRequestListener(eventDispatcher eventcontract.EventDispatcher, serv
         kernelcontract.EventKernelRequest,
         func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
             requestEvent, ok := eventValue.Payload().(*http.KernelRequestEvent)
-            if false == ok || nil == requestEvent || true == internal.IsNilInterface(requestEvent.Request()) {
+            if false == ok || nil == requestEvent || true == exception.IsNil(requestEvent.Request()) {
                 return nil
             }
 

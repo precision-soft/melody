@@ -6,7 +6,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -21,7 +20,7 @@ type BearerTokenSourceConfig struct {
 
 /* NewBearerTokenSource resolves a bearer token through the validator. A nil validator and a typed-nil enricher are refused. */
 func NewBearerTokenSource(validator securitycontract.TokenValidator, config BearerTokenSourceConfig) *BearerTokenSource {
-    if true == internal.IsNilInterface(validator) {
+    if true == exception.IsNil(validator) {
         exception.Panic(exception.NewError("token validator is nil", nil, nil))
     }
 
@@ -71,7 +70,7 @@ func (instance *BearerTokenSource) Resolve(
         return NewRefusedCredentialToken(), nil
     }
 
-    if false == internal.IsNilInterface(instance.enricher) {
+    if false == exception.IsNil(instance.enricher) {
         enrichedClaims, enrichErr := instance.enricher.Enrich(runtimeInstance, claims)
         if nil != enrichErr {
             if true == exception.IsInfrastructureFailure(enrichErr) {

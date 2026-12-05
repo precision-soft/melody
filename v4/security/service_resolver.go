@@ -7,7 +7,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -35,7 +34,7 @@ func FirewallManagerFromResolver(ctx context.Context, resolver containercontract
 }
 
 func SecurityContextSetOnRuntime(runtimeInstance containercontract.Runtime, securityContext *SecurityContext) {
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         exception.Panic(exception.NewError("runtime is nil for security context", nil, nil))
     }
 
@@ -48,7 +47,7 @@ func SecurityContextSetOnRuntime(runtimeInstance containercontract.Runtime, secu
     }
 
     scope := runtimeInstance.Scope()
-    if true == internal.IsNilInterface(scope) {
+    if true == exception.IsNil(scope) {
         exception.Panic(exception.NewError("runtime scope is nil for security context", nil, nil))
     }
 
@@ -56,13 +55,13 @@ func SecurityContextSetOnRuntime(runtimeInstance containercontract.Runtime, secu
 }
 
 func SecurityContextFromRuntime(runtimeInstance containercontract.Runtime) (*SecurityContext, bool) {
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         return nil, false
     }
 
     /* absence answers not-found rather than panicking: IsGranted is reached from goroutines no recover covers */
     scope := runtimeInstance.Scope()
-    if true == internal.IsNilInterface(scope) {
+    if true == exception.IsNil(scope) {
         return nil, false
     }
 

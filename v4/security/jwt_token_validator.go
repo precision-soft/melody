@@ -70,7 +70,7 @@ var jwtRevocationEpochSkewRule = bound.Rule[time.Duration]{
 
 /* NewJwtTokenValidator builds the validator over the key set its tokens are verified with, panicking on a nil or typed-nil key set by the argument's name, and on a typed-nil revocation epoch store, AllowFutureIssuedAt beside a store and a candidate-key cap, leeway or skew its rule refuses, each by the field's name. */
 func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *JwtTokenValidator {
-    if true == internal.IsNilInterface(keySet) {
+    if true == exception.IsNil(keySet) {
         exception.Panic(exception.NewError("jwt key set is nil", exceptioncontract.Context{"argument": "keySet"}, nil))
     }
 
@@ -79,7 +79,7 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
         exception.Panic(exception.FromError(maxCandidateKeysErr))
     }
 
-    if nil != config.RevocationEpochStore && true == internal.IsNilInterface(config.RevocationEpochStore) {
+    if nil != config.RevocationEpochStore && true == exception.IsNil(config.RevocationEpochStore) {
         exception.Panic(exception.NewError(
             "jwt revocation epoch store is a typed nil",
             exceptioncontract.Context{"field": "JwtConfig.RevocationEpochStore"},

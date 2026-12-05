@@ -12,7 +12,6 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
@@ -248,7 +247,7 @@ func (instance *InMemoryTransport) doneRequeue() {
 /* handBack returns a delivery no consumer received to the queue, waiting for room or for the transport's close, which journals the drop */
 func (instance *InMemoryTransport) handBack(envelopeInstance messagebuscontract.Envelope, logger loggingcontract.Logger) {
     if requeueErr := instance.requeueWhenReceived(envelopeInstance); nil != requeueErr {
-        if true == internal.IsNilInterface(logger) {
+        if true == exception.IsNil(logger) {
             logger = logging.EmergencyLogger()
         }
 
@@ -417,7 +416,7 @@ func (instance *InMemoryTransport) requeueAfter(
     defer timer.Stop()
 
     /* a drop is journaled on the logger captured at the Nack, or on the emergency logger where that runtime carried none */
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 
@@ -439,7 +438,7 @@ func (instance *InMemoryTransport) requeueAfter(
 
 func (instance *InMemoryTransport) resolveLogger(runtimeInstance containercontract.Runtime) loggingcontract.Logger {
     /* resolved without logging.LoggerFromRuntime, which writes an emergency line per runtime without a logger; this runs on every delayed Nack, and a line is owed only for a drop */
-    if logger, resolveErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == resolveErr && false == internal.IsNilInterface(logger) {
+    if logger, resolveErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == resolveErr && false == exception.IsNil(logger) {
         return logger
     }
 

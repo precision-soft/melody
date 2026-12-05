@@ -327,7 +327,7 @@ func journalSharesStdout(runtimeInstance containercontract.Runtime) bool {
     }
 
     kernelConfiguration := configuration.Kernel()
-    if true == internal.IsNilInterface(kernelConfiguration) {
+    if true == exception.IsNil(kernelConfiguration) {
         return false
     }
 
@@ -412,7 +412,7 @@ func pluralConstructors(count int) string {
 /* refusedWithItsReason writes a refusal and the cause chain beneath it to the operator's terminal, since the process's exit line prints the refusal's message alone and the reason of a refused read or write — a permission, a missing directory — lives in its cause. The chain goes to the error stream, where the engine reports a failure, never to the command's writer, which a redirected run sends to a file and which carries the generated source, and it is escaped as the engine escapes its own banner, since a path is the operator's own text; the refusal is answered unchanged, so the journal records the refusal's own message */
 func refusedWithItsReason(commandContext *clicontract.CommandContext, refusalErr error) error {
     errorWriter := io.Writer(os.Stderr)
-    if false == internal.IsNilInterface(commandContext.ErrWriter) {
+    if false == exception.IsNil(commandContext.ErrWriter) {
         errorWriter = commandContext.ErrWriter
     }
 

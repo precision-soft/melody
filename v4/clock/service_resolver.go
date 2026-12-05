@@ -8,7 +8,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -20,7 +19,7 @@ func ClockMustFromRuntime(runtimeInstance containercontract.Runtime) clockcontra
 }
 
 func ClockMustFromResolver(ctx context.Context, resolver containercontract.Resolver) clockcontract.Clock {
-    if true == internal.IsNilInterface(resolver) {
+    if true == exception.IsNil(resolver) {
         exception.Panic(
             exception.NewError("resolver may not be nil", nil, nil),
         )

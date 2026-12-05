@@ -16,7 +16,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
@@ -424,7 +423,7 @@ func (instance *Validator) RegisterConstraint(name string, constraint validation
         )
     }
 
-    if true == internal.IsNilInterface(constraint) {
+    if true == exception.IsNil(constraint) {
         exception.Panic(
             exception.NewError(
                 "constraint instance is nil",
@@ -930,7 +929,7 @@ func (instance *Validator) applyFieldRules(field reflect.StructField, value refl
         }
 
         validationError := instance.validateRule(validationcontract.ValidationContext{Runtime: walk.runtime, Field: fieldPath, Owner: owner}, value.Interface(), rule)
-        if false == internal.IsNilInterface(validationError) {
+        if false == exception.IsNil(validationError) {
             errors = append(errors, walk.admit(ValidationErrors{validationError})...)
         }
     }
@@ -1089,7 +1088,7 @@ func (instance *Validator) declarationFaults(field reflect.StructField, path *va
         }
 
         declarationErr := reporter.DeclarationError()
-        if true == internal.IsNilInterface(declarationErr) {
+        if true == exception.IsNil(declarationErr) {
             continue
         }
 
@@ -1445,8 +1444,8 @@ func (instance *Validator) validateRule(validationContext validationcontract.Val
     }
 
     err := constraint.Validate(validationContext, value)
-    /* IsNilInterface, since a custom constraint returning a concrete error variable answers a typed nil on success */
-    if true == internal.IsNilInterface(err) {
+    /* IsNil, since a custom constraint returning a concrete error variable answers a typed nil on success */
+    if true == exception.IsNil(err) {
         return nil
     }
 
@@ -1495,7 +1494,7 @@ func (instance *Validator) createConstraintWithParameters(name string, parameter
     instance.mutex.RUnlock()
 
     /* latent: the registry is append-only, so this guard only keeps a future removal from reaching a Validate call on a nil interface */
-    if true == internal.IsNilInterface(constraint) {
+    if true == exception.IsNil(constraint) {
         return nil, false, "constraint is not registered"
     }
 
@@ -1539,7 +1538,7 @@ func buildConstraintWithParameters(constraint validationcontract.Constraint, par
         return nil, false, withParametersErr.Error()
     }
 
-    if true == internal.IsNilInterface(configured) {
+    if true == exception.IsNil(configured) {
         return nil, false, "constraint construction returned nil"
     }
 

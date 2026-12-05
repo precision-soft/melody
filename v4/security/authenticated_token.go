@@ -1,6 +1,7 @@
 package security
 
 import (
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -65,7 +66,7 @@ func (instance *AuthenticatedToken) Attributes() map[string]any {
 }
 
 func (instance *AuthenticatedToken) OnBehalfOf() (securitycontract.Actor, bool) {
-    if true == internal.IsNilInterface(instance.originatingActor) {
+    if true == exception.IsNil(instance.originatingActor) {
         return nil, false
     }
 

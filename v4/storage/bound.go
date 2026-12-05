@@ -6,7 +6,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
@@ -90,7 +89,7 @@ func (instance Bound) PresignedUrl(key string, options storagecontract.PresignOp
 
 /* a typed-nil storage passes a plain comparison and panics on its first method call */
 func (instance Bound) refuseNilStorage() error {
-    if true == internal.IsNilInterface(instance.storageInstance) {
+    if true == exception.IsNil(instance.storageInstance) {
         return exception.NewError("storage instance is nil", nil, nil)
     }
 

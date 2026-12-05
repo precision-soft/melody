@@ -8,7 +8,6 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -39,7 +38,7 @@ func LoggerFromRuntime(runtimeInstance containercontract.Runtime) loggingcontrac
         return nil
     }
 
-    if true == internal.IsNilInterface(loggerInstance) {
+    if true == exception.IsNil(loggerInstance) {
         EmergencyLogger().Emergency(
             "the logger resolved from runtime is nil",
             exceptioncontract.Context{

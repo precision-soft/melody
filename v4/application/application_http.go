@@ -101,7 +101,7 @@ func (instance *Application) decorateHttpHandler(httpHandler nethttp.Handler) (n
     for index := len(instance.httpHandlerDecorators) - 1; 0 <= index; index-- {
         httpHandler = instance.httpHandlerDecorators[index](httpHandler)
 
-        if true == internal.IsNilInterface(httpHandler) {
+        if true == exception.IsNil(httpHandler) {
             return nil, exception.NewError(
                 "http handler decorator answered nil",
                 exceptioncontract.Context{"index": index},
@@ -239,7 +239,7 @@ func (instance *Application) HttpHandler() (nethttp.Handler, error) {
 
 /* BeginHttpShutdown starts the OnHttpShutdown hooks of a handed-out handler, each handed shutdownContext, once, and returns without waiting for them: the server's owner calls it just before its server's Shutdown, which neither cancels an in-flight request nor drains a hijacked connection. An application that runs its own server, or handed nothing out, starts nothing. */
 func (instance *Application) BeginHttpShutdown(shutdownContext context.Context) error {
-    if true == internal.IsNilInterface(shutdownContext) {
+    if true == exception.IsNil(shutdownContext) {
         return exception.NewError("the shutdown context is nil", exceptioncontract.Context{"door": "Application.BeginHttpShutdown"}, nil)
     }
 
@@ -600,7 +600,7 @@ type openRequestScopeReporter interface {
 
 /* openRequestScopeCount answers the number of request scopes still open, and -1 when there is no kernel to ask, which is not zero: zero means everything drained. */
 func openRequestScopeCount(reporter openRequestScopeReporter) int64 {
-    if true == internal.IsNilInterface(reporter) {
+    if true == exception.IsNil(reporter) {
         return -1
     }
 

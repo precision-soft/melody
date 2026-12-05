@@ -5,7 +5,6 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* Bound is an http client bound to one runtime: every request runs under its context. It is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field: a service holds the client and binds it at the top of each method. */
@@ -104,7 +103,7 @@ func (instance Bound) RequestStream(method string, urlString string, options Req
 
 /* a typed-nil Client passes a plain comparison and panics on its first method call */
 func (instance Bound) refuseNilClient() error {
-    if true == internal.IsNilInterface(instance.clientInstance) {
+    if true == exception.IsNil(instance.clientInstance) {
         return exception.NewError("http client instance is nil", nil, nil)
     }
 

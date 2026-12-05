@@ -12,7 +12,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 type providerDebugInfo struct {
@@ -381,7 +380,7 @@ func containerNameStore(
 }
 
 func (instance *resolverContext) Get(ctx context.Context, serviceName string) (answeredValue any, answeredErr error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         return nil, exception.NewError("context is required in get", exceptioncontract.Context{"serviceName": serviceName}, nil)
     }
 
@@ -650,7 +649,7 @@ func panicNamingService(getErr error, serviceName string) {
 }
 
 func (instance *resolverContext) GetByType(ctx context.Context, targetType reflect.Type) (answeredValue any, answeredErr error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         return nil, exception.NewError("context is required in get by type", nil, nil)
     }
 
@@ -982,7 +981,7 @@ func panicNamingServiceType(getByTypeErr error, targetType reflect.Type) {
 /* Runtime is a snapshot of the resolution in flight: a provider keeps the resolver, not its runtime */
 func (instance *resolverContext) Runtime() containercontract.Runtime {
     holder := instance.ctx.Load()
-    if nil == holder || true == internal.IsNilInterface(holder.ctx) {
+    if nil == holder || true == exception.IsNil(holder.ctx) {
         return newDetachedRuntime(&suspendedScope{resolver: instance})
     }
 

@@ -4,7 +4,6 @@ import (
     "encoding/json"
 
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
@@ -33,7 +32,7 @@ func (instance *JsonSerializer) Serialize(value any) ([]byte, error) {
 }
 
 func (instance *JsonSerializer) Deserialize(payload []byte, target any) error {
-    if true == internal.IsNilInterface(target) {
+    if true == exception.IsNil(target) {
         return exception.NewError("deserialize target is nil", nil, nil)
     }
 

@@ -10,7 +10,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http/static"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 func newStaticFileServerConfig(
@@ -18,7 +17,7 @@ func newStaticFileServerConfig(
     configuration configcontract.Configuration,
 ) static.Config {
     /* read through the interface: a typed-nil fs.FS passes the plain comparison and would die later inside fs.Stat instead of in this refusal that names the argument */
-    if true == internal.IsNilInterface(embeddedPublicFiles) {
+    if true == exception.IsNil(embeddedPublicFiles) {
         exception.Panic(
             exception.NewError(
                 "embedded public files are not provided",

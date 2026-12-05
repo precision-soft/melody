@@ -9,7 +9,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* site and caller are the first two frames outside this package, so a handle built through a framework helper names the helper's line and its caller */
@@ -27,7 +26,7 @@ type lazyHandleRecorder interface {
 }
 
 func recordLazyHandleOf(resolver any, serviceName string, serviceType reflect.Type, handleType reflect.Type) {
-    if true == internal.IsNilInterface(resolver) {
+    if true == exception.IsNil(resolver) {
         return
     }
 

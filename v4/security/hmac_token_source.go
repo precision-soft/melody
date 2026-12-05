@@ -61,11 +61,11 @@ var hmacTokenSourceMaxFutureExpiryRule = bound.Rule[time.Duration]{
 
 /* NewHmacTokenSource verifies envelopes signed with a key secrets resolves, granting the roles applications maps to the caller; a nil secrets or applications panics naming the argument. */
 func NewHmacTokenSource(secrets HmacSecretProvider, applications HmacApplicationRegistry, config HmacTokenSourceConfig) *HmacTokenSource {
-    if true == internal.IsNilInterface(secrets) {
+    if true == exception.IsNil(secrets) {
         exception.Panic(exception.NewError("hmac token source secrets provider is nil", exceptioncontract.Context{"argument": "secrets"}, nil))
     }
 
-    if true == internal.IsNilInterface(applications) {
+    if true == exception.IsNil(applications) {
         exception.Panic(exception.NewError("hmac token source application registry is nil", exceptioncontract.Context{"argument": "applications"}, nil))
     }
 
@@ -80,7 +80,7 @@ func NewHmacTokenSource(secrets HmacSecretProvider, applications HmacApplication
     }
 
     var nonceGuard securitycontract.NonceGuard = config.NonceGuard
-    if true == internal.IsNilInterface(nonceGuard) {
+    if true == exception.IsNil(nonceGuard) {
         nonceGuard = NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: clockInstance})
     }
 

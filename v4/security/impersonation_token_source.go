@@ -34,11 +34,11 @@ type ImpersonationTokenSourceConfig struct {
 
 /* NewImpersonationTokenSource decorates inner so an allowed admin takes on the identity users resolves from the switch header; a nil inner or users panics naming the argument. */
 func NewImpersonationTokenSource(inner securitycontract.TokenSource, users securitycontract.ImpersonatedUserResolver, config ImpersonationTokenSourceConfig) *ImpersonationTokenSource {
-    if true == internal.IsNilInterface(inner) {
+    if true == exception.IsNil(inner) {
         exception.Panic(exception.NewError("impersonation inner token source is nil", exceptioncontract.Context{"argument": "inner"}, nil))
     }
 
-    if true == internal.IsNilInterface(users) {
+    if true == exception.IsNil(users) {
         exception.Panic(exception.NewError("impersonation user resolver is nil", exceptioncontract.Context{"argument": "users"}, nil))
     }
 
@@ -103,7 +103,7 @@ func (instance *ImpersonationTokenSource) BindRoleHierarchy(firewallName string,
         return nil
     }
 
-    if true == internal.IsNilInterface(hierarchy) {
+    if true == exception.IsNil(hierarchy) {
         hierarchy = nil
     }
 
@@ -176,7 +176,7 @@ func (instance *ImpersonationTokenSource) Resolve(
         return innerToken, nil
     }
 
-    if true == internal.IsNilInterface(innerToken) || false == innerToken.IsAuthenticated() {
+    if true == exception.IsNil(innerToken) || false == innerToken.IsAuthenticated() {
         instance.logDenied(runtimeInstance, "anonymous principal can not switch user", target)
 
         return innerToken, nil
@@ -209,7 +209,7 @@ func (instance *ImpersonationTokenSource) Resolve(
         return NewAnonymousToken(), nil
     }
 
-    if true == internal.IsNilInterface(impersonatedToken) || false == impersonatedToken.IsAuthenticated() {
+    if true == exception.IsNil(impersonatedToken) || false == impersonatedToken.IsAuthenticated() {
         instance.logDenied(runtimeInstance, "impersonated user is unknown or not authenticated", target)
 
         return NewAnonymousToken(), nil

@@ -17,7 +17,6 @@ import (
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -72,7 +71,7 @@ type dotEnvProvenance struct {
 }
 
 func (instance *EnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         return nil, exception.NewError("config.EnvironmentSource.Load was handed no context", nil, nil)
     }
 

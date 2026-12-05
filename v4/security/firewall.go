@@ -5,14 +5,13 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 /* NewFirewall checks the rules in order; a nil rule is refused by its index, and the caller's slice is copied. */
 func NewFirewall(rules []securitycontract.Rule) *Firewall {
     for index, rule := range rules {
-        if true == internal.IsNilInterface(rule) {
+        if true == exception.IsNil(rule) {
             exception.Panic(
                 exception.NewError(
                     "security firewall rule is nil",

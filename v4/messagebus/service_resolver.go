@@ -11,7 +11,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
@@ -38,7 +37,7 @@ func BusMustFromResolver(ctx context.Context, resolver containercontract.Resolve
 /* ConsumeBusFromResolver returns the bus the consumer dispatches received messages into, preferring a dedicated consume bus and falling back to the shared bus so single-bus applications need no extra wiring. */
 func ConsumeBusFromResolver(ctx context.Context, resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
     /* a nil resolver is refused by the door it would reach, not dereferenced by Has */
-    if false == internal.IsNilInterface(resolver) && true == resolver.Has(ServiceConsumeBus) {
+    if false == exception.IsNil(resolver) && true == resolver.Has(ServiceConsumeBus) {
         return container.FromResolver[messagebuscontract.Bus](ctx, resolver, ServiceConsumeBus)
     }
 
@@ -115,7 +114,7 @@ func (instance *TransportsCloser) CloseWithContext(closeContext context.Context)
 
 /* isNilTransport reads the entry through the typed-nil door, since a nil pointer inside a non-nil interface passes a plain comparison and then dereferences inside CloseWithContext. */
 func isNilTransport(transport messagebuscontract.Transport) bool {
-    return true == internal.IsNilInterface(transport)
+    return true == exception.IsNil(transport)
 }
 
 /* closeOne contains a panicking transport close as a returned failure, so the transports sorted after it still close. The recovered value travels as the cause, and the stack is captured inside the recover, the only place its frames still exist. */
@@ -142,7 +141,7 @@ func (instance *TransportsCloser) closeOne(closeContext context.Context, name st
     closeErr = transport.CloseWithContext(closeContext)
 
     /* a typed nil is the nil its producer meant, as the container's own close reads it */
-    if true == internal.IsNilInterface(closeErr) {
+    if true == exception.IsNil(closeErr) {
         return nil
     }
 

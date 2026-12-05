@@ -14,7 +14,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http/static"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 func newStaticFileServerConfig(
@@ -46,7 +45,7 @@ func newStaticFileServerConfig(
 func refuseAnExplicitPublicDirectoryThatIsNotADirectory(configuration configcontract.Configuration) {
     /* a configuration that does not carry the key has no explicit value to refuse */
     parameter := configuration.Get(config.KernelPublicDirectory)
-    if true == internal.IsNilInterface(parameter) || true == parameter.IsDefault() {
+    if true == exception.IsNil(parameter) || true == parameter.IsDefault() {
         return
     }
 

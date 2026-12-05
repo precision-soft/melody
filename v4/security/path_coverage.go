@@ -4,7 +4,7 @@ import (
     stdpath "path"
     "strings"
 
-    "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/security/accesscontrol"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -25,7 +25,7 @@ func (instance *CompiledConfiguration) PathCoverage(path string) securitycontrac
 
     for _, firewall := range instance.firewalls {
         /* the registry skips them at every request, so they select no path */
-        if nil == firewall || true == internal.IsNilInterface(firewall.Matcher()) {
+        if nil == firewall || true == exception.IsNil(firewall.Matcher()) {
             continue
         }
 

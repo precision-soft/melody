@@ -96,12 +96,12 @@ func loginDoorDeclaration(config LoginConfig) firewallDoorDeclaration {
         declared:          "" != config.Path || nil != config.Handler || "" != config.Name || 0 != len(config.Attributes) || nil != config.Authenticator || 0 != len(config.Methods) || "" != config.TargetPath || true == config.CsrfDisabled || nil != config.Limiter || true == limiterConfigured || true == config.LimiterDisabled,
         path:              config.Path,
         attributes:        config.Attributes,
-        handlerAbsent:     true == internal.IsNilInterface(config.Handler),
+        handlerAbsent:     true == exception.IsNil(config.Handler),
         methods:           config.Methods,
         targetPath:        config.TargetPath,
-        authenticatorNil:  nil != config.Authenticator && true == internal.IsNilInterface(config.Authenticator),
-        limiterAbsent:     true == internal.IsNilInterface(config.Limiter),
-        limiterConfigured: limiterConfigured || (nil != config.Limiter && true == internal.IsNilInterface(config.Limiter)),
+        authenticatorNil:  nil != config.Authenticator && true == exception.IsNil(config.Authenticator),
+        limiterAbsent:     true == exception.IsNil(config.Limiter),
+        limiterConfigured: limiterConfigured || (nil != config.Limiter && true == exception.IsNil(config.Limiter)),
         limiterRequired:   true,
         limiterDisabled:   config.LimiterDisabled,
     }
@@ -113,7 +113,7 @@ func logoutDoorDeclaration(config LogoutConfig) firewallDoorDeclaration {
         declared:      "" != config.Path || nil != config.Handler || "" != config.Name || 0 != len(config.Attributes) || 0 != len(config.Methods) || "" != config.TargetPath || true == config.CsrfDisabled,
         path:          config.Path,
         attributes:    config.Attributes,
-        handlerAbsent: true == internal.IsNilInterface(config.Handler),
+        handlerAbsent: true == exception.IsNil(config.Handler),
         methods:       config.Methods,
         targetPath:    config.TargetPath,
         limiterAbsent: true,
@@ -247,7 +247,7 @@ func normalizeFirewallDoorMethods(methods []string) []string {
 }
 
 func firewallDoorRateLimit(config LoginConfig) *httpmiddleware.RateLimitGate {
-    if true == internal.IsNilInterface(config.Limiter) {
+    if true == exception.IsNil(config.Limiter) {
         return nil
     }
 

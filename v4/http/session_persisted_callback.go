@@ -7,7 +7,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 )
 
@@ -18,7 +17,7 @@ type SessionPersistedCallback func(persistErr error) error
 
 /* OnSessionPersisted registers a callback the response path runs once, after it persisted the request's session and before it writes the response; callbacks run in registration order. */
 func OnSessionPersisted(request httpcontract.Request, callback SessionPersistedCallback) error {
-    if true == internal.IsNilInterface(request) || true == internal.IsNilInterface(request.Attributes()) {
+    if true == exception.IsNil(request) || true == exception.IsNil(request.Attributes()) {
         return exception.NewError("request is nil in on session persisted", nil, nil)
     }
 
@@ -34,7 +33,7 @@ func OnSessionPersisted(request httpcontract.Request, callback SessionPersistedC
 }
 
 func sessionPersistedCallbacks(request httpcontract.Request) []SessionPersistedCallback {
-    if true == internal.IsNilInterface(request) || true == internal.IsNilInterface(request.Attributes()) {
+    if true == exception.IsNil(request) || true == exception.IsNil(request.Attributes()) {
         return nil
     }
 

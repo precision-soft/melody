@@ -396,7 +396,7 @@ func guardedConfigField(condition ast.Expr, configParameters map[string]string) 
         }
     case *ast.CallExpr:
         selector, isSelector := typed.Fun.(*ast.SelectorExpr)
-        if true == isSelector && "IsNilInterface" == selector.Sel.Name && 1 == len(typed.Args) {
+        if true == isSelector && "IsNil" == selector.Sel.Name && 1 == len(typed.Args) {
             return fieldOf(typed.Args[0])
         }
     }

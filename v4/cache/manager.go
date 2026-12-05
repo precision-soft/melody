@@ -11,7 +11,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* ManagerConfig is what a manager declares beyond its backend and its serializer; the zero value is the default. */
@@ -26,11 +25,11 @@ func NewManager(
     serializer cachecontract.Serializer,
     config ManagerConfig,
 ) *Manager {
-    if true == internal.IsNilInterface(backend) {
+    if true == exception.IsNil(backend) {
         exception.Panic(exception.NewError("cache backend is nil", nil, nil))
     }
 
-    if true == internal.IsNilInterface(serializer) {
+    if true == exception.IsNil(serializer) {
         exception.Panic(exception.NewError("cache serializer is nil", nil, nil))
     }
 
@@ -49,7 +48,7 @@ type Manager struct {
 
 /* normalizeThirdPartyError reads the error through the interface, since a typed nil boxed into a non-nil interface is no failure and would panic the first caller that renders it. */
 func normalizeThirdPartyError(err error) error {
-    if true == internal.IsNilInterface(err) {
+    if true == exception.IsNil(err) {
         return nil
     }
 

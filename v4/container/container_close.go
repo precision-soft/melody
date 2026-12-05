@@ -291,7 +291,7 @@ func (instance *container) resolutionsRefused() bool {
 /* CloseWithContext tears the container down exactly once, under the caller's deadline, handed to every service that can observe one; a concurrent or repeated call blocks until the first teardown finishes and returns its error. A service whose own close calls back into CloseWithContext deadlocks the shutdown, so a service that closes defensively asks IsClosed first, which is true for the whole teardown. The deadline bounds the teardown as a whole, so each service sees what is left of it. A teardown that runs past it keeps a record of the budget, what it spent, the closers running at the deadline and those reached after it; the record travels in the error of a failed teardown and through TeardownDeadlineOverrun after a clean one, and is never a failure itself. A context with no deadline sets no term. */
 func (instance *container) CloseWithContext(closeContext context.Context) error {
     /* refused before the once, which a panic inside the teardown would consume, leaving a later Close answering nil with nothing closed */
-    if true == internal.IsNilInterface(closeContext) {
+    if true == exception.IsNil(closeContext) {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "container.CloseWithContext"}, nil)
     }
 
@@ -1246,7 +1246,7 @@ func containedClose(closeFunction func() error) (closeErr error) {
 
     /* a typed nil is a successful close */
     closeErr = closeFunction()
-    if true == internal.IsNilInterface(closeErr) {
+    if true == exception.IsNil(closeErr) {
         return nil
     }
 
@@ -1400,7 +1400,7 @@ func isZeroSizePointerIdentity(identity pointerIdentity) bool {
 }
 
 func isZeroSizeValue(value any) bool {
-    if true == internal.IsNilInterface(value) {
+    if true == exception.IsNil(value) {
         return false
     }
 
@@ -1418,7 +1418,7 @@ func isZeroSizeValue(value any) bool {
 }
 
 func pointerKeyOf(value any) (pointerIdentity, bool) {
-    if true == internal.IsNilInterface(value) {
+    if true == exception.IsNil(value) {
         return pointerIdentity{}, false
     }
 

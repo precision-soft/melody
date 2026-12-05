@@ -16,7 +16,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* DefaultScopeTeardownTimeout is how long a scope's CloseWithContext gives its scoped services when ContainerConfig.ScopeTeardownTimeout is left out. It stays under config.DefaultHttpShutdownTimeout, since a request scope still closing when a shutdown's wait ends is reported as left open. */
@@ -460,7 +459,7 @@ func (instance *container) OverrideProtectedInstance(serviceName string, value a
         )
     }
 
-    if true == internal.IsNilInterface(value) {
+    if true == exception.IsNil(value) {
         return exception.NewError(
             "value is nil in override instance",
             map[string]any{

@@ -3,7 +3,7 @@ package security
 import (
     "strings"
 
-    "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/exception"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -41,7 +41,7 @@ func (instance *RefusedCredentialToken) CredentialRefused() bool {
 
 /* IsCredentialRefused answers whether the token says its checks refused a presented credential; a nil or typed-nil token answers false. */
 func IsCredentialRefused(token securitycontract.Token) bool {
-    if true == internal.IsNilInterface(token) {
+    if true == exception.IsNil(token) {
         return false
     }
 

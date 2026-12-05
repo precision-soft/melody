@@ -41,13 +41,13 @@ func Register(commandContext *clicontract.CommandContext, command clicontract.Co
 
 /* registerCommand is the registration Register and Root.Register share: the command is refused when nil, unnamed or named like one already registered, and its flags as prepareCommandFlags refuses them. */
 func registerCommand(rootCommand *clicontract.CommandContext, command clicontract.Command, runtimeInstance containercontract.Runtime) {
-    if true == internal.IsNilInterface(command) {
+    if true == exception.IsNil(command) {
         exception.Panic(
             exception.NewError("cli command may not be nil", nil, nil),
         )
     }
 
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         exception.Panic(
             exception.NewError("runtime instance may not be nil in cli register", nil, nil),
         )
@@ -117,7 +117,7 @@ func runCommandAction(
 ) error {
     /* the engine defaults the stream to standard output on every command it runs, so the guard is for an action invoked by hand on a context never run */
     var writer io.Writer = io.Discard
-    if false == internal.IsNilInterface(commandContext.Writer) {
+    if false == exception.IsNil(commandContext.Writer) {
         writer = commandContext.Writer
     }
 
@@ -304,7 +304,7 @@ func refuseRepeatedFlagSpellings(flags []clicontract.Flag) {
     }
 
     for _, flag := range flags {
-        if true == internal.IsNilInterface(flag) {
+        if true == exception.IsNil(flag) {
             exception.Panic(
                 exception.NewError("cli flag may not be nil", nil, nil),
             )
@@ -344,7 +344,7 @@ func inertExitHandler(handlerContext context.Context, handlerCommand *clicontrac
 
 /* resolvedWriter answers a caller's stream as the engine reads it, for the places one is copied onto a command: a typed nil writer, which the engine would default no more than it could write to, is handed over as the untyped nil the engine replaces with the process's own stream. */
 func resolvedWriter(writer io.Writer) io.Writer {
-    if true == internal.IsNilInterface(writer) {
+    if true == exception.IsNil(writer) {
         return nil
     }
 
@@ -353,7 +353,7 @@ func resolvedWriter(writer io.Writer) io.Writer {
 
 /* commandErrorWriter is the stream a failure is reported on: the command's error writer, which the engine defaults to standard error on every command it runs, and standard error itself for one left nil. A failure is never written where the command's document goes. */
 func commandErrorWriter(command *clicontract.CommandContext) io.Writer {
-    if false == internal.IsNilInterface(command.ErrWriter) {
+    if false == exception.IsNil(command.ErrWriter) {
         return command.ErrWriter
     }
 
@@ -362,7 +362,7 @@ func commandErrorWriter(command *clicontract.CommandContext) io.Writer {
 
 /* normalizeCliError reads the error through the interface: a command or a substituted runtime declared with a concrete error type hands back a typed nil in a non-nil interface, which is not a failure. */
 func normalizeCliError(err error) error {
-    if true == internal.IsNilInterface(err) {
+    if true == exception.IsNil(err) {
         return nil
     }
 

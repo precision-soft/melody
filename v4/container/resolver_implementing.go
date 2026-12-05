@@ -6,7 +6,6 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* referenceResolutionChecker is implemented by the resolver a provider receives, which knows what it is creating. */
@@ -38,7 +37,7 @@ func scopeClosedCause(source any) error {
 
 /* AllImplementing resolves every registered service satisfying T — every implementing type registration, the interface type itself included, and every instance of a type registered under several names — in a stable order: descending CollectionPriority, then type and name. The services are resolved by name through the resolver handed in, so a scope's overrides are collected. The service whose provider is collecting is excluded; a deeper service on the path fails as a circular dependency. A failing provider aborts the collection. Collect with the resolver the provider receives, never the container, which would wait on its own in-flight creation. A closed scope refuses the collection. */
 func AllImplementing[T any](ctx context.Context, resolver containercontract.Resolver) ([]T, error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         return nil, exception.NewError("context is required in all implementing", nil, nil)
     }
 
@@ -54,7 +53,7 @@ func AllImplementing[T any](ctx context.Context, resolver containercontract.Reso
         )
     }
 
-    if true == internal.IsNilInterface(resolver) {
+    if true == exception.IsNil(resolver) {
         return nil, exception.NewError("resolver is nil", nil, nil)
     }
 

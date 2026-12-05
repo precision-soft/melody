@@ -29,7 +29,6 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/httpkernelseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
@@ -1566,7 +1565,7 @@ func serveOverSessionManager(t *testing.T, sessionManager sessioncontract.Manage
                 return nil, sessionReadErr
             }
 
-            served.handlerSawSession = false == internal.IsNilInterface(publishedSession)
+            served.handlerSawSession = false == exception.IsNil(publishedSession)
 
             return TextResponse(nethttp.StatusOK, "ok"), nil
         },

@@ -6,7 +6,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
@@ -58,7 +57,7 @@ func (instance *Manager) Dispatch(
     chain := instance.buildChain(0)
 
     result, chainErr := chain(runtimeInstance, envelopeInstance)
-    if nil == chainErr && false == internal.IsNilInterface(result) {
+    if nil == chainErr && false == exception.IsNil(result) {
         instance.warnWhenUntouched(runtimeInstance, result)
     }
 
@@ -81,7 +80,7 @@ func (instance *Manager) warnWhenUntouched(
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         return
     }
 

@@ -2,7 +2,6 @@ package logging
 
 import (
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -23,7 +22,7 @@ func newCorrelationLogger(
     preservedKeySuffix string,
     preserveAnyValue bool,
 ) loggingcontract.Logger {
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         exception.Panic(
             exception.NewError("base logger is not provided for correlation logger", nil, nil),
         )

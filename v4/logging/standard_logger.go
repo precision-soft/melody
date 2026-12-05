@@ -4,7 +4,7 @@ import (
     "log"
     "strings"
 
-    "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -31,7 +31,7 @@ func (instance *standardLogWriter) Write(data []byte) (int, error) {
     }
 
     /* a typed nil held in the interface is as inert as an untyped one: net/http calls this on its own goroutines, where a panic would take the connection down with no record */
-    if true == internal.IsNilInterface(instance.logger) {
+    if true == exception.IsNil(instance.logger) {
         return written, nil
     }
 

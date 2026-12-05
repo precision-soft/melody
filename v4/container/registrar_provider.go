@@ -5,7 +5,6 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 var (
@@ -16,7 +15,7 @@ var (
 /* reflectedProvider validates a hand-written provider and wraps it into the container's provider shape, re-checking the produced value against the declared type. It is the one place the provider contract is enforced, for every registration path. */
 func reflectedProvider(serviceName string, provider any) (providerAny, reflect.Type, error) {
     /* a typed-nil provider function passes the callers' nil checks and would fail every resolution, so it is refused here */
-    if true == internal.IsNilInterface(provider) {
+    if true == exception.IsNil(provider) {
         return nil, nil, exception.NewError(
             "the provider is required to register a service",
             map[string]any{
@@ -51,7 +50,7 @@ func reflectedProvider(serviceName string, provider any) (providerAny, reflect.T
         errorInterface := results[1].Interface()
 
         /* a typed-nil error from a concrete error type means no error */
-        if true == internal.IsNilInterface(errorInterface) {
+        if true == exception.IsNil(errorInterface) {
             errorInterface = nil
         }
 

@@ -77,7 +77,7 @@ func (instance *Actor) Attributes() map[string]string {
 
 /* Impersonator reports the admin acting behind this actor, returning (nil, false) when the actor is not an impersonation. */
 func (instance *Actor) Impersonator() (securitycontract.Actor, bool) {
-    if true == internal.IsNilInterface(instance.impersonator) {
+    if true == exception.IsNil(instance.impersonator) {
         return nil, false
     }
 
@@ -90,7 +90,7 @@ func ActorToData(actor securitycontract.Actor) *securitycontract.ActorData {
 }
 
 func actorToDataAtDepth(actor securitycontract.Actor, depth int) *securitycontract.ActorData {
-    if true == internal.IsNilInterface(actor) {
+    if true == exception.IsNil(actor) {
         return nil
     }
 
@@ -114,7 +114,7 @@ func actorToDataAtDepth(actor securitycontract.Actor, depth int) *securitycontra
 
 /* ActorFromToken reads the originating actor from a token when the token carries one, returning (nil, false) for a nil token, a token that is not ActorAware, or an ActorAware token with no actor set. */
 func ActorFromToken(token securitycontract.Token) (securitycontract.Actor, bool) {
-    if true == internal.IsNilInterface(token) {
+    if true == exception.IsNil(token) {
         return nil, false
     }
 
@@ -131,7 +131,7 @@ var _ securitycontract.ActorImpersonating = (*Actor)(nil)
 
 /* refuseTypedNilField refuses an optional config field that holds a typed nil, naming the field and the door; a plain nil is the ordinary "none". */
 func refuseTypedNilField(message string, field string, door string, dependency any) {
-    if nil == dependency || false == internal.IsNilInterface(dependency) {
+    if nil == dependency || false == exception.IsNil(dependency) {
         return
     }
 
@@ -149,7 +149,7 @@ func refuseTypedNilField(message string, field string, door string, dependency a
 
 /* refuseTypedNilDependency refuses an optional dependency that holds a typed nil, naming the argument and the door; a plain nil is the ordinary "none". */
 func refuseTypedNilDependency(message string, argument string, door string, dependency any) {
-    if nil == dependency || false == internal.IsNilInterface(dependency) {
+    if nil == dependency || false == exception.IsNil(dependency) {
         return
     }
 

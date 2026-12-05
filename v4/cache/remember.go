@@ -54,7 +54,7 @@ func Remember[T any](
     runtimeInstance := boundCache.runtimeInstance
 
     /* the guard reads through the interface, since a typed-nil Cache would pass a plain comparison and panic on the first method call */
-    if true == internal.IsNilInterface(cacheInstance) {
+    if true == exception.IsNil(cacheInstance) {
         return zero, exception.NewError("cache instance is nil", nil, nil)
     }
 
@@ -63,7 +63,7 @@ func Remember[T any](
     }
 
     /* the read and the store derive a runtime over the caller's scope, which a runtime of another implementation may not carry */
-    if true == internal.IsNilInterface(runtimeInstance.Scope()) {
+    if true == exception.IsNil(runtimeInstance.Scope()) {
         return zero, exception.NewError(
             "the runtime carries no scope",
             exceptioncontract.Context{"argument": "runtimeInstance"},

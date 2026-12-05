@@ -12,7 +12,6 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -88,7 +87,7 @@ type leaderGateSettings struct {
 
 /* NewLeaderGate builds a gate campaigning for the named lock. The configuration is resolved here, and a refusal panics naming the field, an unlimited ttl a lease locker's CreateLock refuses included. */
 func NewLeaderGate(locker lockcontract.Locker, name string, config LeaderGateConfig) *LeaderGate {
-    if true == internal.IsNilInterface(locker) {
+    if true == exception.IsNil(locker) {
         exception.Panic(exception.NewError("leader gate locker is nil", nil, nil))
     }
 
@@ -272,7 +271,7 @@ func (instance *LeaderGate) leaveTerm() {
 
 /* Run blocks until the runtime context is cancelled and returns nil on a clean shutdown, or ends at once, the refusal reported once and returned with ErrUnlimitedTtlRefused as its cause, when the lock refuses the gate's unlimited ttl; start it with `go gate.Run(runtimeInstance)` for a long-running worker. Acquire errors (a store outage) never abort it — they back off doubling, capped at MaxCampaignBackoff or at RetryInterval when that is longer, and campaigning resumes. Because they never abort it, they are also never returned: each one is logged through the runtime's logger unless OnCampaignError is wired, in which case the hook owns the record. */
 func (instance *LeaderGate) Run(runtimeInstance containercontract.Runtime) error {
-    if true == internal.IsNilInterface(runtimeInstance) {
+    if true == exception.IsNil(runtimeInstance) {
         exception.Panic(exception.NewError("leader gate runtime is nil", nil, nil))
     }
 
@@ -481,7 +480,7 @@ func (instance *LeaderGate) runHookShielded(runtimeInstance containercontract.Ru
 
 func (instance *LeaderGate) gateLogger(runtimeInstance containercontract.Runtime) loggingcontract.Logger {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 

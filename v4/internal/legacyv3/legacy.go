@@ -9,7 +9,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/exactjson"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
@@ -153,7 +152,7 @@ func Decode(
 
 /* refused answers the refusal of a payload's version, and writes serializercontract.LegacyFormatRefusedWarningMessage at most once per LegacyReadWarningInterval per kind, so a peer that keeps publishing a refused version is a signal to the operator, not a line per payload */
 func refused(kind PayloadKind, version int, logger loggingcontract.Logger) error {
-    if false == internal.IsNilInterface(logger) && true == claimWarning(warningKey{kind: kind, refused: true}) {
+    if false == exception.IsNil(logger) && true == claimWarning(warningKey{kind: kind, refused: true}) {
         logger.Warning(
             serializercontract.LegacyFormatRefusedWarningMessage,
             loggingcontract.Context{"kind": string(kind), "version": version},
@@ -168,7 +167,7 @@ func refused(kind PayloadKind, version int, logger loggingcontract.Logger) error
 }
 
 func warnLegacyRead(kind PayloadKind, logger loggingcontract.Logger) {
-    if true == internal.IsNilInterface(logger) || false == claimWarning(warningKey{kind: kind}) {
+    if true == exception.IsNil(logger) || false == claimWarning(warningKey{kind: kind}) {
         return
     }
 

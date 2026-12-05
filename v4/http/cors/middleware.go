@@ -4,9 +4,9 @@ import (
     nethttp "net/http"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* Middleware decorates the handler path: it answers a preflight and applies the response headers inside the middleware chain. A response a listener produced never enters the chain, and a preflight to a protected path is refused before it is built; RegisterListeners covers both. A nil service is refused. */
@@ -33,7 +33,7 @@ func Middleware(service *Service) httpcontract.Middleware {
 
             response, nextMiddlewareErr := next(runtimeInstance, writer, request)
             /* read through, not compared: a handler answering a typed nil is handed on as nil, so the kernel answers its empty 204 rather than this middleware dereferencing it */
-            if true == internal.IsNilInterface(response) {
+            if true == exception.IsNil(response) {
                 return nil, nextMiddlewareErr
             }
 

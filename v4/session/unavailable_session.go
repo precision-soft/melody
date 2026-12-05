@@ -3,13 +3,12 @@ package session
 import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 /* NewUnavailableSession answers the session of a request whose storage could not answer; cause is that failure and is required. */
 func NewUnavailableSession(cause error) *UnavailableSession {
-    if true == internal.IsNilInterface(cause) {
+    if true == exception.IsNil(cause) {
         exception.Panic(
             exception.NewError(
                 "the cause of an unavailable session is nil",
@@ -84,17 +83,17 @@ func (instance *UnavailableSession) SessionUnavailableCause() error {
 
 /* SessionUnavailableCause answers the cause an unavailable session carries; any other session, a nil or a typed-nil one, answers false. */
 func SessionUnavailableCause(sessionInstance sessioncontract.Session) (error, bool) {
-    if true == internal.IsNilInterface(sessionInstance) {
+    if true == exception.IsNil(sessionInstance) {
         return nil, false
     }
 
     unavailable, isUnavailable := sessionInstance.(sessioncontract.SessionUnavailable)
-    if false == isUnavailable || true == internal.IsNilInterface(unavailable) {
+    if false == isUnavailable || true == exception.IsNil(unavailable) {
         return nil, false
     }
 
     cause := unavailable.SessionUnavailableCause()
-    if true == internal.IsNilInterface(cause) {
+    if true == exception.IsNil(cause) {
         return nil, false
     }
 

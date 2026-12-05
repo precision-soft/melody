@@ -68,7 +68,7 @@ func RegisterKernelTerminateAccessLogListener(eventDispatcher eventcontract.Even
                 return nil
             }
 
-            if true == internal.IsNilInterface(terminateEvent.Request()) || nil == terminateEvent.Request().RequestContext() {
+            if true == exception.IsNil(terminateEvent.Request()) || nil == terminateEvent.Request().RequestContext() {
                 return nil
             }
 
@@ -95,7 +95,7 @@ func RegisterKernelTerminateAccessLogListener(eventDispatcher eventcontract.Even
             }
 
             statusCode := 0
-            if false == internal.IsNilInterface(terminateEvent.Response()) {
+            if false == exception.IsNil(terminateEvent.Response()) {
                 statusCode = terminateEvent.Response().StatusCode()
             }
 
@@ -111,7 +111,7 @@ func RegisterKernelTerminateAccessLogListener(eventDispatcher eventcontract.Even
             userAgent := ""
             referer := ""
 
-            if attributes := terminateEvent.Request().Attributes(); false == internal.IsNilInterface(attributes) {
+            if attributes := terminateEvent.Request().Attributes(); false == exception.IsNil(attributes) {
                 if schemeValue, exists := attributes.Get(RequestAttributeScheme); true == exists {
                     if schemeString, isString := schemeValue.(string); true == isString {
                         scheme = schemeString

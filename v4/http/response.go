@@ -19,7 +19,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -117,7 +116,7 @@ func newErrorResponsePayload(statusCode int, message string, timeString string) 
 
 /* SetRetryAfter writes the Retry-After header as whole seconds, rounded up; a delay of zero or below, or a nil response, writes nothing. The header is written through SetHeaders, so a response whose Headers answers a copy still carries it. */
 func SetRetryAfter(response httpcontract.Response, delay time.Duration) {
-    if 0 >= delay || true == internal.IsNilInterface(response) {
+    if 0 >= delay || true == exception.IsNil(response) {
         return
     }
 
@@ -137,7 +136,7 @@ func SetRetryAfter(response httpcontract.Response, delay time.Duration) {
 
 /* SetChallenge writes the WWW-Authenticate header; an empty challenge, or a nil response, writes nothing. The header is written through SetHeaders, as SetRetryAfter writes its own. */
 func SetChallenge(response httpcontract.Response, challenge string) {
-    if "" == challenge || true == internal.IsNilInterface(response) {
+    if "" == challenge || true == exception.IsNil(response) {
         return
     }
 

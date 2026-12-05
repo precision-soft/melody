@@ -7,7 +7,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -107,7 +106,7 @@ func (instance BoundTokenStore) RevocationEpoch(userIdentifier string, options s
 
 /* a typed-nil store passes a plain comparison and panics on its first method call */
 func (instance BoundTokenStore) refuseNilStore() error {
-    if true == internal.IsNilInterface(instance.storeInstance) {
+    if true == exception.IsNil(instance.storeInstance) {
         return exception.NewError("token store instance is nil", nil, nil)
     }
 

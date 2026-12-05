@@ -55,7 +55,7 @@ func NewSerializerManager(serializersByMime map[string]serializercontract.Serial
         }
 
         /* a typed nil is refused with the untyped one, at construction rather than on the request path */
-        if true == internal.IsNilInterface(serializerInstance) {
+        if true == exception.IsNil(serializerInstance) {
             return nil, exception.NewError(
                 "serializer instance is nil",
                 exceptioncontract.Context{

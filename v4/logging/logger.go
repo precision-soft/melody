@@ -24,7 +24,7 @@ func causeChainDepthRule(name string) bound.Rule[int] {
 
 /* loggerCauseChainDepth answers the logger's CauseChainDepth, and 8 for a nil or typed-nil logger, which LogError accepts. */
 func loggerCauseChainDepth(logger loggingcontract.Logger) int {
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         return causeChainDefaultDepth
     }
 
@@ -33,7 +33,7 @@ func loggerCauseChainDepth(logger loggingcontract.Logger) int {
 
 /* LogError writes one record for the error, or none when it is nil, a typed nil or already logged; the mark is read at the depth exception.MarkLogged writes it. A top-level *exception.Error contributes its own level, message and context, while any other error is logged at error level under its full message, with the nearest provider's context and its cause chain; either chain is written to the logger's CauseChainDepth. A nil logger falls back to the standard library's log package, its default logger writing the level, the message and the context as one text line. */
 func LogError(logger loggingcontract.Logger, err error) {
-    if true == internal.IsNilInterface(err) {
+    if true == exception.IsNil(err) {
         return
     }
 
@@ -47,7 +47,7 @@ func LogError(logger loggingcontract.Logger, err error) {
         levelUpper := strings.ToUpper(string(exceptionValue.Level()))
         enrichedContext := enrichContextWithCause(exceptionValue, loggerCauseChainDepth(logger))
 
-        if true == internal.IsNilInterface(logger) {
+        if true == exception.IsNil(logger) {
             /* this fallback writes through the raw standard logger, so keeping one record on one line is its own duty */
             if 0 < len(enrichedContext) {
                 log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeControlCharacters(exceptionValue.Message()), internal.EscapeControlCharacters(renderTextValue(enrichedContext)))
@@ -77,7 +77,7 @@ func LogError(logger loggingcontract.Logger, err error) {
 
     delete(enrichedContext, "error")
 
-    if true == internal.IsNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         if 0 < len(enrichedContext) {
             log.Printf("[ERROR] %s context=%v", internal.EscapeControlCharacters(renderedMessage), internal.EscapeControlCharacters(renderTextValue(enrichedContext)))
         } else {
@@ -123,7 +123,7 @@ func enrichContextWithCause(exceptionValue *exception.Error, causeChainDepth int
 
     /* a typed-nil cause is the nil its producer meant, and BuildCauseChain answers an empty chain for it */
     causeErr := exceptionValue.CauseErr()
-    if true == internal.IsNilInterface(causeErr) {
+    if true == exception.IsNil(causeErr) {
         return context
     }
 

@@ -3,7 +3,6 @@ package security
 import (
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 type FirewallRegistry struct {
@@ -19,14 +18,14 @@ func NewFirewallRegistry(compiledConfiguration *CompiledConfiguration) *Firewall
 }
 
 func (instance *FirewallRegistry) Match(request httpcontract.Request) (*CompiledFirewall, bool) {
-    /* IsNilInterface: a request that cannot be read selects no firewall rather than crashing the walk */
-    if true == internal.IsNilInterface(request) {
+    /* IsNil: a request that cannot be read selects no firewall rather than crashing the walk */
+    if true == exception.IsNil(request) {
         return nil, false
     }
 
     for _, firewall := range instance.compiledConfiguration.firewalls {
-        /* IsNilInterface: a zero CompiledFirewall carries no matcher, and Matches below dereferences it on every request */
-        if nil == firewall || true == internal.IsNilInterface(firewall.Matcher()) {
+        /* IsNil: a zero CompiledFirewall carries no matcher, and Matches below dereferences it on every request */
+        if nil == firewall || true == exception.IsNil(firewall.Matcher()) {
             continue
         }
 

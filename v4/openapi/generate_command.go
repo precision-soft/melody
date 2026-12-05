@@ -130,7 +130,7 @@ func journalSharesStdout(runtimeInstance containercontract.Runtime) bool {
     }
 
     kernelConfiguration := configuration.Kernel()
-    if true == internal.IsNilInterface(kernelConfiguration) {
+    if true == exception.IsNil(kernelConfiguration) {
         return false
     }
 

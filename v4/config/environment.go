@@ -6,7 +6,6 @@ import (
 
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -132,11 +131,11 @@ type dotEnvProvenanceReader interface {
 }
 
 func NewEnvironment(ctx context.Context, source configcontract.EnvironmentSource) (*Environment, error) {
-    if true == internal.IsNilInterface(ctx) {
+    if true == exception.IsNil(ctx) {
         return nil, exception.NewError("config.NewEnvironment was handed no context", nil, nil)
     }
 
-    if true == internal.IsNilInterface(source) {
+    if true == exception.IsNil(source) {
         return nil, exception.NewError("environment source is required", nil, nil)
     }
 

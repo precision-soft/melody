@@ -7,14 +7,13 @@ import (
     "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 )
 
 /* CloseWithContext tears the application down under the caller's context, whose deadline and cancel every phase of the close is handed, a closer that ignores it not cut at the deadline, and returns the teardown failure when this call discovered it. An application that runs its own server closes under the caller's context and its TeardownTimeout, the earlier ending it, and a failure past the configured bound names it. An application that handed its http handler out is wound down first, bounded by the http shutdown timeout or the caller's context, whichever ends earlier: its shutdown hooks are started unless BeginHttpShutdown started them, then awaited with its open request scopes; the teardown that follows runs under what is left of the caller's context, never a context of its own. */
 func (instance *Application) CloseWithContext(closeContext context.Context) error {
     /* refused before the once the close claims, so a refused call leaves the teardown to a later one */
-    if true == internal.IsNilInterface(closeContext) {
+    if true == exception.IsNil(closeContext) {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "Application.CloseWithContext"}, nil)
     }
 
@@ -51,7 +50,7 @@ func (instance *Application) closeBeforeExit(closeContext context.Context) {
 /* close tears the application down and returns the teardown failure only when this call discovered it; a container someone else closed answers its memoized error, whose exit code belongs to that close. Only the claim's winner enters the container, and a loser waits for the winner's whole teardown, so the closedness probe can only mean a close from outside this application. */
 func (instance *Application) close(closeContext context.Context) error {
     /* a boot that died before the kernel was assembled has nothing to tear down, and this runs inside the exit handler that must not panic; read through the interface, since a typed nil passes a plain comparison */
-    if true == internal.IsNilInterface(instance.kernel) {
+    if true == exception.IsNil(instance.kernel) {
         return nil
     }
 
