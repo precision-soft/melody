@@ -3133,3 +3133,51 @@ func TestMigrator_OnMySql_RefusesABinaryPagingKeyWhenTheClientAndConnectionChara
         }
     }
 }
+
+func TestMigrator_OnMySql_RefusesATextPagingKeyWhenTheClientAndConnectionCharacterSetsDiffer(t *testing.T) {
+    table := "migrate_text_key_charset_probe"
+    database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id VARCHAR(16) CHARACTER SET utf8mb4 NOT NULL PRIMARY KEY, secret TEXT NULL)", nil)
+    if _, insertErr := database.DB.ExecContext(
+        context.Background(),
+        "INSERT INTO "+table+" (id, secret) VALUES (CONVERT(UNHEX('61') USING utf8mb4), 'plain-0'), (CONVERT(UNHEX('c3a9') USING utf8mb4), 'plain-1'), (CONVERT(UNHEX('c3bce29c93') USING utf8mb4), 'plain-2'), (CONVERT(UNHEX('7a') USING utf8mb4), 'plain-3')",
+    ); nil != insertErr {
+        t.Fatalf("insert: %v", insertErr)
+    }
+
+    separator := "?"
+    if true == strings.Contains(os.Getenv("MYSQL_DSN"), "?") {
+        separator = "&"
+    }
+
+    splitDb, openErr := sql.Open("mysql", os.Getenv("MYSQL_DSN")+separator+"character_set_client=latin1")
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer splitDb.Close()
+
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(1)}
+    _, encryptErr := NewMigrator(bun.NewDB(splitDb, mysqldialect.New()), packageCipher).MigrateEncrypt(testRuntimeUnder(ctx), specification)
+    if nil == encryptErr {
+        t.Fatal("expected the split character sets refused")
+    }
+
+    for _, expected := range []string{"varchar paging key id", "character_set_client (latin1)", "character_set_connection (utf8mb4)", "align the two in the DSN"} {
+        if false == strings.Contains(encryptErr.Error(), expected) {
+            t.Fatalf("expected %q in the refusal, got %v", expected, encryptErr)
+        }
+    }
+
+    if true == exception.ChainIs(encryptErr, context.DeadlineExceeded) {
+        t.Fatalf("expected a refusal, not the deadline: %v", encryptErr)
+    }
+
+    for index, value := range liveMySqlProbeValues(t, database, table) {
+        if "plain-"+strconv.Itoa(index) != value {
+            t.Fatalf("expected row %d untouched, got %q", index, value)
+        }
+    }
+}

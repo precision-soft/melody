@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `golang.org/x/net`, which the otlp exporters and grpc require, is raised to `v0.60.0`, the version that fixes GO-2026-6603, GO-2026-6611, GO-2026-6612 and GO-2026-6617, and the module's go directive to `1.26.0`, which that version requires; the third major keeps `v0.58.0` and the go 1.25 floor.
 - `go.mod`: `google.golang.org/grpc` v1.83.2, past the version the advisory names, which concerns the xDS server this module does not run.
+- `go.mod`: every `go.opentelemetry.io/otel` module is raised in lockstep to v1.47.0, the exporters' `otlptrace` family included, the first with no reachable advisory when the module is built alone (GO-2026-6974, fixed in v1.47.0, reached through `otel/sdk` and `otel/trace`); `otel/exporters/prometheus` stays at v0.66.0 and `prometheus/client_golang` at v1.23.2, the lowest that build and test beside it with no reachable advisory.
 
 ### Documentation
 

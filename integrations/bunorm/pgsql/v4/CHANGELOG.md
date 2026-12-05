@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `go.mod`: requires `github.com/jackc/pgx/v5` v5.9.2, the first release no Go vulnerability advisory names, for the live tests that run the encrypt `Migrator` on pgx beside bun's `pgdriver`; no package of the module imports it. `golang.org/x/text` is v0.41.0 and `golang.org/x/sync` v0.22.0, the first `x/text` release no Go vulnerability advisory names, since pgx reaches it.
 - the typed-nil checks read `exception.IsNil` of the framework in place of the module's own copy; the behaviour is unchanged.
 - **Behavioural change** — `provider.go`: the database `Open` answers carries `*pgdialect.Dialect` itself, where a wrapper with the same default schema hid it from a type assertion. See `UPGRADE.md`.
 - **Breaking** — `post_build_hook.go`, `provider.go`, `README.md`: `PostBuildHook` takes the runtime first, `func(runtimeInstance, connector) error`, handed the opener's runtime over a context ending at the connect timeout and done once the open returns, where it took a bare `context.Context`; with a hook set, `Open` and `OpenForMigration` refuse a runtime whose scope is nil as an error naming `runtimeInstance` and `ProviderConfig.PostBuildHook`.
