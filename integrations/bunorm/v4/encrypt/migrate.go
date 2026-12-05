@@ -107,7 +107,7 @@ func NewMigrator(database *bun.DB, cipher Cipher) *Migrator {
         exception.Panic(exception.NewError("migrator database is nil", nil, nil))
     }
 
-    if true == isNilCipher(cipher) {
+    if true == exception.IsNil(cipher) {
         exception.Panic(exception.NewError("migrator cipher is nil", nil, nil))
     }
 

@@ -7,8 +7,8 @@ import (
 
 func TestFrameworkEnvironmentKeys_EachKeyFeedsOneKernelParameter(t *testing.T) {
     keys := frameworkEnvironmentKeys()
-    if 45 != len(keys) || len(keys) != len(frameworkEnvironmentKeyIndex) {
-        t.Fatalf("expected 45 distinct framework keys, got %d listed and %d indexed", len(keys), len(frameworkEnvironmentKeyIndex))
+    if 46 != len(keys) || len(keys) != len(frameworkEnvironmentKeyIndex) {
+        t.Fatalf("expected 46 distinct framework keys, got %d listed and %d indexed", len(keys), len(frameworkEnvironmentKeyIndex))
     }
 
     parameters := make(map[string]bool, len(keys))

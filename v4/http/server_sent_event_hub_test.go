@@ -1236,3 +1236,218 @@ func TestServerSentEventHub_AClearWaitsOnTheBackplaneItRemovedAloneUnderNewPubli
         cancel()
     }
 }
+
+func TestServerSentEventHub_Subscribe_AtMaxSubscribersAnswersTheHubFullError(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{MaxSubscribers: bound.Of(2)})
+
+    subscribeTestTopic(t, hub, "first")
+    subscribeTestTopic(t, hub, "second")
+
+    subscriber, subscribeErr := hub.Subscribe("third", SubscribeOptions{})
+    if nil != subscriber || false == errors.Is(subscribeErr, ErrServerSentEventHubFull) {
+        t.Fatalf("expected the hub full error at the cap, got %v and %v", subscriber, subscribeErr)
+    }
+
+    if 0 != hub.SubscriberCount("third") {
+        t.Fatalf("expected the refused subscriber not to be registered")
+    }
+}
+
+func TestServerSentEventHub_Subscribe_AtMaxSubscribersPerTopicAnswersTheHubFullErrorForThatTopicOnly(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{MaxSubscribersPerTopic: bound.Of(1)})
+
+    subscribeTestTopic(t, hub, "demo")
+
+    if _, subscribeErr := hub.Subscribe("demo", SubscribeOptions{}); false == errors.Is(subscribeErr, ErrServerSentEventHubFull) {
+        t.Fatalf("expected the hub full error at the topic's cap, got %v", subscribeErr)
+    }
+
+    subscribeTestTopic(t, hub, "other")
+}
+
+func TestServerSentEventHub_Subscribe_AnUnsubscribeFreesTheSlot(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{MaxSubscribers: bound.Of(1), MaxSubscribersPerTopic: bound.Of(1)})
+
+    subscriber := subscribeTestTopic(t, hub, "demo")
+    hub.Unsubscribe(subscriber)
+
+    subscribeTestTopic(t, hub, "demo")
+}
+
+func TestServerSentEventHub_Subscribe_AnAbsentCapIsUnlimited(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{})
+
+    for index := 0; index < 1000; index++ {
+        subscribeTestTopic(t, hub, "demo")
+    }
+}
+
+func TestNewServerSentEventHub_RefusesACapBelowOneNamingTheField(t *testing.T) {
+    assertPanicsNamingField(
+        t,
+        func() {
+            NewServerSentEventHub(ServerSentEventHubConfig{MaxSubscribers: bound.Of(0)})
+        },
+        "the limit is below its minimum",
+        "ServerSentEventHubConfig.MaxSubscribers",
+    )
+
+    assertPanicsNamingField(
+        t,
+        func() {
+            NewServerSentEventHub(ServerSentEventHubConfig{MaxSubscribersPerTopic: bound.Of(0)})
+        },
+        "the limit is below its minimum",
+        "ServerSentEventHubConfig.MaxSubscribersPerTopic",
+    )
+}
+
+func TestServerSentEventHub_ASubscriberThatDisconnectsOnOverflowHasItsChannelClosedAndTheOthersStillReceive(t *testing.T) {
+    logger := &hubRecordingLogger{}
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{SubscriberBuffer: bound.Of(1), Logger: logger})
+
+    disconnecting, subscribeErr := hub.Subscribe("demo", SubscribeOptions{Overflow: ServerSentEventOverflowDisconnect})
+    if nil != subscribeErr {
+        t.Fatalf("unexpected subscribe error: %v", subscribeErr)
+    }
+    other, otherErr := hub.Subscribe("demo", SubscribeOptions{Buffer: bound.Of(4)})
+    if nil != otherErr {
+        t.Fatalf("unexpected subscribe error: %v", otherErr)
+    }
+
+    hub.Broadcast(newTestRuntime(), "demo", ServerSentEvent{Data: "first"})
+    <-other.Events()
+
+    hub.Broadcast(newTestRuntime(), "demo", ServerSentEvent{Data: "second"})
+    hub.Broadcast(newTestRuntime(), "demo", ServerSentEvent{Data: "third"})
+
+    if event, open := <-disconnecting.Events(); false == open || "first" != event.Data {
+        t.Fatalf("expected the buffered event before the close, got %+v %v", event, open)
+    }
+
+    if _, open := <-disconnecting.Events(); true == open {
+        t.Fatalf("expected the overflowing subscriber's channel to be closed")
+    }
+
+    if false == disconnecting.Overflowed() {
+        t.Fatalf("expected the subscriber to report its overflow")
+    }
+
+    for _, expected := range []string{"second", "third"} {
+        if event := <-other.Events(); expected != event.Data {
+            t.Fatalf("expected the other subscriber to receive %q, got %+v", expected, event)
+        }
+    }
+
+    if 1 != hub.SubscriberCount("demo") {
+        t.Fatalf("expected the disconnected subscriber to leave the hub, got %d", hub.SubscriberCount("demo"))
+    }
+
+    if 1 != logger.warningCount() {
+        t.Fatalf("expected one warning for the disconnect, got %d", logger.warningCount())
+    }
+
+    hub.Unsubscribe(disconnecting)
+}
+
+func TestServerSentEventHub_TheHubsOverflowPolicyIsTheDefaultAndASubscriptionOverridesIt(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{SubscriberBuffer: bound.Of(1), Overflow: ServerSentEventOverflowDisconnect})
+
+    inheriting := subscribeTestTopic(t, hub, "demo")
+    dropping, subscribeErr := hub.Subscribe("demo", SubscribeOptions{Overflow: ServerSentEventOverflowDrop})
+    if nil != subscribeErr {
+        t.Fatalf("unexpected subscribe error: %v", subscribeErr)
+    }
+
+    hub.Broadcast(newTestRuntime(), "demo", ServerSentEvent{Data: "first"})
+    hub.Broadcast(newTestRuntime(), "demo", ServerSentEvent{Data: "second"})
+
+    <-inheriting.Events()
+    if _, open := <-inheriting.Events(); true == open {
+        t.Fatalf("expected the subscription without a policy to take the hub's disconnect")
+    }
+
+    <-dropping.Events()
+    select {
+    case _, open := <-dropping.Events():
+        t.Fatalf("expected the dropping subscription to stay open and empty, read open=%v", open)
+    default:
+    }
+
+    if 1 != dropping.DroppedCount() || true == dropping.Overflowed() {
+        t.Fatalf("expected the dropping subscription to count one drop and not to overflow")
+    }
+}
+
+func TestServerSentEventHub_AnUnknownOverflowPolicyIsRefusedNamingTheField(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{})
+
+    _, subscribeErr := hub.Subscribe("demo", SubscribeOptions{Overflow: "close"})
+    requireRefusalNamingField(t, subscribeErr, "the server-sent event overflow policy is unknown", "SubscribeOptions.Overflow")
+
+    assertPanicsNamingField(
+        t,
+        func() {
+            NewServerSentEventHub(ServerSentEventHubConfig{Overflow: "close"})
+        },
+        "the server-sent event overflow policy is unknown",
+        "ServerSentEventHubConfig.Overflow",
+    )
+}
+
+func TestServerSentEventHub_TheZeroValueStillDropsAndWarnsOnce(t *testing.T) {
+    logger := &hubRecordingLogger{}
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{SubscriberBuffer: bound.Of(1), Logger: logger})
+
+    subscriber := subscribeTestTopic(t, hub, "demo")
+
+    for index := 0; index < 5; index++ {
+        hub.Broadcast(newTestRuntime(), "demo", ServerSentEvent{Data: "event"})
+    }
+
+    if 4 != subscriber.DroppedCount() || 1 != logger.warningCount() {
+        t.Fatalf("expected four drops and one warning, got %d and %d", subscriber.DroppedCount(), logger.warningCount())
+    }
+
+    select {
+    case _, open := <-subscriber.Events():
+        if false == open {
+            t.Fatalf("expected the dropping subscriber's channel to stay open")
+        }
+    default:
+        t.Fatalf("expected the first event buffered")
+    }
+}
+
+func TestServerSentEventHub_ConcurrentOverflowDisconnectsAndUnsubscribesCloseEachChannelOnce(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{SubscriberBuffer: bound.Of(1), Overflow: ServerSentEventOverflowDisconnect, MaxSubscribers: bound.Of(64)})
+
+    var group sync.WaitGroup
+    for index := 0; index < 32; index++ {
+        subscriber := subscribeTestTopic(t, hub, "demo")
+
+        group.Add(2)
+        go func() {
+            defer group.Done()
+
+            for round := 0; round < 4; round++ {
+                hub.DeliverLocal("demo", ServerSentEvent{Data: "event"})
+            }
+        }()
+        go func() {
+            defer group.Done()
+
+            hub.Unsubscribe(subscriber)
+        }()
+    }
+
+    group.Wait()
+
+    if 0 != hub.SubscriberCount("demo") {
+        t.Fatalf("expected every subscriber gone, got %d", hub.SubscriberCount("demo"))
+    }
+
+    for index := 0; index < 64; index++ {
+        subscribeTestTopic(t, hub, "demo")
+    }
+}

@@ -13,6 +13,8 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -277,5 +279,73 @@ func TestSessionLoginHandlerReadsTheAccountThroughTheRuntimeItWasHanded(t *testi
 
     if 1 != len(lookupRuntimes) || handedRuntime != lookupRuntimes[0] {
         t.Fatalf("expected the account read through the handed runtime, got %v", lookupRuntimes)
+    }
+}
+
+type rememberMeEnvironmentSource struct {
+    values map[string]string
+}
+
+func (instance *rememberMeEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
+    return instance.values, nil
+}
+
+func rememberMeLoginRequest(t *testing.T, manager *melodysession.Manager, arrivedSession melodysessioncontract.Session, rememberMe bool) (melodycontainercontract.Runtime, melodyhttpcontract.Request) {
+    t.Helper()
+
+    source := &rememberMeEnvironmentSource{values: map[string]string{
+        melodyconfig.EnvironmentNameKey:   melodyconfig.EnvironmentDevelopment,
+        melodyconfig.HttpSessionMaxTtlKey: "720h",
+    }}
+
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), source)
+    if nil != environmentErr {
+        t.Fatalf("new environment: %v", environmentErr)
+    }
+
+    configuration, configurationErr := melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
+    if nil != configurationErr {
+        t.Fatalf("new configuration: %v", configurationErr)
+    }
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    melodycontainer.MustRegister[melodyconfigcontract.Configuration](containerInstance, melodyconfig.ServiceConfig, func(resolver melodycontainercontract.Resolver) (melodyconfigcontract.Configuration, error) {
+        return configuration, nil
+    }, melodycontainer.RegisterOptions{})
+    melodycontainer.MustRegister[melodysessioncontract.Manager](containerInstance, melodysession.ServiceSessionManager, func(resolver melodycontainercontract.Resolver) (melodysessioncontract.Manager, error) {
+        return manager, nil
+    }, melodycontainer.RegisterOptions{})
+
+    registerAdmissionClock(t, containerInstance)
+    registerLandingUrlGenerator(t, containerInstance)
+
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodPost, "/login", nil), runtimeInstance, melodyhttp.RequestConfig{})
+    request.Attributes().Set(RequestAttributeLoginRememberMe, rememberMe)
+    _ = melodyhttp.SetRequestSession(request, arrivedSession)
+
+    return runtimeInstance, request
+}
+
+func TestSessionLoginHandlerARememberedSignInTakesTheMaximumAndAPlainOneOverItTheManagersTtl(t *testing.T) {
+    manager := melodysession.NewManager(melodysession.NewInMemoryStorage(melodysession.InMemoryStorageConfig{}), melodysession.ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.Of(720 * time.Hour)})
+    browserSession := mustSession(manager.NewSession(exampleTestRuntime()))
+
+    runtimeInstance, request := rememberMeLoginRequest(t, manager, browserSession, true)
+    if _, loginErr := NewSessionLoginHandler(currentAccountLookup).Login(runtimeInstance, request, melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}); nil != loginErr {
+        t.Fatalf("the remembered login failed: %v", loginErr)
+    }
+
+    if value, _ := browserSession.(*melodysession.Session).Ttl().Value(); 720*time.Hour != value {
+        t.Fatalf("expected the remembered sign-in under the 720h maximum, got %s", browserSession.(*melodysession.Session).Ttl())
+    }
+
+    runtimeInstance, request = rememberMeLoginRequest(t, manager, browserSession, false)
+    if _, loginErr := NewSessionLoginHandler(currentAccountLookup).Login(runtimeInstance, request, melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}); nil != loginErr {
+        t.Fatalf("the plain login failed: %v", loginErr)
+    }
+
+    if false == browserSession.(*melodysession.Session).Ttl().IsAbsent() {
+        t.Fatalf("expected a plain sign-in over a remembered session back on the manager's ttl, got %s", browserSession.(*melodysession.Session).Ttl())
     }
 }

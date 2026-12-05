@@ -294,6 +294,50 @@ func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime
     return true, nil
 }
 
+func (instance *InMemoryStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Shorten"); nil != nilErr {
+        return false, nilErr
+    }
+
+    ctx := runtimeInstance.Context()
+    now := instance.clock.Now()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if true == instance.closed {
+        return false, exception.NewError("session storage is closed", nil, nil)
+    }
+
+    if "" == sessionId {
+        return false, exception.NewError("session id is required in shorten session", nil, nil)
+    }
+
+    expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
+    if nil != ttlErr {
+        return false, ttlErr
+    }
+
+    if doneErr := ctx.Err(); nil != doneErr {
+        return false, doneErr
+    }
+
+    entry, exists := instance.sessions[sessionId]
+    if false == exists || 0 == expiry {
+        return false, nil
+    }
+
+    expiration := now.Add(expiry)
+    if nil != entry.expiresAt && (true == isLapsed(entry.expiresAt, now) || false == expiration.Before(*entry.expiresAt)) {
+        return false, nil
+    }
+
+    entry.expiresAt = &expiration
+    instance.sessions[sessionId] = entry
+
+    return true, nil
+}
+
 func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Admit"); nil != nilErr {
         return sessioncontract.AdmitResult{}, nilErr

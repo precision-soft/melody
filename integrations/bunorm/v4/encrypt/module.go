@@ -199,7 +199,7 @@ func (instance *Module) validateConfig() {
         ))
     }
 
-    if nil != config.Cipher && true == isNilCipher(config.Cipher) {
+    if nil != config.Cipher && true == exception.IsNil(config.Cipher) {
         exception.Panic(exception.NewError("encrypt module cipher is a typed nil", map[string]any{"field": "ModuleConfig.Cipher"}, nil))
     }
 
@@ -237,7 +237,7 @@ func (instance *Module) validateConfig() {
 
         seenNames[contextConfig.Name] = true
 
-        if true == isNilCipher(contextConfig.Cipher) {
+        if true == exception.IsNil(contextConfig.Cipher) {
             exception.Panic(exception.NewError(
                 "encrypt module context needs a cipher",
                 map[string]any{"field": "CommandContextConfig.Cipher", "index": position, "context": contextConfig.Name},

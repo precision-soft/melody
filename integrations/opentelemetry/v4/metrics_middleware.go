@@ -2,7 +2,6 @@ package opentelemetry
 
 import (
     nethttp "net/http"
-    "reflect"
     "time"
 
     "go.opentelemetry.io/otel/attribute"
@@ -122,7 +121,7 @@ func completedStatusCode(handlerErr error, response httpcontract.Response, recor
         return statusCodeForError(handlerErr)
     }
 
-    if false == isNilResponse(response) {
+    if false == exception.IsNil(response) {
         return response.StatusCode()
     }
 
@@ -146,21 +145,6 @@ func statusCodeForError(handlerErr error) int {
     }
 
     return nethttp.StatusInternalServerError
-}
-
-/* isNilResponse answers true for a nil interface and for a typed-nil concrete response, since `nil != response` alone lets `var resp *SomeResponse; return resp, nil` through and the StatusCode() dereference would panic, charging the handler's defect to the observability layer. */
-func isNilResponse(response httpcontract.Response) bool {
-    if nil == response {
-        return true
-    }
-
-    value := reflect.ValueOf(response)
-    switch value.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.Interface:
-        return value.IsNil()
-    }
-
-    return false
 }
 
 func routeLabel(request httpcontract.Request) string {

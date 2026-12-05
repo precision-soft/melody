@@ -6,7 +6,6 @@ import (
     "errors"
     "io/fs"
     "os"
-    "path/filepath"
     "strings"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -57,9 +56,7 @@ func refuseAnExplicitPublicDirectoryThatIsNotADirectory(configuration configcont
         publicDirectory = "public"
     }
 
-    if false == filepath.IsAbs(publicDirectory) {
-        publicDirectory = filepath.Join(configuration.Kernel().ProjectDirectory(), publicDirectory)
-    }
+    publicDirectory = config.AnchorPath(publicDirectory, configuration.Kernel().ProjectDirectory())
 
     publicDirectoryInfo, publicDirectoryErr := os.Stat(publicDirectory)
     if nil != publicDirectoryErr {

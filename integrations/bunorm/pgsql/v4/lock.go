@@ -215,8 +215,8 @@ func releaseContextFor(runtimeInstance containercontract.Runtime, releaseTimeout
     now := time.Now()
     deadline := now.Add(releaseTimeout)
 
-    if false == isNilInterface(runtimeInstance) {
-        if callerContext := runtimeInstance.Context(); false == isNilInterface(callerContext) {
+    if false == exception.IsNil(runtimeInstance) {
+        if callerContext := runtimeInstance.Context(); false == exception.IsNil(callerContext) {
             base = context.WithoutCancel(callerContext)
 
             /* a deadline already passed is the caller's done context, read as the cancellation is: the release runs on the locker's budget */

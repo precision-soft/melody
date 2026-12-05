@@ -2,10 +2,12 @@ package internal
 
 import (
     "encoding/json"
+    "errors"
     "os"
     "path/filepath"
     "strings"
 
+    "github.com/precision-soft/melody/v4/atomicfile"
     "github.com/precision-soft/melody/v4/exception"
 )
 
@@ -44,11 +46,9 @@ func RefuseNonJsonOutputTarget(outputPath string, artifactName string) *exceptio
     )
 }
 
-/* WriteFileAtomically writes through a temp file and a rename, so a write that dies partway leaves the previous artifact intact. The parent directories are created. Its modes are fixed, not configured: a generated artifact is source the repository commits, so its directories take 0755 and a new file 0644, the repository's own modes, and an existing file keeps its own. */
+/* WriteFileAtomically writes through atomicfile.Write, so a write that dies partway leaves the previous artifact intact. The parent directories are created. Its modes are fixed, not configured: a generated artifact is source the repository commits, so its directories take 0755 and a new file 0644, the repository's own modes, and an existing file keeps its own. */
 func WriteFileAtomically(outputPath string, payload []byte, artifactName string) *exception.Error {
-    directoryPath := filepath.Dir(outputPath)
-
-    makeDirectoryErr := os.MkdirAll(directoryPath, 0o755)
+    makeDirectoryErr := os.MkdirAll(filepath.Dir(outputPath), 0o755)
     if nil != makeDirectoryErr {
         return exception.NewError(
             "could not create the output directory of the "+artifactName,
@@ -57,109 +57,23 @@ func WriteFileAtomically(outputPath string, payload []byte, artifactName string)
         )
     }
 
-    /* the temp name does not carry the output's basename, which may fill the 255 bytes of a path component on its own */
-    tempFile, tempErr := os.CreateTemp(directoryPath, ".melody-artifact-*.tmp")
-    if nil != tempErr {
-        return exception.NewError(
-            "could not create the temp file of the "+artifactName,
-            map[string]any{"out": outputPath},
-            tempErr,
-        )
+    writeErr := atomicfile.Write(outputPath, payload, atomicfile.WriteConfig{NewFileMode: 0o644, TemporaryPattern: ".melody-artifact-*.tmp"})
+    if nil == writeErr {
+        return nil
     }
 
-    tempPath := tempFile.Name()
-
-    _, writeErr := tempFile.Write(payload)
-    if nil != writeErr {
-        _ = tempFile.Close()
-        _ = os.Remove(tempPath)
-
+    /* the artifact is already in place when only the directory fsync failed, so the failure is only reported */
+    if true == errors.Is(writeErr, atomicfile.ErrDirectorySync) {
         return exception.NewError(
-            "could not write the "+artifactName,
+            "could not fsync the output directory of the "+artifactName,
             map[string]any{"out": outputPath},
             writeErr,
         )
     }
 
-    /* the bytes are flushed before the rename, so a crash cannot publish an empty artifact */
-    if syncErr := tempFile.Sync(); nil != syncErr {
-        _ = tempFile.Close()
-        _ = os.Remove(tempPath)
-
-        return exception.NewError(
-            "could not flush the "+artifactName,
-            map[string]any{"out": outputPath},
-            syncErr,
-        )
-    }
-
-    closeErr := tempFile.Close()
-    if nil != closeErr {
-        _ = os.Remove(tempPath)
-
-        return exception.NewError(
-            "could not close the temp file of the "+artifactName,
-            map[string]any{"out": outputPath},
-            closeErr,
-        )
-    }
-
-    /* the temp file is born 0600: the destination's mode is kept, 0644 for a new file */
-    chmodErr := os.Chmod(tempPath, destinationFileMode(outputPath))
-    if nil != chmodErr {
-        _ = os.Remove(tempPath)
-
-        return exception.NewError(
-            "could not set the mode of the "+artifactName,
-            map[string]any{"out": outputPath},
-            chmodErr,
-        )
-    }
-
-    renameErr := os.Rename(tempPath, outputPath)
-    if nil != renameErr {
-        _ = os.Remove(tempPath)
-
-        return exception.NewError(
-            "could not replace the output file with the "+artifactName,
-            map[string]any{"out": outputPath},
-            renameErr,
-        )
-    }
-
-    /* the directory is synced so the rename itself survives a crash; the artifact is already in place, so the failure is only reported */
-    if directorySyncErr := syncDirectory(directoryPath); nil != directorySyncErr {
-        return exception.NewError(
-            "could not fsync the output directory of the "+artifactName,
-            map[string]any{"out": outputPath},
-            directorySyncErr,
-        )
-    }
-
-    return nil
-}
-
-func destinationFileMode(outputPath string) os.FileMode {
-    info, statErr := os.Stat(outputPath)
-    if nil != statErr {
-        return 0o644
-    }
-
-    return info.Mode().Perm()
-}
-
-func syncDirectory(directoryPath string) error {
-    directory, openErr := os.Open(directoryPath)
-    if nil != openErr {
-        return openErr
-    }
-
-    syncErr := directory.Sync()
-    closeErr := directory.Close()
-
-    if nil != syncErr {
-        return syncErr
-    }
-
-    return closeErr
+    return exception.NewError(
+        "could not write the "+artifactName,
+        map[string]any{"out": outputPath},
+        writeErr,
+    )
 }

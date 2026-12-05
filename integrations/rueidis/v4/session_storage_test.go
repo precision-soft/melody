@@ -1551,6 +1551,44 @@ func TestSessionStorage_TheSharedStorageConformanceTable(t *testing.T) {
 
         requireSessionsHeld(t, storage, map[string]bool{sessionStorageTestId: true})
     })
+
+    t.Run("shorten brings a later or unlimited expiry in and never lengthens or creates", func(t *testing.T) {
+        storage, age := fresh(t)
+
+        mustSaveSession(t, storage, "later", bound.Of(720*time.Hour))
+        mustAdmitSession(t, storage, "later", "account", bound.Of(3))
+        mustSaveSession(t, storage, "unlimited", bound.UnlimitedDuration())
+        mustSaveSession(t, storage, "earlier", bound.Of(time.Hour))
+        mustSaveSession(t, storage, "deleted", bound.Of(720*time.Hour))
+        if deleteErr := storage.Delete(sessionStorageRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
+            t.Fatalf("unexpected delete error: %v", deleteErr)
+        }
+
+        for sessionId, expected := range map[string]bool{"later": true, "unlimited": true, "earlier": false, "deleted": false, "missing": false} {
+            if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), sessionId, bound.Of(48*time.Hour)); nil != shortenErr || expected != shortened {
+                t.Fatalf("expected %s shortened %t, got %t %v", sessionId, expected, shortened, shortenErr)
+            }
+        }
+
+        if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "later", bound.Of(48*time.Hour)); nil != shortenErr || true == shortened {
+            t.Fatalf("expected a second shorten to the same end to write nothing, got %t %v", shortened, shortenErr)
+        }
+
+        requireSessionKeyExpiry(t, client, storage, "later", 47*time.Hour, 48*time.Hour, "the shortened key")
+        requireIndexExpiry(t, client, storage, "account", 47*time.Hour, 48*time.Hour, "the index of the shortened key")
+
+        if values, exists, loadErr := storage.Load(sessionStorageRuntime(), "later"); nil != loadErr || false == exists || "later" != values["id"] {
+            t.Fatalf("expected the values left as stored, got %v %t %v", values, exists, loadErr)
+        }
+
+        age(time.Hour + time.Second)
+
+        requireSessionsHeld(t, storage, map[string]bool{"later": true, "unlimited": true, "earlier": false, "deleted": false, "missing": false})
+
+        age(47 * time.Hour)
+
+        requireSessionsHeld(t, storage, map[string]bool{"later": false, "unlimited": false})
+    })
 }
 
 func TestSessionStorage_TwoInstancesShareTheSessionAndTheSignOutFence(t *testing.T) {
@@ -1596,4 +1634,162 @@ func TestSessionStorage_TwoInstancesShareTheSessionAndTheSignOutFence(t *testing
     if afterSignOut, afterErr := instanceA.Session(sessionStorageRuntime(), signedIn.Id()); nil != afterErr || nil != afterSignOut {
         t.Fatalf("expected the session gone on instance A, got %v %v", afterSignOut, afterErr)
     }
+}
+
+func requireSessionKeyExpiry(t *testing.T, client redisclient.Client, storage *SessionStorage, sessionId string, minimum time.Duration, maximum time.Duration, step string) {
+    t.Helper()
+
+    remaining, pttlErr := client.Do(context.Background(), client.B().Pttl().Key(storage.sessionKey(sessionId)).Build()).AsInt64()
+    if nil != pttlErr {
+        t.Fatalf("%s: could not read the session expiry: %v", step, pttlErr)
+    }
+
+    if remaining < minimum.Milliseconds() || remaining > maximum.Milliseconds() {
+        t.Fatalf("%s: expected the session expiry within [%s, %s], got %dms", step, minimum, maximum, remaining)
+    }
+}
+
+func TestSessionStorage_ASessionsOwnTtlRulesTheKeyAndTheIndexAndALoweredMaximumShortensBoth(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := liveSessionStorage(t, client, prefix)
+
+    remembering := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), SlidingExpiry: true, MaxSessionTtl: bound.Of(720 * time.Hour)})
+
+    minted, _ := remembering.NewSession(sessionStorageRuntime())
+    minted.Set("userId", "u-1")
+    if setErr := remembering.SetSessionTtl(minted, bound.Of(720*time.Hour)); nil != setErr {
+        t.Fatalf("unexpected set error: %v", setErr)
+    }
+
+    if admitErr := remembering.AdmitSession(sessionStorageRuntime(), minted, "account"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, minted.Id(), 719*time.Hour, 720*time.Hour, "the own ttl")
+    requireIndexExpiry(t, client, storage, "account", 719*time.Hour, 720*time.Hour, "the own ttl")
+
+    lowered := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+    loaded, _ := lowered.Session(sessionStorageRuntime(), minted.Id())
+    if nil == loaded {
+        t.Fatal("expected the session alive under the lowered maximum")
+    }
+
+    if saveErr := lowered.SaveSession(sessionStorageRuntime(), loaded); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, minted.Id(), 47*time.Hour, 48*time.Hour, "the write-back under the lowered maximum")
+    requireIndexExpiry(t, client, storage, "account", 47*time.Hour, 48*time.Hour, "the write-back under the lowered maximum")
+
+    ageSessionKeys(t, client, prefix, time.Hour)
+
+    touched, touchErr := lowered.TouchSession(sessionStorageRuntime(), mustLoadSession(t, lowered, minted.Id()))
+    if nil != touchErr || false == touched {
+        t.Fatalf("expected the touch an hour later to move the expiry, got %v, %v", touched, touchErr)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, minted.Id(), 47*time.Hour, 48*time.Hour, "a touch under the lowered maximum")
+    requireIndexExpiry(t, client, storage, "account", 47*time.Hour, 48*time.Hour, "a touch under the lowered maximum")
+
+    ageSessionKeys(t, client, prefix, 48*time.Hour+time.Second)
+
+    if gone, _ := lowered.Session(sessionStorageRuntime(), minted.Id()); nil != gone {
+        t.Fatal("expected the session gone 48h after its last write under the lowered maximum")
+    }
+}
+
+func TestSessionStorage_ALoweredMaximumNeverLengthensAnEntryNearItsEnd(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := liveSessionStorage(t, client, prefix)
+
+    remembering := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.Of(720 * time.Hour)})
+    minted, _ := remembering.NewSession(sessionStorageRuntime())
+    minted.Set("userId", "u-1")
+    _ = remembering.SetSessionTtl(minted, bound.Of(720*time.Hour))
+    if saveErr := remembering.SaveSession(sessionStorageRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    ageSessionKeys(t, client, prefix, 719*time.Hour)
+
+    lowered := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.Of(48 * time.Hour)})
+    if saveErr := lowered.SaveSession(sessionStorageRuntime(), mustLoadSession(t, lowered, minted.Id())); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, minted.Id(), 59*time.Minute, time.Hour, "the end the entry had")
+}
+
+/* the stream's request loads the session first and ends last, after another request changed it, signed it out or rotated it */
+func TestSessionStorage_ARequestThatLoadedAClampedSessionAndEndsLastBringsNothingBack(t *testing.T) {
+    client := liveSessionClient(t)
+
+    for _, sliding := range []bool{true, false} {
+        for _, ending := range []string{"changed", "signed out", "rotated"} {
+            prefix := liveSessionPrefix(t, client)
+            storage := liveSessionStorage(t, client, prefix)
+
+            remembering := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.Of(720 * time.Hour)})
+            minted, _ := remembering.NewSession(sessionStorageRuntime())
+            minted.Set("cart", "1")
+            _ = remembering.SetSessionTtl(minted, bound.Of(720*time.Hour))
+            if saveErr := remembering.SaveSession(sessionStorageRuntime(), minted); nil != saveErr {
+                t.Fatalf("unexpected save error: %v", saveErr)
+            }
+
+            lowered := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), SlidingExpiry: sliding, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+            stream := mustLoadSession(t, lowered, minted.Id())
+
+            ordinary := mustLoadSession(t, lowered, minted.Id())
+            ordinary.Set("cart", "2")
+            if saveErr := lowered.SaveSession(sessionStorageRuntime(), ordinary); nil != saveErr {
+                t.Fatalf("unexpected save error: %v", saveErr)
+            }
+
+            switch ending {
+            case "signed out":
+                if deleteErr := lowered.DeleteSession(sessionStorageRuntime(), minted.Id()); nil != deleteErr {
+                    t.Fatalf("unexpected delete error: %v", deleteErr)
+                }
+            case "rotated":
+                if _, regenerateErr := lowered.RegenerateSession(sessionStorageRuntime(), mustLoadSession(t, lowered, minted.Id())); nil != regenerateErr {
+                    t.Fatalf("unexpected regenerate error: %v", regenerateErr)
+                }
+            }
+
+            ageSessionKeys(t, client, prefix, 6*time.Minute)
+
+            if saveErr := lowered.SaveSession(sessionStorageRuntime(), stream); nil != saveErr {
+                t.Fatalf("%s, sliding %v: unexpected save error at the stream's end: %v", ending, sliding, saveErr)
+            }
+
+            if _, touchErr := lowered.TouchSession(sessionStorageRuntime(), stream); nil != touchErr {
+                t.Fatalf("%s, sliding %v: unexpected touch error at the stream's end: %v", ending, sliding, touchErr)
+            }
+
+            values, exists, _ := storage.Load(sessionStorageRuntime(), minted.Id())
+            if "changed" == ending && (false == exists || "2" != values["cart"]) {
+                t.Fatalf("sliding %v: expected the change kept, got %v", sliding, values)
+            }
+
+            if "changed" != ending && true == exists {
+                t.Fatalf("%s, sliding %v: expected the old id gone, got %v", ending, sliding, values)
+            }
+        }
+    }
+}
+
+func mustLoadSession(t *testing.T, manager *session.Manager, sessionId string) sessioncontract.Session {
+    t.Helper()
+
+    loaded, loadErr := manager.Session(sessionStorageRuntime(), sessionId)
+    if nil != loadErr || nil == loaded {
+        t.Fatalf("expected the session %s held, got %v", sessionId, loadErr)
+    }
+
+    return loaded
 }

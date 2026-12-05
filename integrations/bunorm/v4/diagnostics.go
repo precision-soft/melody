@@ -8,6 +8,7 @@ import (
     "sync"
     "sync/atomic"
 
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/uptrace/bun"
@@ -48,7 +49,7 @@ func RouteDiagnostics(logger loggingcontract.Logger) {
 
 /* routeDiagnosticsTo is RouteDiagnostics answering the destination it left live, so a registry can hand exactly that one back at its CloseWithContext. A logger whose dynamic type carries no identity is routed afresh on every call; nil and a typed nil route nothing and answer nil. */
 func routeDiagnosticsTo(logger loggingcontract.Logger) *diagnosticsTarget {
-    if true == isNilInterface(logger) {
+    if true == exception.IsNil(logger) {
         return nil
     }
 

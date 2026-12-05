@@ -6,7 +6,6 @@ import (
     "fmt"
     "io"
     "math"
-    "reflect"
     "runtime/debug"
     "sort"
     "strings"
@@ -120,7 +119,7 @@ func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *Runner
 
         /* the dispatch would refuse the nil flag by name at the first tick; a wiring mistake is reported at construction, where every other one is */
         for index, flag := range command.Flags() {
-            if true == isNilInterface(flag) {
+            if true == exception.IsNil(flag) {
                 exception.Panic(
                     exception.NewError(
                         "cron: runner command answers a nil flag",
@@ -845,7 +844,7 @@ func argumentsOrEmpty(arguments []string) []string {
 
 /* errorTextOrEmpty keeps the document's error field a string on every row, so it keeps its json type. An error whose Error panics is rendered by naming the panic, so the command's own error stays the run's failure instead of the runner filing a panic of its own over it. */
 func errorTextOrEmpty(err error) (text string) {
-    if true == isNilInterface(err) {
+    if true == exception.IsNil(err) {
         return ""
     }
 
@@ -1177,7 +1176,7 @@ func withSiblingFailure(base exceptioncontract.Context, prefix string, sibling e
         merged[key] = value
     }
 
-    if true == isNilInterface(sibling) {
+    if true == exception.IsNil(sibling) {
         return merged
     }
 
@@ -1186,7 +1185,7 @@ func withSiblingFailure(base exceptioncontract.Context, prefix string, sibling e
     siblingContext := map[string]any{}
 
     var provider exceptioncontract.ContextProvider
-    if true == exception.ChainAs(sibling, &provider) && false == isNilInterface(provider) {
+    if true == exception.ChainAs(sibling, &provider) && false == exception.IsNil(provider) {
         for key, value := range provider.Context() {
             siblingContext[key] = value
         }
@@ -1388,22 +1387,6 @@ func (instance *RunnerCommand) declaredApplicationVersion() string {
     }
 
     return ""
-}
-
-/* isNilInterface duplicates the framework's internal helper, which an integration module may not import. */
-func isNilInterface(value any) bool {
-    if nil == value {
-        return true
-    }
-
-    reflected := reflect.ValueOf(value)
-
-    switch reflected.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-        return reflected.IsNil()
-    default:
-        return false
-    }
 }
 
 /* timeoutError classifies a run the deadline ended, carrying the command's own failure where there is one on one single-valued chain through commandTimeoutCause, so both stay reachable by errors.Is and exception.LogContext walks through both. */

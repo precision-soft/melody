@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- the typed-nil checks read `exception.IsNil` of the framework in place of the module's own copy; the behaviour is unchanged.
 - **Breaking** — `bound.go`: `FromRuntime(runtimeInstance, serviceName)` answers `(Bound, error)`, a registry nothing registered under the name answered as the error beside the zero view, where it panicked though its name carries no `Must`; `MustFromRuntime` keeps the panic. See the fourth major's `UPGRADE.md`.
 - `audit/config.go`: **Behavioural change**: `Registry.EnsureSchema` indexes every audit table on `(entity, entity_id)` and on `transaction_id`, on a table it creates and on one that already exists, an index already present under its name trusted; on PostgreSQL the call runs in one transaction behind an advisory lock, so replicas booting together build each table and index once. `IndexNames` answers the two names and `RegistryConfig.IndexesUnmanaged` leaves the indexes to the application's migrations. See the framework's `UPGRADE.md`.
 - `audit/storage.go`: **Behavioural change**: a `FileStorage` line carries no `id` key for an entry no storage numbered, where it wrote the constant `"id":0`. See the framework's `UPGRADE.md`.

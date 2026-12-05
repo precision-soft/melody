@@ -232,7 +232,7 @@ func (instance *ReadWriteSplitter) Reader(runtimeInstance containercontract.Runt
 
 /* endedByCallerContext answers whether a failure is the caller's own departure: its context is done and the failure carries that context's error or cause */
 func endedByCallerContext(runtimeInstance containercontract.Runtime, failure error) bool {
-    if true == isNilInterface(runtimeInstance) || true == isNilInterface(runtimeInstance.Context()) {
+    if true == exception.IsNil(runtimeInstance) || true == exception.IsNil(runtimeInstance.Context()) {
         return false
     }
 

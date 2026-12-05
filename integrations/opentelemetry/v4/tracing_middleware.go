@@ -69,7 +69,7 @@ func NewTracingMiddleware(tracer trace.Tracer, config TracingMiddlewareConfig) (
 
             response, handlerErr := next(tracedRuntime, recorder, request)
 
-            statusKnown := true == recorder.wroteHeader || nil != handlerErr || false == isNilResponse(response)
+            statusKnown := true == recorder.wroteHeader || nil != handlerErr || false == exception.IsNil(response)
             statusCode := completedStatusCode(handlerErr, response, recorder)
 
             if true == statusKnown {

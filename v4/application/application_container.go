@@ -256,7 +256,7 @@ func (instance *Application) bootContainer() {
                 }
 
                 return newContainerLogger(
-                    resolveRuntimePath(resolvedConfiguration.Kernel().ProjectDirectory(), resolvedConfiguration.Kernel().LogPath()),
+                    config.AnchorPath(resolvedConfiguration.Kernel().LogPath(), resolvedConfiguration.Kernel().ProjectDirectory()),
                     kernelLogFileConfig(resolvedConfiguration.Kernel()),
                     resolvedConfiguration.Kernel().LogLevel(),
                     instance.moduleConfigurations,
@@ -591,6 +591,7 @@ func (instance *Application) registerHttpSession() {
                         SlidingExpiry:         resolvedConfiguration.Http().SessionSlidingExpiry(),
                         TouchInterval:         resolvedConfiguration.Http().SessionTouchInterval(),
                         MaxSessionsPerAccount: resolvedConfiguration.Http().SessionMaxPerAccount().Limit(),
+                        MaxSessionTtl:         resolvedConfiguration.Http().SessionMaxTtl(),
                     },
                 ), nil
             },

@@ -5,6 +5,7 @@ import (
     "encoding/hex"
     "sync"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
@@ -23,6 +24,24 @@ type Session struct {
     admissionOwed bool
     /* admissionRecovered marks a session loaded with SessionKeyAdmissionPending: an admission it owes runs before the write, so an id ended meanwhile is never counted again */
     admissionRecovered bool
+    /* ttl is the manager's, persisted under SessionKeyTtl and never among the values; absent is the manager's Ttl */
+    ttl bound.Duration
+}
+
+/* Ttl answers the session's own lifetime, set through Manager.SetSessionTtl and carried by its saves, touches and rotations; absent when the session lives by the manager's Ttl. */
+func (instance *Session) Ttl() bound.Duration {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.ttl
+}
+
+/* recordTtl marks the session modified, so the save that follows persists the ttl */
+func (instance *Session) recordTtl(ttl bound.Duration) {
+    instance.mutex.Lock()
+    instance.ttl = ttl
+    instance.modified = true
+    instance.mutex.Unlock()
 }
 
 func (instance *Session) isMinted() bool {

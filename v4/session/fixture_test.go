@@ -424,12 +424,20 @@ func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
+func (instance *contextBlockingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+}
+
 func (instance *contextBlockingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
 func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+}
+
+func (instance *contextRecordingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
 }
 
 func (instance *contextRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -814,6 +822,50 @@ func TestStorage_Touch_AnEntryExactlyTheIntervalOldIsNotWritten(t *testing.T) {
         if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || false == touched {
             t.Fatalf("expected a write once past the interval, got %t %v", touched, touchErr)
         }
+    })
+}
+
+func TestStorage_Shorten_BringsALaterOrUnlimitedExpiryInAndNeverLengthensOrCreates(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        defer storage.CloseWithContext(context.Background())
+
+        mustStore(t, storage, "later", 720*time.Hour)
+        if saveErr := storage.Save(sessionRuntime(), "unlimited", map[string]any{"id": "unlimited"}, bound.UnlimitedDuration()); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+        mustStore(t, storage, "earlier", time.Hour)
+        mustStore(t, storage, "deleted", 720*time.Hour)
+        if deleteErr := storage.Delete(sessionRuntime(), "deleted", sessioncontract.DeleteOptions{}); nil != deleteErr {
+            t.Fatalf("unexpected delete error: %v", deleteErr)
+        }
+
+        for sessionId, expected := range map[string]bool{"later": true, "unlimited": true, "earlier": false, "deleted": false, "missing": false} {
+            if shortened, shortenErr := storage.Shorten(sessionRuntime(), sessionId, bound.Of(48*time.Hour)); nil != shortenErr || expected != shortened {
+                t.Fatalf("expected %s shortened %t, got %t %v", sessionId, expected, shortened, shortenErr)
+            }
+        }
+
+        if shortened, shortenErr := storage.Shorten(sessionRuntime(), "later", bound.Of(48*time.Hour)); nil != shortenErr || true == shortened {
+            t.Fatalf("expected a second shorten to the same end to write nothing, got %t %v", shortened, shortenErr)
+        }
+
+        if shortened, shortenErr := storage.Shorten(sessionRuntime(), "later", bound.UnlimitedDuration()); nil != shortenErr || true == shortened {
+            t.Fatalf("expected nothing to shorten under an unlimited ttl, got %t %v", shortened, shortenErr)
+        }
+
+        if data, _, _ := storage.Load(sessionRuntime(), "later"); "later" != data["id"] {
+            t.Fatalf("expected the values left as stored, got %v", data)
+        }
+
+        frozenClock.Advance(time.Hour + time.Second)
+
+        requireHeld(t, storage, map[string]bool{"later": true, "unlimited": true, "earlier": false, "deleted": false, "missing": false})
+
+        frozenClock.Advance(47 * time.Hour)
+
+        requireHeld(t, storage, map[string]bool{"later": false, "unlimited": false})
     })
 }
 

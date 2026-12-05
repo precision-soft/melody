@@ -2,24 +2,11 @@ package application
 
 import (
     "os"
-    "path/filepath"
 
+    "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
-
-/* resolveRuntimePath anchors a relative runtime path to the project directory, so the one location the configuration names is the one location every working directory reads and writes. An absolute path passes through untouched, and so does the empty one — it means something else to each caller. */
-func resolveRuntimePath(projectDirectory string, path string) string {
-    if "" == path {
-        return path
-    }
-
-    if true == filepath.IsAbs(path) {
-        return path
-    }
-
-    return filepath.Join(projectDirectory, path)
-}
 
 func ensureRuntimeDirectories(
     projectDirectory string,
@@ -28,9 +15,9 @@ func ensureRuntimeDirectories(
     logDirectoryMode os.FileMode,
     cacheDirectoryMode os.FileMode,
 ) error {
-    logsPath := resolveRuntimePath(projectDirectory, logsDirectory)
+    logsPath := config.AnchorPath(logsDirectory, projectDirectory)
 
-    cachePath := resolveRuntimePath(projectDirectory, cacheDirectory)
+    cachePath := config.AnchorPath(cacheDirectory, projectDirectory)
 
     runtimeDirectories := []struct {
         path string

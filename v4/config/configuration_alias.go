@@ -45,6 +45,8 @@ func frameworkEnvironmentKeys() []configcontract.EnvironmentKey {
         frameworkEnvironmentKey(HttpSessionSlidingExpiryKey, KernelHttpSessionSlidingExpiry, "false"),
         /* empty so the manager takes half the ttl */
         frameworkEnvironmentKey(HttpSessionTouchIntervalKey, KernelHttpSessionTouchInterval, ""),
+        /* empty so the manager takes the ttl, and no session outlives it */
+        frameworkEnvironmentKey(HttpSessionMaxTtlKey, KernelHttpSessionMaxTtl, ""),
         /* empty so ApplicationConfig and then the framework default fill them */
         frameworkEnvironmentKey(HttpShutdownTimeoutKey, KernelHttpShutdownTimeout, ""),
         frameworkEnvironmentKey(TeardownTimeoutKey, KernelTeardownTimeout, ""),

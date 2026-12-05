@@ -14,6 +14,7 @@ import (
     "strings"
     "time"
 
+    "github.com/precision-soft/melody/v4/atomicfile"
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
@@ -724,9 +725,15 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
 /* pruneTemporaryFileGrace is how old a generator's temporary file must be before a prune treats it as a leftover: a run writes and renames within seconds, so one younger than this may still be in flight */
 const pruneTemporaryFileGrace = 5 * time.Minute
 
+/* the temporary file atomicWriteFile leaves beside a destination is named by these, so --prune recognises its own leftovers */
+const (
+    generatorTemporaryPrefix = ".melody-cron-"
+    generatorTemporarySuffix = ".tmp"
+)
+
 /* isGeneratorTemporaryFile answers whether a name is one atomicWriteFile creates beside a destination */
 func isGeneratorTemporaryFile(name string) bool {
-    return true == strings.HasPrefix(name, ".melody-cron-") && true == strings.HasSuffix(name, ".tmp")
+    return true == strings.HasPrefix(name, generatorTemporaryPrefix) && true == strings.HasSuffix(name, generatorTemporarySuffix)
 }
 
 /* ownershipMarkerReadLimit bounds what is read to decide ownership: the marker rides in the header block every rendered destination opens with, and a file large enough to push it past this is not one this generator wrote. */
@@ -872,130 +879,22 @@ func printPrunedDestinations(commandContext *clicontract.CommandContext, pruned 
     }
 }
 
-/* atomicWriteFile writes the content to a temporary file beside the destination and renames it into place, removing the temporary file on every failure it sees. The mode applies to a new destination; an existing one keeps its permission bits, without setuid, setgid and sticky, so a crontab narrowed to 0600 is not widened. A process killed before the rename leaves the temporary file carrying the ownership marker, which a later --prune empties and reports. */
+/* atomicWriteFile writes the content through atomicfile.Write: a temporary file beside the destination, renamed into place and removed on every failure before the rename. The mode applies to a new destination; an existing one keeps its permission bits, without setuid, setgid and sticky, so a crontab narrowed to 0600 is not widened. A process killed before the rename leaves the temporary file carrying the ownership marker, which a later --prune empties and reports. */
 func atomicWriteFile(destination string, content []byte, mode os.FileMode) error {
-    /* the temp name does not carry the destination's basename, which may fill the 255 bytes of a path component on its own */
-    temporaryFile, createErr := os.CreateTemp(filepath.Dir(destination), ".melody-cron-*.tmp")
-    if nil != createErr {
+    writeErr := atomicfile.Write(destination, content, atomicfile.WriteConfig{NewFileMode: mode, TemporaryPattern: generatorTemporaryPrefix + "*" + generatorTemporarySuffix})
+    if true == errors.Is(writeErr, atomicfile.ErrDirectorySync) {
         return exception.NewError(
-            "cron: could not create temporary file next to destination",
+            "cron: the destination was written and its directory could not be fsynced",
             exceptioncontract.Context{"destination": destination},
-            createErr,
-        )
-    }
-
-    temporaryPath := temporaryFile.Name()
-    renamed := false
-    defer func() {
-        if false == renamed {
-            _ = os.Remove(temporaryPath)
-        }
-    }()
-
-    if _, writeErr := temporaryFile.Write(content); nil != writeErr {
-        _ = temporaryFile.Close()
-        return exception.NewError(
-            "cron: could not write temporary file",
-            exceptioncontract.Context{"path": temporaryPath},
             writeErr,
         )
     }
 
-    if syncErr := temporaryFile.Sync(); nil != syncErr {
-        _ = temporaryFile.Close()
+    if nil != writeErr {
         return exception.NewError(
-            "cron: could not fsync temporary file",
-            exceptioncontract.Context{"path": temporaryPath},
-            syncErr,
-        )
-    }
-
-    if closeErr := temporaryFile.Close(); nil != closeErr {
-        return exception.NewError(
-            "cron: could not close temporary file",
-            exceptioncontract.Context{"path": temporaryPath},
-            closeErr,
-        )
-    }
-
-    /* the mode applied is the existing destination's own bits where it exists, the new-file mode otherwise; the refusal carries the one that was applied */
-    appliedMode := destinationFileMode(destination, mode)
-    if chmodErr := os.Chmod(temporaryPath, appliedMode); nil != chmodErr {
-        return exception.NewError(
-            "cron: could not chmod temporary file",
-            exceptioncontract.Context{
-                "path":        temporaryPath,
-                "mode":        fmt.Sprintf("%#o", appliedMode),
-                "newFileMode": fmt.Sprintf("%#o", mode),
-            },
-            chmodErr,
-        )
-    }
-
-    if renameErr := os.Rename(temporaryPath, destination); nil != renameErr {
-        return exception.NewError(
-            "cron: could not rename temporary file over destination",
-            exceptioncontract.Context{
-                "source":      temporaryPath,
-                "destination": destination,
-            },
-            renameErr,
-        )
-    }
-
-    renamed = true
-
-    if directorySyncErr := syncDirectory(filepath.Dir(destination)); nil != directorySyncErr {
-        return directorySyncErr
-    }
-
-    return nil
-}
-
-/* destinationFileMode answers the permission bits the destination already carries, without setuid, setgid and sticky, or the caller's mode for a new file. */
-func destinationFileMode(destination string, newFileMode os.FileMode) os.FileMode {
-    info, statErr := os.Stat(destination)
-    if nil != statErr {
-        return newFileMode
-    }
-
-    return info.Mode().Perm()
-}
-
-func syncDirectory(path string) error {
-    directory, openErr := os.Open(path)
-    if nil != openErr {
-        return exception.NewError(
-            "cron: could not open destination directory for fsync",
-            exceptioncontract.Context{"directory": path},
-            openErr,
-        )
-    }
-
-    syncErr := directory.Sync()
-    closeErr := directory.Close()
-
-    if nil != syncErr && nil != closeErr {
-        return exception.NewError(
-            "cron: fsync and close failed on destination directory",
-            exceptioncontract.Context{"directory": path},
-            errors.Join(syncErr, closeErr),
-        )
-    }
-
-    if nil != syncErr {
-        return exception.NewError(
-            "cron: could not fsync destination directory",
-            exceptioncontract.Context{"directory": path},
-            syncErr,
-        )
-    }
-
-    if nil != closeErr {
-        return exception.NewError(
-            "cron: could not close destination directory after fsync",
-            exceptioncontract.Context{"directory": path},
-            closeErr,
+            "cron: could not write the destination atomically",
+            exceptioncontract.Context{"destination": destination},
+            writeErr,
         )
     }
 
@@ -1332,7 +1231,6 @@ type unownedLogDirectory struct {
     user      string
 }
 
-/* warningMessage says what the run left behind and what follows from it */
 func (instance unownedLogDirectory) warningMessage() string {
     return fmt.Sprintf("cron: the log directory %s created for %q stays owned by root: its user %q is not known on this host, so under system cron the entry may not be able to create its log file there; create the directory for that user on the host that runs it", instance.directory, instance.command, instance.user)
 }
@@ -1418,7 +1316,7 @@ func configurationFromRuntime(runtimeInstance containercontract.Runtime) (config
 /* applicationIdentity answers the application's cli name, which the ownership line names. A configuration without a cli configuration answers the empty name, which the sweep refuses, and a name carrying a control character is refused before anything renders, since the ownership line has to be one line to be read back. */
 func applicationIdentity(configuration configcontract.Configuration) (string, error) {
     cliConfiguration := configuration.Cli()
-    if true == isNilInterface(cliConfiguration) {
+    if true == exception.IsNil(cliConfiguration) {
         return "", nil
     }
 
@@ -1459,7 +1357,13 @@ func resolveDefaultPath(
         return "", valueErr
     }
 
-    return anchorConfiguredPath(value, configuration), nil
+    /* a configuration that names no kernel keeps the working-directory anchoring rather than failing boot */
+    kernelConfiguration := configuration.Kernel()
+    if nil == kernelConfiguration {
+        return value, nil
+    }
+
+    return melodyconfig.AnchorPath(value, kernelConfiguration.ProjectDirectory()), nil
 }
 
 /* typedFlagValue answers the value of a flag the operator typed; a flag typed empty is not an answer, so the parameter behind it still is */
@@ -1484,29 +1388,6 @@ func parameterValue(configuration configcontract.Configuration, parameterName st
     }
 
     return parameter.Text()
-}
-
-/* anchorConfiguredPath carries locally the rule application/bootstrap.go applies to every other runtime path, which is unexported and in another module. A configuration that names no project directory keeps the working-directory anchoring rather than failing boot. */
-func anchorConfiguredPath(value string, configuration configcontract.Configuration) string {
-    if "" == value {
-        return value
-    }
-
-    if true == filepath.IsAbs(value) {
-        return value
-    }
-
-    kernelConfiguration := configuration.Kernel()
-    if nil == kernelConfiguration {
-        return value
-    }
-
-    projectDirectory := kernelConfiguration.ProjectDirectory()
-    if "" == projectDirectory {
-        return value
-    }
-
-    return filepath.Join(projectDirectory, value)
 }
 
 /* isHeartbeatAutoEnabled separates an unset opt-in from a malformed one, so a misspelt value is refused instead of generating a crontab without the liveness line the operator asked for. */
@@ -1542,7 +1423,7 @@ func errorDetailsOf(runErr error) map[string]any {
 
     var provider exceptioncontract.ContextProvider
     /* a typed-nil link in the chain satisfies As and passes a plain nil comparison, and Context() on the nil receiver would panic inside the report */
-    if true == exception.ChainAs(runErr, &provider) && false == isNilInterface(provider) {
+    if true == exception.ChainAs(runErr, &provider) && false == exception.IsNil(provider) {
         for key, value := range provider.Context() {
             details[key] = value
         }

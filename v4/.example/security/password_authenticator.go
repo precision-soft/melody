@@ -14,6 +14,9 @@ const (
     RequestAttributeLoginUsername = "example.login.username"
     RequestAttributeLoginPassword = "example.login.password"
     RequestAttributeLoginAccount  = "example.login.account"
+
+    /* RequestAttributeLoginRememberMe is the sign-in's "remember me" box: the session handler gives the session the deployment's MELODY_HTTP_SESSION_MAX_TTL */
+    RequestAttributeLoginRememberMe = "example.login.remember_me"
 )
 
 /* PasswordCheck answers the account a username and password name, and false for a pair it refuses; an error is a failure to decide, never a refusal, and the authenticator returns it marked with exception.MarkInfrastructureFailure, so the door answers 503 with Retry-After. */

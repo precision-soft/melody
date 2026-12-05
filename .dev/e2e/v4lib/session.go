@@ -48,6 +48,10 @@ type sessionHarness struct {
 }
 
 func newSessionHarness(label string) *sessionHarness {
+    return newSessionHarnessWith(label, session.ManagerConfig{})
+}
+
+func newSessionHarnessWith(label string, managerConfig session.ManagerConfig) *sessionHarness {
     directory, directoryErr := os.MkdirTemp("", "melody-e2e-v4-"+label)
     if nil != directoryErr {
         fail("v4 session %s: temporary directory: %v", label, directoryErr)
@@ -63,9 +67,16 @@ func newSessionHarness(label string) *sessionHarness {
     return &sessionHarness{
         directory:   directory,
         storagePath: storagePath,
-        manager:     session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute), OwnsStorage: true}),
+        manager:     session.NewManager(storage, sessionHarnessManagerConfig(managerConfig)),
         router:      melodyhttp.NewRouter(),
     }
+}
+
+func sessionHarnessManagerConfig(managerConfig session.ManagerConfig) session.ManagerConfig {
+    managerConfig.Ttl = bound.Of(30 * time.Minute)
+    managerConfig.OwnsStorage = true
+
+    return managerConfig
 }
 
 func (instance *sessionHarness) handle(pattern string, handler httpcontract.Handler) {
@@ -414,4 +425,62 @@ func (instance *staticEnvironmentSource) Load(ctx context.Context) (map[string]s
     }
 
     return copied, nil
+}
+
+/* runSessionOwnTtlCheck drives http.SetRequestSessionTtl through a real v4 kernel over an on-disk store: a remembered session is stored with its own ttl, read back with it, and its cookie carries that ttl as Max-Age; a ttl past ManagerConfig.MaxSessionTtl is refused and a session on the manager's ttl keeps a cookie without Max-Age */
+func runSessionOwnTtlCheck() {
+    rememberedTtl := 7 * 24 * time.Hour
+
+    harness := newSessionHarnessWith("own-ttl", session.ManagerConfig{MaxSessionTtl: bound.Of(rememberedTtl)})
+    defer harness.close()
+
+    harness.handle("/remember", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        currentSession := requestSession(request)
+        currentSession.Set(sessionIdentityKey, sessionIdentity)
+
+        refused := "accepted"
+        if ttlErr := melodyhttp.SetRequestSessionTtl(request, bound.Of(rememberedTtl+time.Hour)); nil != ttlErr {
+            refused = "refused"
+        }
+
+        if ttlErr := melodyhttp.SetRequestSessionTtl(request, bound.Of(rememberedTtl)); nil != ttlErr {
+            return nil, ttlErr
+        }
+
+        return sessionProbeResponse(currentSession.Id(), refused), nil
+    })
+    harness.handle("/forget", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        currentSession := requestSession(request)
+        currentSession.Set(sessionIdentityKey, sessionIdentity)
+
+        return sessionProbeResponse(currentSession.Id()), nil
+    })
+
+    server := harness.serve()
+    defer server.Close()
+
+    rememberResponse, rememberFields := sessionProbe(&nethttp.Client{Timeout: 10 * time.Second}, server.URL+"/remember", "", 2)
+    rememberedId := rememberFields[0]
+    if "refused" != rememberFields[1] {
+        fail("v4 session own ttl: a ttl past the maximum was %s, wanted refused", rememberFields[1])
+    }
+    if cookie := responseSessionCookie(rememberResponse); nil == cookie || rememberedId != cookie.Value || int(rememberedTtl/time.Second) != cookie.MaxAge {
+        fail("v4 session own ttl: wanted the session cookie %q with Max-Age %d, got %v", rememberedId, int(rememberedTtl/time.Second), cookie)
+    }
+    pass("v4 session own ttl (1) a ttl past the maximum was refused and the remembered session's cookie carries Max-Age %d", int(rememberedTtl/time.Second))
+
+    stored, isConcrete := harness.stored(rememberedId).(*session.Session)
+    if false == isConcrete || bound.Of(rememberedTtl) != stored.Ttl() || sessionIdentity != stored.String(sessionIdentityKey) || false == harness.fileHolds(rememberedId) {
+        fail("v4 session own ttl: the stored session %q reads back as %v, wanted its own ttl %v and the identity, live on disk", rememberedId, harness.stored(rememberedId), rememberedTtl)
+    }
+    if nil != stored.Get(session.SessionKeyTtl) {
+        fail("v4 session own ttl: the stored session hands out %q among its values", session.SessionKeyTtl)
+    }
+    pass("v4 session own ttl (2) the store on disk read the session back with its own ttl, the key kept out of its values")
+
+    forgetResponse, forgetFields := sessionProbe(&nethttp.Client{Timeout: 10 * time.Second}, server.URL+"/forget", "", 1)
+    if cookie := responseSessionCookie(forgetResponse); nil == cookie || forgetFields[0] != cookie.Value || 0 != cookie.MaxAge {
+        fail("v4 session own ttl: a session on the manager's ttl wanted a browser-session cookie, got %v", cookie)
+    }
+    pass("v4 session own ttl (3) a session on the manager's ttl keeps a cookie without Max-Age")
 }

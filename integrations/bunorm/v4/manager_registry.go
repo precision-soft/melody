@@ -4,7 +4,6 @@ import (
     "context"
     "errors"
     "fmt"
-    "reflect"
     "runtime/debug"
     "sort"
     "sync"
@@ -81,7 +80,7 @@ func NewManagerRegistry(providerDefinitions []ProviderDefinition, config Manager
             return nil, providerDefinitionRefusal(ErrProviderDefinitionNameIsRequired, position, providerDefinition.Name)
         }
 
-        if true == isNilInterface(providerDefinition.Provider) {
+        if true == exception.IsNil(providerDefinition.Provider) {
             return nil, providerDefinitionRefusal(ErrProviderIsRequired, position, providerDefinition.Name)
         }
 
@@ -143,22 +142,6 @@ func NewManagerRegistry(providerDefinitions []ProviderDefinition, config Manager
         openHooks:                     make(map[string][]func(*bun.DB)),
         migrationHolders:              make(map[string]int),
     }, nil
-}
-
-/* isNilInterface answers whether the interface value is nil outright or holds a nil pointer, map, slice, channel or function: a typed nil passes a plain nil comparison and then panics on first use, far from the wiring mistake that produced it. Duplicated from the framework's internal package, which a separate module cannot import. */
-func isNilInterface(value any) bool {
-    if nil == value {
-        return true
-    }
-
-    reflected := reflect.ValueOf(value)
-
-    switch reflected.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-        return reflected.IsNil()
-    default:
-        return false
-    }
 }
 
 /* MigrationDatabase answers the connection the migration commands run on, the provider's OpenForMigration, opened under the caller's runtime once per name and shared: every call answering it takes a hold, CloseMigrationDatabase releases one and closes the connection with the last, and the registry's CloseWithContext is the net for whatever was not released. An answer that is the very pool the registry holds for the name is shared with that pool and takes no hold, whichever of the two doors opened it first: a migration connection the name's pool opens as later belongs to the pool and its release closes nothing. A caller whose context is already done is refused before anything is opened or held, a kept connection included; an empty name is refused under ErrProviderDefinitionNameIsRequired, as every door of the registry refuses it, and DefaultProviderDefinitionName names the default. A nil runtime, or one carrying no context or no scope, is refused before the lock is taken. */
@@ -726,7 +709,7 @@ func refuseOpenRuntime(runtimeInstance containercontract.Runtime, door string) e
         return runtimeErr
     }
 
-    if true == isNilInterface(runtimeInstance.Scope()) {
+    if true == exception.IsNil(runtimeInstance.Scope()) {
         return exception.NewError(
             "the runtime carries no scope",
             exceptioncontract.Context{"argument": "runtimeInstance"},

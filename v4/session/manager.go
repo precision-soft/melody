@@ -42,6 +42,7 @@ type Manager struct {
     slidingExpiry      bool
     touchInterval      time.Duration
     maxPerAccount      bound.Count
+    maxSessionTtl      bound.Duration
     tombstoneRetention time.Duration
     storageTimeout     bound.Resolved[time.Duration]
     /* one slot per stripe rather than a mutex, so the wait can be cut by the caller's context */
@@ -83,6 +84,9 @@ type ManagerConfig struct {
 
     /* MaxSessionsPerAccount is DefaultMaxSessionsPerAccount when left out, bound.UnlimitedCount() for no cap; a sign-in past it ends the account's oldest. */
     MaxSessionsPerAccount bound.Count
+
+    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, a "remember me" sign-in: the Ttl when left out, so no session outlives the Ttl until it is set; at least the Ttl, unlimited admitted. */
+    MaxSessionTtl bound.Duration
 }
 
 /* DefaultMaxSessionsPerAccount is how many sessions one account holds when ManagerConfig.MaxSessionsPerAccount is left out. */
@@ -93,6 +97,9 @@ const SessionKeyAccount = "_account"
 
 /* SessionKeyAdmissionPending marks the values of the save that precedes the session's admission, so a storage leaves the entry out of its account's index until Admit records it; Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
 const SessionKeyAdmissionPending = "_admissionPending"
+
+/* SessionKeyTtl is the key the manager stores a session's own ttl under beside its values, in bound's text form: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+const SessionKeyTtl = "_ttl"
 
 /* SavedAccount answers the account a storage records an entry held under none under at Save: the account the values carry at SessionKeyAccount, or none when they also carry SessionKeyAdmissionPending. */
 func SavedAccount(data map[string]any) string {
@@ -179,8 +186,14 @@ func NewManager(storage sessioncontract.Storage, config ManagerConfig) *Manager 
         exception.Panic(exception.FromError(maxPerAccountErr))
     }
 
+    maxSessionTtl, maxSessionTtlErr := resolveMaxSessionTtl(config.MaxSessionTtl, ttl)
+    if nil != maxSessionTtlErr {
+        exception.Panic(exception.FromError(maxSessionTtlErr))
+    }
+
     manager := &Manager{
         storage:            storage,
+        maxSessionTtl:      maxSessionTtl,
         clock:              clockInstance,
         ttl:                ttl.Limit(),
         ownsStorage:        config.OwnsStorage,
@@ -198,6 +211,147 @@ func NewManager(storage sessioncontract.Storage, config ManagerConfig) *Manager 
     }
 
     return manager
+}
+
+var managerMaxSessionTtlRule = bound.Rule[time.Duration]{
+    Name:              "ManagerConfig.MaxSessionTtl",
+    Minimum:           bound.TtlMinimum,
+    UnlimitedAdmitted: true,
+}
+
+func resolveMaxSessionTtl(maxSessionTtl bound.Duration, ttl bound.Resolved[time.Duration]) (bound.Duration, error) {
+    if true == maxSessionTtl.IsAbsent() {
+        return ttl.Limit(), nil
+    }
+
+    resolved, resolveErr := bound.Resolve(maxSessionTtl, managerMaxSessionTtlRule)
+    if nil != resolveErr {
+        return bound.Duration{}, resolveErr
+    }
+
+    if true == resolved.Unlimited {
+        return resolved.Limit(), nil
+    }
+
+    if true == ttl.Unlimited || resolved.Value < ttl.Value {
+        return bound.Duration{}, exception.NewError(
+            "the maximum session ttl is below the ttl",
+            exceptioncontract.Context{"field": managerMaxSessionTtlRule.Name, "ttlField": managerTtlRule.Name},
+            nil,
+        )
+    }
+
+    return resolved.Limit(), nil
+}
+
+func exceedsLimit(ttl bound.Duration, maximum bound.Duration) bool {
+    if true == maximum.IsUnlimited() {
+        return false
+    }
+
+    if true == ttl.IsUnlimited() {
+        return true
+    }
+
+    ttlValue, _ := ttl.Value()
+    maximumValue, _ := maximum.Value()
+
+    return ttlValue > maximumValue
+}
+
+/* storedSessionTtl reads the ttl an entry carries at SessionKeyTtl: absent when it carries none or one that does not read as a ttl, the maximum when it carries a longer one, answering then that it clamped. */
+func (instance *Manager) storedSessionTtl(data map[string]any) (bound.Duration, bool) {
+    text, isText := data[SessionKeyTtl].(string)
+    if false == isText {
+        return bound.Duration{}, false
+    }
+
+    var stored bound.Duration
+    if unmarshalErr := stored.UnmarshalText([]byte(text)); nil != unmarshalErr || true == stored.IsAbsent() {
+        return bound.Duration{}, false
+    }
+
+    if _, ttlErr := sessioncontract.ResolveTtl(stored); nil != ttlErr {
+        return bound.Duration{}, false
+    }
+
+    if true == exceedsLimit(stored, instance.maxSessionTtl) {
+        return instance.maxSessionTtl, true
+    }
+
+    return stored, false
+}
+
+/* touchIntervalOf caps the manager's touch interval at half the session's own ttl, so a session shorter than the interval still slides */
+func (instance *Manager) touchIntervalOf(sessionInstance sessioncontract.Session) time.Duration {
+    concreteSession, isConcrete := sessionInstance.(*Session)
+    if false == isConcrete {
+        return instance.touchInterval
+    }
+
+    ttlValue, isBounded := concreteSession.Ttl().Value()
+    if false == isBounded {
+        return instance.touchInterval
+    }
+
+    if half := ttlValue / 2; half < instance.touchInterval {
+        return half
+    }
+
+    return instance.touchInterval
+}
+
+func (instance *Manager) sessionTtlOf(sessionInstance sessioncontract.Session) bound.Duration {
+    if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete {
+        if ttl := concreteSession.Ttl(); false == ttl.IsAbsent() {
+            return ttl
+        }
+    }
+
+    return instance.ttl
+}
+
+/* SetSessionTtl gives the session a lifetime of its own, a "remember me" sign-in: persisted with the entry, never among its values, used by every save and touch and carried across a rotation; absent goes back to the manager's Ttl. The ttl is judged by the storage ttl rule and refused past MaxSessionTtl; the session is marked modified, so the response stores it and its cookie's Max-Age follows the ttl. A session the manager did not answer, an unavailable one and a nil one are refused. */
+func (instance *Manager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
+    if true == internal.IsNilInterface(sessionInstance) {
+        return exception.NewError("session is nil in set session ttl", nil, nil)
+    }
+
+    if refusalErr := refuseUnavailableSession(sessionInstance, "SetSessionTtl"); nil != refusalErr {
+        return refusalErr
+    }
+
+    concreteSession, isConcrete := sessionInstance.(*Session)
+    if false == isConcrete {
+        return exception.NewError(
+            "the session ttl is set on a session the session manager did not answer",
+            exceptioncontract.Context{"door": "session.Manager.SetSessionTtl"},
+            nil,
+        )
+    }
+
+    if false == ttl.IsAbsent() {
+        if _, ttlErr := sessioncontract.ResolveTtl(ttl); nil != ttlErr {
+            return ttlErr
+        }
+
+        if true == exceedsLimit(ttl, instance.maxSessionTtl) {
+            return exception.NewError(
+                "the session ttl is above the maximum session ttl",
+                exceptioncontract.Context{
+                    "field":        sessioncontract.TtlRule().Name,
+                    "value":        ttl.String(),
+                    "maximum":      instance.maxSessionTtl.String(),
+                    "maximumField": managerMaxSessionTtlRule.Name,
+                },
+                nil,
+            )
+        }
+    }
+
+    concreteSession.recordTtl(ttl)
+
+    return nil
 }
 
 func resolveTouchInterval(config ManagerConfig, ttl bound.Resolved[time.Duration]) (time.Duration, error) {
@@ -297,11 +451,17 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
 
     account, _ := data[SessionKeyAccount].(string)
     pending, _ := data[SessionKeyAdmissionPending].(bool)
+    ttl, ttlClamped := instance.storedSessionTtl(data)
     delete(data, SessionKeyAccount)
     delete(data, SessionKeyAdmissionPending)
+    delete(data, SessionKeyTtl)
 
     /* an entry whose request ended between its save and its admission is admitted at its next save */
     admissionRecovered := "" != account && true == pending
+
+    if true == ttlClamped {
+        instance.shortenClampedSession(runtimeInstance, sessionId, ttl)
+    }
 
     return &Session{
         id:                 sessionId,
@@ -311,7 +471,26 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         account:            account,
         admissionOwed:      admissionRecovered,
         admissionRecovered: admissionRecovered,
+        ttl:                ttl,
     }, nil
+}
+
+/* shortenClampedSession brings the stored expiry under a lowered maximum without marking the session modified, so a request that only reads it saves nothing; a failure is a warning, the session's ttl staying clamped and the next shorten or save landing it. */
+func (instance *Manager) shortenClampedSession(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) {
+    _, shortenErr := instance.storage.Shorten(runtimeInstance, sessionId, ttl)
+    if nil == shortenErr {
+        return
+    }
+
+    if logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger); nil == loggerErr && false == internal.IsNilInterface(logger) {
+        logger.Warning(
+            "could not shorten the session to the maximum session ttl",
+            exception.LogContext(
+                shortenErr,
+                exception.LogContextOptions{Extra: exceptioncontract.Context{"sessionReference": sessionIdLogReference(sessionId)}},
+            ),
+        )
+    }
 }
 
 /* NewSession answers a session under an id the storage does not hold; a probe outage is marked as an infrastructure failure, and 128 held ids in a row is an unmarked error. */
@@ -371,8 +550,10 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
     values := sessionInstance.All()
 
     account := ""
+    var ttl bound.Duration
     if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete {
         account = concreteSession.accountOf()
+        ttl = concreteSession.Ttl()
     }
 
     /* minted before the previous entry is removed, so a probe outage leaves the session in use intact */
@@ -409,6 +590,7 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
         minted:        true,
         account:       account,
         admissionOwed: "" != account,
+        ttl:           ttl,
     }, nil
 }
 
@@ -460,7 +642,7 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         )
     }
 
-    for _, reservedKey := range []string{SessionKeyAccount, SessionKeyAdmissionPending} {
+    for _, reservedKey := range []string{SessionKeyAccount, SessionKeyAdmissionPending, SessionKeyTtl} {
         if _, carriesReserved := values[reservedKey]; true == carriesReserved {
             return exception.NewError(
                 "the session value is reserved for the session manager",
@@ -486,6 +668,14 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         recoveredAdmitErr = instance.admitStored(runtimeInstance, sessionId, account)
         if nil == recoveredAdmitErr {
             concreteSession.settleAdmission()
+        }
+    }
+
+    sessionTtl := instance.sessionTtlOf(sessionInstance)
+    if true == isConcrete {
+        if ownTtl := concreteSession.Ttl(); false == ownTtl.IsAbsent() {
+            ownTtlText, _ := ownTtl.MarshalText()
+            values[SessionKeyTtl] = string(ownTtlText)
         }
     }
 
@@ -517,7 +707,7 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         return refusalErr
     }
 
-    saveErr := instance.storage.Save(runtimeInstance, sessionId, values, instance.ttl)
+    saveErr := instance.storage.Save(runtimeInstance, sessionId, values, sessionTtl)
 
     /* once a save was attempted the id may be stored, so a later rotation removes and buries it */
     if true == isConcrete {
@@ -567,53 +757,54 @@ func (instance *Manager) SlidingExpiry() bool {
     return instance.slidingExpiry
 }
 
-func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.Manager.TouchSession"); nil != nilErr {
-        return nilErr
+        return false, nilErr
     }
 
     if nilErr := refuseScopelessRuntime(runtimeInstance); nil != nilErr {
-        return nilErr
+        return false, nilErr
     }
 
     if true == internal.IsNilInterface(sessionInstance) {
-        return exception.NewError("session is nil in touch session", nil, nil)
+        return false, exception.NewError("session is nil in touch session", nil, nil)
     }
 
     if false == instance.slidingExpiry {
-        return nil
+        return false, nil
     }
 
     if _, isUnavailable := SessionUnavailableCause(sessionInstance); true == isUnavailable {
-        return nil
+        return false, nil
     }
 
     _, sessionModified, sessionCleared := Snapshot(sessionInstance)
     if true == sessionModified || true == sessionCleared {
-        return nil
+        return false, nil
     }
 
     if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete && true == concreteSession.isMinted() {
-        return nil
+        return false, nil
     }
 
     sessionId := sessionInstance.Id()
     if false == isValidSessionId(sessionId) {
-        return nil
+        return false, nil
     }
 
     /* no stripe: Touch never creates an entry, so it cannot bring back an id a removal took */
     if tombstoned, _ := instance.tombstoneStateOf(sessionId); true == tombstoned {
-        return nil
+        return false, nil
     }
 
     ctx := runtimeInstance.Context()
     if nil != ctx.Err() {
-        return contextEndedError(ctx, "TouchSession", sessionId)
+        return false, contextEndedError(ctx, "TouchSession", sessionId)
     }
 
-    if _, touchErr := instance.storage.Touch(runtimeInstance, sessionId, instance.ttl, instance.touchInterval); nil != touchErr {
-        return exception.NewError(
+    wrote, touchErr := instance.storage.Touch(runtimeInstance, sessionId, instance.sessionTtlOf(sessionInstance), instance.touchIntervalOf(sessionInstance))
+    if nil != touchErr {
+        return false, exception.NewError(
             "could not touch the session",
             map[string]any{
                 "sessionReference": sessionIdLogReference(sessionId),
@@ -622,7 +813,7 @@ func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime,
         )
     }
 
-    return nil
+    return wrote, nil
 }
 
 /* AdmitSession buries each session it ends past MaxSessionsPerAccount. */

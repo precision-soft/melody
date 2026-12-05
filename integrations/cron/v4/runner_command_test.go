@@ -4145,21 +4145,6 @@ func TestDispatchDue_AContainedPanicIsRecordedOnceTheLoggerWritesAgain(t *testin
     }
 }
 
-func TestIsNilInterface_AnswersTheNilInterfaceAndTheTypedNil(t *testing.T) {
-    if false == isNilInterface(nil) {
-        t.Fatalf("expected the nil interface to be read as nil")
-    }
-
-    var typedNil *testing.T
-    if false == isNilInterface(typedNil) {
-        t.Fatalf("expected a typed nil to be read as nil")
-    }
-
-    if true == isNilInterface(t) {
-        t.Fatalf("expected a live pointer to be read as present")
-    }
-}
-
 func TestDueRunSortsBefore_OrdersOneCommandsRunsByScheduleThenArguments(t *testing.T) {
     earlierSchedule := dueRun{Command: "report", Schedule: "*/5 * * * *"}
     laterSchedule := dueRun{Command: "report", Schedule: "0 * * * *"}

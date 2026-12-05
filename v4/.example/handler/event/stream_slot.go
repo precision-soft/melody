@@ -13,38 +13,34 @@ const (
     /* StreamCapPerUser is the number of event streams one account holds open at once */
     StreamCapPerUser = 4
 
-    /* StreamCapPerProcess is the number of event streams this process holds open at once, whoever holds them */
+    /* StreamCapPerProcess is the number of event streams this process holds open at once, whoever holds them: the hub's MaxSubscribers, its one gate */
     StreamCapPerProcess = 256
 )
 
-/* StreamSlots counts the event streams held open, per account and in total. A stream holds a connection and a descriptor for its whole life, and the request budget counts it once, at open, so without a count one account could hold every descriptor of the process. */
+/* StreamSlots counts the event streams each account holds open. A stream holds a connection and a descriptor for its whole life, and the request budget counts it once, at open, so without a count one account could hold every descriptor of the process; the process total is the hub's cap. */
 type StreamSlots struct {
     mutex      sync.Mutex
     perUserCap int
-    totalCap   int
     perUser    map[string]int
-    total      int
 }
 
-func NewStreamSlots(perUserCap int, totalCap int) *StreamSlots {
+func NewStreamSlots(perUserCap int) *StreamSlots {
     return &StreamSlots{
         perUserCap: perUserCap,
-        totalCap:   totalCap,
         perUser:    map[string]int{},
     }
 }
 
-/* Acquire takes a slot for the account, or answers false when the account or the process holds its cap. The release it answers gives the slot back once, however many times it is called. */
+/* Acquire takes a slot for the account, or answers false when the account holds its cap. The release it answers gives the slot back once, however many times it is called. */
 func (instance *StreamSlots) Acquire(userId string) (func(), bool) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
-    if instance.totalCap <= instance.total || instance.perUserCap <= instance.perUser[userId] {
+    if instance.perUserCap <= instance.perUser[userId] {
         return nil, false
     }
 
     instance.perUser[userId] = instance.perUser[userId] + 1
-    instance.total = instance.total + 1
 
     var releaseOnce sync.Once
 
@@ -58,8 +54,6 @@ func (instance *StreamSlots) Acquire(userId string) (func(), bool) {
 func (instance *StreamSlots) release(userId string) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
-
-    instance.total = instance.total - 1
 
     if 1 >= instance.perUser[userId] {
         delete(instance.perUser, userId)

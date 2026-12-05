@@ -344,6 +344,32 @@ func SessionMaxPerAccountRule() bound.Rule[int] {
     }
 }
 
+/* SessionMaxTtlRule has no default: the session manager takes the resolved ttl, so no session outlives it until the key is set. */
+func SessionMaxTtlRule() bound.Rule[time.Duration] {
+    return bound.Rule[time.Duration]{
+        Name:              "HttpConfiguration.SessionMaxTtl",
+        Minimum:           bound.TtlMinimum,
+        UnlimitedAdmitted: true,
+    }
+}
+
+func checkedSessionMaxTtl(maxTtl bound.Duration, sessionTtl bound.Resolved[time.Duration]) error {
+    if true == maxTtl.IsAbsent() || true == maxTtl.IsUnlimited() {
+        return nil
+    }
+
+    maxTtlValue, _ := maxTtl.Value()
+    if true == sessionTtl.Unlimited || maxTtlValue < sessionTtl.Value {
+        return exception.NewError(
+            "the maximum session ttl is below the session ttl",
+            exceptioncontract.Context{"environmentKey": HttpSessionMaxTtlKey, "ttlKey": HttpSessionTtlKey},
+            nil,
+        )
+    }
+
+    return nil
+}
+
 /* SessionTouchIntervalRule has no default: the session manager takes half the resolved ttl. */
 func SessionTouchIntervalRule() bound.Rule[time.Duration] {
     return bound.Rule[time.Duration]{

@@ -3485,11 +3485,15 @@ func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance cont
     return false, nil
 }
 
+func (instance *loadFailingApplicationSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return false, nil
+}
+
 func (instance *loadFailingApplicationSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *refusedBoundSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+func (instance *refusedBoundSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
     return instance.Manager.TouchSession(runtimeInstance, sessionInstance)
 }
 

@@ -228,7 +228,7 @@ func TestRegisterHttpRoutes_PutsTheBackendSpendingDoorsBehindTheWriteBudget(t *t
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
     moduleInstance.catalogueWired = true
-    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1, 1)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
 
     client, clientErr := melodyawss3.NewClient("127.0.0.1:9", melodyawss3.Config{AccessKey: "test", SecretKey: "test", Region: "us-east-1", Insecure: true})
     if nil != clientErr {
@@ -286,7 +286,7 @@ func TestRegisterHttpRoutes_PutsTheBackendSpendingDoorsBehindTheWriteBudget(t *t
 func TestRegisterHttpRoutes_PutsEveryCatalogueWriteDoorBehindTheWriteBudget(t *testing.T) {
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
-    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1, 1)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
 
     router := melodyhttp.NewRouter()
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
@@ -364,7 +364,7 @@ func TestRegisterHttpRoutes_RegistersEachNamedDoorUnderItsPatternAndMethod(t *te
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
     moduleInstance.catalogueWired = true
-    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1, 1)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
 
     client, clientErr := melodyawss3.NewClient("127.0.0.1:9", melodyawss3.Config{AccessKey: "test", SecretKey: "test", Region: "us-east-1", Insecure: true})
     if nil != clientErr {
@@ -434,7 +434,7 @@ func TestRegisterHttpRoutes_HoldsTheIssueDoorToTheConfiguredBoundAndTheRevokeDoo
     moduleInstance := moduleWithEnvironment(t, map[string]string{environmentKeyDeviceIdentifierMaxBytes: "8"})
     moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
     moduleInstance.catalogueWired = true
-    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1, 1)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
 
     client, clientErr := melodyawss3.NewClient("127.0.0.1:9", melodyawss3.Config{AccessKey: "test", SecretKey: "test", Region: "us-east-1", Insecure: true})
     if nil != clientErr {
@@ -510,7 +510,7 @@ func TestRegisterHttpRoutes_EveryJsonDoorDeclaresARequestTypeTheValidatorAdmits(
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
     moduleInstance.catalogueWired = true
-    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1, 1)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
 
     client, clientErr := melodyawss3.NewClient("127.0.0.1:9", melodyawss3.Config{AccessKey: "test", SecretKey: "test", Region: "us-east-1", Insecure: true})
     if nil != clientErr {

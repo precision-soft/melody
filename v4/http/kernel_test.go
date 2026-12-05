@@ -6701,11 +6701,19 @@ func (instance *failingSessionStorage) Touch(runtimeInstance containercontract.R
     return false, nil
 }
 
+func (instance *failingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return false, nil
+}
+
 func (instance *failingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *panicOnceSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *panicOnceSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
     return false, nil
 }
 
@@ -6717,11 +6725,19 @@ func (instance *loadFailingSessionStorage) Touch(runtimeInstance containercontra
     return false, nil
 }
 
+func (instance *loadFailingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return false, nil
+}
+
 func (instance *loadFailingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return sessioncontract.AdmitResult{}, nil
 }
 
 func (instance *operationCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+    return false, nil
+}
+
+func (instance *operationCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
     return false, nil
 }
 
@@ -6733,12 +6749,20 @@ func (instance *outageCountingSessionStorage) Touch(runtimeInstance containercon
     return false, nil
 }
 
+func (instance *outageCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return false, nil
+}
+
 func (instance *outageCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *erroringSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+func (instance *erroringSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
     return instance.inner.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *erroringSessionManager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
+    return instance.inner.SetSessionTtl(sessionInstance, ttl)
 }
 
 func (instance *erroringSessionManager) SlidingExpiry() bool {
@@ -6749,8 +6773,12 @@ func (instance *erroringSessionManager) AdmitSession(runtimeInstance containerco
     return instance.inner.AdmitSession(runtimeInstance, sessionInstance, account)
 }
 
-func (instance *typedNilReturningSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+func (instance *typedNilReturningSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
     return instance.delegate.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *typedNilReturningSessionManager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
+    return instance.delegate.SetSessionTtl(sessionInstance, ttl)
 }
 
 func (instance *typedNilReturningSessionManager) SlidingExpiry() bool {
@@ -6761,8 +6789,12 @@ func (instance *typedNilReturningSessionManager) AdmitSession(runtimeInstance co
     return instance.delegate.AdmitSession(runtimeInstance, sessionInstance, account)
 }
 
-func (instance *failingSaveSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+func (instance *failingSaveSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
     return instance.inner.TouchSession(runtimeInstance, sessionInstance)
+}
+
+func (instance *failingSaveSessionManager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
+    return instance.inner.SetSessionTtl(sessionInstance, ttl)
 }
 
 func (instance *failingSaveSessionManager) SlidingExpiry() bool {
@@ -6811,6 +6843,37 @@ func TestKernel_ARequestThatOnlyReadsItsSessionTouchesItOnce(t *testing.T) {
 
     if "" != served.recorder.Header().Get("Set-Cookie") {
         t.Fatalf("expected the touch to leave the cookie alone, got %q", served.recorder.Header().Get("Set-Cookie"))
+    }
+}
+
+type writeFailingSessionStorage struct {
+    sessioncontract.Storage
+    shortens int64
+}
+
+func (instance *writeFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+    return exception.MarkInfrastructureFailure(errors.New("READONLY You can't write against a read only replica."))
+}
+
+func (instance *writeFailingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    atomic.AddInt64(&instance.shortens, 1)
+
+    return false, exception.MarkInfrastructureFailure(errors.New("READONLY You can't write against a read only replica."))
+}
+
+func TestKernel_AReadOfASessionPastALoweredMaximumAnswers200WhenTheStoreRefusesWrites(t *testing.T) {
+    inner := session.NewInMemoryStorage(session.InMemoryStorageConfig{})
+    if saveErr := inner.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{session.SessionKeyTtl: "720h0m0s", "userId": "u-1"}, bound.Of(720*time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected error seeding the session: %v", saveErr)
+    }
+
+    storage := &writeFailingSessionStorage{Storage: inner}
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute), MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+    served := serveOverSessionManager(t, sessionManager, "/page", true)
+
+    if nethttp.StatusOK != served.recorder.Code || 1 != atomic.LoadInt64(&storage.shortens) {
+        t.Fatalf("expected 200 after one failed shorten, got %d after %d", served.recorder.Code, storage.shortens)
     }
 }
 

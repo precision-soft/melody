@@ -1371,10 +1371,7 @@ func TestResolveExitLogger_FallsBackToTheConfiguredDestinationWhenTheContainerCa
     marker := "exit fallback probe " + t.Name()
     logger.Emergency(marker, nil)
 
-    logPath := resolveRuntimePath(
-        applicationInstance.configuration.Kernel().ProjectDirectory(),
-        applicationInstance.configuration.Kernel().LogPath(),
-    )
+    logPath := config.AnchorPath(applicationInstance.configuration.Kernel().LogPath(), applicationInstance.configuration.Kernel().ProjectDirectory())
 
     content, readErr := os.ReadFile(logPath)
     if nil != readErr {
@@ -1840,7 +1837,7 @@ func TestApplicationEnsureRuntimeDirectories_TheLogsDirectoryTakesTheKernelMode(
     applicationInstance := newEnvironmentRefusalApplication(t, config.ModeCli, map[string]string{config.EnvironmentNameKey: "dev", config.LogDirectoryModeKey: "0710"})
     applicationInstance.ensureRuntimeDirectories()
 
-    logsDirectory := resolveRuntimePath(applicationInstance.configuration.Kernel().ProjectDirectory(), applicationInstance.configuration.Kernel().LogsDirectory())
+    logsDirectory := config.AnchorPath(applicationInstance.configuration.Kernel().LogsDirectory(), applicationInstance.configuration.Kernel().ProjectDirectory())
 
     information, statErr := os.Stat(logsDirectory)
     if nil != statErr {
@@ -1865,7 +1862,7 @@ func TestApplicationEnsureRuntimeDirectories_TheCacheDirectoryTakesTheKernelMode
         applicationInstance := newEnvironmentRefusalApplication(t, config.ModeCli, environment)
         applicationInstance.ensureRuntimeDirectories()
 
-        cacheDirectory := resolveRuntimePath(applicationInstance.configuration.Kernel().ProjectDirectory(), applicationInstance.configuration.Kernel().CacheDirectory())
+        cacheDirectory := config.AnchorPath(applicationInstance.configuration.Kernel().CacheDirectory(), applicationInstance.configuration.Kernel().ProjectDirectory())
 
         information, statErr := os.Stat(cacheDirectory)
         if nil != statErr {

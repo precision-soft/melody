@@ -3,7 +3,6 @@ package openapi
 import (
     "encoding/json"
     "fmt"
-    "path/filepath"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
@@ -94,10 +93,7 @@ func (instance *GenerateCommand) Run(
     }
 
     /* a relative path is anchored at the project directory, as the wiring command anchors its --out, so the document lands in one tree whatever directory the process started in */
-    if false == filepath.IsAbs(out) {
-        applicationConfiguration := config.ConfigMustFromRuntime(runtimeInstance)
-        out = filepath.Join(applicationConfiguration.MustGet(config.KernelProjectDirectory).MustString(), out)
-    }
+    out = config.AnchorPath(out, config.ConfigMustFromRuntime(runtimeInstance).MustGet(config.KernelProjectDirectory).MustString())
 
     if refusalErr := internal.RefuseNonJsonOutputTarget(out, "openapi document"); nil != refusalErr {
         return refusalErr

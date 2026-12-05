@@ -2,7 +2,6 @@ package config
 
 import (
     "context"
-    "path/filepath"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     "github.com/precision-soft/melody/v4/.example/cache"
@@ -15,6 +14,7 @@ import (
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
     melodycache "github.com/precision-soft/melody/v4/cache"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -220,7 +220,7 @@ func (instance *Module) registerSessionStorage(registrar melodyapplicationcontra
         return
     }
 
-    sessionFilePath := resolvedSessionFilePath(instance.parameterValue(parameterSessionFile), instance.configuration.Kernel().ProjectDirectory())
+    sessionFilePath := melodyconfig.AnchorPath(instance.parameterValue(parameterSessionFile), instance.configuration.Kernel().ProjectDirectory())
 
     registrar.RegisterService(
         melodysession.ServiceSessionStorage,
@@ -234,19 +234,6 @@ func (instance *Module) registerSessionStorage(registrar melodyapplicationcontra
         },
         melodycontainer.RegisterOptions{},
     )
-}
-
-/* a relative path is anchored to the project directory, so the file does not move with the directory the process starts in */
-func resolvedSessionFilePath(sessionFilePath string, projectDirectory string) string {
-    if "" == sessionFilePath {
-        return ""
-    }
-
-    if false == filepath.IsAbs(sessionFilePath) {
-        return filepath.Join(projectDirectory, sessionFilePath)
-    }
-
-    return sessionFilePath
 }
 
 /* registerCatalogStorageService publishes the handle every repository is built on, registered with or without a connection because the generated wiring resolves the repository constructors' arguments by type. The handle is resolved rather than captured, so the container records the edge that teardown reads (storage, handle, registry, journal). */

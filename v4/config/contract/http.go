@@ -49,6 +49,9 @@ type HttpConfiguration interface {
     /* SessionMaxPerAccount is how many sessions one account holds at once; unlimited is no cap. */
     SessionMaxPerAccount() bound.Resolved[int]
 
+    /* SessionMaxTtl is the longest lifetime one session may be given ("remember me"); absent is the ttl. */
+    SessionMaxTtl() bound.Duration
+
     /* ShutdownTimeout is MELODY_HTTP_SHUTDOWN_TIMEOUT as the deployment set it, absent when unset: how long a stopping http server waits for the requests it has admitted. */
     ShutdownTimeout() bound.Duration
 

@@ -3,7 +3,6 @@ package http
 import (
     "encoding/json"
     "fmt"
-    "path/filepath"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
@@ -76,10 +75,7 @@ func (instance *RouteManifestCommand) Run(
         return nil
     }
 
-    if false == filepath.IsAbs(out) {
-        applicationConfiguration := config.ConfigMustFromRuntime(runtimeInstance)
-        out = filepath.Join(applicationConfiguration.MustGet(config.KernelProjectDirectory).MustString(), out)
-    }
+    out = config.AnchorPath(out, config.ConfigMustFromRuntime(runtimeInstance).MustGet(config.KernelProjectDirectory).MustString())
 
     if refusalErr := internal.RefuseNonJsonOutputTarget(out, "route manifest"); nil != refusalErr {
         return refusalErr

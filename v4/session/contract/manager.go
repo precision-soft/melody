@@ -21,8 +21,8 @@ type Manager interface {
 
     DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error
 
-    /* TouchSession writes nothing with sliding off, for a minted, modified, cleared or unavailable session, and for an id deleted or rotated away. */
-    TouchSession(runtimeInstance containercontract.Runtime, session Session) error
+    /* TouchSession answers whether it moved the stored expiry; it writes nothing with sliding off, for a minted, modified, cleared or unavailable session, and for an id deleted or rotated away. */
+    TouchSession(runtimeInstance containercontract.Runtime, session Session) (bool, error)
 
     /* SlidingExpiry answers whether TouchSession can write. */
     SlidingExpiry() bool
@@ -32,6 +32,9 @@ type Manager interface {
 
     /* RegenerateSession answers the values under a fresh id, marked modified, and removes the previous entry. */
     RegenerateSession(runtimeInstance containercontract.Runtime, session Session) (Session, error)
+
+    /* SetSessionTtl gives the session a lifetime of its own, persisted with it, used by its saves and touches and carried across a rotation; absent goes back to the manager's, a ttl past the manager's maximum is refused. */
+    SetSessionTtl(session Session, ttl bound.Duration) error
 
     /* StorageTimeout bounds every call to the storage the kernel makes, the load, the mint, the rotation, the save and the delete, by the rule of session.ManagerConfig.StorageTimeout; a decorator forwards it. */
     StorageTimeout() bound.Duration

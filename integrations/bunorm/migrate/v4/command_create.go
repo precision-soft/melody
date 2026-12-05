@@ -14,6 +14,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4"
+    "github.com/precision-soft/melody/v4/atomicfile"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -160,7 +161,7 @@ func (instance *CreateCommand) runCreate(
     if nil != files && "" != files.Path {
         if finishErr := writeMigrationFile(files.Path, []byte(files.Content)); nil != finishErr {
             /* the file is in place, so a failed directory fsync warns: a failure would invite a re-run creating a second migration */
-            if false == errors.Is(finishErr, errDirectorySyncAfterRename) {
+            if false == errors.Is(finishErr, atomicfile.ErrDirectorySync) {
                 if nil != parsedTemplate {
                     _ = os.Remove(files.Path)
                 }

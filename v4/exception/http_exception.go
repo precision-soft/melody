@@ -186,7 +186,7 @@ func IsHttpException(err error) bool {
 
 func AsHttpException(err error) *HttpException {
     /* a typed nil at the top is refused like a plain nil; deeper in the chain the nil-receiver Unwrap ends the walk */
-    if true == isNilInterfaceValue(err) {
+    if true == IsNil(err) {
         return nil
     }
 

@@ -788,21 +788,6 @@ func TestErrorTrackingWriter_ConcurrentWritesKeepOneRememberedFailure(t *testing
     }
 }
 
-func TestIsNilInterface_AnswersTheNilInterfaceAndTheTypedNil(t *testing.T) {
-    if false == isNilInterface(nil) {
-        t.Fatalf("expected the nil interface to be read as nil")
-    }
-
-    var typedNil *testing.T
-    if false == isNilInterface(typedNil) {
-        t.Fatalf("expected a typed nil to be read as nil")
-    }
-
-    if true == isNilInterface(t) {
-        t.Fatalf("expected a live pointer to be read as present")
-    }
-}
-
 func mustNormalizeOptions(t *testing.T, options output.Options) output.Options {
     t.Helper()
 

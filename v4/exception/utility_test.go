@@ -535,7 +535,7 @@ func TestFromErrorAs_ALevelAndAContext_TypedNil_ReturnsNil(t *testing.T) {
 }
 
 func TestIsNilInterfaceValue_PlainNil_AnswersTrue(t *testing.T) {
-    if false == isNilInterfaceValue(nil) {
+    if false == IsNil(nil) {
         t.Fatalf("expected a plain nil to read as nil")
     }
 }
@@ -627,7 +627,7 @@ func (instance valueError) Error() string {
 }
 
 func TestErrorUtilities_ValueTypedError_IsNotReadAsNil(t *testing.T) {
-    if true == isNilInterfaceValue(valueError{message: "boom"}) {
+    if true == IsNil(valueError{message: "boom"}) {
         t.Fatalf("expected a struct-valued error not to read as nil")
     }
 

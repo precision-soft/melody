@@ -29,7 +29,7 @@ func runStreamHandler(stream *signedInStream, revision StreamRevisionConfig, wri
     go func() {
         defer close(done)
 
-        _, _ = StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revision)(stream.runtimeInstance, writer, stream.request)
+        _, _ = StreamHandler(NewStreamSlots(StreamCapPerUser), revision)(stream.runtimeInstance, writer, stream.request)
     }()
 
     return done
@@ -83,7 +83,7 @@ func TestStreamHandler_RefusesAStreamWithoutASessionWithoutCommitting(t *testing
     stream := signedInStreamRequest(t, "/events/stream/?topic=visitor", account, false)
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), account.revision(time.Second))(stream.runtimeInstance, writer, stream.request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), account.revision(time.Second))(stream.runtimeInstance, writer, stream.request)
     if nil != handlerErr || nil == response || nethttp.StatusUnauthorized != response.StatusCode() || true == writer.HeadersWritten() {
         t.Fatalf("expected an uncommitted 401, got %v, %v, committed %v", response, handlerErr, writer.HeadersWritten())
     }
@@ -270,7 +270,7 @@ func TestStreamHandler_RefusesAnIncompleteRevisionConfigurationNamingTheField(t 
                 }
             }()
 
-            StreamHandler(NewStreamSlots(1, 1), revision)
+            StreamHandler(NewStreamSlots(1), revision)
 
             return nil
         }()

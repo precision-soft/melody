@@ -1835,6 +1835,10 @@ func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontr
     return false, nil
 }
 
+func (instance *ttlRecordingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return false, nil
+}
+
 func (instance *ttlRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return sessioncontract.AdmitResult{}, nil
 }
@@ -1886,7 +1890,7 @@ func TestApplication_WiresSlidingExpiryAndTheCapPerAccountFromTheEnvironment(t *
         t.Fatalf("unexpected admit error: %v", admitErr)
     }
 
-    if touchErr := manager.TouchSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), signedIn.Id()))); nil != touchErr {
+    if _, touchErr := manager.TouchSession(sessionRuntime(), mustSession(manager.Session(sessionRuntime(), signedIn.Id()))); nil != touchErr {
         t.Fatalf("unexpected touch error: %v", touchErr)
     }
 
@@ -1965,5 +1969,33 @@ func TestApplicationRegisterService_TheDocumentedCacheNamespaceRegistersBesideTh
 
     if exists, hasErr := container.MustFromResolver[cachecontract.Cache](t.Context(), serviceContainer, cache.ServiceCache).Has(runtimeInstance, "product"); nil != hasErr || true == exists {
         t.Fatalf("expected the application's cache not to see the namespace's entry, got %v, %v", exists, hasErr)
+    }
+}
+
+func TestApplication_WiresTheMaximumSessionTtlFromTheEnvironment(t *testing.T) {
+    applicationInstance := newSessionTestApplicationFromValues(t, map[string]string{
+        config.HttpSessionMaxTtlKey: "720h",
+    })
+
+    applicationInstance.RegisterService(
+        session.ServiceSessionStorage,
+        func(resolver containercontract.Resolver) (sessioncontract.Storage, error) {
+            return session.NewInMemoryStorage(session.InMemoryStorageConfig{}), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    registerSessionCollaborators(applicationInstance)
+    applicationInstance.registerHttpSession()
+
+    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+
+    remembered := mustSession(manager.NewSession(sessionRuntime()))
+    if setErr := manager.SetSessionTtl(remembered, bound.Of(720*time.Hour)); nil != setErr {
+        t.Fatalf("expected a 720h ttl admitted under the configured maximum, got %v", setErr)
+    }
+
+    if setErr := manager.SetSessionTtl(remembered, bound.Of(721*time.Hour)); nil == setErr {
+        t.Fatal("expected a ttl past the configured maximum refused")
     }
 }

@@ -529,3 +529,25 @@ func TestAdmitRequestSession_AdmitsUnderTheStorageTimeoutAndAnswersAFailureAsASe
         t.Fatalf("expected the failed admission answered as a session outage, got %v", admitErr)
     }
 }
+
+func TestSetRequestSessionTtl_GivesTheRequestsSessionItsOwnTtlAndRefusesOnePastTheMaximum(t *testing.T) {
+    manager := session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(time.Hour), MaxSessionTtl: bound.Of(48 * time.Hour)})
+    request := rotationRequest(context.Background(), manager)
+
+    if setErr := SetRequestSessionTtl(request, bound.Of(48*time.Hour)); nil != setErr {
+        t.Fatalf("unexpected set error: %v", setErr)
+    }
+
+    loaded, isConcrete := effectiveRequestSession(request).(*session.Session)
+    if false == isConcrete || bound.Of(48*time.Hour) != loaded.Ttl() || false == loaded.IsModified() {
+        t.Fatalf("expected the request's session at 48h and modified, got %v", effectiveRequestSession(request))
+    }
+
+    if setErr := SetRequestSessionTtl(request, bound.Of(49*time.Hour)); nil == setErr {
+        t.Fatal("expected a ttl past the maximum refused")
+    }
+
+    if setErr := SetRequestSessionTtl(nil, bound.Of(time.Hour)); nil == setErr {
+        t.Fatal("expected a nil request refused")
+    }
+}

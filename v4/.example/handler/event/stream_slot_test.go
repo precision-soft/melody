@@ -1,7 +1,6 @@
 package event
 
 import (
-    "fmt"
     nethttp "net/http"
     "sync"
     "testing"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestStreamSlots_RefusesPastTheAccountsCapAndAdmitsAnotherAccount(t *testing.T) {
-    slots := NewStreamSlots(StreamCapPerUser, StreamCapPerProcess)
+    slots := NewStreamSlots(StreamCapPerUser)
 
     for range StreamCapPerUser {
         if _, taken := slots.Acquire("user-1"); false == taken {
@@ -30,22 +29,8 @@ func TestStreamSlots_RefusesPastTheAccountsCapAndAdmitsAnotherAccount(t *testing
     }
 }
 
-func TestStreamSlots_RefusesPastTheProcessCap(t *testing.T) {
-    slots := NewStreamSlots(StreamCapPerUser, StreamCapPerProcess)
-
-    for index := range StreamCapPerProcess {
-        if _, taken := slots.Acquire(fmt.Sprintf("user-%d", index)); false == taken {
-            t.Fatalf("expected slot %d below the process cap", index)
-        }
-    }
-
-    if _, taken := slots.Acquire("user-new"); true == taken {
-        t.Fatal("expected the slot past the process cap refused")
-    }
-}
-
 func TestStreamSlots_AReleaseGivesTheSlotBackOnce(t *testing.T) {
-    slots := NewStreamSlots(2, StreamCapPerProcess)
+    slots := NewStreamSlots(2)
 
     release, _ := slots.Acquire("user-1")
     if _, taken := slots.Acquire("user-1"); false == taken {
@@ -65,7 +50,7 @@ func TestStreamSlots_AReleaseGivesTheSlotBackOnce(t *testing.T) {
 }
 
 func TestStreamSlots_ConcurrentAcquisitionsKeepTheCap(t *testing.T) {
-    slots := NewStreamSlots(StreamCapPerUser, StreamCapPerProcess)
+    slots := NewStreamSlots(StreamCapPerUser)
 
     var mutex sync.Mutex
     taken := 0
@@ -102,7 +87,7 @@ func countedRequest(t *testing.T, routeName string) (*melodyhttp.Request, melody
 }
 
 func TestStreamSlotMiddleware_HoldsTheSlotForTheConnectionsLife(t *testing.T) {
-    slots := NewStreamSlots(1, StreamCapPerProcess)
+    slots := NewStreamSlots(1)
     request, runtimeInstance := countedRequest(t, countedRouteName)
 
     heldDuringTheConnection := false
@@ -127,7 +112,7 @@ func TestStreamSlotMiddleware_HoldsTheSlotForTheConnectionsLife(t *testing.T) {
 }
 
 func TestStreamSlotMiddleware_RefusesPastTheCapBeforeTheHandler(t *testing.T) {
-    slots := NewStreamSlots(StreamCapPerUser, StreamCapPerProcess)
+    slots := NewStreamSlots(StreamCapPerUser)
     for range StreamCapPerUser {
         slots.Acquire("reader")
     }
@@ -152,7 +137,7 @@ func TestStreamSlotMiddleware_RefusesPastTheCapBeforeTheHandler(t *testing.T) {
 }
 
 func TestStreamSlotMiddleware_LeavesEveryOtherRouteAlone(t *testing.T) {
-    slots := NewStreamSlots(1, 1)
+    slots := NewStreamSlots(1)
     slots.Acquire("reader")
 
     request, runtimeInstance := countedRequest(t, "example.products.list")
@@ -169,13 +154,3 @@ func TestStreamSlotMiddleware_LeavesEveryOtherRouteAlone(t *testing.T) {
     }
 }
 
-func TestStreamSlots_AReleaseGivesTheProcessPlaceBack(t *testing.T) {
-    slots := NewStreamSlots(StreamCapPerUser, 1)
-
-    release, _ := slots.Acquire("user-1")
-    release()
-
-    if _, taken := slots.Acquire("user-2"); false == taken {
-        t.Fatal("expected the released process place taken by another account")
-    }
-}

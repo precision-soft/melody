@@ -347,7 +347,7 @@ func (instance *capturingMiddlewareRegistrar) Use(registration melodyapplication
 
 func TestRegisterHttpMiddlewares_TheTopicGateTakesNoSlotWhenItRefuses(t *testing.T) {
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
-    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1, 1)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
     if _, taken := moduleInstance.eventStreamSlots.Acquire("editor-1"); false == taken {
         t.Fatal("expected the account's one slot taken")
     }
@@ -389,7 +389,7 @@ func TestRegisterHttpMiddlewares_TheTopicGateTakesNoSlotWhenItRefuses(t *testing
 
 func TestRegisterHttpMiddlewares_OrdersTheTopicGateTheSlotAndTheRevision(t *testing.T) {
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
-    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1, 1)
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
 
     registrar := &capturingMiddlewareRegistrar{}
     moduleInstance.RegisterHttpMiddlewares(&routeKernel{}, registrar)

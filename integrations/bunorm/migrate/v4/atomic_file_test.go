@@ -1,7 +1,6 @@
 package migrate
 
 import (
-    "errors"
     "os"
     "path/filepath"
     "strings"
@@ -124,17 +123,6 @@ func TestFinishFileAtomically_LeavesNoTemporaryBehindWhenTheRenameFails(t *testi
     }
 }
 
-func TestSyncDirectory_RefusesAPathThatIsNotThere(t *testing.T) {
-    syncErr := syncDirectory(filepath.Join(t.TempDir(), "a directory that was never created"))
-    if nil == syncErr {
-        t.Fatal("expected a refusal for a directory that is not there")
-    }
-
-    if false == strings.Contains(syncErr.Error(), "fsync") {
-        t.Fatalf("the refusal does not name what failed: %v", syncErr)
-    }
-}
-
 func TestFinishFileAtomically_KeepsTheModeTheDestinationCarries(t *testing.T) {
     previous := syscall.Umask(0o077)
     t.Cleanup(func() { syscall.Umask(previous) })
@@ -184,27 +172,6 @@ func TestFinishFileAtomically_FallsBackToBunsModeWhenTheDestinationIsNotThere(t 
 
     if migrationFileMode != info.Mode().Perm() {
         t.Fatalf("destination mode = %v, want %v", info.Mode().Perm(), migrationFileMode)
-    }
-}
-
-func TestFinishFileAtomically_MarksADirectorySyncFailureAfterTheRename(t *testing.T) {
-    previous := syncDirectoryAfterRename
-    t.Cleanup(func() { syncDirectoryAfterRename = previous })
-    syncDirectoryAfterRename = func(path string) error {
-        return errors.New("fsync refused")
-    }
-
-    directory := t.TempDir()
-    destination := filepath.Join(directory, "20260905120000_create_users.go")
-
-    finishErr := finishFileAtomically(destination, []byte("package migrations\n"))
-    if false == errors.Is(finishErr, errDirectorySyncAfterRename) {
-        t.Fatalf("expected the directory sync marker, got %v", finishErr)
-    }
-
-    content, readErr := os.ReadFile(destination)
-    if nil != readErr || "package migrations\n" != string(content) {
-        t.Fatalf("expected the whole file in place beside the marked failure, got %q, %v", content, readErr)
     }
 }
 

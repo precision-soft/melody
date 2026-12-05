@@ -21,7 +21,7 @@ import (
 )
 
 var (
-    /* a dot is admitted, so a dotted .env line, no parameter now, stays readable */
+    /* a dot is admitted, so a dotted .env line, a key and not a parameter, stays readable through %env() */
     envPlaceholderPattern = regexp.MustCompile(`%env\(([A-Za-z_][A-Za-z0-9_.]*)\)%`)
 )
 
@@ -932,6 +932,14 @@ func (instance *Configuration) buildHttpConfiguration() error {
     }
 
     if serverLimits.sessionMaxPerAccount, serverLimitErr = checkedParameterLimit(instance.MustGet(KernelHttpSessionMaxPerAccount), HttpSessionMaxPerAccountKey, SessionMaxPerAccountRule()); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
+    if serverLimits.sessionMaxTtl, serverLimitErr = checkedParameterLimit(instance.MustGet(KernelHttpSessionMaxTtl), HttpSessionMaxTtlKey, SessionMaxTtlRule()); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
+    if serverLimitErr = checkedSessionMaxTtl(serverLimits.sessionMaxTtl, sessionTtl); nil != serverLimitErr {
         return serverLimitErr
     }
 

@@ -93,20 +93,6 @@ func replaceRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]seal
     sealBindingRegistry = bindings
 }
 
-func isNilCipher(cipherInstance Cipher) bool {
-    if nil == cipherInstance {
-        return true
-    }
-
-    reflected := reflect.ValueOf(cipherInstance)
-    switch reflected.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-        return reflected.IsNil()
-    default:
-        return false
-    }
-}
-
 func cipherByName(name string) (Cipher, error) {
     cipherRegistryMutex.RLock()
     defer cipherRegistryMutex.RUnlock()

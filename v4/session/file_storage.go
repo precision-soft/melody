@@ -660,6 +660,53 @@ func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, se
         return false, nil
     }
 
+    return instance.moveExpiryLocked(sessionId, entry, saturatedExpiry(now, expiry))
+}
+
+/* Shorten appends one touch record over a path with the journal on, otherwise it writes the snapshot. */
+func (instance *FileStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Shorten"); nil != nilErr {
+        return false, nilErr
+    }
+
+    ctx := runtimeInstance.Context()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if true == instance.closed {
+        return false, exception.NewError("session storage is closed", nil, nil)
+    }
+
+    if "" == sessionId {
+        return false, exception.NewError("session id is required in shorten session", nil, nil)
+    }
+
+    expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
+    if nil != ttlErr {
+        return false, ttlErr
+    }
+
+    if doneErr := ctx.Err(); nil != doneErr {
+        return false, doneErr
+    }
+
+    now := instance.clock.Now()
+
+    entry, exists := instance.sessionById[sessionId]
+    if false == exists || 0 == expiry {
+        return false, nil
+    }
+
+    expiresAt := saturatedExpiry(now, expiry)
+    if 0 != entry.ExpiresAt && (now.UnixNano() >= entry.ExpiresAt || expiresAt >= entry.ExpiresAt) {
+        return false, nil
+    }
+
+    return instance.moveExpiryLocked(sessionId, entry, expiresAt)
+}
+
+func (instance *FileStorage) moveExpiryLocked(sessionId string, entry fileSessionEntry, expiresAt int64) (bool, error) {
     if nil != instance.journal {
         if pendingErr := instance.compactPendingLocked(); nil != pendingErr {
             return false, pendingErr
@@ -667,7 +714,7 @@ func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, se
     }
 
     previousEntry := entry
-    entry.ExpiresAt = saturatedExpiry(now, expiry)
+    entry.ExpiresAt = expiresAt
     instance.sessionById[sessionId] = entry
 
     if nil != instance.journal {

@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- the generator writes each destination through the framework's `atomicfile.Write` (a new file 0644, an existing one keeping its mode, the temporary files still `.melody-cron-*.tmp` for `--prune`), anchors its configured paths through `config.AnchorPath`, and the typed-nil checks read `exception.IsNil`; the behaviour is unchanged.
 - `generate_command.go`: the configured path is read through `Parameter.Text`, the framework's `Parameter.String` being removed.
 - `tick_dedup.go`: the dedup's default key prefix reads the namespace through the framework's `config.NamespaceFromRuntime`, `melody` when the run carries no configuration, as before.
 - **Behavioural change** — `runner_command.go`: an application that registers `service.lock.locker` gets the tick dedup with no change of its own: on several replicas a tick that ran once per replica runs once, the others reporting it under `skipped`, a list every minute's document now carries, empty when nothing was skipped, and the text line counts; a session locker, the mysql and pgsql ones, holds one connection per held tick; a locker outage fails the due runs instead of running them. See `UPGRADE.md`.

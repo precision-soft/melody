@@ -54,7 +54,7 @@ func storeSealBinding(marker reflect.Type, binding sealBinding) {
 }
 
 func storeCipher(name string, cipherInstance Cipher) {
-    if true == isNilCipher(cipherInstance) {
+    if true == exception.IsNil(cipherInstance) {
         exception.Panic(exception.NewError("cipher instance is nil", map[string]any{"cipherName": name}, nil))
     }
 

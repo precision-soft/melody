@@ -2,6 +2,7 @@ package config
 
 import (
     "context"
+    "errors"
     "fmt"
     nethttp "net/http"
     "net/http/httptest"
@@ -10,6 +11,7 @@ import (
     "time"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    melodywebsocket "github.com/precision-soft/melody/integrations/websocket/v4"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/repository"
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
@@ -18,6 +20,7 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -187,5 +190,62 @@ func TestEventStreamRevision_ReadsTheIntervalFromItsKeyAndKeepsTheReReadOn(t *te
         if expected != revision.Interval || true == revision.Disabled || nil == revision.LookupUser || nil == revision.SessionLive {
             t.Errorf("expected %q to give an enabled re-read every %s, got %+v", value, expected, revision)
         }
+    }
+}
+
+func TestWebsocketRoute_AFullHubIsAnswered429BeforeTheUpgrade(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: bound.Of(1)})
+    t.Cleanup(func() { _ = hub.CloseWithContext(context.Background()) })
+
+    if _, subscribeErr := hub.Subscribe("held", melodyhttp.SubscribeOptions{}); nil != subscribeErr {
+        t.Fatalf("unexpected subscribe error: %v", subscribeErr)
+    }
+
+    handler := melodywebsocket.NewStreamHandler(hub, websocketModuleConfig().Streams[0].Handler)
+
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+    httpRequest := httptest.NewRequest(nethttp.MethodGet, "/ws?topic=catalogue", nil)
+    httpRequest.Header.Set("Connection", "Upgrade")
+    httpRequest.Header.Set("Upgrade", "websocket")
+    httpRequest.Header.Set("Sec-WebSocket-Version", "13")
+    httpRequest.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+    recorder := httptest.NewRecorder()
+
+    _, handlerErr := handler(runtimeInstance, recorder, melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{}))
+
+    var refusal *melodyexception.HttpException
+    if false == errors.As(handlerErr, &refusal) || nethttp.StatusTooManyRequests != refusal.StatusCode() {
+        t.Fatalf("expected a full hub refused with 429, got %v", handlerErr)
+    }
+
+    if nethttp.StatusSwitchingProtocols == recorder.Code || 1 != hub.SubscriberCount("held") {
+        t.Fatalf("expected no upgrade and no subscription past the cap, got status %d", recorder.Code)
+    }
+}
+
+func TestHub_TheProvidersHubRefusesPastThePerProcessStreamCap(t *testing.T) {
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    containerInstance.MustRegister(
+        melodylogging.ServiceLogger,
+        func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+            return melodylogging.NewNopLogger(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    moduleInstance := &Module{}
+    moduleInstance.registerServerSentEventHubService(containerRegistrar{Container: containerInstance})
+
+    hub := melodycontainer.MustFromResolver[*melodyhttp.ServerSentEventHub](t.Context(), containerInstance, subscriber.ServiceCatalogNotificationHub)
+
+    for index := range handlerevent.StreamCapPerProcess {
+        if _, subscribeErr := hub.Subscribe(fmt.Sprintf("topic-%d", index), melodyhttp.SubscribeOptions{}); nil != subscribeErr {
+            t.Fatalf("expected subscription %d below the cap admitted, got %v", index, subscribeErr)
+        }
+    }
+
+    if _, subscribeErr := hub.Subscribe("one-more", melodyhttp.SubscribeOptions{}); false == errors.Is(subscribeErr, melodyhttp.ErrServerSentEventHubFull) {
+        t.Fatalf("expected the subscription past StreamCapPerProcess refused as full, got %v", subscribeErr)
     }
 }

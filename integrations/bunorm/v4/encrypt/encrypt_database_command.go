@@ -36,7 +36,7 @@ type EncryptDatabaseCommandConfig struct {
 
 /* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; a nil or typed-nil cipher, a cipher whose Unwrap chain cycles or runs past eight links, and a config with both or neither database field panic, and so does a Database that is not a MySQL dialect, at construction. */
 func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfig) *EncryptDatabaseCommand {
-    if true == isNilCipher(cipher) {
+    if true == exception.IsNil(cipher) {
         exception.Panic(exception.NewError("encrypt database command cipher is nil", map[string]any{"argument": "cipher"}, nil))
     }
 
@@ -356,7 +356,7 @@ func batchSizeOf(flagValue int) bound.Count {
 }
 
 func commandWriter(commandContext *clicontract.CommandContext) io.Writer {
-    if false == isNilWriter(commandContext.Writer) {
+    if false == exception.IsNil(commandContext.Writer) {
         return commandContext.Writer
     }
 
@@ -364,25 +364,11 @@ func commandWriter(commandContext *clicontract.CommandContext) io.Writer {
 }
 
 func commandErrorWriter(commandContext *clicontract.CommandContext) io.Writer {
-    if false == isNilWriter(commandContext.ErrWriter) {
+    if false == exception.IsNil(commandContext.ErrWriter) {
         return commandContext.ErrWriter
     }
 
     return os.Stderr
-}
-
-func isNilWriter(writer io.Writer) bool {
-    if nil == writer {
-        return true
-    }
-
-    reflected := reflect.ValueOf(writer)
-    switch reflected.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-        return reflected.IsNil()
-    default:
-        return false
-    }
 }
 
 func readableCauseChain(linkList []string) string {

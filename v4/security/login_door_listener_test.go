@@ -2214,7 +2214,11 @@ func TestDoors_AConcurrentSessionChangeAnswers409UnderItsReasonAndWritesNothing(
     }
 }
 
-func (instance *shortBoundSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+func (instance *shortBoundSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
+    return false, nil
+}
+
+func (instance *shortBoundSessionManager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
     return nil
 }
 

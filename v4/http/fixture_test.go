@@ -811,6 +811,10 @@ func (instance *contextBlockingSessionStorage) Touch(runtimeInstance containerco
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
+func (instance *contextBlockingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+}
+
 func (instance *contextBlockingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }

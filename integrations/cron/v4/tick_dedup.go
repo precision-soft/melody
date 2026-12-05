@@ -106,7 +106,7 @@ type resolvedTickDedup struct {
 }
 
 func resolveTickDedupConfig(config TickDedupConfig) (resolvedTickDedup, error) {
-    if nil != config.Locker && true == isNilInterface(config.Locker) {
+    if nil != config.Locker && true == exception.IsNil(config.Locker) {
         return resolvedTickDedup{}, exception.NewError(
             "cron runner tick dedup locker is nil",
             exceptioncontract.Context{"field": "RunnerConfig.TickDedup.Locker"},
@@ -241,12 +241,12 @@ func (instance *RunnerCommand) resolveTickDedupRun(runtimeInstance containercont
 
     if nil == dedupRun.locker {
         scope := runtimeInstance.Scope()
-        if true == isNilInterface(scope) || false == scope.Has(lock.ServiceLocker) {
+        if true == exception.IsNil(scope) || false == scope.Has(lock.ServiceLocker) {
             return nil
         }
 
         dedupRun.locker, dedupRun.lockerErr = runtime.FromRuntime[lockcontract.Locker](runtimeInstance, lock.ServiceLocker)
-        if nil == dedupRun.lockerErr && true == isNilInterface(dedupRun.locker) {
+        if nil == dedupRun.lockerErr && true == exception.IsNil(dedupRun.locker) {
             dedupRun.lockerErr = exception.NewError("the registered locker resolved to nil", exceptioncontract.Context{"serviceName": lock.ServiceLocker}, nil)
         }
     }

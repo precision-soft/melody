@@ -331,7 +331,8 @@ builds nothing at boot. Once the registrations are in, `Boot` seals the applicat
 A collaborator a constructor can do without — a logger, a clock — sits in its config struct, and the framework reads it one way everywhere:
 
 - **nil**, the field left out, is absent and takes the default: the system clock for a clock; for a logger the emergency logger, standard error, wherever the component reports a failure nobody else would see — a terminal stop, a dead letter, an outage, a dropped event — never silence.
-- **a typed nil**, an interface holding a nil pointer, is a wiring defect and is refused at construction as `<component> logger is a typed nil` or `<component> clock is a typed nil`, the context naming the `field`; a constructor that panics on a refused field panics, one that answers an error answers it.
+- **a per-call override** of a configured value follows [the bound rule](./BOUND.md#footguns--caveats): the parent holds the default, the per-call options the same field, absent meaning the parent's.
+- **a typed nil**, an interface holding a nil pointer, read through [`exception.IsNil`](./EXCEPTION.md#constructors-and-utilities-exception), is a wiring defect and is refused at construction as `<component> logger is a typed nil` or `<component> clock is a typed nil`, the context naming the `field`; a constructor that panics on a refused field panics, one that answers an error answers it.
 - a **required** collaborator is a positional argument, and both nils are refused naming the argument.
 
 [`logging.ResolveOptionalLogger`](../../logging/optional_logger.go) and [`clock.ResolveOptionalClock`](../../clock/optional_clock.go) are the two readings, for a constructor of the application's own that takes the same kind of field.

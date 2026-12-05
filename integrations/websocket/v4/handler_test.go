@@ -1464,11 +1464,29 @@ func TestStreamHandler_AnOversizedFrameLeavesAReadLoopEndedRecord(t *testing.T) 
     awaitLoggedMessage(t, logger, "websocket read loop ended")
 }
 
-func TestStreamHandler_AHubClosedBetweenTheCheckAndTheSubscribeLeavesARecord(t *testing.T) {
-    logger := &messageCapturingLogger{}
+func serveStreamHandlerAnsweringRefusals(t *testing.T, hub *melodyhttp.ServerSentEventHub, config StreamHandlerConfig) string {
+    t.Helper()
+
+    handler := NewStreamHandler(hub, config)
+
+    server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        runtimeInstance := runtimeWithLogger(request.Context(), &messageCapturingLogger{})
+        _, handlerErr := handler(runtimeInstance, writer, melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{}))
+
+        var refusal *exception.HttpException
+        if true == errors.As(handlerErr, &refusal) {
+            writer.WriteHeader(refusal.StatusCode())
+        }
+    }))
+    t.Cleanup(server.Close)
+
+    return "ws" + strings.TrimPrefix(server.URL, "http")
+}
+
+func TestStreamHandler_AHubClosedBetweenTheCheckAndTheSubscribeIsRefusedWithoutAnUpgrade(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
 
-    wsUrl := serveStreamHandlerWithLogger(t, hub, StreamHandlerConfig{
+    wsUrl := serveStreamHandlerAnsweringRefusals(t, hub, StreamHandlerConfig{
         TopicResolver: func(request httpcontract.Request) string {
             _ = hub.CloseWithContext(context.Background())
 
@@ -1476,17 +1494,20 @@ func TestStreamHandler_AHubClosedBetweenTheCheckAndTheSubscribeLeavesARecord(t *
         },
         OriginPatterns: []string{"*"},
         IdleTimeout:    bound.Of(30 * time.Second),
-    }, logger)
+    })
 
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
 
-    connection, _, dialErr := coderwebsocket.Dial(ctx, wsUrl, nil)
+    connection, response, dialErr := coderwebsocket.Dial(ctx, wsUrl, nil)
     if nil == dialErr {
-        defer connection.CloseNow()
+        _ = connection.CloseNow()
+        t.Fatal("expected no upgrade on a hub closed during the connect")
     }
 
-    awaitLoggedMessage(t, logger, "websocket hub shut down during connect, closing the stream")
+    if nil == response || nethttp.StatusServiceUnavailable != response.StatusCode {
+        t.Fatalf("expected 503 before the upgrade, got %+v", response)
+    }
 }
 
 func (instance *messageCapturingLogger) countMessage(message string) int {
@@ -1913,7 +1934,7 @@ func TestCloseConnection_MarksTheStreamClosedBeforeTheConnectionContextEnds(t *t
 
     readLoopDone := make(chan struct{})
     close(readLoopDone)
-    closeConnection(stream, liveness, readLoopDone, 10*time.Millisecond)
+    closeConnection(stream, liveness, readLoopDone, 10*time.Millisecond, "")
 
     senderRuntime := runtime.NewRequest(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
     if sendErr := stream.Send(senderRuntime, OutboundMessage{Payload: []byte("frame")}); false == errors.Is(sendErr, ErrStreamConnectionClosed) {
@@ -2231,5 +2252,235 @@ func TestStreamHandler_ARefusedUpgradeIsLoggedAtWarning(t *testing.T) {
 
     if 1 != len(logger.warnings) || 0 != len(logger.errors) {
         t.Fatalf("expected the refused upgrade at warning and nothing at error, got warnings %v errors %v", logger.warnings, logger.errors)
+    }
+}
+
+func TestStreamHandler_AConnectionsWriteTimeoutBoundsAWriteTheClientNeverDrains(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    defer hub.CloseWithContext(context.Background())
+
+    handler := NewStreamHandler(hub, StreamHandlerConfig{
+        TopicResolver:  func(request httpcontract.Request) string { return "demo" },
+        OriginPatterns: []string{"*"},
+        WriteTimeout:   bound.Of(time.Minute),
+        ConnectionOptions: func(runtimeInstance containercontract.Runtime, request httpcontract.Request) StreamConnectionOptions {
+            return StreamConnectionOptions{WriteTimeout: bound.Of(100 * time.Millisecond)}
+        },
+    })
+
+    handlerReturned := make(chan struct{})
+
+    server := httptest.NewUnstartedServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        runtimeInstance := runtime.NewRequest(request.Context(), serviceContainer.NewScope())
+        melodyRequest := melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{})
+        handler(runtimeInstance, writer, melodyRequest)
+        close(handlerReturned)
+    }))
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+
+    server.Listener = &smallSendBufferListener{Listener: listener}
+    server.Start()
+    defer server.Close()
+
+    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+    defer cancel()
+
+    clientConnection, _, dialErr := coderwebsocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+    if nil != dialErr {
+        t.Fatalf("dial: %v", dialErr)
+    }
+    defer clientConnection.CloseNow()
+
+    awaitSubscriberCount(t, hub, 1)
+
+    if 1 != hub.Broadcast(broadcastTestRuntime(), "demo", melodyhttp.ServerSentEvent{Event: "notification", Data: strings.Repeat("p", 16<<20)}) {
+        t.Fatalf("expected the broadcast to reach the subscriber")
+    }
+
+    select {
+    case <-handlerReturned:
+    case <-time.After(4 * time.Second):
+        t.Fatal("expected the undrained write to fail at the connection's 100ms write timeout, not the handler's minute")
+    }
+}
+
+func TestResolveStreamConnectionOptions_AnAbsentWriteTimeoutIsTheHandlers(t *testing.T) {
+    resolved, resolveErr := resolveStreamHandlerConfig(StreamHandlerConfig{WriteTimeout: bound.Of(3 * time.Second)})
+    if nil != resolveErr {
+        t.Fatalf("unexpected resolve error: %v", resolveErr)
+    }
+
+    writeTimeout, writeTimeoutErr := resolveStreamConnectionWriteTimeout(StreamConnectionOptions{}, resolved)
+    if nil != writeTimeoutErr || 3*time.Second != writeTimeout {
+        t.Fatalf("expected the handler's 3s, got %s and %v", writeTimeout, writeTimeoutErr)
+    }
+
+    writeTimeout, writeTimeoutErr = resolveStreamConnectionWriteTimeout(StreamConnectionOptions{WriteTimeout: bound.Of(time.Minute)}, resolved)
+    if nil != writeTimeoutErr || time.Minute != writeTimeout {
+        t.Fatalf("expected the connection's minute, got %s and %v", writeTimeout, writeTimeoutErr)
+    }
+}
+
+func TestStreamHandler_AConnectionWriteTimeoutOutsideTheRuleIsRefusedBeforeTheUpgradeNamingTheField(t *testing.T) {
+    for name, writeTimeout := range map[string]bound.Duration{
+        "zero":      bound.Of(time.Duration(0)),
+        "unlimited": bound.UnlimitedDuration(),
+    } {
+        hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+        handler := NewStreamHandler(hub, StreamHandlerConfig{
+            TopicResolver: func(request httpcontract.Request) string { return "demo" },
+            ConnectionOptions: func(runtimeInstance containercontract.Runtime, request httpcontract.Request) StreamConnectionOptions {
+                return StreamConnectionOptions{WriteTimeout: writeTimeout}
+            },
+        })
+
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+        request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/stream", nil), runtimeInstance, melodyhttp.RequestConfig{})
+        recorder := httptest.NewRecorder()
+
+        _, handlerErr := handler(runtimeInstance, recorder, request)
+
+        var refusal *exception.Error
+        if false == errors.As(handlerErr, &refusal) || "StreamConnectionOptions.WriteTimeout" != refusal.Context()["field"] {
+            t.Fatalf("%s: expected a refusal naming StreamConnectionOptions.WriteTimeout, got %v", name, handlerErr)
+        }
+
+        if 0 != hub.SubscriberCount("demo") || nethttp.StatusSwitchingProtocols == recorder.Code {
+            t.Fatalf("%s: expected nothing subscribed and no upgrade", name)
+        }
+    }
+}
+
+func TestStreamHandler_AFullHubIsRefusedWith429BeforeTheUpgradeAndHoldsNoSlot(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: bound.Of(1)})
+    defer hub.CloseWithContext(context.Background())
+
+    held, subscribeErr := hub.Subscribe("other", melodyhttp.SubscribeOptions{})
+    if nil != subscribeErr {
+        t.Fatalf("unexpected subscribe error: %v", subscribeErr)
+    }
+
+    wsUrl := serveStreamHandlerAnsweringRefusals(t, hub, StreamHandlerConfig{
+        TopicResolver:  func(request httpcontract.Request) string { return "demo" },
+        OriginPatterns: []string{"*"},
+    })
+
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+
+    connection, response, dialErr := coderwebsocket.Dial(ctx, wsUrl, nil)
+    if nil == dialErr {
+        _ = connection.CloseNow()
+        t.Fatal("expected no upgrade on a full hub")
+    }
+
+    if nil == response || nethttp.StatusTooManyRequests != response.StatusCode {
+        t.Fatalf("expected 429 before the upgrade, got %+v", response)
+    }
+
+    hub.Unsubscribe(held)
+
+    admitted, ctx := dialStream(t, wsUrl)
+    awaitSubscriberCount(t, hub, 1)
+    _ = admitted.Close(coderwebsocket.StatusNormalClosure, "")
+    awaitSubscriberCount(t, hub, 0)
+    _ = ctx
+}
+
+func TestStreamHandler_ARefusedUpgradeReleasesTheSlotItHeld(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: bound.Of(1)})
+    defer hub.CloseWithContext(context.Background())
+
+    wsUrl := serveStreamHandlerAnsweringRefusals(t, hub, StreamHandlerConfig{
+        TopicResolver:  func(request httpcontract.Request) string { return "demo" },
+        OriginPatterns: []string{"*"},
+    })
+
+    plainResponse, getErr := nethttp.Get("http" + strings.TrimPrefix(wsUrl, "ws"))
+    if nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+    _ = plainResponse.Body.Close()
+
+    awaitSubscriberCount(t, hub, 0)
+    if 0 != hub.SubscriberCount("demo") {
+        t.Fatal("expected the slot of a refused upgrade released")
+    }
+}
+
+func TestStreamHandler_ASubscriberTheHubDisconnectsOnOverflowIsClosedWithPolicyViolation(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{SubscriberBuffer: bound.Of(1), Overflow: melodyhttp.ServerSentEventOverflowDisconnect})
+    defer hub.CloseWithContext(context.Background())
+
+    wsUrl := serveStreamHandlerAnsweringRefusals(t, hub, StreamHandlerConfig{
+        TopicResolver:  func(request httpcontract.Request) string { return "demo" },
+        OriginPatterns: []string{"*"},
+        IdleTimeout:    bound.Of(30 * time.Second),
+    })
+
+    clientConnection, ctx := dialStream(t, wsUrl)
+    clientConnection.SetReadLimit(-1)
+    awaitSubscriberCount(t, hub, 1)
+
+    /* the client never reads, so the server's writes back up and the hub's buffer of one overflows */
+    payload := strings.Repeat("x", 64*1024)
+    deadline := time.Now().Add(4 * time.Second)
+    for 0 != hub.SubscriberCount("demo") && time.Now().Before(deadline) {
+        hub.DeliverLocal("demo", melodyhttp.ServerSentEvent{Data: payload})
+    }
+
+    if 0 != hub.SubscriberCount("demo") {
+        t.Fatal("expected the hub to disconnect the subscriber that fell behind")
+    }
+
+    var readErr error
+    for nil == readErr {
+        _, _, readErr = clientConnection.Read(ctx)
+    }
+
+    var closeErr coderwebsocket.CloseError
+    if false == errors.As(readErr, &closeErr) || coderwebsocket.StatusPolicyViolation != closeErr.Code || StreamOverflowCloseReason != closeErr.Reason {
+        t.Fatalf("expected the close 1008 with the overflow reason, got %v", readErr)
+    }
+}
+
+func TestStreamHandler_ASubscriptionTheHubEndsWithoutAnOverflowIsClosedNormally(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{SubscriberBuffer: bound.Of(1), Overflow: melodyhttp.ServerSentEventOverflowDisconnect})
+
+    wsUrl := serveStreamHandlerAnsweringRefusals(t, hub, StreamHandlerConfig{
+        TopicResolver:  func(request httpcontract.Request) string { return "demo" },
+        OriginPatterns: []string{"*"},
+        IdleTimeout:    bound.Of(30 * time.Second),
+    })
+
+    clientConnection, ctx := dialStream(t, wsUrl)
+    awaitSubscriberCount(t, hub, 1)
+
+    if closeErr := hub.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected hub close error: %v", closeErr)
+    }
+
+    var readErr error
+    for nil == readErr {
+        _, _, readErr = clientConnection.Read(ctx)
+    }
+
+    var closeErr coderwebsocket.CloseError
+    if false == errors.As(readErr, &closeErr) || coderwebsocket.StatusNormalClosure != closeErr.Code || "" != closeErr.Reason {
+        t.Fatalf("expected the close 1000 with no reason, got %v", readErr)
+    }
+}
+
+func TestStreamConnection_ThePingWriteGraceFollowsTheConnectionsOwnWriteTimeout(t *testing.T) {
+    stream := newStreamConnection(nil, context.Background(), 100*time.Millisecond, newConnectionLiveness())
+
+    if grace := stream.pingWriteGrace(30 * time.Second); 30*time.Second+100*time.Millisecond != grace {
+        t.Fatalf("expected the ping grace one interval past the connection's 100ms, got %s", grace)
     }
 }

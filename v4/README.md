@@ -211,6 +211,9 @@ Each package below links to its source folder and its package documentation.
 - **APPLICATION** — [code](./application/) | [docs](.documentation/package/APPLICATION.md)\
   High-level application bootstrap, module registration, and run modes.
 
+- **ATOMICFILE** — [code](./atomicfile/) | [docs](.documentation/package/ATOMICFILE.md)\
+  Crash-safe file replacement: a temporary file, fsynced, renamed over the destination, the directory fsynced.
+
 - **BAG** — [code](./bag/) | [docs](.documentation/package/BAG.md)\
   Typed value access patterns and conversion semantics used by configuration.
 

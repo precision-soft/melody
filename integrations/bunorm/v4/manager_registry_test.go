@@ -2785,21 +2785,6 @@ func TestManagerRegistry_HasProviderDefinitionAnswersWithoutOpening(t *testing.T
     }
 }
 
-func TestIsNilInterface_AnswersTheNilInterfaceAndTheTypedNil(t *testing.T) {
-    if false == isNilInterface(nil) {
-        t.Fatalf("expected the nil interface to be read as nil")
-    }
-
-    var typedNil *testing.T
-    if false == isNilInterface(typedNil) {
-        t.Fatalf("expected a typed nil to be read as nil")
-    }
-
-    if true == isNilInterface(t) {
-        t.Fatalf("expected a live pointer to be read as present")
-    }
-}
-
 func TestManagerRegistry_DelayedProviderCannotRouteAfterClose(t *testing.T) {
     t.Cleanup(ResetDiagnostics)
 

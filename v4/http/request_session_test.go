@@ -726,7 +726,7 @@ func (instance lapsedStorageContext) Deadline() (time.Time, bool) {
     return time.Now().Add(-time.Second), true
 }
 
-func (instance *boundedSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) error {
+func (instance *boundedSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session) (bool, error) {
     return instance.Manager.TouchSession(runtimeInstance, sessionInstance)
 }
 

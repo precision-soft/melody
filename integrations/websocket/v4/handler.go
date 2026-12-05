@@ -29,8 +29,11 @@ type StreamHandlerConfig struct {
     /* OnMessage receives every inbound frame with the connection it arrived on, nil to drop them. A nil error keeps the connection; a non-nil error is logged once at error and closes the connection with status 1011, as a panic does. */
     OnMessage func(runtimeInstance containercontract.Runtime, connection StreamConnection, message InboundMessage) error
 
-    /* WriteTimeout bounds one write: 10s by default, at least 1ms, unlimited refused. */
+    /* WriteTimeout bounds one write: 10s by default, at least 1ms, unlimited refused. It is the default of every connection, which StreamConnectionOptions.WriteTimeout overrides. */
     WriteTimeout bound.Duration
+
+    /* ConnectionOptions declares what one connection overrides of the handler's configuration, called once per connection before the upgrade; nil overrides nothing. A value outside its rule refuses the connection before the upgrade, naming its StreamConnectionOptions field. */
+    ConnectionOptions func(runtimeInstance containercontract.Runtime, request httpcontract.Request) StreamConnectionOptions
 
     /* OriginPatterns are the origins Accept admits, the library's same-origin check when empty. */
     OriginPatterns []string
@@ -46,6 +49,12 @@ type StreamHandlerConfig struct {
 
     /* CloseHandshakeGrace bounds the closing handshake on the teardown path: 1s by default, at least 1ms, unlimited refused. The handler returns within it even when the peer never echoes a 1011 close; the library then closes the transport itself within its own five seconds. */
     CloseHandshakeGrace bound.Duration
+}
+
+/* StreamConnectionOptions is what one connection declares beside the handler's configuration; the zero value takes the handler's. */
+type StreamConnectionOptions struct {
+    /* WriteTimeout bounds one write on this connection: the handler's WriteTimeout when left out, at least 1ms, unlimited refused. */
+    WriteTimeout bound.Duration
 }
 
 /* InboundMessage is one data frame a client sent: a text frame when Binary is false. */
@@ -65,7 +74,7 @@ var ErrStreamConnectionClosed = errors.New("websocket stream connection is close
 
 /* StreamConnection is the connection a frame arrived on; it may be kept and used from any goroutine while the connection lives. */
 type StreamConnection interface {
-    /* Send writes one frame, serialised with the broadcast writes and every other Send, bounded by StreamHandlerConfig.WriteTimeout and by the runtime's context; a nil runtime is refused, a closing or closed connection answers ErrStreamConnectionClosed, joined with the library's error when the close meets the write. A runtime context that ends while the frame is being written makes the library close the whole connection; one that ends while Send waits for the writer lock costs nothing. */
+    /* Send writes one frame, serialised with the broadcast writes and every other Send, bounded by the connection's write timeout (StreamConnectionOptions.WriteTimeout, the handler's WriteTimeout when left out) and by the runtime's context; a nil runtime is refused, a closing or closed connection answers ErrStreamConnectionClosed, joined with the library's error when the close meets the write. A runtime context that ends while the frame is being written makes the library close the whole connection; one that ends while Send waits for the writer lock costs nothing. */
     Send(runtimeInstance containercontract.Runtime, message OutboundMessage) error
 }
 
@@ -141,6 +150,22 @@ func resolveStreamHandlerConfig(config StreamHandlerConfig) (resolvedStreamHandl
     }, nil
 }
 
+func resolveStreamConnectionWriteTimeout(options StreamConnectionOptions, resolved resolvedStreamHandlerConfig) (time.Duration, error) {
+    writeTimeout, writeTimeoutErr := bound.Resolve(
+        options.WriteTimeout,
+        bound.Rule[time.Duration]{
+            Name:    "StreamConnectionOptions.WriteTimeout",
+            Default: resolved.writeTimeout,
+            Minimum: writeTimeoutRule.Minimum,
+        },
+    )
+    if nil != writeTimeoutErr {
+        return 0, writeTimeoutErr
+    }
+
+    return writeTimeout.Value, nil
+}
+
 /* NewStreamHandler bridges a websocket connection onto a server-sent-event hub topic. A nil hub and a limit outside its rule panic at construction, naming what they refuse. */
 func NewStreamHandler(hub *melodyhttp.ServerSentEventHub, config StreamHandlerConfig) httpcontract.Handler {
     /* the hub is dereferenced on every accepted connection, so a nil one must fail the boot, not the first request */
@@ -194,8 +219,35 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
             }
         }
 
+        connectionWriteTimeout := resolved.writeTimeout
+        if nil != config.ConnectionOptions {
+            resolvedWriteTimeout, writeTimeoutErr := resolveStreamConnectionWriteTimeout(config.ConnectionOptions(runtimeInstance, request), resolved)
+            if nil != writeTimeoutErr {
+                return nil, writeTimeoutErr
+            }
+
+            connectionWriteTimeout = resolvedWriteTimeout
+        }
+
         /* the logger is resolved here, while the request scope is alive: the read loop runs past the handler's return when a callback outlives the close grace, and a resolution against a scope the kernel closed answers nothing */
         logger := newConnectionLogger(runtimeInstance)
+
+        /* subscribed before the upgrade, so the slot is held when the 101 goes out and a full hub is refused with no upgrade spent */
+        subscriber, subscribeErr := hub.Subscribe(topic, melodyhttp.SubscribeOptions{})
+        if true == errors.Is(subscribeErr, melodyhttp.ErrServerSentEventHubFull) {
+            logger.warning("websocket subscribe refused at the hub's cap", subscribeErr)
+
+            return nil, exception.NewHttpException(nethttp.StatusTooManyRequests, "websocket stream hub is full")
+        }
+        if nil != subscribeErr {
+            return nil, subscribeErr
+        }
+        defer hub.Unsubscribe(subscriber)
+
+        /* the hub may close between the check and Subscribe, handing back a closed channel */
+        if true == hub.IsClosed() {
+            return nil, exception.NewHttpException(nethttp.StatusServiceUnavailable, "websocket stream handler hub is shut down")
+        }
 
         connection, acceptErr := coderwebsocket.Accept(writer, request.HttpRequest(), &coderwebsocket.AcceptOptions{
             OriginPatterns: config.OriginPatterns,
@@ -215,27 +267,6 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
 
         connection.SetReadLimit(resolved.readLimit)
 
-        subscriber, subscribeErr := hub.Subscribe(topic, melodyhttp.SubscribeOptions{})
-        if nil != subscribeErr {
-            logger.error("websocket subscribe failed", subscribeErr, nil)
-
-            /* the client reads 1011 rather than the 1006 of a dropped transport; the library's own timers end a handshake the peer never echoes */
-            handshakePending = true
-            go func() {
-                _ = connection.Close(coderwebsocket.StatusInternalError, "the stream could not subscribe")
-            }()
-
-            return nil, nil
-        }
-        defer hub.Unsubscribe(subscriber)
-
-        /* the hub may close between the check and Subscribe; logged at debug so a stream that never delivered is not silent */
-        if true == hub.IsClosed() {
-            logger.debug("websocket hub shut down during connect, closing the stream", nil)
-
-            return nil, nil
-        }
-
         connectionContext, cancel := context.WithCancel(request.HttpRequest().Context())
         defer cancel()
 
@@ -243,7 +274,7 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
         liveness := newConnectionLiveness()
         liveness.recordActivity()
 
-        stream := newStreamConnection(connection, connectionContext, resolved.writeTimeout, liveness)
+        stream := newStreamConnection(connection, connectionContext, connectionWriteTimeout, liveness)
 
         /* the handler waits on readLoopDone before returning so a still-running OnMessage callback cannot outlive the request scope the kernel closes on return */
         readLoopDone := make(chan struct{})
@@ -254,8 +285,9 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
         }()
 
         /* unconditional: the idle timeout is resolved at construction, so every connection is reaped by the ping loop */
-        go pingLoop(connectionContext, cancel, connection, resolved.idleTimeout, pingWriteGrace(resolved), liveness)
+        go pingLoop(connectionContext, cancel, connection, resolved.idleTimeout, stream.pingWriteGrace(resolved.idleTimeout), liveness)
 
+        closeReason := ""
         for {
             select {
             case <-connectionContext.Done():
@@ -268,10 +300,14 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
                     }
 
                     logger.debug("websocket write failed, closing connection", writeErr)
+                } else if true == subscriber.Overflowed() {
+                    /* the client learns it missed events and reconnects, instead of reading a normal end */
+                    stream.closeStatus.Store(int32(coderwebsocket.StatusPolicyViolation))
+                    closeReason = StreamOverflowCloseReason
                 }
             }
 
-            handshakePending = closeConnection(stream, liveness, readLoopDone, resolved.closeHandshakeGrace)
+            handshakePending = closeConnection(stream, liveness, readLoopDone, resolved.closeHandshakeGrace, closeReason)
 
             return nil, nil
         }
@@ -318,6 +354,9 @@ func readLoop(
 
 /* maximumCallbackGraceFactor bounds, in ping intervals, how long a running OnMessage callback may excuse a timed-out ping. A pong is processed only inside connection.Read, which the reader leaves while the callback runs, but a callback that never returns would otherwise excuse every ping forever and leak the hijacked connection's descriptor, hub subscription and three goroutines; past the grace the connection is closed and the callback is left to finish on its own. */
 const maximumCallbackGraceFactor = 10
+
+/* StreamOverflowCloseReason is the close reason, beside 1008 policy violation, of a stream the hub disconnected because its client fell behind. */
+const StreamOverflowCloseReason = "the stream overflowed: events were missed"
 
 /* connectionLiveness lets the ping loop tell a peer that is gone from a connection that cannot carry a ping or a pong right now: a pong is processed only inside connection.Read, which the read loop leaves while it runs a synchronous OnMessage callback, and a ping is written only once the data frame being flushed has left the socket. The activity, callback-start and write marks are nanoseconds since base, a monotonic reading taken at accept, so a wall-clock step can neither let a wedged callback excuse pings past the grace nor reap a healthy connection. */
 type connectionLiveness struct {
@@ -468,7 +507,7 @@ func dispatchOnMessage(
 }
 
 /* closeConnection marks the stream closed for Send, tears the socket down with the stream's close status and holds, bounded by StreamHandlerConfig.CloseHandshakeGrace, until the read loop has exited before the handler returns to the kernel, which keeps the request scope alive for a synchronous OnMessage callback resolving services against it. The bound is deliberately much shorter than the reaper's callback grace, because this wait is on the teardown path, where a long wait per wedged callback would stall hub shutdown and process exit; a callback that outruns it is abandoned, its next scope resolution panics, dispatchOnMessage recovers and logs it, and the message is lost by design. With a callback in flight the read loop is outside connection.Read, so a graceful Close cannot complete and would hold the transport for the library's five seconds while the deferred CloseNow loses the close CAS; CloseNow taken here wins it and frees the transport at once. With none in flight a graceful Close exchanges a close frame and the read loop's cancel frees the transport promptly. The grace is needed because connection.Close writes the close frame and waits for the peer's, which only the read loop reads; when that loop is wedged in a callback the handshake cannot complete, and coder/websocket would hold the handler goroutine and the hub subscription for five seconds. It reports whether a failure close handshake is still waiting for the peer's echo when the grace runs out, the handshake then owning the transport. */
-func closeConnection(stream *streamConnection, liveness *connectionLiveness, readLoopDone <-chan struct{}, closeHandshakeGrace time.Duration) (handshakePending bool) {
+func closeConnection(stream *streamConnection, liveness *connectionLiveness, readLoopDone <-chan struct{}, closeHandshakeGrace time.Duration, closeReason string) (handshakePending bool) {
     stream.closed.Store(true)
 
     closeStatus := coderwebsocket.StatusCode(stream.closeStatus.Load())
@@ -481,7 +520,7 @@ func closeConnection(stream *streamConnection, liveness *connectionLiveness, rea
         go func() {
             defer close(closeHandshakeDone)
 
-            _ = stream.connection.Close(closeStatus, "")
+            _ = stream.connection.Close(closeStatus, closeReason)
         }()
     }
 
@@ -590,9 +629,9 @@ func (instance *streamConnection) write(ctx context.Context, messageType coderwe
     return writeErr
 }
 
-/* pingWriteGrace bounds how long an in-flight write may go on excusing a timed-out ping: one ping interval past the write's own timeout, by which point the write has failed and the handler has closed the connection. */
-func pingWriteGrace(resolved resolvedStreamHandlerConfig) time.Duration {
-    return resolved.writeTimeout + resolved.idleTimeout
+/* pingWriteGrace bounds how long an in-flight write may go on excusing a timed-out ping: one ping interval past this connection's write timeout, by which point the write has failed and the handler has closed the connection. */
+func (instance *streamConnection) pingWriteGrace(idleTimeout time.Duration) time.Duration {
+    return instance.writeTimeout + idleTimeout
 }
 
 /* connectionLogger is the logger of one connection, resolved while the request scope is alive. An error record whose logger is gone — none registered, or the scope closed before it was resolved — goes to the emergency logger rather than vanishing; a debug record is dropped. */

@@ -596,3 +596,52 @@ func TestInMemoryTransport_AHandBackParkedAtCloseIsJournaledBeforeTheCloseAnswer
         t.Fatalf("expected the hand-back parked at close journaled by the time the close answered")
     }
 }
+
+func TestInMemoryTransport_ASendPastItsTimeoutIntoAFullQueueFailsNamed(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1), SendTimeout: bound.Of(20 * time.Millisecond)})
+    runtimeInstance := newTestRuntime()
+
+    if sendErr := transport.Send(runtimeInstance, NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+        t.Fatalf("unexpected send error: %v", sendErr)
+    }
+
+    startedAt := time.Now()
+    sendErr := transport.Send(runtimeInstance, NewEnvelope(taskCreated{TaskId: 2}, nil))
+    if false == errors.Is(sendErr, ErrInMemoryTransportSendTimedOut) {
+        t.Fatalf("expected the send timeout error, got %v", sendErr)
+    }
+
+    if elapsed := time.Since(startedAt); 20*time.Millisecond > elapsed || 2*time.Second < elapsed {
+        t.Fatalf("expected the send to wait its timeout, waited %s", elapsed)
+    }
+}
+
+func TestInMemoryTransport_AnAbsentSendTimeoutStillWaitsForTheCallersContext(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1)})
+
+    if sendErr := transport.Send(newTestRuntime(), NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+        t.Fatalf("unexpected send error: %v", sendErr)
+    }
+
+    callerContext, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancel()
+
+    sendErr := transport.Send(runtime.WithContext(newTestRuntime(), callerContext), NewEnvelope(taskCreated{TaskId: 2}, nil))
+    if false == errors.Is(sendErr, context.DeadlineExceeded) || true == errors.Is(sendErr, ErrInMemoryTransportSendTimedOut) {
+        t.Fatalf("expected the caller's deadline, got %v", sendErr)
+    }
+}
+
+func TestInMemoryTransport_ASendWithinItsTimeoutIsQueued(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1), SendTimeout: bound.Of(time.Second)})
+
+    if sendErr := transport.Send(newTestRuntime(), NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+        t.Fatalf("unexpected send error: %v", sendErr)
+    }
+}
+
+func TestNewInMemoryTransport_RefusesASendTimeoutBelowAMillisecond(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        NewInMemoryTransport(InMemoryTransportConfig{SendTimeout: bound.Of(time.Microsecond)})
+    }, "the limit is below its minimum")
+}

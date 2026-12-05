@@ -7,6 +7,8 @@ import (
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/presenter"
     "github.com/precision-soft/melody/v4/.example/route"
+    melodybound "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyexceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -69,6 +71,17 @@ func (instance *sessionLoginHandler) Login(
     rotatedSession.Set(SessionKeySecurityUserId, userIdentifier)
     rotatedSession.Set(SessionKeySecurityRoles, append([]string{}, user.Roles...))
     rotatedSession.Set(SessionKeySecurityCredentialVersion, SessionCredentialVersion(user.Password))
+
+    /* set on both branches, since the rotation carries the ttl of a remembered session this sign-in replaces; absent is the manager's ttl */
+    var sessionTtl melodybound.Duration
+    rememberMeValue, _ := request.Attributes().Get(RequestAttributeLoginRememberMe)
+    if rememberMe, _ := rememberMeValue.(bool); true == rememberMe {
+        sessionTtl = melodyconfig.ConfigMustFromRuntime(runtimeInstance).Http().SessionMaxTtl()
+    }
+
+    if ttlErr := melodyhttp.SetRequestSessionTtl(request, sessionTtl); nil != ttlErr {
+        return nil, ttlErr
+    }
 
     redirectUrl, _ := melodyhttp.UrlGeneratorMustFromRuntime(runtimeInstance).GeneratePath(LandingPageName(user.Roles), melodyhttpcontract.PathOptions{})
 

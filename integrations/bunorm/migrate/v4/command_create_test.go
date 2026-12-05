@@ -5,6 +5,7 @@ import (
     "context"
     "encoding/json"
     "errors"
+    "fmt"
     "os"
     "path/filepath"
     "regexp"
@@ -13,6 +14,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4"
+    "github.com/precision-soft/melody/v4/atomicfile"
     melodycli "github.com/precision-soft/melody/v4/cli"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -156,10 +158,14 @@ func TestCreateCommand_FormatMigrationFilesSurvivesANilFile(t *testing.T) {
 }
 
 func TestCreateCommand_ADirectorySyncFailureAfterTheRenameIsAWarningNotAFailure(t *testing.T) {
-    previous := syncDirectoryAfterRename
-    t.Cleanup(func() { syncDirectoryAfterRename = previous })
-    syncDirectoryAfterRename = func(path string) error {
-        return errors.New("fsync refused by the filesystem")
+    previous := writeMigrationFile
+    t.Cleanup(func() { writeMigrationFile = previous })
+    writeMigrationFile = func(destination string, content []byte) error {
+        if writeErr := atomicfile.Write(destination, content, atomicfile.WriteConfig{DirectorySyncDisabled: true}); nil != writeErr {
+            return writeErr
+        }
+
+        return fmt.Errorf("%w: %w", atomicfile.ErrDirectorySync, errors.New("fsync refused by the filesystem"))
     }
 
     database, _ := newFakeBunDatabase()

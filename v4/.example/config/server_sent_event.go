@@ -34,7 +34,10 @@ func (instance *Module) newServerSentEventHub(resolver melodycontainercontract.R
         connection = resolvedConnection
     }
 
-    serverSentEventHub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{Logger: logger})
+    serverSentEventHub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{
+        MaxSubscribers: bound.Of(handlerevent.StreamCapPerProcess),
+        Logger:         logger,
+    })
 
     if nil != connection {
         melodyrueidis.NewServerSentEventBackplane(connection, serverSentEventHub, melodyrueidis.ServerSentEventBackplaneConfig{

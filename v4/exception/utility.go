@@ -2,28 +2,11 @@ package exception
 
 import (
     "fmt"
-    "reflect"
     "strconv"
 
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
-
-/* isNilInterfaceValue duplicates internal.IsNilInterface, since that package imports this one. */
-func isNilInterfaceValue(value any) bool {
-    if nil == value {
-        return true
-    }
-
-    reflectedValue := reflect.ValueOf(value)
-
-    switch reflectedValue.Kind() {
-    case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-        return reflectedValue.IsNil()
-    default:
-        return false
-    }
-}
 
 /* LogContextOptions declares what LogContext adds to the error's own context: Extra merged on top, its keys winning, nil adding nothing, and CauseChainDepth, how many links of the cause chain and of the cause context chain are written, 8 when left out, at least 1, a negative one refused. */
 type LogContextOptions struct {
@@ -38,7 +21,7 @@ const DefaultCauseChainDepth = 8
 func LogContext(err error, options LogContextOptions) exceptioncontract.Context {
     causeChainDepth := resolveLogContextCauseChainDepth(options.CauseChainDepth)
 
-    if true == isNilInterfaceValue(err) {
+    if true == IsNil(err) {
         if nil == options.Extra {
             return nil
         }
@@ -56,7 +39,7 @@ func LogContext(err error, options LogContextOptions) exceptioncontract.Context 
     }
 
     var provider exceptioncontract.ContextProvider
-    if true == ChainAs(err, &provider) && false == isNilInterfaceValue(provider) {
+    if true == ChainAs(err, &provider) && false == IsNil(provider) {
         errorContext := renderedContextOf(provider)
         for key, value := range errorContext {
             if "error" == key {
@@ -122,7 +105,7 @@ func resolveLogContextCauseChainDepth(causeChainDepth int) int {
 }
 
 func FromError(err error) *Error {
-    if true == isNilInterfaceValue(err) {
+    if true == IsNil(err) {
         return nil
     }
 
@@ -134,7 +117,7 @@ func FromError(err error) *Error {
     var context exceptioncontract.Context
 
     var provider exceptioncontract.ContextProvider
-    if true == ChainAs(err, &provider) && false == isNilInterfaceValue(provider) {
+    if true == ChainAs(err, &provider) && false == IsNil(provider) {
         context = renderedContextOf(provider)
     }
 
@@ -157,7 +140,7 @@ func FromErrorAs(err error, options FromErrorOptions) *Error {
         return FromError(err)
     }
 
-    if true == isNilInterfaceValue(err) {
+    if true == IsNil(err) {
         return nil
     }
 
@@ -169,7 +152,7 @@ func FromErrorAs(err error, options FromErrorOptions) *Error {
     mergedContext := make(exceptioncontract.Context)
 
     var provider exceptioncontract.ContextProvider
-    if true == ChainAs(err, &provider) && false == isNilInterfaceValue(provider) {
+    if true == ChainAs(err, &provider) && false == IsNil(provider) {
         for key, value := range renderedContextOf(provider) {
             mergedContext[key] = value
         }
@@ -214,12 +197,12 @@ func renderErrorText(err error) (text string) {
 
 /* MarkLogged marks the nearest AlreadyLogged implementer in the chain, the depth IsAlreadyLogged reads, and returns the error unchanged. Every reader sharing that implementer sees the mark. */
 func MarkLogged(err error) error {
-    if true == isNilInterfaceValue(err) {
+    if true == IsNil(err) {
         return err
     }
 
     var alreadyLoggedValue exceptioncontract.AlreadyLogged
-    if true == ChainAs(err, &alreadyLoggedValue) && false == isNilInterfaceValue(alreadyLoggedValue) {
+    if true == ChainAs(err, &alreadyLoggedValue) && false == IsNil(alreadyLoggedValue) {
         markContained(alreadyLoggedValue)
     }
 
@@ -237,7 +220,7 @@ func markContained(alreadyLoggedValue exceptioncontract.AlreadyLogged) {
 
 /* Logged answers an error that reports itself already logged. A chain carrying an AlreadyLogged implementer is marked in place and returned unchanged; one carrying none is wrapped in a marked melody error that keeps it as its cause. The wrap happens only when the chain's nearest AlreadyLogged implementer does not report the mark, which a melody HttpException standing nearest always does; the wrap keeps the chain as its cause, so the resolved status cannot change either way. */
 func Logged(err error) error {
-    if true == isNilInterfaceValue(err) {
+    if true == IsNil(err) {
         return err
     }
 
@@ -252,12 +235,12 @@ func Logged(err error) error {
 
 /* IsAlreadyLogged reads the mark at the depth MarkLogged writes it, and is its single reader. */
 func IsAlreadyLogged(err error) bool {
-    if true == isNilInterfaceValue(err) {
+    if true == IsNil(err) {
         return false
     }
 
     var alreadyLoggedValue exceptioncontract.AlreadyLogged
-    if false == ChainAs(err, &alreadyLoggedValue) || true == isNilInterfaceValue(alreadyLoggedValue) {
+    if false == ChainAs(err, &alreadyLoggedValue) || true == IsNil(alreadyLoggedValue) {
         return false
     }
 
@@ -287,7 +270,7 @@ func (instance *unwrapPanicked) Error() string {
 /* PanicCause answers a recovered panic value as the cause of the error a recovery boundary fabricates, so its context and cause chain reach the record. A typed nil and a value that is not an error answer no cause. */
 func PanicCause(recoveredValue any) error {
     recoveredErr, isRecoveredError := recoveredValue.(error)
-    if false == isRecoveredError || true == isNilInterfaceValue(recoveredErr) {
+    if false == isRecoveredError || true == IsNil(recoveredErr) {
         return nil
     }
 
@@ -324,7 +307,7 @@ func causesOf(err error) (causeErrs []error) {
 
     if singleUnwrapper, isSingleUnwrapper := err.(interface{ Unwrap() error }); true == isSingleUnwrapper {
         causeErr := singleUnwrapper.Unwrap()
-        if true == isNilInterfaceValue(causeErr) {
+        if true == IsNil(causeErr) {
             return nil
         }
 
@@ -340,7 +323,7 @@ func causesOf(err error) (causeErrs []error) {
 
     causeErrs = make([]error, 0, len(branches))
     for _, causeErr := range branches {
-        if true == isNilInterfaceValue(causeErr) {
+        if true == IsNil(causeErr) {
             continue
         }
 
@@ -355,7 +338,7 @@ func causesOf(err error) (causeErrs []error) {
 }
 
 func BuildCauseChain(causeErr error, maxDepth int) []string {
-    if true == isNilInterfaceValue(causeErr) {
+    if true == IsNil(causeErr) {
         return nil
     }
 
@@ -377,7 +360,7 @@ func walkCauseChain(roots []error, maxDepth int, visit func(link error)) {
         pending = pending[1:]
 
         /* a typed-nil link contributes nothing */
-        if true == isNilInterfaceValue(current) || true == links.seen(current) {
+        if true == IsNil(current) || true == links.seen(current) {
             continue
         }
 

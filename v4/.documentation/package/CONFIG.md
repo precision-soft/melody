@@ -74,6 +74,7 @@ Keys and parameters are two tables. A key is not a parameter: `Get("MELODY_HTTP_
 | `MELODY_HTTP_SESSION_SLIDING_EXPIRY`      | `kernel.http.session_sliding_expiry`      | `false`                                            |
 | `MELODY_HTTP_SESSION_TOUCH_INTERVAL`      | `kernel.http.session_touch_interval`      | `""` (half the session ttl)                        |
 | `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT`     | `kernel.http.session_max_per_account`     | `10`                                               |
+| `MELODY_HTTP_SESSION_MAX_TTL`             | `kernel.http.session_max_ttl`             | `""` (the session ttl)                             |
 | `MELODY_HTTP_SHUTDOWN_TIMEOUT`            | `kernel.http.shutdown_timeout`            | `""` (the application's, then `5s`)                |
 | `MELODY_TEARDOWN_TIMEOUT`                 | `kernel.teardown_timeout`                 | `""` (the application's, then `10s`)               |
 | `MELODY_SCOPE_TEARDOWN_TIMEOUT`           | `kernel.scope_teardown_timeout`           | `""` (the application's, then `3s`)                |
@@ -274,6 +275,16 @@ How many sessions one account holds at once; the sign-in past the cap ends the a
 | `MELODY_HTTP_SESSION_MAX_PER_ACCOUNT` | `kernel.http.session_max_per_account` | `10`    |
 
 The value is a count of at least one, or `unlimited` for no cap; zero fails the boot. The default is [`session.DefaultMaxSessionsPerAccount`](../../session/manager.go), 10, the one constant the configuration and a hand-built manager read.
+
+### Session max ttl
+
+The longest lifetime one session may be given of its own, a "remember me" sign-in. Read through [`HttpConfiguration.SessionMaxTtl()`](../../config/contract/http.go), absent when the key is unset, and handed to the framework-wired manager as `ManagerConfig.MaxSessionTtl` (see [SESSION.md](SESSION.md#a-sessions-own-lifetime)).
+
+| Environment key               | Parameter name                | Default                |
+|-------------------------------|-------------------------------|------------------------|
+| `MELODY_HTTP_SESSION_MAX_TTL` | `kernel.http.session_max_ttl` | `""` (the session ttl) |
+
+The value is a Go duration string of at least one second, or `unlimited`. The boot is refused, naming both keys, for a maximum below `MELODY_HTTP_SESSION_TTL` and for a bounded maximum beside `MELODY_HTTP_SESSION_TTL=unlimited`.
 
 ### Http shutdown timeout
 
@@ -578,6 +589,7 @@ func example() configcontract.Configuration {
 - [`type EnvironmentSource`](../../config/environment_source.go)
     - [`NewEnvironmentSource(EnvironmentSourceConfig) *EnvironmentSource`](../../config/environment_source.go) — `FileSystem` and `BaseDirectory`, the directory inside it, an empty one reading as its root
 - [`type Parameter`](../../config/parameter.go), [`type ParameterMap`](../../config/parameter.go) — built by the configuration alone; a parameter of the application's own is registered through `RegisterRuntime` and read back through `Get`
+- [`AnchorPath(path string, projectDirectory string) string`](../../config/anchor_path.go) — a configured path as the framework reads it: an absolute path as written, a relative one joined onto the project directory, and kept relative when the project directory is empty; the runtime directories, the journal, the session file and the cron generator's paths are anchored through it
 - [`IntWithDefault(configParameter configcontract.Parameter, defaultValue int) int`](../../config/utility.go) — answers the default only for a parameter that is **absent**: one that exists and does not parse panics, because a mistyped value that quietly becomes a number nobody wrote is a misconfiguration running in disguise
 
 ### Container helpers (`config`)

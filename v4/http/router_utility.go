@@ -502,18 +502,22 @@ func writeResponse(
                         response = renderErrorResponse(runtimeInstance, request, nethttp.StatusInternalServerError, "internal server error", nil)
                     }
                 } else {
-                    setSessionCookie(response, sessionCookie(request, forwardedHeadersPolicy, sessionCookiePolicy, sessionInstance.Id()))
+                    setSessionCookie(response, withSessionCookieMaxAge(sessionCookie(request, forwardedHeadersPolicy, sessionCookiePolicy, sessionInstance.Id()), sessionInstance))
                 }
             }
-        } else if true == sessionManager.SlidingExpiry() && true == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) {
-            /* the session is still valid when its expiry could not move, so a failed touch changes neither the response nor the cookie */
+        } else if _, ownsTtl := sessionCookieMaxAge(sessionInstance); true == sessionManager.SlidingExpiry() && true == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) && (false == ownsTtl || false == responseIsDiscarded) {
+            /* a session with a cookie Max-Age of its own is not touched on a committed response, so its entry never moves ahead of a cookie it cannot renew */
             persistenceRuntime, err := openPersistenceRuntime()
+            touched := false
             if nil == err {
-                err = sessionManager.TouchSession(persistenceRuntime, sessionInstance)
+                touched, err = sessionManager.TouchSession(persistenceRuntime, sessionInstance)
             }
 
             if nil != err {
                 logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelWarning, "failed to touch session", err, sessionInstance.Id(), request)
+            } else if true == touched && true == ownsTtl {
+                /* a cookie with a Max-Age of its own lapses in the browser unless the touch that moved the entry renews it */
+                setSessionCookie(response, withSessionCookieMaxAge(sessionCookie(request, forwardedHeadersPolicy, sessionCookiePolicy, sessionInstance.Id()), sessionInstance))
             }
         }
 
@@ -699,6 +703,37 @@ func sessionCookie(
         SameSite: resolveSessionCookieSameSite(sessionCookiePolicy),
         Secure:   resolveSessionCookieSecure(request, forwardedHeadersPolicy, sessionCookiePolicy),
     }
+}
+
+/* SessionCookieMaxAgeCeiling is the Max-Age the session cookie carries for a session whose own ttl is unlimited: the 400 days past which browsers cap a cookie's lifetime. */
+const SessionCookieMaxAgeCeiling = 400 * 24 * time.Hour
+
+/* sessionCookieMaxAge answers the cookie's Max-Age in seconds for a session with a ttl of its own, and whether it has one; a session on the manager's ttl keeps a browser-session cookie. */
+func sessionCookieMaxAge(sessionInstance sessioncontract.Session) (int, bool) {
+    concreteSession, isConcrete := sessionInstance.(*session.Session)
+    if false == isConcrete {
+        return 0, false
+    }
+
+    ttl := concreteSession.Ttl()
+    if true == ttl.IsAbsent() {
+        return 0, false
+    }
+
+    lifetime, hasValue := ttl.Value()
+    if false == hasValue || SessionCookieMaxAgeCeiling < lifetime {
+        lifetime = SessionCookieMaxAgeCeiling
+    }
+
+    return int(lifetime / time.Second), true
+}
+
+func withSessionCookieMaxAge(cookie *nethttp.Cookie, sessionInstance sessioncontract.Session) *nethttp.Cookie {
+    if maxAge, ownsTtl := sessionCookieMaxAge(sessionInstance); true == ownsTtl {
+        cookie.MaxAge = maxAge
+    }
+
+    return cookie
 }
 
 func expiringSessionCookie(

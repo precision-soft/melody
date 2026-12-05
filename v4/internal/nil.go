@@ -1,20 +1,9 @@
 package internal
 
 import (
-    "reflect"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func IsNilInterface(value any) bool {
-    if nil == value {
-        return true
-    }
-
-    reflectedValue := reflect.ValueOf(value)
-
-    switch reflectedValue.Kind() {
-    case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Ptr, reflect.Slice:
-        return true == reflectedValue.IsNil()
-    default:
-        return false
-    }
+    return exception.IsNil(value)
 }

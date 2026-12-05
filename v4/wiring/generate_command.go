@@ -151,9 +151,7 @@ func (instance *GenerateCommand) Run(
         return nil
     }
 
-    if false == filepath.IsAbs(outputPath) {
-        outputPath = filepath.Join(projectDirectory, outputPath)
-    }
+    outputPath = config.AnchorPath(outputPath, projectDirectory)
 
     /* the scan walks what a symlink resolves to, so containment is read on the resolved paths: an --out reaching a scanned directory through a link, or a scanned directory named through one, is still inside it */
     /* a generated file inside a scanned directory would be read back by the next scan and break the package, so it is refused */

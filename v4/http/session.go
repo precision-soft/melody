@@ -1,6 +1,7 @@
 package http
 
 import (
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -111,4 +112,28 @@ func AdmitRequestSession(request httpcontract.Request, account string) error {
     }
 
     return nil
+}
+
+/* SetRequestSessionTtl gives the request's session a lifetime of its own, a "remember me" sign-in, through the session manager's SetSessionTtl: persisted with it, carried across a rotation and written as the cookie's Max-Age; absent goes back to the manager's ttl, and a ttl past ManagerConfig.MaxSessionTtl is refused. It touches no storage: the response's save stores it. */
+func SetRequestSessionTtl(request httpcontract.Request, ttl bound.Duration) error {
+    if true == internal.IsNilInterface(request) {
+        return exception.NewError("request is nil in set request session ttl", nil, nil)
+    }
+
+    currentSession, currentSessionErr := RequestSession(request)
+    if nil != currentSessionErr {
+        return currentSessionErr
+    }
+
+    runtimeInstance := request.RuntimeInstance()
+    if nil == runtimeInstance {
+        return exception.NewError("request has no runtime in set request session ttl", nil, nil)
+    }
+
+    sessionManager, sessionManagerErr := runtime.FromRuntime[sessioncontract.Manager](runtimeInstance, session.ServiceSessionManager)
+    if nil != sessionManagerErr {
+        return sessionManagerErr
+    }
+
+    return sessionManager.SetSessionTtl(currentSession, ttl)
 }

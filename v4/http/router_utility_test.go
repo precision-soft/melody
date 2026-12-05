@@ -16,6 +16,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/clock"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -3258,11 +3259,19 @@ func (instance *deleteCountingSessionStorage) Touch(runtimeInstance containercon
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
+func (instance *deleteCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+}
+
 func (instance *deleteCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options contract.AdmitOptions) (contract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *stubSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
+func (instance *stubSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) (bool, error) {
+    return false, nil
+}
+
+func (instance *stubSessionManager) SetSessionTtl(sessionInstance contract.Session, ttl bound.Duration) error {
     return nil
 }
 
@@ -3279,7 +3288,7 @@ type touchCallCountingSessionManager struct {
     touchCalls int64
 }
 
-func (instance *touchCallCountingSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
+func (instance *touchCallCountingSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) (bool, error) {
     atomic.AddInt64(&instance.touchCalls, 1)
 
     return instance.Manager.TouchSession(runtimeInstance, sessionInstance)
@@ -3293,5 +3302,231 @@ func TestKernel_ARequestWithoutTheCookieNeverAsksTheManagerToTouch(t *testing.T)
 
     if 0 != atomic.LoadInt64(&countingManager.touchCalls) {
         t.Fatalf("expected no touch asked for a session no cookie named, got %d", countingManager.touchCalls)
+    }
+}
+
+func writeResponseOverSessionManager(t *testing.T, sessionManager contract.Manager, sessionInstance contract.Session, cookieNamesSession bool) *nethttp.Cookie {
+    t.Helper()
+
+    netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
+    if true == cookieNamesSession {
+        netRequest.AddCookie(&nethttp.Cookie{Name: resolveSessionCookieName(httpcontract.SessionCookiePolicy{}), Value: sessionInstance.Id()})
+    }
+
+    melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
+    melodyRequest.Attributes().Set(requestAttributeSession, sessionInstance)
+
+    writer := httptest.NewRecorder()
+
+    writeResponse(sessionRuntime(), melodyRequest, writer, EmptyResponse(nethttp.StatusOK), sessionManager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{}, 0, nil)
+
+    cookies := writer.Result().Cookies()
+    if 1 != len(cookies) {
+        return nil
+    }
+
+    return cookies[0]
+}
+
+func newSessionTtlManager(sliding bool) *session.Manager {
+    return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{
+        Ttl:           bound.Of(time.Hour),
+        MaxSessionTtl: bound.UnlimitedDuration(),
+        SlidingExpiry: sliding,
+    })
+}
+
+func TestWriteResponse_ASessionWithItsOwnTtlCarriesItAsTheCookiesMaxAge(t *testing.T) {
+    sessionManager := newSessionTtlManager(false)
+
+    sessionInstance, _ := sessionManager.NewSession(sessionRuntime())
+    if setErr := sessionManager.SetSessionTtl(sessionInstance, bound.Of(48*time.Hour)); nil != setErr {
+        t.Fatalf("unexpected set error: %v", setErr)
+    }
+
+    cookie := writeResponseOverSessionManager(t, sessionManager, sessionInstance, false)
+    if nil == cookie || 48*3600 != cookie.MaxAge {
+        t.Fatalf("expected the cookie's Max-Age at 172800, got %+v", cookie)
+    }
+}
+
+func TestWriteResponse_ASessionOnTheManagersTtlCarriesNoMaxAge(t *testing.T) {
+    sessionManager := newSessionTtlManager(false)
+
+    sessionInstance, _ := sessionManager.NewSession(sessionRuntime())
+    sessionInstance.Set("userId", "u-1")
+
+    cookie := writeResponseOverSessionManager(t, sessionManager, sessionInstance, false)
+    if nil == cookie || 0 != cookie.MaxAge {
+        t.Fatalf("expected a browser-session cookie without Max-Age, got %+v", cookie)
+    }
+}
+
+func TestWriteResponse_AnUnlimitedOwnTtlCarriesTheCookieCeiling(t *testing.T) {
+    sessionManager := newSessionTtlManager(false)
+
+    sessionInstance, _ := sessionManager.NewSession(sessionRuntime())
+    _ = sessionManager.SetSessionTtl(sessionInstance, bound.UnlimitedDuration())
+
+    cookie := writeResponseOverSessionManager(t, sessionManager, sessionInstance, false)
+    if nil == cookie || int(SessionCookieMaxAgeCeiling/time.Second) != cookie.MaxAge {
+        t.Fatalf("expected the cookie's Max-Age at the ceiling, got %+v", cookie)
+    }
+}
+
+func newClockedSessionTtlManager(frozenClock *clock.FrozenClock) *session.Manager {
+    return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock}), session.ManagerConfig{
+        Ttl:           bound.Of(time.Hour),
+        Clock:         frozenClock,
+        MaxSessionTtl: bound.UnlimitedDuration(),
+        SlidingExpiry: true,
+    })
+}
+
+func TestWriteResponse_ATouchedSessionWithItsOwnTtlRenewsTheCookiesMaxAge(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    sessionManager := newClockedSessionTtlManager(frozenClock)
+
+    minted, _ := sessionManager.NewSession(sessionRuntime())
+    _ = sessionManager.SetSessionTtl(minted, bound.Of(48*time.Hour))
+    if saveErr := sessionManager.SaveSession(sessionRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    frozenClock.Advance(time.Hour)
+    loaded, _ := sessionManager.Session(sessionRuntime(), minted.Id())
+
+    cookie := writeResponseOverSessionManager(t, sessionManager, loaded, true)
+    if nil == cookie || minted.Id() != cookie.Value || 48*3600 != cookie.MaxAge {
+        t.Fatalf("expected the touched session's cookie renewed at 172800, got %+v", cookie)
+    }
+
+    onTheManagers, _ := sessionManager.NewSession(sessionRuntime())
+    onTheManagers.Set("userId", "u-1")
+    _ = sessionManager.SaveSession(sessionRuntime(), onTheManagers)
+    frozenClock.Advance(40 * time.Minute)
+    reloaded, _ := sessionManager.Session(sessionRuntime(), onTheManagers.Id())
+
+    if renewed := writeResponseOverSessionManager(t, sessionManager, reloaded, true); nil != renewed {
+        t.Fatalf("expected no cookie renewed for a session on the manager's ttl, got %+v", renewed)
+    }
+}
+
+func TestWriteResponse_ATouchThatWroteNothingRenewsNoCookieAndKeepsTheResponseCacheable(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    sessionManager := newClockedSessionTtlManager(frozenClock)
+
+    minted, _ := sessionManager.NewSession(sessionRuntime())
+    _ = sessionManager.SetSessionTtl(minted, bound.Of(48*time.Hour))
+    if saveErr := sessionManager.SaveSession(sessionRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    frozenClock.Advance(time.Minute)
+    loaded, _ := sessionManager.Session(sessionRuntime(), minted.Id())
+
+    netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
+    netRequest.AddCookie(&nethttp.Cookie{Name: resolveSessionCookieName(httpcontract.SessionCookiePolicy{}), Value: loaded.Id()})
+    melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
+    melodyRequest.Attributes().Set(requestAttributeSession, loaded)
+    writer := httptest.NewRecorder()
+
+    writeResponse(sessionRuntime(), melodyRequest, writer, EmptyResponse(nethttp.StatusOK), sessionManager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{}, 0, nil)
+
+    if cookies := writer.Result().Cookies(); 0 != len(cookies) {
+        t.Fatalf("expected no cookie when the touch moved nothing, got %+v", cookies)
+    }
+
+    if cacheControl := writer.Result().Header.Get("Cache-Control"); "" != cacheControl {
+        t.Fatalf("expected the response left cacheable when the touch moved nothing, got %q", cacheControl)
+    }
+}
+
+func TestWriteResponse_ATouchOnACommittedResponseSetsNoCookieOnIt(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    sessionManager := newClockedSessionTtlManager(frozenClock)
+
+    minted, _ := sessionManager.NewSession(sessionRuntime())
+    _ = sessionManager.SetSessionTtl(minted, bound.Of(48*time.Hour))
+    if saveErr := sessionManager.SaveSession(sessionRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    frozenClock.Advance(time.Hour)
+    loaded, _ := sessionManager.Session(sessionRuntime(), minted.Id())
+
+    netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
+    netRequest.AddCookie(&nethttp.Cookie{Name: resolveSessionCookieName(httpcontract.SessionCookiePolicy{}), Value: loaded.Id()})
+    melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
+    melodyRequest.Attributes().Set(requestAttributeSession, loaded)
+
+    response := writeResponse(sessionRuntime(), melodyRequest, &hijackedHeadersWriter{ResponseRecorder: httptest.NewRecorder()}, EmptyResponse(nethttp.StatusOK), sessionManager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{}, 0, nil)
+
+    if setCookie := response.Headers().Values("Set-Cookie"); 0 != len(setCookie) {
+        t.Fatalf("expected no cookie set on a response already committed, got %v", setCookie)
+    }
+}
+
+func TestWriteResponse_AShortOwnTtlKeepsItsCookieAliveUnderARequestEveryMinuteAndAStreamEnd(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+    sessionManager := session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock}), session.ManagerConfig{
+        Ttl:           bound.Of(time.Hour),
+        Clock:         frozenClock,
+        MaxSessionTtl: bound.UnlimitedDuration(),
+        SlidingExpiry: true,
+        TouchInterval: bound.Of(30 * time.Minute),
+    })
+
+    minted, _ := sessionManager.NewSession(sessionRuntime())
+    _ = sessionManager.SetSessionTtl(minted, bound.Of(20*time.Minute))
+    if saveErr := sessionManager.SaveSession(sessionRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    cookieExpiry := frozenClock.Now().Add(20 * time.Minute)
+
+    for minute := 1; minute <= 40; minute++ {
+        frozenClock.Advance(time.Minute)
+
+        if false == frozenClock.Now().Before(cookieExpiry) {
+            t.Fatalf("expected the cookie alive at minute %d, it lapsed at %s", minute, cookieExpiry.Format(time.TimeOnly))
+        }
+
+        loaded, loadErr := sessionManager.Session(sessionRuntime(), minted.Id())
+        if nil != loadErr || nil == loaded {
+            t.Fatalf("expected the entry stored at minute %d, got %v", minute, loadErr)
+        }
+
+        netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
+        netRequest.AddCookie(&nethttp.Cookie{Name: resolveSessionCookieName(httpcontract.SessionCookiePolicy{}), Value: loaded.Id()})
+        melodyRequest := NewRequest(netRequest, nil, RequestConfig{})
+        melodyRequest.Attributes().Set(requestAttributeSession, loaded)
+
+        if 11 == minute {
+            writeResponse(sessionRuntime(), melodyRequest, &hijackedHeadersWriter{ResponseRecorder: httptest.NewRecorder()}, EmptyResponse(nethttp.StatusOK), sessionManager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{}, 0, nil)
+
+            continue
+        }
+
+        writer := httptest.NewRecorder()
+        writeResponse(sessionRuntime(), melodyRequest, writer, EmptyResponse(nethttp.StatusOK), sessionManager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{}, 0, nil)
+
+        for _, cookie := range writer.Result().Cookies() {
+            if loaded.Id() == cookie.Value && 0 < cookie.MaxAge {
+                cookieExpiry = frozenClock.Now().Add(time.Duration(cookie.MaxAge) * time.Second)
+            }
+        }
+    }
+}
+
+func TestWriteResponse_AnOwnTtlPastTheCeilingCarriesTheCeiling(t *testing.T) {
+    sessionManager := newSessionTtlManager(false)
+
+    sessionInstance, _ := sessionManager.NewSession(sessionRuntime())
+    _ = sessionManager.SetSessionTtl(sessionInstance, bound.Of(SessionCookieMaxAgeCeiling+24*time.Hour))
+
+    cookie := writeResponseOverSessionManager(t, sessionManager, sessionInstance, false)
+    if nil == cookie || int(SessionCookieMaxAgeCeiling/time.Second) != cookie.MaxAge {
+        t.Fatalf("expected the cookie's Max-Age capped at the ceiling, got %+v", cookie)
     }
 }

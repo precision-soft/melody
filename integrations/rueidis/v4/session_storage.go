@@ -171,6 +171,22 @@ end
 return 1
 `)
 
+var sessionShortenScript = rueidis.NewLuaScript(sessionIndexFunctions + `
+local remaining = redis.call("pttl", KEYS[1])
+if remaining == -2 then
+    return 0
+end
+if remaining ~= -1 and remaining <= tonumber(ARGV[1]) then
+    return 0
+end
+redis.call("pexpire", KEYS[1], ARGV[1])
+local account = redis.call("hget", KEYS[1], "account")
+if account then
+    followIndexExpiry(ARGV[2] .. account, account, ARGV[3], remaining, tonumber(ARGV[1]))
+end
+return 1
+`)
+
 /* an unlimited cap walks no index; under a cap, an evicted entry is fenced here, since the store holds no id the manager could fence */
 var sessionAdmitScript = rueidis.NewLuaScript(sessionIndexFunctions + `
 if redis.call("exists", KEYS[1]) == 0 then
@@ -589,6 +605,52 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
     ).AsInt64()
     if nil != touchErr {
         return false, instance.failure("touch", runtimeInstance.Context(), callContext, touchErr)
+    }
+
+    return 1 == written, nil
+}
+
+/* Shorten moves the store's own expiry in one script, so an entry deleted or rotated meanwhile is never recreated. */
+func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Shorten"); nil != nilErr {
+        return false, nilErr
+    }
+
+    if closedErr := instance.refuseClosed(); nil != closedErr {
+        return false, closedErr
+    }
+
+    if "" == sessionId {
+        return false, exception.NewError("session id is required in shorten session", nil, nil)
+    }
+
+    expiry, ttlErr := sessioncontract.ResolveTtl(ttl)
+    if nil != ttlErr {
+        return false, ttlErr
+    }
+
+    if doneErr := runtimeInstance.Context().Err(); nil != doneErr {
+        return false, doneErr
+    }
+
+    if 0 == expiry {
+        return false, nil
+    }
+
+    callContext, client, cancel, clientErr := instance.clientWithin(runtimeInstance, "shorten")
+    if nil != clientErr {
+        return false, clientErr
+    }
+    defer cancel()
+
+    written, shortenErr := sessionShortenScript.Exec(
+        callContext,
+        client,
+        []string{instance.sessionKey(sessionId)},
+        []string{sessionScriptMilliseconds(expiry), instance.accountKeyPrefix(), instance.keyPrefix},
+    ).AsInt64()
+    if nil != shortenErr {
+        return false, instance.failure("shorten", runtimeInstance.Context(), callContext, shortenErr)
     }
 
     return 1 == written, nil

@@ -4,7 +4,6 @@ import (
     "errors"
     "fmt"
     "io"
-    "reflect"
     "strconv"
     "strings"
     "sync"
@@ -234,7 +233,7 @@ func errorDetailsOf(runErr error) map[string]any {
 
     var provider exceptioncontract.ContextProvider
     /* the As target is read through the typed-nil door: bun's migrator wraps a migration error with %w after a plain nil test, so a typed-nil link can satisfy As and would panic in Context(), unwinding finish before the document is written */
-    if true == exception.ChainAs(runErr, &provider) && false == isNilInterface(provider) {
+    if true == exception.ChainAs(runErr, &provider) && false == exception.IsNil(provider) {
         for key, value := range provider.Context() {
             details[key] = value
         }
@@ -251,22 +250,6 @@ func errorCauseOf(runErr error) *output.ErrorCause {
     }
 
     return output.NewErrorCause(causeChain[0], map[string]any{"chain": causeChain})
-}
-
-/* isNilInterface answers whether the interface value is nil outright or holds a nil pointer, map, slice, channel or function: a typed nil passes a plain nil comparison and then panics on first use, far from the wiring mistake that produced it. Duplicated from the framework's internal package, which a separate module cannot import. */
-func isNilInterface(value any) bool {
-    if nil == value {
-        return true
-    }
-
-    reflected := reflect.ValueOf(value)
-
-    switch reflected.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-        return reflected.IsNil()
-    default:
-        return false
-    }
 }
 
 /* pluralizeMigrations renders the applied count the way a log line reads it, so a single migration does not report "1 migrations" */

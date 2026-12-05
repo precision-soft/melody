@@ -51,7 +51,7 @@ type Module struct {
 
     /* builtServerSentEventHub is the hub its provider built, for the http shutdown hook, which is handed no runtime to resolve it through; nil until the provider ran */
     builtServerSentEventHub atomic.Pointer[melodyhttp.ServerSentEventHub]
-    /* eventStreamSlots is the process's one count of the streams held open on the hub, over the event stream door and the websocket route alike */
+    /* eventStreamSlots counts the streams each account holds open on the hub, over the event stream door and the websocket route alike; the hub's MaxSubscribers is the process's cap */
     eventStreamSlots *handlerevent.StreamSlots
 
     openApiRegistry *melodyopenapi.Registry
@@ -109,7 +109,7 @@ func NewExampleModule(ctx context.Context, configuration melodyconfigcontract.Co
     moduleInstance := &Module{
         processContext:   ctx,
         configuration:    configuration,
-        eventStreamSlots: handlerevent.NewStreamSlots(handlerevent.StreamCapPerUser, handlerevent.StreamCapPerProcess),
+        eventStreamSlots: handlerevent.NewStreamSlots(handlerevent.StreamCapPerUser),
     }
     moduleInstance.buildTrustedProxyResolver()
     moduleInstance.buildObservability()

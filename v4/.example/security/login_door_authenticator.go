@@ -36,8 +36,9 @@ func (instance *LoginDoorAuthenticator) Supports(request melodyhttpcontract.Requ
 /* Authenticate reads an application/json body alone and refuses any other with 415: a top-level cross-site form can post urlencoded, multipart or text/plain, never json. A malformed request and an outage are errors, which raise no security.login.failure; refused credentials are an unauthenticated token, which does. */
 func (instance *LoginDoorAuthenticator) Authenticate(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodysecuritycontract.Token, error) {
     type loginBody struct {
-        Username string `json:"username"`
-        Password string `json:"password"`
+        Username   string `json:"username"`
+        Password   string `json:"password"`
+        RememberMe bool   `json:"rememberMe"`
     }
 
     httpRequest := request.HttpRequest()
@@ -68,6 +69,7 @@ func (instance *LoginDoorAuthenticator) Authenticate(runtimeInstance melodyconta
     /* the authenticators read the credentials parsed here, and the password leaves the request as soon as they have */
     request.Attributes().Set(RequestAttributeLoginUsername, username)
     request.Attributes().Set(RequestAttributeLoginPassword, password)
+    request.Attributes().Set(RequestAttributeLoginRememberMe, body.RememberMe)
 
     token, authenticationErr := instance.chain.Authenticate(runtimeInstance, request)
 

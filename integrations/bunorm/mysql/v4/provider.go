@@ -6,7 +6,6 @@ import (
     "database/sql"
     "fmt"
     "net"
-    "reflect"
     "strings"
     "time"
 
@@ -97,7 +96,7 @@ func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Run
 
 /* refuseARuntimeWithoutAScope refuses, when a post-build hook is configured, a runtime whose scope is nil: the hook is handed the runtime re-wrapped over its own context, and the re-wrap panics on a nil scope */
 func (instance *Provider) refuseARuntimeWithoutAScope(runtimeInstance containercontract.Runtime, door string) error {
-    if nil == instance.postBuildHook || false == isNilInterface(runtimeInstance.Scope()) {
+    if nil == instance.postBuildHook || false == exception.IsNil(runtimeInstance.Scope()) {
         return nil
     }
 
@@ -463,22 +462,6 @@ func (instance *Provider) isTransientError(inputErr error) bool {
 
 /* this major hands the provider the connection values rather than the parameter names it would read them under, so the provider knows no configuration key and names no credential of its own. Marking one is the application's call, through the framework's own application/contract.ParameterRegistrar — RegisterSecretParameter for a parameter the application declares, MarkParameterSecret for one melody registered from the .env artifacts: the party that resolved the values is the party that knows the keys, and the mark propagates to every parameter whose template reads the secret, so the assembled dsn is redacted with it. */
 var _ bunorm.Provider = (*Provider)(nil)
-
-/* isNilInterface answers whether the interface value is nil outright or holds a nil pointer, map, slice, channel or function: a typed nil passes a plain nil comparison and then panics on first use, far from the wiring mistake that produced it. Duplicated from the framework's internal package, which a separate module cannot import. */
-func isNilInterface(value any) bool {
-    if nil == value {
-        return true
-    }
-
-    reflected := reflect.ValueOf(value)
-
-    switch reflected.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-        return reflected.IsNil()
-    default:
-        return false
-    }
-}
 
 const defaultPort = "3306"
 

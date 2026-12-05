@@ -105,7 +105,7 @@ type asyncEntry struct {
 
 /* NewAsyncStorage wraps a delegate so entries persist on a background worker; a nil or typed-nil delegate, a typed-nil Logger and a BufferSize outside its rule panic, the last two naming the field. */
 func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage {
-    if true == isNilInterface(delegate) {
+    if true == exception.IsNil(delegate) {
         exception.Panic(exception.NewError("async audit storage delegate is nil", nil, nil))
     }
 

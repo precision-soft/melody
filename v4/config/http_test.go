@@ -782,3 +782,31 @@ func TestHttpConfiguration_TheSessionsPerAccountDefaultToTenAdmitUnlimitedAndRef
         t.Fatalf("expected zero refused naming %s, got %v", HttpSessionMaxPerAccountKey, err)
     }
 }
+
+func TestHttpConfiguration_TheSessionMaxTtlIsReadFromItsKeyAndAbsentByDefault(t *testing.T) {
+    if maxTtl := mustConfigurationFromValues(t, map[string]string{}).Http().SessionMaxTtl(); false == maxTtl.IsAbsent() {
+        t.Fatalf("expected no maximum by default, got %v", maxTtl)
+    }
+
+    if maxTtl := mustConfigurationFromValues(t, map[string]string{HttpSessionMaxTtlKey: "720h"}).Http().SessionMaxTtl(); bound.Of(720*time.Hour) != maxTtl {
+        t.Fatalf("expected 720h, got %v", maxTtl)
+    }
+
+    if maxTtl := mustConfigurationFromValues(t, map[string]string{HttpSessionMaxTtlKey: "unlimited"}).Http().SessionMaxTtl(); false == maxTtl.IsUnlimited() {
+        t.Fatalf("expected unlimited, got %v", maxTtl)
+    }
+}
+
+func TestHttpConfiguration_ASessionMaxTtlBelowTheTtlIsRefusedNamingBothKeys(t *testing.T) {
+    for _, values := range []map[string]string{
+        {HttpSessionTtlKey: "24h", HttpSessionMaxTtlKey: "1h"},
+        {HttpSessionTtlKey: "unlimited", HttpSessionMaxTtlKey: "720h"},
+    } {
+        _, err := newConfigurationFromValues(values)
+
+        refusal, isRefusal := err.(*exception.Error)
+        if false == isRefusal || HttpSessionMaxTtlKey != refusal.Context()["environmentKey"] || HttpSessionTtlKey != refusal.Context()["ttlKey"] {
+            t.Fatalf("expected %v refused naming %s and %s, got %v", values, HttpSessionMaxTtlKey, HttpSessionTtlKey, err)
+        }
+    }
+}

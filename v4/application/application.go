@@ -717,7 +717,7 @@ func (instance *Application) exitFileLogger(emergencyLogger loggingcontract.Logg
     }
 
     return newContainerLogger(
-        resolveRuntimePath(kernelView.ProjectDirectory(), kernelView.LogPath()),
+        config.AnchorPath(kernelView.LogPath(), kernelView.ProjectDirectory()),
         kernelLogFileConfig(kernelView),
         kernelView.LogLevel(),
         instance.moduleConfigurations,

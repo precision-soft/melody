@@ -165,6 +165,7 @@ func readFile(path string) []byte {
     - [`MarkLogged`](../../exception/utility.go)
     - [`Logged(err error) error`](../../exception/utility.go)
     - [`IsAlreadyLogged(err error) bool`](../../exception/utility.go)
+- [`IsNil(value any) bool`](../../exception/nil.go) — whether a value is nil or an interface holding a nil channel, func, interface, map, pointer or slice, the typed nil a `nil ==` comparison misses; the one reader of that shape for the framework and every integration of the line, which refuse a typed-nil dependency through it ([the rule](./CONTAINER.md#optional-dependencies))
 - Fail-fast and exit:
     - [`Panic(err *Error)`](../../exception/panic.go)
     - [`Exit(err *ExitError)`](../../exception/panic.go)

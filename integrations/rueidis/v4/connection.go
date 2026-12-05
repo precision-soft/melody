@@ -15,7 +15,7 @@ import (
 
 /* NewConnection wraps a client in the closer shape the container's teardown recognises: rueidis.Client.Close returns nothing, so the raw client cannot join the ordered shutdown, and the cache backend and the rate limiter decline to close a client they borrow. Register the Connection as the service that owns the client and resolve the client through it, so the container closes the one owner, once, in dependency order. The namespace is the application's, every component built over the connection deriving its default key, channel and prefix from it: a nil client or a namespace outside config.ValidateNamespace panics naming the argument. */
 func NewConnection(client rueidis.Client, namespace string) *Connection {
-    if true == clientIsNil(client) {
+    if true == exception.IsNil(client) {
         exception.Panic(exception.NewError("redis client is nil", exceptioncontract.Context{"argument": "client"}, nil))
     }
 
@@ -33,7 +33,6 @@ func newLazyConnection(dial func(dialContext context.Context) (rueidis.Client, e
     return &Connection{namespace: namespace, dial: dial, lifetime: lifetime, cancelLifetime: cancelLifetime}
 }
 
-/* refuseMalformedNamespace panics with config.ValidateNamespace's refusal, naming the argument */
 func refuseMalformedNamespace(namespace string) {
     if validateErr := melodyconfig.ValidateNamespace(namespace); nil != validateErr {
         refusal := exception.FromError(validateErr)

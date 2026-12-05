@@ -19,7 +19,7 @@ import (
     melodylogging "github.com/precision-soft/melody/v4/logging"
 )
 
-/* StreamHandler resolves the hub per request rather than taking it at registration, so the provider that installs the hub's logger runs and the container knows it has a hub to close. The slots are the process's one count of open streams, taken at registration; the revision is how an open stream re-reads its account. */
+/* StreamHandler resolves the hub per request rather than taking it at registration, so the provider that installs the hub's logger runs and the container knows it has a hub to close. The slots are the per-account count of open streams, taken at registration, and the hub's cap is the process's; the revision is how an open stream re-reads its account. */
 func StreamHandler(slots *StreamSlots, revision StreamRevisionConfig) melodyhttpcontract.Handler {
     revision.mustBeComplete("handlerevent.StreamHandler")
 
@@ -41,7 +41,7 @@ func StreamHandler(slots *StreamSlots, revision StreamRevisionConfig) melodyhttp
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusServiceUnavailable, "the event stream is shutting down"), nil
         }
 
-        /* the count stands ahead of the writer for the same reason as the gates above: past the cap the client reads a 429 it can back off on, not a committed 200 that ends at once */
+        /* the count stands ahead of the writer for the same reason as the gates above: past the account's cap the client reads a 429 it can back off on, not a committed 200 that ends at once */
         release, slotTaken := acquireStreamSlot(runtimeInstance, slots)
         if false == slotTaken {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusTooManyRequests, "too many open event streams"), nil
@@ -60,6 +60,9 @@ func StreamHandler(slots *StreamSlots, revision StreamRevisionConfig) melodyhttp
         }
 
         subscriber, subscribeErr := hub.Subscribe(topic, melodyhttp.SubscribeOptions{})
+        if true == errors.Is(subscribeErr, melodyhttp.ErrServerSentEventHubFull) {
+            return presenter.ApiError(runtimeInstance, request, nethttp.StatusTooManyRequests, "too many open event streams"), nil
+        }
         if nil != subscribeErr {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "the event stream is unavailable", subscribeErr), nil
         }

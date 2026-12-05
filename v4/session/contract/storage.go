@@ -43,6 +43,9 @@ type Storage interface {
     /* Touch moves the expiry of a live entry to now plus ttl when it is nearer than ttl minus interval, and answers whether it wrote; a missing or lapsed entry is answered false and never created, and an unlimited ttl has nothing to move. */
     Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error)
 
+    /* Shorten moves the expiry of a live entry to now plus ttl when that is nearer than its expiry, an entry with no expiry included, and answers whether it wrote; it never lengthens an expiry and never rewrites the values, a missing or lapsed entry is answered false and never created, and an unlimited ttl has nothing to shorten. */
+    Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error)
+
     /* Admit records the stored entry under the account and removes the account's oldest entries past options.Limit, answering how many it removed and the ids it can name, in one critical section per account; an empty account and an id the storage does not hold are refused. */
     Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options AdmitOptions) (AdmitResult, error)
 

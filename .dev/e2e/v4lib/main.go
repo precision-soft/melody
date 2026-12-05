@@ -26,6 +26,10 @@ func main() {
     runSessionRotationCheck()
     ran++
 
+    section("V4 SESSION OWN TTL")
+    runSessionOwnTtlCheck()
+    ran++
+
     section("V4 SESSION TOMBSTONE")
     runSessionTombstoneCheck()
     ran++

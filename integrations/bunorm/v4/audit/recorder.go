@@ -3,27 +3,11 @@ package audit
 import (
     "context"
     "encoding/json"
-    "reflect"
     "time"
 
     "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
-
-/* isNilInterface answers true for a typed nil behind an interface too, so a typed-nil storage is refused at construction rather than panicking at the first recorded write */
-func isNilInterface(value any) bool {
-    if nil == value {
-        return true
-    }
-
-    reflected := reflect.ValueOf(value)
-    switch reflected.Kind() {
-    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface:
-        return reflected.IsNil()
-    default:
-        return false
-    }
-}
 
 /* RecorderConfig declares what a recorder is built with beside its storage: Registry, the entity registry, a registry over DefaultTable when nil; OwnsStorage, whether CloseWithContext closes the storage too, for a composition root that builds both by hand, false on the container path where the storage is a service the container closes itself, since a recorder that closed it too would close it twice; Logger, the dead-letter logger a failed save is journaled through before its error is answered, the emergency logger when nil, a typed nil refused. */
 type RecorderConfig struct {
@@ -34,7 +18,7 @@ type RecorderConfig struct {
 
 /* NewRecorder builds a recorder over the storage; a nil or typed-nil storage, a typed-nil Logger and an owned storage carrying Close without CloseWithContext are refused. An AsyncStorage's drain goroutine ends only with its CloseWithContext, so a recorder built by hand over one sets OwnsStorage. */
 func NewRecorder(storage Storage, config RecorderConfig) *Recorder {
-    if true == isNilInterface(storage) {
+    if true == exception.IsNil(storage) {
         exception.Panic(exception.NewError("audit storage is nil", nil, nil))
     }
 

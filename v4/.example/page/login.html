@@ -31,6 +31,11 @@
                             <input autocomplete="current-password" class="form-control" id="password" name="password" type="password" value="admin"/>
                         </div>
 
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" id="rememberMe" name="rememberMe" type="checkbox"/>
+                            <label class="form-check-label" for="rememberMe">Remember me</label>
+                        </div>
+
                         <div class="mb-3 d-none" id="secondFactor">
                             <label class="form-label" for="code" id="codeLabel">Authenticator code</label>
                             <input autocomplete="one-time-code" class="form-control" id="code" inputmode="numeric" name="code" type="text"/>
@@ -97,7 +102,7 @@
                     headers: headers,
                     contentType: 'application/json',
                     dataType: 'json',
-                    data: JSON.stringify({username: username, password: password})
+                    data: JSON.stringify({username: username, password: password, rememberMe: form.find('input[name="rememberMe"]').is(':checked')})
                 });
 
                 window.melodyExample.ui.setStatus('');

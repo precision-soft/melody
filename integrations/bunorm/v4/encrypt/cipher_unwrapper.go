@@ -54,7 +54,7 @@ func unwrapCipherChain(cipherInstance Cipher) (valueSealer, error) {
         }
 
         next := unwrapper.Unwrap()
-        if true == isNilCipher(next) {
+        if true == exception.IsNil(next) {
             return nil, nil
         }
 

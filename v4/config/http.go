@@ -149,6 +149,7 @@ type httpServerLimits struct {
     sessionSlidingExpiry bool
     sessionTouchInterval bound.Duration
     sessionMaxPerAccount bound.Count
+    sessionMaxTtl        bound.Duration
 }
 
 func (instance *httpConfiguration) Address() string {
@@ -251,6 +252,11 @@ func (instance *httpConfiguration) SessionSlidingExpiry() bool {
 /* SessionTouchInterval is MELODY_HTTP_SESSION_TOUCH_INTERVAL, absent when the key says nothing so the manager takes half the ttl. */
 func (instance *httpConfiguration) SessionTouchInterval() bound.Duration {
     return instance.serverLimits.sessionTouchInterval
+}
+
+/* SessionMaxTtl is MELODY_HTTP_SESSION_MAX_TTL, absent when the key says nothing so the manager takes the ttl. */
+func (instance *httpConfiguration) SessionMaxTtl() bound.Duration {
+    return instance.serverLimits.sessionMaxTtl
 }
 
 /* SessionMaxPerAccount is MELODY_HTTP_SESSION_MAX_PER_ACCOUNT, session.DefaultMaxSessionsPerAccount when the key says nothing. */

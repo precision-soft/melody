@@ -21,7 +21,7 @@ type Storage interface {
 
 /* WithDatabase binds a database or transaction handle onto the context, so a Recorder writes its entry through it, atomic with the caller's data change; the binding is honoured unconditionally. A unit of bunorm.RunInTransaction needs no binding, and a transaction bound here is joined by bunorm.RunInTransaction and answered by bunorm.Executor for a database over its connection pool. */
 func WithDatabase(ctx context.Context, database bun.IDB) context.Context {
-    if true == isNilInterface(database) {
+    if true == exception.IsNil(database) {
         exception.Panic(exception.NewError("audit context database handle is nil", nil, nil))
     }
 

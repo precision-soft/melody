@@ -2,6 +2,7 @@ package messagebus
 
 import (
     "context"
+    "errors"
     "sync"
     "sync/atomic"
     "time"
@@ -10,6 +11,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -20,6 +22,9 @@ import (
 type InMemoryTransportConfig struct {
     /* BufferSize is the queue's capacity; 64 when left out, 0 an unbuffered queue where a send waits for a receiver, unlimited refused. */
     BufferSize bound.Count
+
+    /* SendTimeout bounds how long a send waits for room in a full queue: unlimited when left out, the caller's context alone then; at least 1ms. A send that waits past it fails with ErrInMemoryTransportSendTimedOut in its chain, so a request dispatching into a full queue is not held for its whole budget. */
+    SendTimeout bound.Duration
 
     /* Logger journals a requeue dropped at close when the runtime carries no logger; nil is the emergency logger, a typed nil is refused. */
     Logger loggingcontract.Logger
@@ -34,11 +39,25 @@ var inMemoryTransportBufferSizeRule = bound.Rule[int]{
     Minimum: 0,
 }
 
+var inMemoryTransportSendTimeoutRule = bound.Rule[time.Duration]{
+    Name:             "InMemoryTransportConfig.SendTimeout",
+    DefaultUnlimited: true,
+    Minimum:          time.Millisecond,
+}
+
+/* ErrInMemoryTransportSendTimedOut is in the chain of a send that waited past InMemoryTransportConfig.SendTimeout for room in the queue. */
+var ErrInMemoryTransportSendTimedOut = errors.New("in-memory transport send timed out waiting for room in the queue")
+
 /* NewInMemoryTransport builds a transport over a queue of BufferSize messages, refusing a size below 0 or unlimited by name. An unbuffered queue makes a send wait for a receiver, and a requeue, which the consumer asks for while it is the receiver, is handed to a goroutine that waits for the next receive the same way, or for the transport's close, which journals the drop. */
 func NewInMemoryTransport(config InMemoryTransportConfig) *InMemoryTransport {
     bufferSize, bufferSizeErr := bound.Resolve(config.BufferSize, inMemoryTransportBufferSizeRule)
     if nil != bufferSizeErr {
         exception.Panic(exception.FromError(bufferSizeErr))
+    }
+
+    sendTimeout, sendTimeoutErr := bound.Resolve(config.SendTimeout, inMemoryTransportSendTimeoutRule)
+    if nil != sendTimeoutErr {
+        exception.Panic(exception.FromError(sendTimeoutErr))
     }
 
     logger, loggerErr := logging.ResolveOptionalLogger(config.Logger, "in-memory transport", "InMemoryTransportConfig.Logger")
@@ -56,6 +75,7 @@ func NewInMemoryTransport(config InMemoryTransportConfig) *InMemoryTransport {
         done:         make(chan struct{}),
         logger:       logger,
         headerLimits: headerLimits,
+        sendTimeout:  sendTimeout.Value,
     }
 }
 
@@ -78,6 +98,9 @@ type InMemoryTransport struct {
     logger loggingcontract.Logger
 
     headerLimits HeaderLimits
+
+    /* the resolved send timeout; zero is unlimited */
+    sendTimeout time.Duration
 }
 
 /* Send refuses headers above the limits before the envelope is queued, so a test on it meets the refusal a broker transport answers. */
@@ -110,10 +133,34 @@ func (instance *InMemoryTransport) Send(
     select {
     case instance.queue <- envelopeInstance:
         return nil
+    default:
+    }
+
+    /* a nil channel never fires, so an unlimited send waits on the queue, the close and the caller's context alone */
+    var sendTimedOut <-chan time.Time
+    if 0 < instance.sendTimeout {
+        sendTimer := time.NewTimer(instance.sendTimeout)
+        defer sendTimer.Stop()
+
+        sendTimedOut = sendTimer.C
+    }
+
+    select {
+    case instance.queue <- envelopeInstance:
+        return nil
     case <-instance.done:
         return exception.NewError("in-memory transport is closed", nil, nil)
     case <-runtimeInstance.Context().Done():
         return runtimeInstance.Context().Err()
+    case <-sendTimedOut:
+        return exception.NewError(
+            "in-memory transport send timed out waiting for room in the queue",
+            exceptioncontract.Context{
+                "field":   "InMemoryTransportConfig.SendTimeout",
+                "timeout": instance.sendTimeout.String(),
+            },
+            ErrInMemoryTransportSendTimedOut,
+        )
     }
 }
 

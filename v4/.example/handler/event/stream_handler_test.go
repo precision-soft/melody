@@ -16,6 +16,7 @@ import (
 
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/subscriber"
+    melodybound "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -156,7 +157,7 @@ func TestStreamHandler_RefusesTheCatalogueTopicToAReaderWithoutTheEditorRole(t *
     request, runtimeInstance := streamRequestAs(t, "/events/stream/", []string{entity.RoleUser})
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr || nil == response || nethttp.StatusForbidden != response.StatusCode() {
         t.Fatalf("expected a ROLE_USER reader refused with 403, got %v, %v", response, handlerErr)
     }
@@ -170,7 +171,7 @@ func TestStreamHandler_OpensTheCatalogueTopicForAnEditor(t *testing.T) {
     request, runtimeInstance := streamRequestAs(t, "/events/stream/", []string{entity.RoleUser, entity.RoleEditor})
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr || nil != response {
         t.Fatalf("expected the editor's stream to end on the cancelled request context, got %v, %v", response, handlerErr)
     }
@@ -184,7 +185,7 @@ func TestStreamHandler_RefusesTheUserDirectoryTopicToAnEditor(t *testing.T) {
     request, runtimeInstance := streamRequestAs(t, "/events/stream/?topic=user-directory", []string{entity.RoleUser, entity.RoleEditor})
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr || nil == response || nethttp.StatusForbidden != response.StatusCode() {
         t.Fatalf("expected the editor refused the user directory topic with 403, got %v, %v", response, handlerErr)
     }
@@ -198,7 +199,7 @@ func TestStreamHandler_OpensTheUserDirectoryTopicForAnAdministrator(t *testing.T
     request, runtimeInstance := streamRequestAs(t, "/events/stream/?topic=user-directory", []string{entity.RoleUser, entity.RoleEditor, entity.RoleAdmin})
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr || nil != response {
         t.Fatalf("expected the administrator's stream to end on the cancelled request context, got %v, %v", response, handlerErr)
     }
@@ -212,7 +213,7 @@ func TestStreamHandler_RefusesAPrivilegedTopicWithoutCommittingTheResponse(t *te
     request, runtimeInstance := streamRequest(t, "/events/stream/", false)
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr {
         t.Fatalf("expected the handler to answer the refusal itself, got %v", handlerErr)
     }
@@ -242,7 +243,7 @@ func TestStreamHandler_OpensTheStreamForATopicThatNeedsNoRole(t *testing.T) {
     request, runtimeInstance := streamRequestAs(t, "/events/stream/?topic=visitor", []string{entity.RoleUser})
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr {
         t.Fatalf("expected the stream to end on the cancelled request context, got %v", handlerErr)
     }
@@ -268,7 +269,7 @@ func TestStreamHandler_RefusesWithoutCommittingWhenTheHubIsNotRegistered(t *test
     request, runtimeInstance := streamRequestWithoutHub(t, "/events/stream/?topic=visitor")
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr {
         t.Fatalf("expected the handler to answer the refusal itself, got %v", handlerErr)
     }
@@ -353,7 +354,7 @@ func streamServer(t *testing.T, writeTimeout time.Duration) (*httptest.Server, *
 
     server := httptest.NewUnstartedServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, httpRequest *nethttp.Request) {
         request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("stream-test", time.Now())})
-        _, _ = StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+        _, _ = StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     }))
     server.Config.WriteTimeout = writeTimeout
     server.Start()
@@ -577,7 +578,7 @@ func TestStreamHandler_RefusesWithoutCommittingWhenTheHubHasShutDown(t *testing.
 
     writer := &recordingResponseWriter{}
 
-    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser, StreamCapPerProcess), revisionDisabled)(runtimeInstance, writer, request)
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
     if nil != handlerErr || nil == response || nethttp.StatusServiceUnavailable != response.StatusCode() {
         t.Fatalf("expected the handler to answer 503 itself, got %v and %v", response, handlerErr)
     }
@@ -588,7 +589,7 @@ func TestStreamHandler_RefusesWithoutCommittingWhenTheHubHasShutDown(t *testing.
 }
 
 func TestStreamHandler_RefusesTheStreamPastTheAccountsCapWithoutCommitting(t *testing.T) {
-    slots := NewStreamSlots(StreamCapPerUser, StreamCapPerProcess)
+    slots := NewStreamSlots(StreamCapPerUser)
     for range StreamCapPerUser {
         if _, taken := slots.Acquire("reader"); false == taken {
             t.Fatal("expected a slot below the cap")
@@ -617,7 +618,7 @@ func TestStreamHandler_RefusesTheStreamPastTheAccountsCapWithoutCommitting(t *te
 }
 
 func TestStreamHandler_AnEndedStreamGivesItsSlotBack(t *testing.T) {
-    slots := NewStreamSlots(1, StreamCapPerProcess)
+    slots := NewStreamSlots(1)
 
     for round := range 2 {
         request, runtimeInstance := streamRequestAs(t, "/events/stream/?topic=visitor", []string{entity.RoleUser})
@@ -630,7 +631,7 @@ func TestStreamHandler_AnEndedStreamGivesItsSlotBack(t *testing.T) {
 }
 
 func TestStreamHandler_ARefusedWriterGivesItsSlotBack(t *testing.T) {
-    slots := NewStreamSlots(1, StreamCapPerProcess)
+    slots := NewStreamSlots(1)
 
     request, runtimeInstance := streamRequestAs(t, "/events/stream/?topic=visitor", []string{entity.RoleUser})
 
@@ -670,5 +671,38 @@ func TestWriterConfigOf_LeavesTheBudgetOutForAServerWithNoWriteTimeout(t *testin
     budget, set := writerConfigOf(20 * time.Second).WriteBudget.Value()
     if false == set || 20*time.Second != budget {
         t.Fatalf("expected the server's write timeout as the budget, got %v", writerConfigOf(20*time.Second).WriteBudget)
+    }
+}
+
+func TestStreamHandler_AFullHubIsAnswered429BeforeTheWriterCommits(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: melodybound.Of(1)})
+    t.Cleanup(func() { _ = hub.CloseWithContext(context.Background()) })
+
+    if _, subscribeErr := hub.Subscribe("held", melodyhttp.SubscribeOptions{}); nil != subscribeErr {
+        t.Fatalf("unexpected subscribe error: %v", subscribeErr)
+    }
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    melodycontainer.MustRegister(
+        containerInstance,
+        subscriber.ServiceCatalogNotificationHub,
+        func(resolver melodycontainercontract.Resolver) (*melodyhttp.ServerSentEventHub, error) {
+            return hub, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+    authenticateOnRuntime(runtimeInstance, "reader", []string{entity.RoleUser, entity.RoleEditor})
+    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/events/stream/", nil), runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("stream-test", time.Now())})
+    writer := &recordingResponseWriter{}
+
+    response, handlerErr := StreamHandler(NewStreamSlots(StreamCapPerUser), revisionDisabled)(runtimeInstance, writer, request)
+    if nil != handlerErr || nil == response || nethttp.StatusTooManyRequests != response.StatusCode() {
+        t.Fatalf("expected a full hub answered 429, got %v, %v", response, handlerErr)
+    }
+
+    if true == writer.HeadersWritten() {
+        t.Fatalf("expected the refusal to leave the response uncommitted, got status %d", writer.CommittedStatusCode())
     }
 }

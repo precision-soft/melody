@@ -1,10 +1,6 @@
 package rueidis
 
 import (
-    "reflect"
-
-    "github.com/redis/rueidis"
-
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -63,17 +59,6 @@ func (instance *Module) Name() string {
 
 func (instance *Module) Description() string {
     return "registers the redis connection and optionally the locker, the revocable token store and the session storage services over it"
-}
-
-/* clientIsNil reads a typed nil as nil, which a bare comparison on the interface takes for a live client. */
-func clientIsNil(client rueidis.Client) bool {
-    if nil == client {
-        return true
-    }
-
-    value := reflect.ValueOf(client)
-
-    return reflect.Pointer == value.Kind() && true == value.IsNil()
 }
 
 /* refuseWhatTheModuleCannotServe fails the boot on a role or a boot mode handed to a module with no connection factory, and on a boot failure mode for a connection not built at boot, where nothing would be registered and the service would be missed only at its first resolve. */
