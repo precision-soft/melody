@@ -2,6 +2,7 @@ package http
 
 import (
     "bytes"
+    "context"
     "io"
     "mime"
     nethttp "net/http"
@@ -350,4 +351,32 @@ func RequestForwardedHeadersPolicy(request httpcontract.Request) (httpcontract.F
     policy.TrustedProxyList = slices.Clone(policy.TrustedProxyList)
 
     return policy, true
+}
+
+type forwardedHeadersPolicyContextKey struct{}
+
+func withForwardedHeadersPolicyView(request *nethttp.Request, view *forwardedHeadersPolicyView) *nethttp.Request {
+    if published, _ := request.Context().Value(forwardedHeadersPolicyContextKey{}).(*forwardedHeadersPolicyView); published == view {
+        return request
+    }
+
+    return request.WithContext(context.WithValue(request.Context(), forwardedHeadersPolicyContextKey{}, view))
+}
+
+/* RequestFromTrustedProxy answers whether the direct peer of request is a proxy the serving kernel believes forwarded headers from: its KernelConfig.ForwardedHeadersPolicy trusts them and lists the peer, read as the kernel reads the forwarded scheme. The policy travels in the request's context, put there by the kernel and, ahead of every handler decorator, by the application serving it; a request carrying none answers false. A trusted proxy passes on the headers the client sent unless it strips or overwrites them. */
+func RequestFromTrustedProxy(request *nethttp.Request) bool {
+    if nil == request {
+        return false
+    }
+
+    view, published := request.Context().Value(forwardedHeadersPolicyContextKey{}).(*forwardedHeadersPolicyView)
+    if false == published || nil == view {
+        return false
+    }
+
+    if false == view.policy.TrustForwardedHeaders || 0 == len(view.policy.TrustedProxyList) {
+        return false
+    }
+
+    return isRequestFromTrustedProxy(request, view.policy.TrustedProxyList)
 }

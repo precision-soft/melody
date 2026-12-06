@@ -35,7 +35,7 @@ func TestInMemoryStorage_PassesTheStorageConformanceTable(t *testing.T) {
 
             return conformanceHarness(t, frozenClock, session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock, MaxSessions: options.MaxSessions}))
         },
-        storagetest.Config{},
+        storagetest.Config{MaxValueBytesUnsupported: true},
     )
 }
 
@@ -82,7 +82,7 @@ func TestFileStorage_PassesTheStorageConformanceTable(t *testing.T) {
                 func(t *testing.T, options storagetest.FactoryOptions) storagetest.Harness {
                     frozenClock := conformanceClock()
 
-                    return conformanceHarness(t, frozenClock, form(t, session.FileStorageConfig{Clock: frozenClock, MaxSessions: options.MaxSessions}))
+                    return conformanceHarness(t, frozenClock, form(t, session.FileStorageConfig{Clock: frozenClock, MaxSessions: options.MaxSessions, MaxValueBytes: options.MaxValueBytes}))
                 },
                 storagetest.Config{},
             )

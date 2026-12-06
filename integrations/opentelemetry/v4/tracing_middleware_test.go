@@ -337,20 +337,58 @@ func TestTracingMiddleware_ASpanAlreadyInTheContextStaysTheParentOverATraceparen
     }
 }
 
-func TestTracingMiddleware_ATraceparentHeaderIsTheParentWhenTheContextHoldsNoSpan(t *testing.T) {
-    recorder := tracetest.NewSpanRecorder()
-    tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("melody-test")
+func tracedThroughMiddleware(t *testing.T, tracer trace.Tracer, config TracingMiddlewareConfig, httpRequest *nethttp.Request) {
+    t.Helper()
 
-    request, runtimeInstance := testRequestAndRuntime()
-    request.HttpRequest().Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
-
-    if _, handlerErr := mustTracingMiddleware(tracer)(okHandler())(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
-        t.Fatalf("handler: %v", handlerErr)
+    middleware, middlewareErr := NewTracingMiddleware(tracer, config)
+    if nil != middlewareErr {
+        t.Fatalf("middleware: %v", middlewareErr)
     }
 
+    runtimeInstance := runtime.NewRequest(httpRequest.Context(), container.NewContainer(container.ContainerConfig{}).NewScope())
+    request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{})
+
+    if _, handlerErr := middleware(okHandler())(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+        t.Fatalf("handler: %v", handlerErr)
+    }
+}
+
+func TestTracingMiddleware_AnUntrustedPeerStartsANewTraceTheSamplerDecides(t *testing.T) {
+    for name, trustedProxyList := range map[string][]string{"no kernel": nil, "a kernel trusting another range": {"10.0.0.0/8"}} {
+        neverTracer, neverRecorder := samplerTracer(sdktrace.ParentBased(sdktrace.NeverSample()))
+        tracedThroughMiddleware(t, neverTracer, TracingMiddlewareConfig{}, clientTraceRequest(trustedProxyList))
+
+        if 0 != len(neverRecorder.Ended()) {
+            t.Fatalf("%s: expected the sampler to decide over the client's sampled flag, got %d spans", name, len(neverRecorder.Ended()))
+        }
+
+        alwaysTracer, alwaysRecorder := samplerTracer(sdktrace.AlwaysSample())
+        tracedThroughMiddleware(t, alwaysTracer, TracingMiddlewareConfig{}, clientTraceRequest(trustedProxyList))
+
+        spans := alwaysRecorder.Ended()
+        if 1 != len(spans) || clientTraceId == spans[0].SpanContext().TraceID().String() || true == spans[0].Parent().IsValid() {
+            t.Fatalf("%s: expected a new root span under a trace id of its own, got %v", name, spans)
+        }
+    }
+}
+
+func TestTracingMiddleware_ATrustedPeerKeepsTheClientsTrace(t *testing.T) {
+    tracer, recorder := samplerTracer(sdktrace.ParentBased(sdktrace.NeverSample()))
+    tracedThroughMiddleware(t, tracer, TracingMiddlewareConfig{}, clientTraceRequest([]string{httptestPeerRange}))
+
     spans := recorder.Ended()
-    if 1 != len(spans) || "00f067aa0ba902b7" != spans[0].Parent().SpanID().String() {
-        t.Fatalf("expected the remote span as the parent, got %v", spans)
+    if 1 != len(spans) || clientTraceId != spans[0].SpanContext().TraceID().String() || "00f067aa0ba902b7" != spans[0].Parent().SpanID().String() {
+        t.Fatalf("expected the remote span as the parent of a sampled span, got %v", spans)
+    }
+}
+
+func TestTracingMiddleware_TheDoorBelievesEveryPeer(t *testing.T) {
+    tracer, recorder := samplerTracer(sdktrace.ParentBased(sdktrace.NeverSample()))
+    tracedThroughMiddleware(t, tracer, TracingMiddlewareConfig{InboundTraceContextTrusted: true}, clientTraceRequest(nil))
+
+    spans := recorder.Ended()
+    if 1 != len(spans) || clientTraceId != spans[0].SpanContext().TraceID().String() {
+        t.Fatalf("expected the door to keep the client's trace, got %v", spans)
     }
 }
 
@@ -361,4 +399,36 @@ func mustTracingMiddleware(tracer trace.Tracer) httpcontract.Middleware {
     }
 
     return middleware
+}
+
+func TestTracingMiddleware_BehindADecoratorTheDoorGoesOnBoth(t *testing.T) {
+    for _, currentCase := range []struct {
+        name      string
+        decorator bool
+        expected  bool
+    }{
+        {"the middleware's door alone", false, false},
+        {"the door on both", true, true},
+    } {
+        tracer, recorder := samplerTracer(sdktrace.AlwaysSample())
+
+        decorator, decoratorErr := NewHandlerDecorator(tracer, HandlerDecoratorConfig{InboundTraceContextTrusted: currentCase.decorator})
+        if nil != decoratorErr {
+            t.Fatalf("decorator: %v", decoratorErr)
+        }
+
+        decorator(nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, httpRequest *nethttp.Request) {
+            tracedThroughMiddleware(t, tracer, TracingMiddlewareConfig{InboundTraceContextTrusted: true}, httpRequest)
+        })).ServeHTTP(httptest.NewRecorder(), clientTraceRequest(nil))
+
+        for _, span := range recorder.Ended() {
+            if currentCase.expected != (clientTraceId == span.SpanContext().TraceID().String()) {
+                t.Fatalf("%s: expected the client's trace kept %v, got %s", currentCase.name, currentCase.expected, span.SpanContext().TraceID())
+            }
+        }
+
+        if 2 != len(recorder.Ended()) {
+            t.Fatalf("%s: expected the decorator's span and the middleware's, got %d", currentCase.name, len(recorder.Ended()))
+        }
+    }
 }

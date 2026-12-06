@@ -58,6 +58,7 @@ v4/security.CompiledFirewallConfig.AccessDecisionManagerSource ~ the diagnostic 
 v4/security.CompiledFirewallConfig.AccessDeniedHandlerSource ~ the diagnostic of where a compiled firewall's denied handler came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
 v4/security.CompiledFirewallConfig.EntryPointSource ~ the diagnostic of where a compiled firewall's entry point came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
 v4/security.CompiledFirewallConfig.RoleHierarchySource ~ the diagnostic of where a compiled firewall's role hierarchy came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
+v4/security/config.FirewallOverride.MergeStrategy ~ orders the rules the deployment wrote: AccessControlMergeLocalFirst puts the firewall's before the global ones, AccessControlMergeGlobalFirst after them; neither drops a rule, the door that drops the global ones is GlobalAccessControlDisabled
 v4/session.ManagerConfig.OwnsStorage ~ ownership of a close: who closes the storage, nothing guarded
 v4/session/contract.DeleteOptions.Rotated ~ what the manager tells the storage of a delete: a rotation or an end, nothing guarded
 v4/session/contract.DeleteOptions.Retention ~ the manager's tombstone retention handed to the storage, whose door is ManagerConfig.TombstoneRetention
@@ -65,7 +66,9 @@ v4/session/contract.AdmitOptions.Limit ~ the manager's cap per account handed to
 v4/session/contract.AdmitOptions.Retention ~ the manager's tombstone retention handed to the storage, whose door is ManagerConfig.TombstoneRetention
 v4/session/storagetest.Config.EvictedIdsUnnamed ~ states what the storage under a test answers; a test harness setting, nothing guarded
 v4/session/storagetest.Config.MaxSessionsUnsupported ~ states that the storage under a test has no cap; a test harness setting, nothing guarded
+v4/session/storagetest.Config.MaxValueBytesUnsupported ~ states that the storage under a test never encodes its values; a test harness setting, nothing guarded
 v4/session/storagetest.FactoryOptions.MaxSessions ~ the cap a conformance row asks of the storage under a test, nothing guarded
+v4/session/storagetest.FactoryOptions.MaxValueBytes ~ the size bound a conformance row asks of the storage under a test, nothing guarded
 env:MELODY_BUNORM_MIGRATE_LOCKS_TABLE ~ names the table bun keeps its migration lock in; a plain identifier, refused otherwise, and the lock is taken the same in any table
 env:MELODY_BUNORM_MIGRATE_MIGRATIONS_TABLE ~ names the table bun records applied migrations in; a plain identifier, refused otherwise, guarding nothing
 env:MELODY_CLI_DESCRIPTION ~ the text the console prints under its name

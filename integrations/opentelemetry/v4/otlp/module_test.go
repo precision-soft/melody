@@ -3,6 +3,8 @@ package otlp
 import (
     "reflect"
     "context"
+    nethttp "net/http"
+    "net/http/httptest"
     "strings"
     "testing"
     "time"
@@ -12,8 +14,11 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
+    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     sdktrace "go.opentelemetry.io/otel/sdk/trace"
+    "go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type moduleSpyRegistrar struct {
@@ -314,4 +319,39 @@ type containerServiceRegistrar struct {
 
 func (instance *containerServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
     instance.Container.MustRegister(serviceName, provider, options)
+}
+
+func TestModule_TheTracingMiddlewareTakesTheInboundTraceContextDoor(t *testing.T) {
+    for _, trusted := range []bool{false, true} {
+        recorder := tracetest.NewSpanRecorder()
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        serviceContainer.MustRegister(
+            ServiceTracerProvider,
+            func(resolver containercontract.Resolver) (*providerHandle, error) {
+                return &providerHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.NeverSample())), sdktrace.WithSpanProcessor(recorder))}, nil
+            },
+            containercontract.RegisterOptions{},
+        )
+
+        registrar := &otlpSpyMiddlewareRegistrar{}
+        NewModule(ModuleConfig{InboundTraceContextTrusted: trusted}).RegisterHttpMiddlewares(&otlpSpyKernel{serviceContainer: serviceContainer}, registrar)
+
+        httpRequest := httptest.NewRequest(nethttp.MethodGet, "/orders/42", nil)
+        httpRequest.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+        runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+        request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{})
+
+        handler := registrar.registrations[0].Middlewares[0](func(_ containercontract.Runtime, _ nethttp.ResponseWriter, _ httpcontract.Request) (httpcontract.Response, error) {
+            return melodyhttp.TextResponse(nethttp.StatusOK, "ok"), nil
+        })
+        if _, handlerErr := handler(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+            t.Fatalf("handler: %v", handlerErr)
+        }
+
+        if expected := map[bool]int{false: 0, true: 1}[trusted]; expected != len(recorder.Ended()) {
+            t.Fatalf("door %v: expected %d sampled spans, got %d", trusted, expected, len(recorder.Ended()))
+        }
+
+        _ = serviceContainer.CloseWithContext(context.Background())
+    }
 }

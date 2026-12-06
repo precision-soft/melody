@@ -1760,6 +1760,37 @@ func TestNewFileStorage_MaxSessionsResolves(t *testing.T) {
     }
 }
 
+func TestNewFileStorage_MaxValueBytesResolves(t *testing.T) {
+    defaulted, defaultedErr := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{})
+    if nil != defaultedErr || 1<<20 != defaulted.maxValueBytes.Value || true == defaulted.maxValueBytes.Unlimited {
+        t.Fatalf("expected 1 MiB when left out, got %+v (%v)", defaulted.maxValueBytes, defaultedErr)
+    }
+
+    _, refusedErr := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{MaxValueBytes: bound.Of(1023)})
+    if nil == refusedErr || false == strings.Contains(fmt.Sprint(exception.LogContext(refusedErr, exception.LogContextOptions{})), "FileStorageConfig.MaxValueBytes") {
+        t.Fatalf("expected a bound under 1 KiB refused naming the field, got %v", refusedErr)
+    }
+}
+
+func TestFileStorage_ASessionPastOneMebibyteIsRefusedByDefaultAndAdmittedUnlimited(t *testing.T) {
+    large := map[string]any{"blob": strings.Repeat("x", 1<<20)}
+
+    defaulted, _ := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{})
+    saveErr := defaulted.Save(sessionRuntime(), "large", large, bound.Of(time.Hour))
+    if false == exception.ChainIs(saveErr, ErrSessionValueTooLarge) || false == strings.Contains(fmt.Sprint(exception.LogContext(saveErr, exception.LogContextOptions{})), "FileStorageConfig.MaxValueBytes") {
+        t.Fatalf("expected a session past 1 MiB refused naming the field, got %v", saveErr)
+    }
+
+    if fitting := defaulted.Save(sessionRuntime(), "fitting", map[string]any{"blob": strings.Repeat("x", 1<<20-64)}, bound.Of(time.Hour)); nil != fitting {
+        t.Fatalf("expected a session under 1 MiB stored, got %v", fitting)
+    }
+
+    unlimited, _ := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{MaxValueBytes: bound.UnlimitedCount()})
+    if unlimitedErr := unlimited.Save(sessionRuntime(), "large", large, bound.Of(time.Hour)); nil != unlimitedErr {
+        t.Fatalf("expected the unlimited door to store the session, got %v", unlimitedErr)
+    }
+}
+
 func TestFileStorage_AFileHoldingMoreThanTheCeilingKeepsThemAndRefusesANewId(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
 
@@ -2361,5 +2392,31 @@ func TestFileStorage_AFailedInPlaceWriteIsAnInfrastructureFailure(t *testing.T) 
     inPlaceErr := writeSessionFileInPlace(readOnly, map[string]fileSessionEntry{})
     if nil == inPlaceErr || false == exception.IsInfrastructureFailure(inPlaceErr) {
         t.Fatalf("expected the failed in-place write marked as an infrastructure failure, got %v", inPlaceErr)
+    }
+}
+
+func TestFileStorage_AValueThatDoesNotEncodeFailsAlikeUnderEveryBound(t *testing.T) {
+    messages := map[string]string{}
+    for name, maxValueBytes := range map[string]bound.Count{"default": {}, "unlimited": bound.UnlimitedCount()} {
+        for form, journalDisabled := range map[string]bool{"journal": false, "snapshot": true} {
+            storage, storageErr := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{MaxValueBytes: maxValueBytes, JournalDisabled: journalDisabled})
+            if nil != storageErr {
+                t.Fatalf("unexpected storage error: %v", storageErr)
+            }
+
+            saveErr := storage.Save(sessionRuntime(), "unencodable", map[string]any{"channel": make(chan int)}, bound.Of(time.Hour))
+            refusal, isRefusal := saveErr.(*exception.Error)
+            if false == isRefusal {
+                t.Fatalf("%s %s: expected a refusal, got %v", name, form, saveErr)
+            }
+
+            messages[name+" "+form] = refusal.Message()
+        }
+    }
+
+    for key, message := range messages {
+        if "failed to encode the session values" != message {
+            t.Fatalf("expected every bound and form to fail alike, %s answered %q (%v)", key, message, messages)
+        }
     }
 }

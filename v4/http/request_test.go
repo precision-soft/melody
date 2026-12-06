@@ -998,3 +998,53 @@ func TestRequestForwardedHeadersPolicy_HandsNoHandlerTheKernelsListAndIgnoresAFo
         t.Fatal("expected a policy a handler sets under the key to be read as no policy")
     }
 }
+
+/* answers the read inside the kernel's handler, then outside it behind PublishForwardedHeadersPolicy */
+func answersFromTrustedProxy(t *testing.T, policy httpcontract.ForwardedHeadersPolicy) (bool, bool) {
+    t.Helper()
+
+    router := NewRouter()
+
+    var inside bool
+    router.Handle(
+        "/trace",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            inside = RequestFromTrustedProxy(request.HttpRequest())
+
+            return TextResponse(nethttp.StatusOK, "seen"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    kernel := NewKernel(router, KernelConfig{ForwardedHeadersPolicy: policy})
+    kernel.ServeHttp(newHttpTestContainer()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/trace", nil))
+
+    var outside bool
+    kernel.PublishForwardedHeadersPolicy(nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, request *nethttp.Request) {
+        outside = RequestFromTrustedProxy(request)
+    })).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/trace", nil))
+
+    return inside, outside
+}
+
+func TestRequestFromTrustedProxy_AnswersWhetherTheServingKernelTrustsThePeer(t *testing.T) {
+    for _, currentCase := range []struct {
+        name     string
+        policy   httpcontract.ForwardedHeadersPolicy
+        expected bool
+    }{
+        {"a listed peer", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"192.0.2.0/24"}}, true},
+        {"a peer outside the list", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}, false},
+        {"a list without trust", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: false, TrustedProxyList: []string{"192.0.2.0/24"}}, false},
+        {"trust without a list", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true}, false},
+    } {
+        inside, outside := answersFromTrustedProxy(t, currentCase.policy)
+        if currentCase.expected != inside || currentCase.expected != outside {
+            t.Fatalf("%s: expected %v inside and outside the kernel, got %v and %v", currentCase.name, currentCase.expected, inside, outside)
+        }
+    }
+
+    if true == RequestFromTrustedProxy(httptest.NewRequest(nethttp.MethodGet, "/", nil)) || true == RequestFromTrustedProxy(nil) {
+        t.Fatal("expected a request no kernel published its policy on to come from no trusted proxy")
+    }
+}

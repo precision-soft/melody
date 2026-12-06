@@ -23,7 +23,11 @@ const LifecycleDurationMetricName = "melody.http.server.lifecycle.duration"
 
 /* HandlerDecoratorConfig configures NewHandlerDecorator; Propagator is W3C TraceContext when left out. */
 type HandlerDecoratorConfig struct {
+    /* Propagator extracts the caller's trace context, from a direct peer the serving kernel's ForwardedHeadersPolicy trusts only, melodyhttp.RequestFromTrustedProxy; any other request starts a new trace the sampler decides. The trusted edge strips or overwrites the client's traceparent, tracestate and baggage. */
     Propagator propagation.TextMapPropagator
+
+    /* InboundTraceContextTrusted extracts the trace context of every peer, so a client chooses its trace id and its sampled flag; Go only, for a mesh that keeps no trusted proxy list. */
+    InboundTraceContextTrusted bool
 
     /* Meter is optional: when set, every request, short-circuited ones included, is timed on the melody.http.server.lifecycle.duration histogram, in seconds, distinct from the middleware's handled-request histogram so routed requests are not double-counted. */
     Meter metric.Meter
@@ -67,7 +71,10 @@ func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (ap
 
     return func(next nethttp.Handler) nethttp.Handler {
         return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
-            parentContext := propagator.Extract(request.Context(), propagation.HeaderCarrier(request.Header))
+            parentContext := request.Context()
+            if true == config.InboundTraceContextTrusted || true == melodyhttp.RequestFromTrustedProxy(request) {
+                parentContext = propagator.Extract(parentContext, propagation.HeaderCarrier(request.Header))
+            }
 
             startAttributes := []attribute.KeyValue{attribute.String("http.request.method", normalizedMethod(request.Method))}
             if true == config.RawPathRecorded {

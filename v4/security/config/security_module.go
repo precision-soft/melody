@@ -15,10 +15,12 @@ import (
 type AccessControlMergeStrategy string
 
 const (
-    AccessControlMergeLocalFirst   AccessControlMergeStrategy = "localFirst"
-    AccessControlMergeGlobalFirst  AccessControlMergeStrategy = "globalFirst"
-    AccessControlMergeOverrideOnly AccessControlMergeStrategy = "overrideOnly"
+    AccessControlMergeLocalFirst  AccessControlMergeStrategy = "localFirst"
+    AccessControlMergeGlobalFirst AccessControlMergeStrategy = "globalFirst"
 )
+
+/* refused by name, so a configuration carrying it learns its replacement */
+const retiredAccessControlMergeOverrideOnly AccessControlMergeStrategy = "overrideOnly"
 
 /* GlobalConfig is what every firewall inherits unless its override says otherwise; every field may be nil, a typed nil is refused naming the field. */
 type GlobalConfig struct {
@@ -52,7 +54,7 @@ type FirewallOverride struct {
     /* GlobalAccessControlDisabled cuts this firewall off the global access control; a firewall that then declares no AccessControl is refused, a PUBLIC_ACCESS rule on "/" keeping it open on purpose, NewAccessControlBuilder().AllowAnonymous("/"). */
     GlobalAccessControlDisabled bool
 
-    /* MergeStrategy orders the merged rule list: "" and AccessControlMergeLocalFirst put the firewall's rules before the global ones, AccessControlMergeGlobalFirst after them, AccessControlMergeOverrideOnly drops the global ones; anything else is refused naming the field. */
+    /* MergeStrategy orders the merged rule list: "" and AccessControlMergeLocalFirst put the firewall's rules before the global ones, AccessControlMergeGlobalFirst after them; anything else is refused naming the field, "overrideOnly" too, whose door is GlobalAccessControlDisabled. */
     MergeStrategy AccessControlMergeStrategy
 
     AccessControl         *security.AccessControl
@@ -83,8 +85,7 @@ type FirewallConfig struct {
 func isValidAccessControlMergeStrategy(mergeStrategy AccessControlMergeStrategy) bool {
     return "" == mergeStrategy ||
         AccessControlMergeLocalFirst == mergeStrategy ||
-        AccessControlMergeGlobalFirst == mergeStrategy ||
-        AccessControlMergeOverrideOnly == mergeStrategy
+        AccessControlMergeGlobalFirst == mergeStrategy
 }
 
 type firewallDeclaration struct {
@@ -347,6 +348,19 @@ func validateFirewallDeclaration(declaration firewallDeclaration) error {
             "security firewall token source is nil",
             exceptioncontract.Context{
                 "firewallName": declaration.name,
+            },
+            nil,
+        )
+    }
+
+    if retiredAccessControlMergeOverrideOnly == declaration.config.Override.MergeStrategy {
+        return exception.NewError(
+            "the security access control merge strategy overrideOnly is retired; set FirewallConfig.Override.GlobalAccessControlDisabled",
+            exceptioncontract.Context{
+                "firewallName":  declaration.name,
+                "field":         "FirewallConfig.Override.MergeStrategy",
+                "mergeStrategy": string(declaration.config.Override.MergeStrategy),
+                "replacement":   "FirewallConfig.Override.GlobalAccessControlDisabled",
             },
             nil,
         )

@@ -4,6 +4,7 @@ import (
     "errors"
     "fmt"
     "net/http/httptest"
+    "slices"
     "strings"
     "sync"
     "testing"
@@ -466,6 +467,10 @@ type uncomparableRoleHierarchy struct {
 }
 
 func (instance uncomparableRoleHierarchy) ExpandRoles(roles []string) []string {
+    if false == slices.Contains(roles, "ROLE_MANAGER") {
+        return roles
+    }
+
     return append(append([]string{}, roles...), instance.inherited...)
 }
 
@@ -601,4 +606,75 @@ func TestImpersonation_AGrantedSwitchIsRecordedNamingBothPrincipals(t *testing.T
     }
 
     t.Fatalf("expected the granted switch recorded at info naming the impersonator and the target, got %v", logger.records)
+}
+
+func switchHolderSource(config ImpersonationTokenSourceConfig) *ImpersonationTokenSource {
+    admin := NewAuthenticatedToken("admin-1", []string{"ROLE_ADMIN", securitycontract.RoleAllowedToSwitch}, nil)
+
+    return NewImpersonationTokenSource(&fixedTokenSource{token: admin}, &mapUserResolver{usersById: map[string]securitycontract.Token{
+        "admin-2":  NewAuthenticatedToken("admin-2", []string{"ROLE_ADMIN", securitycontract.RoleAllowedToSwitch}, nil),
+        "manager":  NewAuthenticatedToken("manager", []string{"ROLE_MANAGER"}, nil),
+        "operator": NewAuthenticatedToken("operator", []string{"ROLE_OPERATOR", "ROLE_CUSTOM_SWITCH"}, nil),
+        "user-7":   NewAuthenticatedToken("user-7", []string{"ROLE_BUYER"}, nil),
+    }}, config)
+}
+
+func TestImpersonation_ATargetHoldingTheSwitchRoleIsRefusedUnderEitherRoleMode(t *testing.T) {
+    for _, roleMode := range []ImpersonationRoleMode{RoleModeImpersonated, RoleModeImpersonator} {
+        runtimeInstance, logger := runtimeWithRecordingLogger()
+
+        token, resolveErr := switchHolderSource(ImpersonationTokenSourceConfig{RoleMode: roleMode}).Resolve(runtimeInstance, switchRequest("admin-2"))
+        if nil != resolveErr {
+            t.Fatalf("role mode %d: resolve: %v", roleMode, resolveErr)
+        }
+
+        if true == token.IsAuthenticated() {
+            t.Fatalf("role mode %d: expected the switch into another holder refused as anonymous, got %q", roleMode, token.UserIdentifier())
+        }
+
+        if records := logger.recordsAtLevel(loggingcontract.LevelInfo); 1 != len(records) || "switch-user denied" != records[0].message || false == strings.Contains(fmt.Sprint(records[0].context), "impersonated user holds the switch role") {
+            t.Fatalf("role mode %d: expected the refusal journaled as a denied switch, got %v", roleMode, records)
+        }
+    }
+}
+
+func TestImpersonation_ATargetWithoutTheSwitchRoleIsAdmitted(t *testing.T) {
+    token, _ := switchHolderSource(ImpersonationTokenSourceConfig{}).Resolve(testRuntime(), switchRequest("user-7"))
+
+    if "user-7" != token.UserIdentifier() {
+        t.Fatalf("expected the switch into a plain user admitted, got %q", token.UserIdentifier())
+    }
+}
+
+func TestImpersonation_TheCeilingReadsTheTargetThroughTheHierarchyAndTheConfiguredRole(t *testing.T) {
+    hierarchy := NewRoleHierarchy(map[string][]string{"ROLE_MANAGER": {securitycontract.RoleAllowedToSwitch}})
+
+    token, _ := switchHolderSource(ImpersonationTokenSourceConfig{RoleHierarchy: hierarchy}).Resolve(testRuntime(), switchRequest("manager"))
+    if true == token.IsAuthenticated() {
+        t.Fatalf("expected a target the hierarchy grants the switch role refused, got %q", token.UserIdentifier())
+    }
+
+    admin := NewAuthenticatedToken("admin-1", []string{"ROLE_CUSTOM_SWITCH"}, nil)
+    custom := NewImpersonationTokenSource(&fixedTokenSource{token: admin}, &mapUserResolver{usersById: map[string]securitycontract.Token{
+        "operator": NewAuthenticatedToken("operator", []string{"ROLE_CUSTOM_SWITCH"}, nil),
+        "admin-2":  NewAuthenticatedToken("admin-2", []string{securitycontract.RoleAllowedToSwitch}, nil),
+    }}, ImpersonationTokenSourceConfig{SwitchRole: "ROLE_CUSTOM_SWITCH"})
+
+    if refused, _ := custom.Resolve(testRuntime(), switchRequest("operator")); true == refused.IsAuthenticated() {
+        t.Fatalf("expected a target holding the configured switch role refused, got %q", refused.UserIdentifier())
+    }
+
+    if admitted, _ := custom.Resolve(testRuntime(), switchRequest("admin-2")); "admin-2" != admitted.UserIdentifier() {
+        t.Fatalf("expected the default switch role read as a plain role under a configured one, got %q", admitted.UserIdentifier())
+    }
+}
+
+func TestImpersonation_TheDoorAdmitsASwitchIntoAnotherHolder(t *testing.T) {
+    for _, roleMode := range []ImpersonationRoleMode{RoleModeImpersonated, RoleModeImpersonator} {
+        token, _ := switchHolderSource(ImpersonationTokenSourceConfig{RoleMode: roleMode, SwitchHolderTargetAdmitted: true}).Resolve(testRuntime(), switchRequest("admin-2"))
+
+        if "admin-2" != token.UserIdentifier() {
+            t.Fatalf("role mode %d: expected the door to admit the switch into another holder, got %q", roleMode, token.UserIdentifier())
+        }
+    }
 }

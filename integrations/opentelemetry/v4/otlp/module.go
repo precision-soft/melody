@@ -21,12 +21,15 @@ const ServiceTracerProvider = "service.opentelemetry.otlp.tracer_provider"
 
 const defaultTracerName = "melody"
 
-/* ModuleConfig is the plug-and-play wiring for OTLP tracing: given the collector's Endpoint, host:port without a scheme, and the exporter Config, the Module builds the TracerProvider, adds the tracing middleware and flushes on shutdown. TracerName is melody when empty and Propagator W3C TraceContext when nil. */
+/* ModuleConfig is the plug-and-play wiring for OTLP tracing: given the collector's Endpoint, host:port without a scheme, and the exporter Config, the Module builds the TracerProvider, adds the tracing middleware and flushes on shutdown. TracerName is melody when empty and Propagator W3C TraceContext when nil, extracting from a direct peer the kernel's ForwardedHeadersPolicy trusts only. */
 type ModuleConfig struct {
     Endpoint   string
     Config     Config
     TracerName string
     Propagator propagation.TextMapPropagator
+
+    /* InboundTraceContextTrusted is the tracing middleware's TracingMiddlewareConfig.InboundTraceContextTrusted; behind a handler decorator, whose span the middleware takes as its parent, the decorator's HandlerDecoratorConfig.InboundTraceContextTrusted must be set too. */
+    InboundTraceContextTrusted bool
 }
 
 func NewModule(config ModuleConfig) *Module {
@@ -70,7 +73,7 @@ func (instance *Module) RegisterHttpMiddlewares(kernelInstance kernelcontract.Ke
         tracerName = defaultTracerName
     }
 
-    tracingMiddleware, middlewareErr := opentelemetry.NewTracingMiddleware(handle.provider.Tracer(tracerName), opentelemetry.TracingMiddlewareConfig{Propagator: instance.config.Propagator})
+    tracingMiddleware, middlewareErr := opentelemetry.NewTracingMiddleware(handle.provider.Tracer(tracerName), opentelemetry.TracingMiddlewareConfig{Propagator: instance.config.Propagator, InboundTraceContextTrusted: instance.config.InboundTraceContextTrusted})
     if nil != middlewareErr {
         exception.Panic(exception.FromError(middlewareErr))
     }

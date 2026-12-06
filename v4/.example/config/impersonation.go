@@ -22,7 +22,7 @@ type directoryImpersonatedUserResolver struct {
     roleHierarchy *melodysecurity.RoleHierarchy
 }
 
-/* the switch role reaches every account answered here, so one that could administer or switch is denied */
+/* an account that could administer is denied: the framework's ceiling refuses only a holder of the switch role, which is refused here too */
 func (instance *directoryImpersonatedUserResolver) ResolveImpersonatedUser(
     runtimeInstance melodycontainercontract.Runtime,
     identifier string,

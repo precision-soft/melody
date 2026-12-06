@@ -199,6 +199,13 @@ func copyStringList(values []string) []string {
     return append(make([]string, 0, len(values)), values...)
 }
 
+/* PublishForwardedHeadersPolicy wraps next so every request it serves carries the kernel's ForwardedHeadersPolicy in its context, read by RequestFromTrustedProxy; the application wraps its handler decorators in it, so a decorator outside the kernel reads the policy the kernel serves under. */
+func (instance *Kernel) PublishForwardedHeadersPolicy(next nethttp.Handler) nethttp.Handler {
+    return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        next.ServeHTTP(writer, withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView))
+    })
+}
+
 func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) nethttp.Handler {
     /* in the kernel rather than at boot, so a bare kernel and Boot's kernel under another server answer alike */
     installBuiltInExceptionListener(event.EventDispatcherMustFromResolver(context.Background(), serviceContainer))
@@ -208,6 +215,8 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
     freezeRouterForServing(instance.router)
 
     return nethttp.HandlerFunc(func(rawWriter nethttp.ResponseWriter, request *nethttp.Request) {
+        request = withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView)
+
         writer := newRecordingResponseWriter(rawWriter)
 
         scope := serviceContainer.NewScope()

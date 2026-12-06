@@ -320,6 +320,8 @@ func (instance *Application) buildHttpHandler() (builtHttpHandler, error) {
         return builtHttpHandler{}, handlerErr
     }
 
+    handler = instance.servedHttpKernel().PublishForwardedHeadersPolicy(handler)
+
     return builtHttpHandler{
         handler:         handler,
         serverLimits:    serverLimits,

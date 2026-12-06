@@ -160,7 +160,7 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
         var effectiveAccessControl *security.AccessControl
         accessControlSource := security.SourceFirewall
 
-        if AccessControlMergeOverrideOnly == firewall.config.Override.MergeStrategy || true == firewall.config.Override.GlobalAccessControlDisabled {
+        if true == firewall.config.Override.GlobalAccessControlDisabled {
             if nil == localAccessControl {
                 return nil, refuseUndeclaredAccessControl(firewall)
             }

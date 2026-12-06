@@ -2577,6 +2577,35 @@ func TestApplicationHttpHandler_WrapsTheHandlerInTheRegisteredDecorators(t *test
     }
 }
 
+func TestApplicationHttpHandler_ADecoratorReadsTheTrustOfTheKernelItWraps(t *testing.T) {
+    for _, currentCase := range []struct {
+        name             string
+        trustedProxyList []string
+        expected         bool
+    }{
+        {"a listed peer", []string{"192.0.2.0/24"}, true},
+        {"a peer outside the list", []string{"10.0.0.0/8"}, false},
+    } {
+        var trusted atomic.Bool
+
+        applicationInstance := bootServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, "", ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: currentCase.trustedProxyList}}}, func(applicationInstance *Application) {
+            applicationInstance.RegisterHttpHandlerDecorator(func(next nethttp.Handler) nethttp.Handler {
+                return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+                    trusted.Store(http.RequestFromTrustedProxy(request))
+
+                    next.ServeHTTP(writer, request)
+                })
+            })
+        })
+
+        serveTestRequest(t, applicationInstance, httptest.NewRequest(nethttp.MethodGet, "/", nil))
+
+        if currentCase.expected != trusted.Load() {
+            t.Fatalf("%s: expected the decorator to read %v, got %v", currentCase.name, currentCase.expected, trusted.Load())
+        }
+    }
+}
+
 func TestApplicationHttpHandler_AnswersTheSameHandlerOnEveryCall(t *testing.T) {
     var decorations atomic.Int64
 

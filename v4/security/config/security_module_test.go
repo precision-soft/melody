@@ -202,6 +202,27 @@ func TestBuilder_SetGlobalRefusesATypedNilDecisionManager(t *testing.T) {
         builder.SetGlobal(GlobalConfig{AccessDecisionManager: typedNilDecisionManager})
     })
 }
+
+func TestBuilder_AddFirewallRefusesTheRetiredOverrideOnlyStrategyNamingItsReplacement(t *testing.T) {
+    defer func() {
+        refusal, isRefusal := recover().(*exception.Error)
+        if false == isRefusal {
+            t.Fatalf("expected overrideOnly refused, got no refusal")
+        }
+
+        if "FirewallConfig.Override.MergeStrategy" != refusal.Context()["field"] || "FirewallConfig.Override.GlobalAccessControlDisabled" != refusal.Context()["replacement"] || "api" != refusal.Context()["firewallName"] {
+            t.Fatalf("expected the refusal to name the field, the firewall and the replacement, got %q with %v", refusal.Message(), refusal.Context())
+        }
+    }()
+
+    NewBuilder().AddFirewall(
+        "api",
+        security.NewPathPrefixMatcher("/"),
+        &anonymousTokenSource{},
+        FirewallConfig{Override: FirewallOverride{MergeStrategy: "overrideOnly", AccessControl: openAccessControl()}},
+    )
+}
+
 func TestBuilder_AddFirewallRefusesAnUnknownMergeStrategyNamingTheField(t *testing.T) {
     expectRefusalNamingField(t, "unknown security access control merge strategy", "FirewallConfig.Override.MergeStrategy", func() {
         NewBuilder().AddFirewall(

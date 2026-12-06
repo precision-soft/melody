@@ -380,3 +380,64 @@ func TestNewHandlerDecorator_AnEmptyDurationBoundariesListIsRefused(t *testing.T
         t.Fatalf("expected an empty DurationBoundaries refused naming the field, got %v", decoratorErr)
     }
 }
+
+/* the kernel publishes its policy ahead of the decorator, as the application does; nil serves it under no kernel */
+func tracedThroughDecorator(t *testing.T, tracer trace.Tracer, config HandlerDecoratorConfig, trustedProxyList []string) {
+    t.Helper()
+
+    decorator, decoratorErr := NewHandlerDecorator(tracer, config)
+    if nil != decoratorErr {
+        t.Fatalf("unexpected decorator error: %v", decoratorErr)
+    }
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/orders/42", nil)
+    request.Header.Set("traceparent", clientTraceparent)
+
+    handler := decorator(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, _ *nethttp.Request) {
+        writer.WriteHeader(nethttp.StatusOK)
+    }))
+    if nil != trustedProxyList {
+        handler = inboundTraceKernel(trustedProxyList).PublishForwardedHeadersPolicy(handler)
+    }
+
+    handler.ServeHTTP(httptest.NewRecorder(), request)
+}
+
+func TestHandlerDecorator_AnUntrustedPeerStartsANewTraceTheSamplerDecides(t *testing.T) {
+    for name, trustedProxyList := range map[string][]string{"no kernel": nil, "a kernel trusting another range": {"10.0.0.0/8"}} {
+        neverTracer, neverRecorder := samplerTracer(sdktrace.ParentBased(sdktrace.NeverSample()))
+        tracedThroughDecorator(t, neverTracer, HandlerDecoratorConfig{}, trustedProxyList)
+
+        if 0 != len(neverRecorder.Ended()) {
+            t.Fatalf("%s: expected the sampler to decide over the client's sampled flag, got %d spans", name, len(neverRecorder.Ended()))
+        }
+
+        alwaysTracer, alwaysRecorder := samplerTracer(sdktrace.AlwaysSample())
+        tracedThroughDecorator(t, alwaysTracer, HandlerDecoratorConfig{}, trustedProxyList)
+
+        spans := alwaysRecorder.Ended()
+        if 1 != len(spans) || clientTraceId == spans[0].SpanContext().TraceID().String() || true == spans[0].Parent().IsValid() {
+            t.Fatalf("%s: expected a new root span under a trace id of its own, got %v", name, spans)
+        }
+    }
+}
+
+func TestHandlerDecorator_ATrustedPeerKeepsTheClientsTrace(t *testing.T) {
+    tracer, recorder := samplerTracer(sdktrace.ParentBased(sdktrace.NeverSample()))
+    tracedThroughDecorator(t, tracer, HandlerDecoratorConfig{}, []string{httptestPeerRange})
+
+    spans := recorder.Ended()
+    if 1 != len(spans) || clientTraceId != spans[0].SpanContext().TraceID().String() || "00f067aa0ba902b7" != spans[0].Parent().SpanID().String() {
+        t.Fatalf("expected the remote span as the parent of a sampled span, got %v", spans)
+    }
+}
+
+func TestHandlerDecorator_TheDoorBelievesEveryPeer(t *testing.T) {
+    tracer, recorder := samplerTracer(sdktrace.ParentBased(sdktrace.NeverSample()))
+    tracedThroughDecorator(t, tracer, HandlerDecoratorConfig{InboundTraceContextTrusted: true}, nil)
+
+    spans := recorder.Ended()
+    if 1 != len(spans) || clientTraceId != spans[0].SpanContext().TraceID().String() {
+        t.Fatalf("expected the door to keep the client's trace, got %v", spans)
+    }
+}

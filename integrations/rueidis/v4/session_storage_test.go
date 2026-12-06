@@ -279,6 +279,10 @@ func TestSessionStorage_AValuePastMaxValueBytesIsRefusedNamingTheField(t *testin
 
     saveErr := storage.Save(sessionStorageRuntime(), sessionStorageTestId, map[string]any{"blob": strings.Repeat("x", 1024)}, bound.Of(time.Hour))
     expectErrorNamingField(t, saveErr, "SessionStorageConfig.MaxValueBytes")
+
+    if false == exception.ChainIs(saveErr, session.ErrSessionValueTooLarge) {
+        t.Fatalf("expected the refusal to carry session.ErrSessionValueTooLarge, got %v", saveErr)
+    }
 }
 
 func TestSessionStorage_TouchHasNothingToMoveUnderAnUnlimitedTtlWithoutARoundTrip(t *testing.T) {
@@ -1256,7 +1260,7 @@ func TestSessionStorage_PassesTheStorageConformanceTable(t *testing.T) {
         t,
         func(t *testing.T, options storagetest.FactoryOptions) storagetest.Harness {
             prefix := liveSessionPrefix(t, client)
-            storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxSessions: options.MaxSessions})
+            storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxSessions: options.MaxSessions, MaxValueBytes: options.MaxValueBytes})
             t.Cleanup(func() { _ = storage.CloseWithContext(context.Background()) })
 
             return storagetest.Harness{

@@ -35,6 +35,9 @@ var ErrSessionAbsoluteLifetimeReached = errors.New("session reached its absolute
 /* ErrStorageFull is the cause a storage's Save carries, marked with exception.MarkInfrastructureFailure, when the storage holds its MaxSessions and the id is new: the store cannot take the session now and can later. */
 var ErrStorageFull = errors.New("session storage is full")
 
+/* ErrSessionValueTooLarge is the cause a storage's Save carries when the session's encoded values pass its MaxValueBytes; a refusal, never marked an infrastructure failure. */
+var ErrSessionValueTooLarge = errors.New("the session value is past its size bound")
+
 /* ErrStorageClosed is the cause every door of a closed storage carries. */
 var ErrStorageClosed = errors.New("session storage is closed")
 

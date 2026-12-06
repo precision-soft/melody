@@ -22,7 +22,6 @@ func TestBuilder_RefusesAFirewallNoDeclaredAccessControlReaches(t *testing.T) {
         global   *security.AccessControl
         override FirewallOverride
     }{
-        "overrideOnly":    {global: globalAccessControl, override: FirewallOverride{MergeStrategy: AccessControlMergeOverrideOnly}},
         "notInherited":    {global: globalAccessControl, override: FirewallOverride{GlobalAccessControlDisabled: true}},
         "nothingDeclared": {override: FirewallOverride{}},
         "globalFirst":     {override: FirewallOverride{MergeStrategy: AccessControlMergeGlobalFirst}},
@@ -46,9 +45,9 @@ func TestBuilder_AdmitsAFirewallADeclaredAccessControlReaches(t *testing.T) {
     builder.SetGlobal(GlobalConfig{AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_GLOBAL"}})}), AccessDecisionManager: roleDecisionManager()})
 
     builder.AddFirewall("openOnPurpose", security.NewPathPrefixMatcher("/three"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: openAccessControl()}})
-    builder.AddFirewall("overrideOnlyOpen", security.NewPathPrefixMatcher("/six"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{MergeStrategy: AccessControlMergeOverrideOnly, AccessControl: openAccessControl()}})
+    builder.AddFirewall("disabledAndOpen", security.NewPathPrefixMatcher("/six"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{GlobalAccessControlDisabled: true, MergeStrategy: AccessControlMergeGlobalFirst, AccessControl: openAccessControl()}})
     builder.AddFirewall("inherits", security.NewPathPrefixMatcher("/four"), &anonymousTokenSource{}, FirewallConfig{})
-    builder.AddFirewall("declaresItsOwn", security.NewPathPrefixMatcher("/five"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{MergeStrategy: AccessControlMergeOverrideOnly, AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/five", accesscontrol.RuleConfig{Attributes: []string{"ROLE_LOCAL"}}), accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_LOCAL"}})}), AccessDecisionManager: roleDecisionManager()}})
+    builder.AddFirewall("declaresItsOwn", security.NewPathPrefixMatcher("/five"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/five", accesscontrol.RuleConfig{Attributes: []string{"ROLE_LOCAL"}}), accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_LOCAL"}})}), AccessDecisionManager: roleDecisionManager()}})
 
     if compiled := builder.BuildAndCompile(); 4 != len(compiled.Firewalls()) {
         t.Fatalf("expected the four firewalls compiled, got %d", len(compiled.Firewalls()))
@@ -147,7 +146,7 @@ func TestBuilder_JudgesARuleAttributeNoRoleVoterSupports(t *testing.T) {
         firewallConfig := FirewallConfig{}
         if true == testCase.override {
             builder.SetGlobal(GlobalConfig{AccessControl: openAccessControl(), RoleHierarchy: testCase.hierarchy, AccessDecisionManager: roleDecisionManager()})
-            firewallConfig.Override = FirewallOverride{MergeStrategy: AccessControlMergeOverrideOnly, AccessControl: rules(testCase.attribute), AccessDecisionManager: testCase.manager}
+            firewallConfig.Override = FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: rules(testCase.attribute), AccessDecisionManager: testCase.manager}
         } else {
             builder.SetGlobal(GlobalConfig{AccessControl: rules(testCase.attribute), RoleHierarchy: testCase.hierarchy, AccessDecisionManager: testCase.manager})
         }

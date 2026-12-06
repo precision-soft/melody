@@ -52,7 +52,7 @@ e2e_require_dev_service
 
 # the number of checks a complete run executes, asserted by finish_checks at the end: deleting a check block
 # otherwise still ends green, with the run doing less
-EXPECTED_CHECK_COUNT_INTEGER=206
+EXPECTED_CHECK_COUNT_INTEGER=207
 readonly EXPECTED_CHECK_COUNT_INTEGER
 
 V4_EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 4)"
@@ -3352,9 +3352,12 @@ V4_TRACE_SERVED_STRING="$(new_trace_id)"
 V4_TRACE_FLUSHED_STRING="$(new_trace_id)"
 V4_TRACE_KILLED_STRING="$(new_trace_id)"
 V4_TRACE_ROUTE_STRING="$(new_trace_id)"
+V4_TRACE_EDGE_STRING="$(new_trace_id)"
 V4_TRACE_SINCE_STRING="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "wget -q -O /dev/null --header='traceparent: 00-${V4_TRACE_SERVED_STRING}-00f067aa0ba902b7-01' \"\${EXAMPLE_V4_BASE_URL}/health\" 2>/dev/null
+    wget -q -O /dev/null --header='Host: v4-example.melody.localhost.precision-soft.com' --header='traceparent: 00-${V4_TRACE_EDGE_STRING}-00f067aa0ba902b7-01' \"\${EXAMPLE_LOAD_BALANCER_URL}/health\" 2>/dev/null
+    echo \"trace_edge_exit=\$?\"
 ${EXAMPLE_SIGN_IN_SNIPPET}
     wget -q -O /dev/null --header=\"\${SESSION_COOKIE_HEADER}\" --header='traceparent: 00-${V4_TRACE_ROUTE_STRING}-00f067aa0ba902b7-01' \"\${EXAMPLE_V4_BASE_URL}/ro/catalogue/\" 2>/dev/null
 ${EXAMPLE_SIGN_OUT_SNIPPET}
@@ -3403,6 +3406,14 @@ if [[ "1" == "$(trace_seen "${V4_TRACE_SERVED_STRING}")" ]] && grep -q 'service.
     check_pass "a request carrying a trace context reached the collector as one span under that trace id, from the melody.example service"
 else
     check_fail "the served request's span did not reach the collector (trace ${V4_TRACE_SERVED_STRING} seen $(trace_seen "${V4_TRACE_SERVED_STRING}") times)"
+fi
+
+# the balancer is a trusted proxy that clears the client's trace headers, so a trace a client sends through it is not
+# kept, while the direct peer above, a trusted address the client does not pass through, keeps its own
+if grep -qx 'trace_edge_exit=0' <<<"${V4_TRACE_OUTPUT_STRING}" && [[ "0" == "$(trace_seen "${V4_TRACE_EDGE_STRING}")" ]]; then
+    check_pass "a client's trace context sent through the balancer is not kept: the balancer clears it, and the request starts a trace of its own"
+else
+    check_fail "a client's trace context passed the balancer ($(printf '%s' "${V4_TRACE_OUTPUT_STRING}" | grep -o '^trace_edge_exit=[0-9]*'); trace ${V4_TRACE_EDGE_STRING} seen $(trace_seen "${V4_TRACE_EDGE_STRING}") times)"
 fi
 
 if grep -qx 'trace_ready_INT=1' <<<"${V4_TRACE_OUTPUT_STRING}" && grep -qx 'trace_exit_INT=0' <<<"${V4_TRACE_OUTPUT_STRING}" \

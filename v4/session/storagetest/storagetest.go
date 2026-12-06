@@ -7,6 +7,7 @@ import (
     "errors"
     "fmt"
     "slices"
+    "strings"
     "testing"
     "time"
 
@@ -35,6 +36,9 @@ type Harness struct {
 type FactoryOptions struct {
     /* MaxSessions is the cap the row needs; absent is the implementation's default. */
     MaxSessions bound.Count
+
+    /* MaxValueBytes is the size bound of one session's encoded values the row needs; absent is the implementation's default. */
+    MaxValueBytes bound.Count
 }
 
 /* Factory builds one Harness per row, on the row's own t. */
@@ -47,6 +51,9 @@ type Config struct {
 
     /* MaxSessionsUnsupported leaves out the rows of a full storage, for a storage with no cap. */
     MaxSessionsUnsupported bool
+
+    /* MaxValueBytesUnsupported leaves out the row of a session past its size bound: for a storage that never encodes its values, or an application's own storage that keeps no size cap, which says why beside the flag. A storage that encodes its values bounds one session and runs the row. */
+    MaxValueBytesUnsupported bool
 }
 
 /* Run runs the conformance table of sessioncontract.Storage, one subtest per row, each on a fresh Harness. A storage of an application's own passes it before it is registered under session.ServiceSessionStorage. */
@@ -62,6 +69,10 @@ func Run(t *testing.T, factory Factory, config Config) {
 
     for _, row := range conformanceRows() {
         if true == row.full && true == config.MaxSessionsUnsupported {
+            continue
+        }
+
+        if true == row.sized && true == config.MaxValueBytesUnsupported {
             continue
         }
 
@@ -108,9 +119,10 @@ func (instance *suite) sweptAndUnswept(t *testing.T, check func(t *testing.T, ha
 }
 
 type conformanceRow struct {
-    name string
-    full bool
-    run  func(t *testing.T, table *suite)
+    name  string
+    full  bool
+    sized bool
+    run   func(t *testing.T, table *suite)
 }
 
 const contractSessionId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -320,6 +332,7 @@ func conformanceRows() []conformanceRow {
         {name: "a second rotation hands the reserved place on to the id it names", full: true, run: rowASecondRotationHandsTheReservedPlaceOn},
         {name: "a delete of a reserved id frees its place", full: true, run: rowADeleteOfAReservedIdFreesItsPlace},
         {name: "a rotation of an entry without expiry reserves for the retention only", full: true, run: rowARotationOfAnEntryWithoutExpiryReservesForTheRetention},
+        {name: "a session past its size bound is refused and the stored one kept", sized: true, run: rowASessionPastItsSizeBoundIsRefused},
     }
 }
 
@@ -886,6 +899,29 @@ func rowAFullStorageRefusesANewId(t *testing.T, table *suite) {
 
     requireFull(t, storage, "fifth")
     requireHeld(t, storage, map[string]bool{"third": true, "fourth": true, "lapsing": false})
+}
+
+func rowASessionPastItsSizeBoundIsRefused(t *testing.T, table *suite) {
+    storage := table.fresh(t, FactoryOptions{MaxValueBytes: bound.Of(1024)}).Storage
+
+    storeValues(t, storage, "sized", map[string]any{"value": strings.Repeat("a", 512)}, bound.Of(time.Hour))
+
+    saveErr := storage.Save(liveRuntime(), idOf("sized"), map[string]any{"value": strings.Repeat("b", 1024)}, bound.Of(time.Hour))
+    if false == exception.ChainIs(saveErr, session.ErrSessionValueTooLarge) || true == exception.IsInfrastructureFailure(saveErr) {
+        t.Fatalf("expected the save refused with session.ErrSessionValueTooLarge, unmarked, got %v", saveErr)
+    }
+
+    newErr := storage.Save(liveRuntime(), idOf("new"), map[string]any{"value": strings.Repeat("c", 1024)}, bound.Of(time.Hour))
+    if false == exception.ChainIs(newErr, session.ErrSessionValueTooLarge) {
+        t.Fatalf("expected a new id past the bound refused with session.ErrSessionValueTooLarge, got %v", newErr)
+    }
+
+    requireHeld(t, storage, map[string]bool{"sized": true, "new": false})
+
+    values, _, loadErr := storage.Load(liveRuntime(), idOf("sized"))
+    if nil != loadErr || strings.Repeat("a", 512) != values["value"] {
+        t.Fatalf("expected the stored session kept as it was, got %v %v", values, loadErr)
+    }
 }
 
 func rowASaveOfAStoredIdMovesItsExpiry(t *testing.T, table *suite) {

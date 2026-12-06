@@ -160,7 +160,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         }),
         melodysecurityconfig.FirewallConfig{
             Override: melodysecurityconfig.FirewallOverride{
-                MergeStrategy: melodysecurityconfig.AccessControlMergeOverrideOnly,
+                GlobalAccessControlDisabled: true,
                 AccessControl: melodysecurity.NewAccessControl([]melodysecurity.AccessControlRule{
                     melodyaccesscontrol.NewSegmentPrefixRule(route.InternalPrefix, melodyaccesscontrol.RuleConfig{
                         Attributes: []string{internalCallerRole},

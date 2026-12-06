@@ -17,13 +17,16 @@ import (
 /* DefaultSwitchUserHeaderName is the request header that names the user to impersonate unless a source overrides it. */
 const DefaultSwitchUserHeaderName = "X-Switch-User"
 
-/* ImpersonationTokenSourceConfig configures the switch-user decorator NewImpersonationTokenSource builds over its inner source and user resolver. The inner source resolves the real (admin) token first; when the switch header is present, the admin is authenticated and holds SwitchRole, the users resolver resolves the target identity and the result impersonates it. An absent header, an anonymous admin or an admin without SwitchRole leaves the admin's own token untouched; a target that does not resolve, resolves unauthenticated or fails the resolver answers the anonymous token. */
+/* ImpersonationTokenSourceConfig configures the switch-user decorator NewImpersonationTokenSource builds over its inner source and user resolver. The inner source resolves the real (admin) token first; when the switch header is present, the admin is authenticated and holds SwitchRole, the users resolver resolves the target identity and the result impersonates it. An absent header, an anonymous admin or an admin without SwitchRole leaves the admin's own token untouched; a target that does not resolve, resolves unauthenticated, fails the resolver or itself holds SwitchRole answers the anonymous token. */
 type ImpersonationTokenSourceConfig struct {
     /* HeaderName overrides the switch-user header; defaults to DefaultSwitchUserHeaderName. */
     HeaderName string
 
-    /* SwitchRole is the role the admin must hold to be allowed to switch; defaults to contract.RoleAllowedToSwitch. The role reaches every identity the users resolver answers, an administrator's included, so a ceiling on whom a holder may become belongs in the resolver: it refuses the identities this admin may not take on. */
+    /* SwitchRole is the role the admin must hold to be allowed to switch; defaults to contract.RoleAllowedToSwitch. A target holding it, read through the same hierarchy, is refused unless SwitchHolderTargetAdmitted; any other ceiling on whom a holder may become belongs in the resolver, which refuses the identities this admin may not take on. */
     SwitchRole string
+
+    /* SwitchHolderTargetAdmitted lets a holder of SwitchRole become an identity that holds it too; Go only, for a deployment whose resolver judges every target itself. */
+    SwitchHolderTargetAdmitted bool
 
     /* RoleMode selects whose roles the impersonation token authorizes with: RoleModeImpersonated (the default) takes on the target's roles for their full context, RoleModeImpersonator keeps the admin's own rights. The impersonator stays auditable and propagates between services in either mode. */
     RoleMode ImpersonationRoleMode
@@ -66,23 +69,25 @@ func NewImpersonationTokenSource(inner securitycontract.TokenSource, users secur
     }
 
     return &ImpersonationTokenSource{
-        inner:         inner,
-        users:         users,
-        headerName:    headerName,
-        switchRole:    switchRole,
-        roleMode:      config.RoleMode,
-        roleHierarchy: config.RoleHierarchy,
+        inner:                      inner,
+        users:                      users,
+        headerName:                 headerName,
+        switchRole:                 switchRole,
+        switchHolderTargetAdmitted: config.SwitchHolderTargetAdmitted,
+        roleMode:                   config.RoleMode,
+        roleHierarchy:              config.RoleHierarchy,
     }
 }
 
 type ImpersonationTokenSource struct {
-    inner          securitycontract.TokenSource
-    users          securitycontract.ImpersonatedUserResolver
-    headerName     string
-    switchRole     string
-    roleMode       ImpersonationRoleMode
-    roleHierarchy  *RoleHierarchy
-    boundHierarchy atomic.Pointer[boundRoleHierarchy]
+    inner                      securitycontract.TokenSource
+    users                      securitycontract.ImpersonatedUserResolver
+    headerName                 string
+    switchRole                 string
+    switchHolderTargetAdmitted bool
+    roleMode                   ImpersonationRoleMode
+    roleHierarchy              *RoleHierarchy
+    boundHierarchy             atomic.Pointer[boundRoleHierarchy]
 }
 
 /* boundRoleHierarchy is what the first firewall holding the source handed it; hierarchy is nil when that firewall has none */
@@ -211,6 +216,13 @@ func (instance *ImpersonationTokenSource) Resolve(
 
     if true == exception.IsNil(impersonatedToken) || false == impersonatedToken.IsAuthenticated() {
         instance.logDenied(runtimeInstance, "impersonated user is unknown or not authenticated", target)
+
+        return NewAnonymousToken(), nil
+    }
+
+    /* a switch into another holder of the role would chain to every account that holder reaches */
+    if false == instance.switchHolderTargetAdmitted && true == hasRole(instance.expandSwitchRoles(impersonatedToken.Roles()), instance.switchRole) {
+        instance.logDenied(runtimeInstance, "impersonated user holds the switch role", target)
 
         return NewAnonymousToken(), nil
     }

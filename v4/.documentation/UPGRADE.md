@@ -34,6 +34,38 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Opentelemetry: an inbound trace context is believed from a trusted proxy only
+
+**What changed.** The handler decorator and the tracing middleware of `integrations/opentelemetry/v4` extract the caller's `traceparent` only when the direct peer is a proxy the kernel's `KernelConfig.ForwardedHeadersPolicy` trusts, the list the forwarded headers are believed from, read through [`http.RequestFromTrustedProxy`](../http/request.go). A request from any other peer starts a new trace, and the parent-based sampler decides it by `otlp.Config.Sampling`, where the client's sampled flag decided. A trusted proxy passes on what the client sent, so the trusted edge strips or overwrites the client's `traceparent`, `tracestate` and `baggage`, as it overwrites `X-Forwarded-Proto`. The application publishes the kernel's policy ahead of every handler decorator; a decorator wrapped around a kernel by hand sees none and trusts no peer. `InboundTraceContextTrusted`, on `HandlerDecoratorConfig`, `TracingMiddlewareConfig` and `otlp.ModuleConfig`, is the Go-only door that believes every peer.
+
+**Symptom.** Behind a proxy the kernel does not trust, or with no trusted proxy list, each service's spans start a trace of their own: a distributed trace breaks at this service, and a request the caller sampled may not be.
+
+**Remedy.** List the real proxies in `ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: ...}`, and have each clear or overwrite the client's `traceparent`, `tracestate` and `baggage`. A mesh whose callers reach the service directly, with no proxy list, sets `InboundTraceContextTrusted: true` on the middleware, or on `otlp.ModuleConfig`, which builds it, and on the handler decorator too when one is installed: the middleware takes the decorator's span as its parent and extracts nothing under it.
+
+### Session: the file storage refuses a session past 1 MiB
+
+**What changed.** [`FileStorage`](../session/file_storage.go) bounds one session's values, as [`EncodeValues`](../session/value_codec.go) writes them, at `FileStorageConfig.MaxValueBytes`: 1 MiB when left out, at least 1 KiB, `bound.UnlimitedCount()` admitted. A larger `Save` is refused before anything is written, naming the field, its cause [`session.ErrSessionValueTooLarge`](../session/manager.go), unmarked, and the stored session stays as it was; the redis storage's refusal carries the same cause. The in-memory storage never encodes its values and keeps no such bound.
+
+**Symptom.** A request whose session holds more than 1 MiB answers `500` and its changes to the session are not kept. The conformance test of an application's own storage fails on the row of a session past its size bound.
+
+**Remedy.** Keep large values out of the session, in a store of their own keyed by the session; or set `MaxValueBytes` to the size the deployment needs, `bound.UnlimitedCount()` for none. An application's own storage meets a new conformance row, a session past its size bound, which [`storagetest.Run`](../session/storagetest/storagetest.go) runs by default with `FactoryOptions.MaxValueBytes`: the storage enforces a cap and refuses with `session.ErrSessionValueTooLarge`, or sets `storagetest.Config.MaxValueBytesUnsupported` with the reason it keeps none.
+
+### Security: a switch into another holder of the switch role is refused
+
+**What changed.** [`ImpersonationTokenSource`](../security/impersonation_token_source.go) refuses a switch whose target holds `ImpersonationTokenSourceConfig.SwitchRole` (`ROLE_ALLOWED_TO_SWITCH` by default), read through the same hierarchy as the caller's, under either role mode. The refusal answers the anonymous token and journals "switch-user denied", as an unknown target does. `SwitchHolderTargetAdmitted: true` is the Go-only door.
+
+**Symptom.** An operator switching into an account that itself may switch, another administrator most often, is answered as anonymous: `401` on a protected route, where it took the account on.
+
+**Remedy.** Keep the refusal: a holder that becomes another holder reaches every account the second one reaches. A deployment whose resolver already judges every target sets `SwitchHolderTargetAdmitted: true`.
+
+### Security: `AccessControlMergeOverrideOnly` is removed
+
+**What changed.** The merge strategy `overrideOnly` dropped a firewall's global access rules exactly as `FirewallOverride.GlobalAccessControlDisabled` does; the value is removed, and [`AddFirewall`](../security/config/security_module.go) refuses the string `"overrideOnly"` in `FirewallOverride.MergeStrategy`, naming `FirewallConfig.Override.MergeStrategy` and the field that replaces it. `MergeStrategy` keeps `localFirst`, the default, and `globalFirst`, which only order the rules the deployment wrote.
+
+**Symptom.** A firewall written with `AccessControlMergeOverrideOnly` no longer compiles; one that spells the string panics at `AddFirewall` with "the security access control merge strategy overrideOnly is retired; set FirewallConfig.Override.GlobalAccessControlDisabled".
+
+**Remedy.** Replace `MergeStrategy: AccessControlMergeOverrideOnly` with `GlobalAccessControlDisabled: true`; the firewall's own `AccessControl` stays required.
+
 ### Security: the login door's limiter keys on the client the kernel's trusted proxy attests
 
 **What changed.** The login door's limiter, `LoginConfig.Limiter` with a `LimiterConfig` naming neither a `KeyExtractor` nor a `ClientIpResolver`, keys on [`middleware.KernelAttestedClientIp`](../http/middleware/client_ip.go), the client the serving kernel's `KernelConfig.ForwardedHeadersPolicy` attests, where it keyed on the direct peer. A policy that trusts no forwarded header, the default, keys as before. Every limiter an application builds (`RateLimitMiddleware`, `RegisterRateLimitRequestListener`, `SimpleRateLimit`, `IpRateLimit`, the address fallback of `UserRateLimit`) keeps the direct peer or its own resolver.
@@ -3018,7 +3050,7 @@ verified against, and refuses a `Totp` outside its ranges at construction.
 
 ### Security: a firewall no declared access control reaches is refused
 
-**What changed.** `BuildAndCompile` refuses a firewall that neither declares an access control nor inherits one: under `AccessControlMergeOverrideOnly` or `GlobalAccessControlDisabled` without `FirewallOverride.AccessControl`, and under the default merge when no global access control is declared either. The refusal names the firewall and `FirewallConfig.Override.AccessControl`; [`Compile`](../security/config/compile.go) answers it as its error. The third major compiled an empty control for the first two, named them in the `security.firewallAccessControlEmpty` boot warning, which is removed, and compiled the third in silence; all three authorized every path they claimed for every token.
+**What changed.** `BuildAndCompile` refuses a firewall that neither declares an access control nor inherits one: with `GlobalAccessControlDisabled` without `FirewallOverride.AccessControl` (the third major's `AccessControlMergeOverrideOnly` too, removed since), and under the default merge when no global access control is declared either. The refusal names the firewall and `FirewallConfig.Override.AccessControl`; [`Compile`](../security/config/compile.go) answers it as its error. The third major compiled an empty control for the first two, named them in the `security.firewallAccessControlEmpty` boot warning, which is removed, and compiled the third in silence; all three authorized every path they claimed for every token.
 
 **Symptom.** The boot panics with "security firewall declares no access control and inherits none, so it would authorize every path it claims for every token", naming the firewall.
 

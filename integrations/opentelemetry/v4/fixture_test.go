@@ -11,6 +11,9 @@ import (
 
     sdkmetric "go.opentelemetry.io/otel/sdk/metric"
     "go.opentelemetry.io/otel/sdk/metric/metricdata"
+    sdktrace "go.opentelemetry.io/otel/sdk/trace"
+    "go.opentelemetry.io/otel/sdk/trace/tracetest"
+    "go.opentelemetry.io/otel/trace"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -99,4 +102,41 @@ func instrumentNames(t *testing.T, reader *sdkmetric.ManualReader) []string {
     }
 
     return names
+}
+
+const clientTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+const clientTraceId = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+/* the peer of httptest.NewRequest is 192.0.2.1 */
+const httptestPeerRange = "192.0.2.0/24"
+
+func inboundTraceKernel(trustedProxyList []string) *melodyhttp.Kernel {
+    return melodyhttp.NewKernel(melodyhttp.NewRouter(), melodyhttp.KernelConfig{
+        ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: trustedProxyList},
+    })
+}
+
+/* a nil trustedProxyList hands the request on as no kernel served it */
+func clientTraceRequest(trustedProxyList []string) *nethttp.Request {
+    request := httptest.NewRequest(nethttp.MethodGet, "/orders/42", nil)
+    request.Header.Set("traceparent", clientTraceparent)
+
+    if nil == trustedProxyList {
+        return request
+    }
+
+    var published *nethttp.Request
+    inboundTraceKernel(trustedProxyList).PublishForwardedHeadersPolicy(nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, inner *nethttp.Request) {
+        published = inner
+    })).ServeHTTP(httptest.NewRecorder(), request)
+
+    return published
+}
+
+/* samplerTracer records only what its sampler keeps: ParentBased(NeverSample) records a span under a sampled remote parent and none else */
+func samplerTracer(sampler sdktrace.Sampler) (trace.Tracer, *tracetest.SpanRecorder) {
+    recorder := tracetest.NewSpanRecorder()
+
+    return sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler), sdktrace.WithSpanProcessor(recorder)).Tracer("melody-test"), recorder
 }

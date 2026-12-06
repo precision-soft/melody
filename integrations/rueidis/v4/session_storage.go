@@ -432,7 +432,7 @@ type SessionStorageConfig struct {
     /* KeyPrefix is used verbatim; empty is {<namespace>:session}: under the connection's namespace, its hash tag keeping every key of the storage in one cluster slot. On a cluster client a prefix without a hash tag is refused at the first call. */
     KeyPrefix string
 
-    /* MaxValueBytes bounds one session's encoded values: 1 MiB by default, at least 1 KiB, unlimited admitted. */
+    /* MaxValueBytes bounds one session's encoded values: 1 MiB by default, at least 1 KiB, unlimited admitted; a Save past it is refused with session.ErrSessionValueTooLarge. */
     MaxValueBytes bound.Count
 
     /* CallTimeout bounds the wait for a lazy dial and the round trip together: 1s by default, at least 1ms, unlimited refused. */
@@ -689,7 +689,7 @@ func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, 
                 "bytes":    len(encoded),
                 "maxBytes": instance.maxValueBytes,
             },
-            nil,
+            session.ErrSessionValueTooLarge,
         )
     }
 

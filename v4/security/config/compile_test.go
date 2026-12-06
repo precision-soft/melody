@@ -206,6 +206,12 @@ func TestCompile_DescribesTheFrameworksPathPrefixMatcher(t *testing.T) {
 func compileMergeStrategyFirewall(t *testing.T, mergeStrategy AccessControlMergeStrategy) *security.AccessControl {
     t.Helper()
 
+    return compileOverrideFirewall(t, FirewallOverride{MergeStrategy: mergeStrategy})
+}
+
+func compileOverrideFirewall(t *testing.T, override FirewallOverride) *security.AccessControl {
+    t.Helper()
+
     builder := NewBuilder()
 
     builder.SetGlobal(
@@ -225,7 +231,8 @@ func compileMergeStrategyFirewall(t *testing.T, mergeStrategy AccessControlMerge
         &anonymousTokenSource{},
         FirewallConfig{
             Override: FirewallOverride{
-                MergeStrategy: mergeStrategy,
+                GlobalAccessControlDisabled: override.GlobalAccessControlDisabled,
+                MergeStrategy:               override.MergeStrategy,
                 AccessControl: security.NewAccessControl([]security.AccessControlRule{
                     accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_LOCAL"}}),
                     accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
@@ -265,11 +272,13 @@ func TestCompile_TheGlobalFirstStrategyPutsTheGlobalRulesAheadOfTheFirewalls(t *
     assertMergedAccessControlAnswers(t, accessControl, "/reports", "ROLE_GLOBAL")
 }
 
-func TestCompile_TheOverrideOnlyStrategyIgnoresTheGlobalRules(t *testing.T) {
-    accessControl := compileMergeStrategyFirewall(t, AccessControlMergeOverrideOnly)
+func TestCompile_GlobalAccessControlDisabledIgnoresTheGlobalRulesUnderEveryStrategy(t *testing.T) {
+    for _, mergeStrategy := range []AccessControlMergeStrategy{"", AccessControlMergeLocalFirst, AccessControlMergeGlobalFirst} {
+        accessControl := compileOverrideFirewall(t, FirewallOverride{GlobalAccessControlDisabled: true, MergeStrategy: mergeStrategy})
 
-    assertMergedAccessControlAnswers(t, accessControl, "/admin", "ROLE_LOCAL")
-    assertMergedAccessControlAnswers(t, accessControl, "/reports", securitycontract.AttributePublicAccess)
+        assertMergedAccessControlAnswers(t, accessControl, "/admin", "ROLE_LOCAL")
+        assertMergedAccessControlAnswers(t, accessControl, "/reports", securitycontract.AttributePublicAccess)
+    }
 }
 
 func impersonationSourceForCompile(hierarchy *security.RoleHierarchy) *security.ImpersonationTokenSource {
@@ -565,7 +574,7 @@ func TestCompile_RefusesAProtectedRuleNoDecisionManagerReaches(t *testing.T) {
     }{
         "its own rule":       {override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
         "an inherited rule":  {global: GlobalConfig{AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
-        "override-only rule": {global: GlobalConfig{AccessControl: openAccessControl()}, override: FirewallOverride{MergeStrategy: AccessControlMergeOverrideOnly, AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
+        "a disabled global":  {global: GlobalConfig{AccessControl: openAccessControl()}, override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
     } {
         _, compileErr := Compile(Configuration{
             global:    declaration.global,
@@ -832,7 +841,7 @@ func TestCompile_RefusesAnAccessControlWithoutAFallbackRule(t *testing.T) {
             field:         "FirewallConfig.Override.AccessControl",
         },
         "the global beside firewalls that hold their own": {
-            configuration: Configuration{global: GlobalConfig{AccessControl: withoutFallback, AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/admin"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{MergeStrategy: AccessControlMergeOverrideOnly, AccessControl: openAccessControl()}}}}},
+            configuration: Configuration{global: GlobalConfig{AccessControl: withoutFallback, AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/admin"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: openAccessControl()}}}}},
             firewallName:  nil,
             field:         "GlobalConfig.AccessControl",
         },

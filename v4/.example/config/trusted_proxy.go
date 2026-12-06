@@ -19,7 +19,7 @@ import (
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* exampleForwardedHeadersPolicy is the list the kernel believes a forwarded scheme from, and the default client list of the login door's limiter, which the example overrides; the scheme decides whether the session cookie is marked Secure behind a proxy that terminates tls. It is a static list of the private ranges and loopback, read at boot, where the rate limit's key goes through trustedProxyResolver, which trusts the balancer alone by name: a peer that forges X-Forwarded-Proto marks only its own cookie Secure, so the scheme can take the wide list a restarted balancer keeps matching, while a forged client address would choose whose budget a request spends and takes the narrow one. */
+/* exampleForwardedHeadersPolicy is the list the kernel believes a forwarded scheme and a trace context from (the balancer clears the client's trace headers, .dev/docker/load-balancer/vhost.conf), and the default client list of the login door's limiter, which the example overrides; the scheme decides whether the session cookie is marked Secure behind a proxy that terminates tls. It is a static list of the private ranges and loopback, read at boot, where the rate limit's key goes through trustedProxyResolver, which trusts the balancer alone by name: a peer that forges X-Forwarded-Proto marks only its own cookie Secure, so the scheme can take the wide list a restarted balancer keeps matching, while a forged client address would choose whose budget a request spends and takes the narrow one. */
 func exampleForwardedHeadersPolicy() melodyhttpcontract.ForwardedHeadersPolicy {
     return melodyhttpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,

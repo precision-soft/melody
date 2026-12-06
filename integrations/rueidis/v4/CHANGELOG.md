@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `session_storage.go`: a `Save` past `SessionStorageConfig.MaxValueBytes` carries `session.ErrSessionValueTooLarge` as its cause, the file storage's too, and passes the conformance row of a session past its size bound.
 - the typed-nil checks read `exception.IsNil` of the framework in place of the module's own copy; the behaviour is unchanged.
 - `session_storage.go`: **Behavioural change**: the session storage marks an error through `exception.MarkInfrastructureFailure` by the lock's rule, where it marked every error: a `WRONGTYPE` or other deterministic reply, an unreadable reply, the process's own closed connection and the caller's cancellation are unmarked; the framework's session manager hands the mark on as the storage gave it, so a deterministic refusal answers 500 at request level. See the framework's `UPGRADE.md`.
 - `lock.go`: **Behavioural change**: a lock's `Acquire`, `Release` and `Refresh` mark a store that could not answer through `exception.MarkInfrastructureFailure` (a dial or network failure, the call timeout, a `LOADING`, `CLUSTERDOWN`, `TRYAGAIN`, `READONLY` or `MASTERDOWN` reply), any other reply, an unreadable one, the process's own closed connection and the caller's cancellation or deadline left unmarked, so the outbox relay's `LockerFailureOpen` reads the outage and a request meeting one is answered 503. See the framework's `UPGRADE.md`.

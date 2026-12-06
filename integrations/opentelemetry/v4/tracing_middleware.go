@@ -12,12 +12,16 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* TracingMiddlewareConfig configures NewTracingMiddleware; Propagator extracts the caller's trace context, W3C TraceContext when left out. */
+/* TracingMiddlewareConfig configures NewTracingMiddleware; Propagator extracts the caller's trace context, W3C TraceContext when left out, from a direct peer the serving kernel's ForwardedHeadersPolicy trusts only, melodyhttp.RequestFromTrustedProxy; any other request starts a new trace the sampler decides; the trusted edge strips or overwrites the client's traceparent, tracestate and baggage. */
 type TracingMiddlewareConfig struct {
     Propagator propagation.TextMapPropagator
+
+    /* InboundTraceContextTrusted extracts the trace context of every peer, so a client chooses its trace id and its sampled flag; Go only, for a mesh that keeps no trusted proxy list. */
+    InboundTraceContextTrusted bool
 }
 
 /* NewTracingMiddleware builds the middleware that opens a server span per handled request; a nil tracer is refused. */
@@ -37,7 +41,7 @@ func NewTracingMiddleware(tracer trace.Tracer, config TracingMiddlewareConfig) (
 
             /* a span already in the context, the lifecycle span of the handler decorator, is the parent; extracting the headers over it would put the remote span in its place and make the two siblings */
             parentContext := runtimeInstance.Context()
-            if false == trace.SpanContextFromContext(parentContext).IsValid() {
+            if false == trace.SpanContextFromContext(parentContext).IsValid() && (true == config.InboundTraceContextTrusted || true == melodyhttp.RequestFromTrustedProxy(httpRequest)) {
                 parentContext = propagator.Extract(parentContext, propagation.HeaderCarrier(httpRequest.Header))
             }
 

@@ -45,6 +45,9 @@ type FileStorageConfig struct {
     /* MaxSessions bounds the sessions held at once: 100,000 when left out, at least 1, unlimited admitted; at the ceiling a new id is refused. */
     MaxSessions bound.Count
 
+    /* MaxValueBytes bounds one session's values as EncodeValues writes them: 1 MiB when left out, at least 1 KiB, unlimited admitted; a Save past it is refused with ErrSessionValueTooLarge. */
+    MaxValueBytes bound.Count
+
     /* Clock is where every expiry instant is read; nil is the system clock, and the file persists the wall reading. */
     Clock clockcontract.Clock
 
@@ -109,6 +112,15 @@ func resolveSessionFileModes(config FileStorageConfig) (sessionFileModes, error)
     return sessionFileModes{file: fileMode, directory: directoryMode}, nil
 }
 
+const defaultFileStorageMaxValueBytes = 1 << 20
+
+var fileStorageMaxValueBytesRule = bound.Rule[int]{
+    Name:              "FileStorageConfig.MaxValueBytes",
+    Default:           defaultFileStorageMaxValueBytes,
+    Minimum:           1024,
+    UnlimitedAdmitted: true,
+}
+
 var fileStorageMaxSessionsRule = bound.Rule[int]{
     Name:              "FileStorageConfig.MaxSessions",
     Default:           DefaultMaxSessions,
@@ -138,6 +150,11 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
     maxSessions, maxSessionsErr := bound.Resolve(config.MaxSessions, fileStorageMaxSessionsRule)
     if nil != maxSessionsErr {
         return nil, maxSessionsErr
+    }
+
+    maxValueBytes, maxValueBytesErr := bound.Resolve(config.MaxValueBytes, fileStorageMaxValueBytesRule)
+    if nil != maxValueBytesErr {
+        return nil, maxValueBytesErr
     }
 
     journalMaxBytes, journalMaxBytesErr := bound.Resolve(config.JournalMaxBytes, fileStorageJournalMaxBytesRule)
@@ -181,6 +198,7 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
     }
 
     storage.maxSessions = maxSessions
+    storage.maxValueBytes = maxValueBytes
     storage.logger = logger
     storage.earliestExpiry = storage.earliestExpiryLocked()
 
@@ -331,6 +349,7 @@ func newFileStorageFromFile(fileInstance *os.File, clockInstance clockcontract.C
 /* FileStorage is recommended for development only: values round-trip through JSON, so after a restart an int reads back float64. Every door honours its context on entry alone, and a write that began runs to its end. */
 type FileStorage struct {
     maxSessions    bound.Resolved[int]
+    maxValueBytes  bound.Resolved[int]
     earliestExpiry int64
     mutex    sync.Mutex
     path     string
@@ -432,6 +451,10 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
         return doneErr
     }
 
+    if valueErr := instance.refuseValuePastBound(data); nil != valueErr {
+        return valueErr
+    }
+
     expiresAt := int64(0)
     if 0 < expiry {
         expiresAt = saturatedExpiry(instance.clock.Now(), expiry)
@@ -519,6 +542,28 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     instance.reservation.release(sessionId)
 
     return nil
+}
+
+/* encoded under every bound, unlimited too, so a value that does not encode fails alike; the journal and the snapshot encode the entry inside documents of their own */
+func (instance *FileStorage) refuseValuePastBound(data map[string]any) error {
+    encoded, encodeErr := EncodeValues(data)
+    if nil != encodeErr {
+        return encodeErr
+    }
+
+    if true == instance.maxValueBytes.Unlimited || len(encoded) <= instance.maxValueBytes.Value {
+        return nil
+    }
+
+    return exception.NewError(
+        "the session value is past its size bound",
+        exceptioncontract.Context{
+            "field":    fileStorageMaxValueBytesRule.Name,
+            "bytes":    len(encoded),
+            "maxBytes": instance.maxValueBytes.Value,
+        },
+        ErrSessionValueTooLarge,
+    )
 }
 
 /* sweeps only once an entry can have lapsed, so a flood of refused saves does not walk the whole table each time */
