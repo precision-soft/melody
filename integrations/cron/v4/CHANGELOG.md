@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - the generator writes each destination through the framework's `atomicfile.Write` (a new file 0644, an existing one keeping its mode, the temporary files still `.melody-cron-*.tmp` for `--prune`), anchors its configured paths through `config.AnchorPath`, and the typed-nil checks read `exception.IsNil`; the behaviour is unchanged.
 - `generate_command.go`: the configured path is read through `Parameter.Text`, the framework's `Parameter.String` being removed.
 - `tick_dedup.go`: the dedup's default key prefix reads the namespace through the framework's `config.NamespaceFromRuntime`, `melody` when the run carries no configuration, as before.

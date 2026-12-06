@@ -34,6 +34,14 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Toolchain: the fourth major requires go 1.26
+
+**What changed.** Every module of the fourth major declares `go 1.26.0` in its `go.mod`: the core module, every `integrations/**/v4` module (`aws/s3/v4` and `bunorm/{migrate,mysql,pgsql}/v4` included), the example and the cron integration's example, where the third major's core module and integrations declare `go 1.25.0` and so did the fourth major's core module and every integration but opentelemetry. The floor lets the modules require the versions that fix the advisories filed against them: `golang.org/x/net` v0.62.0, `golang.org/x/crypto` v0.59.0 and `go.opentelemetry.io/otel` v1.47.0, each of which declares go 1.26 itself.
+
+**Symptom.** Built with Go 1.25 or earlier, the go command stops with an error that the melody module `requires go >= 1.26.0` under `GOTOOLCHAIN=local`, or, under the default `GOTOOLCHAIN=auto`, downloads a 1.26 toolchain first. Once the application requires v4, `go mod tidy` raises its own `go` line to `1.26.0`.
+
+**Remedy.** Build with Go 1.26 or later, and raise the application's `go` line to `1.26.0` in the same change that requires v4.
+
 ### Opentelemetry: an inbound trace context is believed from a trusted proxy only
 
 **What changed.** The handler decorator and the tracing middleware of `integrations/opentelemetry/v4` extract the caller's `traceparent` only when the direct peer is a proxy the kernel's `KernelConfig.ForwardedHeadersPolicy` trusts, the list the forwarded headers are believed from, read through [`http.RequestFromTrustedProxy`](../http/request.go). A request from any other peer starts a new trace, and the parent-based sampler decides it by `otlp.Config.Sampling`, where the client's sampled flag decided. A trusted proxy passes on what the client sent, so the trusted edge strips or overwrites the client's `traceparent`, `tracestate` and `baggage`, as it overwrites `X-Forwarded-Proto`. The application publishes the kernel's policy ahead of every handler decorator; a decorator wrapped around a kernel by hand sees none and trusts no peer. `InboundTraceContextTrusted`, on `HandlerDecoratorConfig`, `TracingMiddlewareConfig` and `otlp.ModuleConfig`, is the Go-only door that believes every peer.

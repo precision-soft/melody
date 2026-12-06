@@ -4,7 +4,7 @@
 
 # Melody
 
-[![Go >= 1.22 (v1/v2) · 1.25 (v3)](https://img.shields.io/badge/go-%3E%3D1.22%20(v1%2Fv2)%20%C2%B7%201.25%20(v3)-00ADD8)](https://go.dev/) [![Go Report Card](https://goreportcard.com/badge/github.com/precision-soft/melody)](https://goreportcard.com/report/github.com/precision-soft/melody) [![Go Reference](https://pkg.go.dev/badge/github.com/precision-soft/melody.svg)](https://pkg.go.dev/github.com/precision-soft/melody) [![License MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Go >= 1.22 (v1/v2) · 1.25 (v3) · 1.26 (v4)](https://img.shields.io/badge/go-%3E%3D1.22%20(v1%2Fv2)%20%C2%B7%201.25%20(v3)%20%C2%B7%201.26%20(v4)-00ADD8)](https://go.dev/) [![Go Report Card](https://goreportcard.com/badge/github.com/precision-soft/melody)](https://goreportcard.com/report/github.com/precision-soft/melody) [![Go Reference](https://pkg.go.dev/badge/github.com/precision-soft/melody.svg)](https://pkg.go.dev/github.com/precision-soft/melody) [![License MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Melody is a Go framework focused on building **HTTP applications and CLI commands** on top of the same runtime, container, configuration, logging, and validation infrastructure.
 

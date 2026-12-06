@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `go.mod`: requires `github.com/jackc/pgx/v5` v5.9.2, the first release no Go vulnerability advisory names, for the live tests that run the encrypt `Migrator` on pgx beside bun's `pgdriver`; no package of the module imports it. `golang.org/x/text` is v0.41.0 and `golang.org/x/sync` v0.22.0, the first `x/text` release no Go vulnerability advisory names, since pgx reaches it.
 - the typed-nil checks read `exception.IsNil` of the framework in place of the module's own copy; the behaviour is unchanged.
 - **Behavioural change** — `provider.go`: the database `Open` answers carries `*pgdialect.Dialect` itself, where a wrapper with the same default schema hid it from a type assertion. See `UPGRADE.md`.
@@ -51,4 +52,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - `go.mod`: `golang.org/x/crypto` v0.52.0 and `go.opentelemetry.io/otel` v1.41.0, past the versions the advisories name. None of them reached code this module calls.
-- `go.mod`: `golang.org/x/crypto` is raised from `v0.52.0` to `v0.55.0`, the version that fixes GO-2026-6303, and `go.opentelemetry.io/otel` with `otel/trace` from `v1.41.0` to `v1.42.0`, the one that fixes GO-2026-5158; GO-2026-6354, GO-2026-6355 and GO-2026-5932 (fixed in x/crypto `v0.56.0` and `v0.59.0`) and GO-2026-6974 and GO-2026-6975 (otel `v1.47.0`) need go 1.26, past the go 1.25.0 this module declares, and stay filed in the module-level vulnerability baseline.
+- `go.mod`: `golang.org/x/crypto` is raised from `v0.52.0` to `v0.59.0`, the first tagged version that fixes GO-2026-6303, GO-2026-5932, GO-2026-6354 and GO-2026-6355, and `go.opentelemetry.io/otel` with `otel/trace` from `v1.41.0` to `v1.47.0`, the one that fixes GO-2026-5158, GO-2026-6974 and GO-2026-6975; both versions require go 1.26, which the module now declares, and `golang.org/x/sys`, `golang.org/x/text` and `golang.org/x/sync` follow to `v0.50.0`, `v0.44.0` and `v0.25.0`, the versions they require. The module-level vulnerability baseline holds no row of this module.

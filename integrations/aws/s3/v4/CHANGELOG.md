@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - **Breaking** — `provider.go`, `README.md`: `EnsureBucketConfig` is `EnsureBucketOptions`, the struct `EnsureBucket` takes per call, a rename with no field and no behaviour changed.
 - **Breaking** — `storage.go`: `Storage.Stat(runtimeInstance, key, storagecontract.StatOptions)` and `Delete(runtimeInstance, key, storagecontract.DeleteOptions)` follow the core contract, the empty per-call structs.
 - **Breaking** — `service_resolver.go`: the exported `RegisterStorageService` and `ServiceRegistrar` are removed; `NewModule(ModuleConfig{Client, Bucket, Storage})` registers the storage, the module being the door.
@@ -46,4 +47,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `go.mod`: `golang.org/x/crypto` v0.52.0, `golang.org/x/net` v0.55.0 and `github.com/klauspost/compress` v1.18.7, past the versions the advisories name. None of them reached code this module calls.
 - `go.mod`: `golang.org/x/text` v0.41.0, the first release no Go vulnerability advisory names, which `minio-go` reaches through `golang.org/x/net/idna`.
-- `go.mod`: `github.com/klauspost/compress` is raised from `v1.18.7` to `v1.20.2`, the version that fixes GO-2026-6865, `golang.org/x/net` from `v0.55.0` to `v0.57.0`, the one that fixes GO-2026-5026 and GO-2026-5942, and `golang.org/x/crypto` from `v0.52.0` to `v0.55.0`, the one that fixes GO-2026-6303; the x/net advisories fixed in `v0.60.0` and `v0.62.0` and the x/crypto ones fixed in `v0.56.0` and `v0.59.0` need go 1.26, past the go 1.25.0 this module declares, and stay filed in the module-level vulnerability baseline.
+- `go.mod`: `github.com/klauspost/compress` is raised from `v1.18.7` to `v1.20.2`, the version that fixes GO-2026-6865, `golang.org/x/net` from `v0.55.0` to `v0.62.0`, the one that fixes GO-2026-5026, GO-2026-5942, GO-2026-6603, GO-2026-6610, GO-2026-6611, GO-2026-6612, GO-2026-6617, GO-2026-6860 and GO-2026-6866, and `golang.org/x/crypto` from `v0.52.0` to `v0.59.0`, the first tagged one that fixes GO-2026-6303, GO-2026-5932, GO-2026-6354 and GO-2026-6355; the x/net and x/crypto versions require go 1.26, which the module now declares, and `golang.org/x/sys` and `golang.org/x/text` follow to `v0.50.0` and `v0.44.0`, the versions they require. The module-level vulnerability baseline holds no row of this module.

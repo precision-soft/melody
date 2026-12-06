@@ -1,6 +1,6 @@
 module github.com/precision-soft/melody/integrations/aws/s3/v4
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/minio/minio-go/v7 v7.0.77
@@ -18,8 +18,8 @@ require (
 	github.com/minio/md5-simd v1.1.2 // indirect
 	github.com/rs/xid v1.6.0 // indirect
 	github.com/urfave/cli/v3 v3.6.1 // indirect
-	golang.org/x/crypto v0.55.0 // indirect
-	golang.org/x/net v0.57.0 // indirect
-	golang.org/x/sys v0.47.0 // indirect
-	golang.org/x/text v0.41.0 // indirect
+	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

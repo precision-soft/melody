@@ -1,6 +1,6 @@
 module github.com/precision-soft/melody/integrations/cron/v4
 
-go 1.25.0
+go 1.26.0
 
 require github.com/precision-soft/melody/v4 v4.0.0
 

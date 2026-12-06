@@ -14,7 +14,7 @@ The repository also contains a complete userland showcase under [`./.example/`](
 
 ## Getting started
 
-Install the module:
+v4 requires Go 1.26 or later: every module of the fourth major declares `go 1.26.0`. Install the module:
 
 ```bash
 go get github.com/precision-soft/melody/v4

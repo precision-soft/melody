@@ -10,7 +10,7 @@ Security fixes are applied to every line still inside its support window. Other 
 
 ## The Go toolchain you build with
 
-The `go` line of a Melody module is the lowest version that compiles it, not the lowest free of advisories, and a standard-library fix reaches your binary only through the toolchain that builds it. Four `net/http` HTTP/2 advisories (GO-2026-6603, GO-2026-6611, GO-2026-6612, GO-2026-6617) are fixed from Go 1.26.9, and from 1.27.2 on the 1.27 line, so an application that serves HTTP/2 directly must be built with one of those, whatever the `go` line says. A server behind a proxy that terminates HTTP/2 is not reached by them.
+The `go` line of a v1, v2 or v3 Melody module is the lowest version that compiles it, not the lowest free of advisories; the fourth major's modules declare `go 1.26.0`, raised so they can require the dependency versions that fix the advisories filed against them. Either way, a standard-library fix reaches your binary only through the toolchain that builds it. Four `net/http` HTTP/2 advisories (GO-2026-6603, GO-2026-6611, GO-2026-6612, GO-2026-6617) are fixed from Go 1.26.9, and from 1.27.2 on the 1.27 line, so an application that serves HTTP/2 directly must be built with one of those, whatever the `go` line says. A server behind a proxy that terminates HTTP/2 is not reached by them.
 
 ## Reporting a vulnerability
 

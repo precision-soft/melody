@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `db:create` finishes its file through the framework's `atomicfile.Write`, its directory-sync warning reading `atomicfile.ErrDirectorySync`, and the typed-nil checks read `exception.IsNil`; the behaviour is unchanged.
 - `parameter.go`: a parameter is read through `Parameter.Text`, the framework's `Parameter.String` being removed.
 - **Behavioural change** — `command_rollback.go`, `command_status.go`, `command_migrate.go`, `option.go`: `db:rollback` is refused while a migration of an earlier run stands as ran but not recorded, naming it and the remedy, until run with `--force`, which clears the marker; a rollback whose Down ran and whose un-mark failed writes a `rolledBackStillRecorded:<migrations table>:<name>` marker with a warning, which `db:migrate` refuses on too; `db:status` lists the standing markers. See `UPGRADE.md`.

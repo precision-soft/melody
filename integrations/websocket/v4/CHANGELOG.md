@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - the stream handler subscribes before the upgrade: a hub at its subscriber cap (`http.ErrServerSentEventHubFull`) is refused with a 429 and no 101, journalled at warning, a hub closed meanwhile with a 503, any other subscribe failure is the request's error, and the slot is released on every later failure.
 - a subscriber the hub disconnects on overflow is closed with 1008 (policy violation) and `StreamOverflowCloseReason`, in place of 1000.
 - **Breaking** — `module.go`: `StreamConfig.Hub` is the hub's provider, `func(runtimeInstance) (*http.ServerSentEventHub, error)`, called on every connection with the connection's runtime, so a hub a container provider builds at boot is served by the module; a nil provider is refused at boot naming `ModuleConfig.Streams[<index>].Hub`, the provider's error is the request's and a nil hub it answers refuses the request before the upgrade; the handler configuration is resolved once at the route registration.
