@@ -114,6 +114,7 @@ type ProductResponse struct {
     Price       float64 `json:"price"`
     CurrencyId  string  `json:"currencyId"`
     Stock       int64   `json:"stock"`
+    HasPicture  bool    `json:"hasPicture"`
     CreatedAt   string  `json:"createdAt"`
     UpdatedAt   string  `json:"updatedAt"`
 }
@@ -247,6 +248,7 @@ func mapProduct(product *entity.Product) ProductResponse {
         Price:       priceRounded,
         CurrencyId:  product.CurrencyId,
         Stock:       product.Stock,
+        HasPicture:  "" != product.PictureKey,
         /* http.TimeFormat spells a literal GMT suffix, so the instant is converted to UTC first */
         CreatedAt: product.CreatedAt.UTC().Format(nethttp.TimeFormat),
         UpdatedAt: product.UpdatedAt.UTC().Format(nethttp.TimeFormat),

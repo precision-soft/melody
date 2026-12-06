@@ -1,9 +1,11 @@
 package config
 
 import (
+    "bytes"
     "context"
     "errors"
     "fmt"
+    "mime/multipart"
     nethttp "net/http"
     "net/http/httptest"
     "reflect"
@@ -21,6 +23,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/route"
+    handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/service"
     examplevalidation "github.com/precision-soft/melody/v4/.example/validation"
     melodyclock "github.com/precision-soft/melody/v4/clock"
@@ -263,7 +266,7 @@ func TestRegisterHttpRoutes_PutsTheBackendSpendingDoorsBehindTheWriteBudget(t *t
         }
     }
 
-    for _, path := range []string{"/outbox/relay", "/storage/object", route.EventsPublishPattern} {
+    for _, path := range []string{"/outbox/relay", "/products/api/picture/prod-1/", route.EventsPublishPattern} {
         matched, found := router.Match(nethttp.MethodPost, path, "", "http")
         if false == found {
             t.Fatalf("expected a POST route on %s", path)
@@ -279,6 +282,12 @@ func TestRegisterHttpRoutes_PutsTheBackendSpendingDoorsBehindTheWriteBudget(t *t
 
     if _, found := router.Match(nethttp.MethodPost, "/messagebus/dispatch", "", "http"); true == found {
         t.Fatalf("expected no route on /messagebus/dispatch: the welcome mail is written by the account creation")
+    }
+
+    for _, door := range []struct{ method, path string }{{"POST", "/storage/object"}, {"GET", "/storage/object"}, {"GET", "/storage/object/link"}} {
+        if _, found := router.Match(door.method, door.path, "", "http"); true == found {
+            t.Fatalf("expected no route on %s %s: an object is stored and read only as a product's picture", door.method, door.path)
+        }
     }
 }
 
@@ -341,8 +350,8 @@ func TestRegisterHttpRoutes_PutsEveryCatalogueWriteDoorBehindTheWriteBudget(t *t
         }
     }
 
-    if 12 != writeDoors {
-        t.Fatalf("expected the twelve write doors of categories, currencies, products and users, found %d", writeDoors)
+    if 13 != writeDoors {
+        t.Fatalf("expected the thirteen write doors of categories, currencies, products with the picture upload and users, found %d", writeDoors)
     }
 }
 
@@ -397,9 +406,8 @@ func TestRegisterHttpRoutes_RegistersEachNamedDoorUnderItsPatternAndMethod(t *te
         {name: "example.twofactor.verify", method: "POST", pattern: "/twofactor/verify"},
         {name: "example.outbox.relay", method: "POST", pattern: "/outbox/relay"},
         {name: "example.outbox.status", method: "GET", pattern: "/outbox/status"},
-        {name: "example.storage.put", method: "POST", pattern: "/storage/object"},
-        {name: "example.storage.get", method: "GET", pattern: "/storage/object"},
-        {name: "example.storage.link", method: "GET", pattern: "/storage/object/link"},
+        {name: route.ProductsApiPictureUploadName, method: "POST", pattern: route.ProductsApiPicturePattern},
+        {name: route.ProductsApiPictureReadName, method: "GET", pattern: route.ProductsApiPicturePattern},
         {name: route.EventsStreamName, method: "GET", pattern: route.EventsStreamPattern},
         {name: route.EventsPublishName, method: "POST", pattern: route.EventsPublishPattern},
     }
@@ -420,8 +428,8 @@ func TestRegisterHttpRoutes_RegistersEachNamedDoorUnderItsPatternAndMethod(t *te
 
         protection, _ := definition.Attributes()[melodyhttp.RouteAttributeProtection].(melodyhttp.RouteProtectionConfig)
         routeCap, capSet := protection.MaxBodyBytes.Value()
-        if expectsOwnCap := "example.storage.put" == door.name; expectsOwnCap != capSet || (true == capSet && StorageObjectMaxBodyBytes != routeCap) {
-            t.Fatalf("%s: expected an own body cap only on the object upload, got %v", door.name, protection.MaxBodyBytes)
+        if expectsOwnCap := route.ProductsApiPictureUploadName == door.name; expectsOwnCap != capSet || (true == capSet && ProductPictureMaxBodyBytes != routeCap) {
+            t.Fatalf("%s: expected an own body cap only on the picture upload, got %v", door.name, protection.MaxBodyBytes)
         }
     }
 }
@@ -603,5 +611,21 @@ func TestRegisterHttpRoutes_TheLocalizedCatalogueMatchesEachServedLocaleAndNoOth
         if _, found := router.Match(nethttp.MethodGet, path, "", "http"); true == found {
             t.Fatalf("expected %s matched by no route", path)
         }
+    }
+}
+
+func TestProductPictureMaxBodyBytes_HoldsTheLargestPictureInItsEnvelopeAboveTheApplicationsCap(t *testing.T) {
+    body := &bytes.Buffer{}
+    writer := multipart.NewWriter(body)
+
+    part, partErr := writer.CreateFormFile(handlerproduct.PictureFormField, strings.Repeat("p", 255)+".png")
+    if nil != partErr {
+        t.Fatalf("part: %v", partErr)
+    }
+    _, _ = part.Write(bytes.Repeat([]byte{7}, service.ProductPictureMaximumBytes))
+    _ = writer.Close()
+
+    if ProductPictureMaxBodyBytes < int64(body.Len()) || 65536 >= ProductPictureMaxBodyBytes {
+        t.Fatalf("expected the route's cap %d to hold a %d-byte envelope of the largest picture and to sit above the application's 64 KiB", ProductPictureMaxBodyBytes, body.Len())
     }
 }

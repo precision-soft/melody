@@ -2,6 +2,7 @@ package product
 
 import (
     "context"
+    "encoding/json"
     "errors"
     nethttp "net/http"
     "net/http/httptest"
@@ -353,5 +354,19 @@ func TestApiReadDoor_FindsTheProductUnderAPaddedIdentifierAsTheDeleteDoorDoes(t 
 
     if status, body := fixture.callAt(t, ApiReadHandler(), nethttp.MethodGet, "/products/api/read/%20prod-1%20/", "", map[string]string{"id": " prod-1 "}); nethttp.StatusOK != status {
         t.Fatalf("expected the padded identifier found, got %d %s", status, body)
+    }
+}
+
+func TestMapProduct_AnswersWhetherTheProductHoldsAPictureWithoutItsKey(t *testing.T) {
+    product := conversionProduct()
+    if true == mapProduct(product).HasPicture {
+        t.Fatalf("expected a product without a key answered without a picture")
+    }
+
+    product.PictureKey = "product/70726f642d31/0123"
+    mapped := mapProduct(product)
+    encoded, _ := json.Marshal(mapped)
+    if false == mapped.HasPicture || true == strings.Contains(string(encoded), "product/") {
+        t.Fatalf("expected a picture answered without its key, got %s", encoded)
     }
 }

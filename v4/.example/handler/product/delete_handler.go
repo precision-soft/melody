@@ -7,12 +7,14 @@ import (
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/presenter"
     "github.com/precision-soft/melody/v4/.example/service"
+    melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
-func ApiDeleteHandler() melodyhttpcontract.Handler {
+func ApiDeleteHandler(pictureStorage *melodycontainer.LazyService[melodystoragecontract.Storage]) melodyhttpcontract.Handler {
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
         if false == melodysecurity.IsGranted(runtimeInstance, entity.RoleEditor) {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusForbidden, "forbidden"), nil
@@ -30,8 +32,12 @@ func ApiDeleteHandler() melodyhttpcontract.Handler {
 
         productService := service.MustGetProductService(runtimeInstance.Context(), runtimeInstance.Scope())
 
+        /* the store is resolved only when the deleted product held a picture; one it cannot reach is left and journaled */
         deleted, deleteErr := productService.DeleteById(
             runtimeInstance,
+            func() (melodystoragecontract.Storage, error) {
+                return pictureStorage.Resolve(runtimeInstance)
+            },
             id,
         )
         if nil != deleteErr {

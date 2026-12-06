@@ -1126,6 +1126,53 @@ func TestGenerate_ADescriptorNamingAnotherRequestTypeThanTheRouteIsRefused(t *te
     }
 }
 
+func TestGenerate_ADescribedRequestBodyIsPublishedOnEachOperationAsItsOwnCopy(t *testing.T) {
+    content := map[string]MediaType{"multipart/form-data": {Schema: &Schema{Type: "object", Properties: map[string]*Schema{"picture": {Type: "string", Format: "binary"}}, Required: []string{"picture"}}}}
+
+    registry := NewRegistry()
+    registry.Describe("products.picture", Descriptor{RequestBody: &RequestBody{Required: true, Content: content}})
+    content["text/plain"] = MediaType{}
+
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "products.picture", pattern: "/products/picture/", methods: []string{"POST", "PUT"}},
+    }
+
+    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+
+    post := document.Paths["/products/picture/"].Post
+    put := document.Paths["/products/picture/"].Put
+    if nil == post || nil == post.RequestBody || nil == put || nil == put.RequestBody || true != post.RequestBody.Required {
+        t.Fatalf("expected the described body on both operations, got %+v, %+v", post, put)
+    }
+
+    if _, held := post.RequestBody.Content["multipart/form-data"]; false == held || 1 != len(post.RequestBody.Content) {
+        t.Fatalf("expected the multipart body alone, got %v", post.RequestBody.Content)
+    }
+
+    post.RequestBody.Content["application/json"] = MediaType{}
+    if 1 != len(put.RequestBody.Content) {
+        t.Fatalf("expected each operation to hold its own content map, got %v", put.RequestBody.Content)
+    }
+}
+
+func TestGenerate_ADescribedRequestBodyBesideARequestTypeIsRefused(t *testing.T) {
+    for name, scenario := range map[string]struct {
+        descriptor Descriptor
+        route      fakeRoute
+    }{
+        "the descriptor's type": {Descriptor{RequestType: TypeOf[createProductRequest](), RequestBody: &RequestBody{}}, fakeRoute{name: "products.create", pattern: "/products/", methods: []string{"POST"}}},
+        "the route's type":      {Descriptor{RequestBody: &RequestBody{}}, fakeRoute{name: "products.create", pattern: "/products/", methods: []string{"POST"}, requestType: TypeOf[createProductRequest]()}},
+    } {
+        registry := NewRegistry()
+        registry.Describe("products.create", scenario.descriptor)
+
+        refusal := generateRefusal([]httpcontract.RouteDefinition{scenario.route}, registry)
+        if nil == refusal || "products.create" != exception.LogContext(refusal, exception.LogContextOptions{})["routeName"] {
+            t.Fatalf("%s: expected the two sources refused naming the route, got %v", name, refusal)
+        }
+    }
+}
+
 func TestGenerate_ADescriptionOfAnUnknownOrEmptyRouteNameIsRefused(t *testing.T) {
     routes := []httpcontract.RouteDefinition{
         fakeRoute{name: "products.create", pattern: "/products/", methods: []string{"POST"}},

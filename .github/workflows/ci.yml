@@ -249,6 +249,11 @@ jobs:
                         TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnMySql \
                         TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCompletesOnMySql)
                     echo "::endgroup::"
+                    # the same names as LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING in all.sh
+                    echo "::group::live v4/.example product pictures on localstack"
+                    (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./handler/product \
+                        TestProductPictureDoors_UploadReadReplaceAndDeleteAgainstTheObjectStoreOnLocalstack)
+                    echo "::endgroup::"
 
     # govulncheck over every module, gated on the REACHABLE findings against
     # `.dev/validate/vulncheck.baseline`. No other job reads a security advisory, so a vulnerable function

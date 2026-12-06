@@ -1,6 +1,7 @@
 package repository
 
 import (
+    "errors"
     "fmt"
     "strings"
     "sync"
@@ -155,6 +156,9 @@ func (instance *inMemoryProductRepository) Update(runtimeInstance melodycontaine
             product.UpdatedAt = time.Now()
         }
 
+        /* the picture is ReplacePicture's to write */
+        product.PictureKey = existing.PictureKey
+
         instance.products[index] = product
         return true, nil
     }
@@ -162,9 +166,9 @@ func (instance *inMemoryProductRepository) Update(runtimeInstance melodycontaine
     return false, nil
 }
 
-func (instance *inMemoryProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+func (instance *inMemoryProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.DeleteById"); nil != refuseErr {
-        return false, refuseErr
+        return "", false, refuseErr
     }
 
     instance.mutex.Lock()
@@ -172,7 +176,7 @@ func (instance *inMemoryProductRepository) DeleteById(runtimeInstance melodycont
 
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
-        return false, fmt.Errorf("id is required")
+        return "", false, fmt.Errorf("id is required")
     }
 
     for index, product := range instance.products {
@@ -185,10 +189,40 @@ func (instance *inMemoryProductRepository) DeleteById(runtimeInstance melodycont
         }
 
         instance.products = append(instance.products[:index], instance.products[index+1:]...)
-        return true, nil
+        return product.PictureKey, true, nil
     }
 
-    return false, nil
+    return "", false, nil
+}
+
+func (instance *inMemoryProductRepository) ReplacePicture(runtimeInstance melodycontainercontract.Runtime, id string, createdAt time.Time, pictureKey string) (PictureReplacement, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.ReplacePicture"); nil != refuseErr {
+        return PictureReplacement{}, false, errors.Join(ErrPictureKeyNotRecorded, refuseErr)
+    }
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for index, existing := range instance.products {
+        if nil == existing || id != existing.Id {
+            continue
+        }
+
+        /* a product deleted and created again under the same id since the caller read it is another product */
+        if false == existing.CreatedAt.Equal(createdAt) {
+            return PictureReplacement{}, false, nil
+        }
+
+        /* the stored entity is shared with concurrent readers, so the change lands on a copy */
+        modified := *existing
+        modified.PictureKey = pictureKey
+        modified.UpdatedAt = time.Now()
+        instance.products[index] = &modified
+
+        return PictureReplacement{Product: &modified, PreviousPictureKey: existing.PictureKey}, true, nil
+    }
+
+    return PictureReplacement{}, false, nil
 }
 
 func (instance *inMemoryProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (bool, error) {

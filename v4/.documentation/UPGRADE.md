@@ -4201,6 +4201,14 @@ debug.NewMiddlewareCommand(
 
 **Remedy.** Create an account with an address to send a welcome mail, run the cron runner (`melody:cron:run`) or drain it with `melody:outbox:relay`, and consume it with `melody:messagebus:consume --transport async`; a pool capped at one connection refuses the creation with `repository.ErrIdentifierMintNeedsASecondConnection`, the creation running in a unit of its own; run `example:db:reset --force` so the user table holds its `email` column.
 
+### Example: the generic object doors are removed, a product holds a picture
+
+**What changed.** `POST /storage/object`, `GET /storage/object` and `GET /storage/object/link`, keyed by a caller's `?key=`, and their `^/storage` access rule are gone, with the example's own body cap for them and `/storage/` in `MELODY_STATIC_EXCLUDED_PATHS`. The object store holds the products' pictures: `POST /products/api/picture/:id/` takes the multipart part `picture` (a GIF, JPEG, PNG or WebP image of at most 1 MiB, its type read from its bytes) under a key the server draws in a folder named by the sha-256 of the product's id, `GET /products/api/picture/:id/` streams it, both behind `ROLE_EDITOR`, the product's json carries `hasPicture`, and deleting a product deletes its picture. The product table gains a nullable `picture_key` column, and `ProductRepository.DeleteById` answers the deleted product's picture key beside whether it deleted one, `ProductService.DeleteById` taking a `service.ProductPictureStorageSource` it resolves only for a product that held a picture, and `ProductRepository.ReplacePicture` taking the creation time of the product the caller read. `example:db:reset --force` deletes every picture a product names before it drops the schema.
+
+**Symptom.** `/storage/object` and `/storage/object/link` are answered 401 to an anonymous request, as any unknown path is, and 404 to a signed-in one; a database built before the change has no `picture_key` column, so every product read fails.
+
+**Remedy.** Upload a product's picture from its page or through `POST /products/api/picture/:id/`, read it through `GET /products/api/picture/:id/`; run `example:db:reset --force` so the product table holds its `picture_key` column.
+
 ### Example: the greeting is removed, the catalogue page is translated
 
 **What changed.** `GET /:_locale/i18n/greeting/` and the public rule over `/en/i18n`, `/ro/i18n` and `/ro-RO/i18n` are gone, with the `example.i18n.greeting` operation of the OpenAPI document. The translator renders the catalogue page at `/:_locale/catalogue/` for `en`, `ro` and `ro-RO`, its headings and its product count in that locale, behind `ROLE_USER` as `/catalogue/`.

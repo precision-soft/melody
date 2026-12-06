@@ -425,8 +425,9 @@ func (instance *refusingDispatcher) DispatchName(runtimeInstance melodycontainer
 
 type errorRecordingLogger struct {
     melodyloggingcontract.Logger
-    mutex   sync.Mutex
-    records []melodyloggingcontract.Context
+    mutex    sync.Mutex
+    records  []melodyloggingcontract.Context
+    warnings []melodyloggingcontract.Context
 }
 
 func (instance *errorRecordingLogger) Error(message string, context melodyloggingcontract.Context) {
@@ -434,6 +435,20 @@ func (instance *errorRecordingLogger) Error(message string, context melodyloggin
     defer instance.mutex.Unlock()
 
     instance.records = append(instance.records, melodyloggingcontract.Context{"message": message, "context": context})
+}
+
+func (instance *errorRecordingLogger) Warning(message string, context melodyloggingcontract.Context) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.warnings = append(instance.warnings, melodyloggingcontract.Context{"message": message, "context": context})
+}
+
+func (instance *errorRecordingLogger) recordedWarnings() []melodyloggingcontract.Context {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return append([]melodyloggingcontract.Context{}, instance.warnings...)
 }
 
 func (instance *errorRecordingLogger) recorded() []melodyloggingcontract.Context {
@@ -724,7 +739,7 @@ type actorRecordingProductRepository struct {
     actorList []string
 }
 
-func (instance *actorRecordingProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+func (instance *actorRecordingProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error) {
     instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
 
     return instance.ProductRepository.DeleteById(runtimeInstance, id)

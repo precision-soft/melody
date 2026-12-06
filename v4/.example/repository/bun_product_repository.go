@@ -29,6 +29,22 @@ type productRow struct {
     Price       float64   `bun:"price,notnull"`
     CurrencyId  string    `bun:"currency_id,notnull"`
     Stock       int64     `bun:"stock,notnull"`
+    PictureKey  string    `bun:"picture_key,nullzero"`
+    CreatedAt   time.Time `bun:"created_at,notnull,type:datetime(6)"`
+    UpdatedAt   time.Time `bun:"updated_at,notnull,type:datetime(6)"`
+}
+
+/* productDetailRow is the product's row without its picture key: an update of the details writes every column of its model, so the picture a concurrent ReplacePicture stored is left to ReplacePicture */
+type productDetailRow struct {
+    bun.BaseModel `bun:"table:melody_example_v4_product,alias:product"`
+
+    Id          string    `bun:"id,pk"`
+    Name        string    `bun:"name,notnull"`
+    Description string    `bun:"description,notnull"`
+    CategoryId  string    `bun:"category_id,notnull"`
+    Price       float64   `bun:"price,notnull"`
+    CurrencyId  string    `bun:"currency_id,notnull"`
+    Stock       int64     `bun:"stock,notnull"`
     CreatedAt   time.Time `bun:"created_at,notnull,type:datetime(6)"`
     UpdatedAt   time.Time `bun:"updated_at,notnull,type:datetime(6)"`
 }
@@ -42,13 +58,28 @@ func newProductRow(product *entity.Product) *productRow {
         Price:       product.Price,
         CurrencyId:  product.CurrencyId,
         Stock:       product.Stock,
+        PictureKey:  product.PictureKey,
+        CreatedAt:   product.CreatedAt,
+        UpdatedAt:   product.UpdatedAt,
+    }
+}
+
+func newProductDetailRow(product *entity.Product) *productDetailRow {
+    return &productDetailRow{
+        Id:          product.Id,
+        Name:        product.Name,
+        Description: product.Description,
+        CategoryId:  product.CategoryId,
+        Price:       product.Price,
+        CurrencyId:  product.CurrencyId,
+        Stock:       product.Stock,
         CreatedAt:   product.CreatedAt,
         UpdatedAt:   product.UpdatedAt,
     }
 }
 
 func (instance *productRow) toEntity() *entity.Product {
-    return entity.NewProduct(
+    product := entity.NewProduct(
         instance.Id,
         instance.Name,
         instance.Description,
@@ -59,6 +90,9 @@ func (instance *productRow) toEntity() *entity.Product {
         instance.CreatedAt,
         instance.UpdatedAt,
     )
+    product.PictureKey = instance.PictureKey
+
+    return product
 }
 
 func newBunProductRepository(storage *persistence.CatalogStorage) *bunProductRepository {
@@ -276,7 +310,7 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
         product.UpdatedAt = time.Now()
     }
 
-    updateErr := instance.tracker.Update(auditContext(ctx), persistence.AuditEntityProduct, id, newProductRow(product))
+    updateErr := instance.tracker.Update(auditContext(ctx), persistence.AuditEntityProduct, id, newProductDetailRow(product))
     if nil != updateErr {
         return false, asProductReferenceRefusal(updateErr)
     }
@@ -284,27 +318,28 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
     return true, nil
 }
 
-func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.DeleteById"); nil != refuseErr {
-        return false, refuseErr
+        return "", false, refuseErr
     }
 
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
-        return false, fmt.Errorf("id is required")
+        return "", false, fmt.Errorf("id is required")
     }
 
     var noticeWriter persistence.ProductDeletionNoticeWriter
     if nil != instance.deletionNotice {
         writer, prepareErr := instance.deletionNotice(runtimeInstance)
         if nil != prepareErr {
-            return false, prepareErr
+            return "", false, prepareErr
         }
 
         noticeWriter = writer
     }
 
     deleted := false
+    pictureKey := ""
 
     txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
         ctx := transactionRuntime.Context()
@@ -335,18 +370,95 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
         }
 
         deleted = true
+        pictureKey = row.PictureKey
 
         return nil
     })
     if nil != txErr {
-        return false, exception.NewError(
+        return "", false, exception.NewError(
             "deleting the "+persistence.AuditEntityProduct+" "+normalizedId+" did not complete",
             exceptioncontract.Context{"entity": persistence.AuditEntityProduct, "operation": "delete", "id": normalizedId},
             txErr,
         )
     }
 
-    return deleted, nil
+    return pictureKey, deleted, nil
+}
+
+func (instance *bunProductRepository) ReplacePicture(runtimeInstance melodycontainercontract.Runtime, id string, createdAt time.Time, pictureKey string) (PictureReplacement, bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.ReplacePicture"); nil != refuseErr {
+        return PictureReplacement{}, false, errors.Join(ErrPictureKeyNotRecorded, refuseErr)
+    }
+
+    replacement := PictureReplacement{}
+    found := false
+    unitEntered := false
+    unitFailed := false
+
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) (unitErr error) {
+        unitEntered = true
+        defer func() {
+            unitFailed = nil != unitErr
+        }()
+
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+        before := &productRow{Id: id}
+
+        selectErr := tx.NewSelect().Model(before).WherePK().For("UPDATE").Scan(ctx)
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil
+        }
+        if nil != selectErr {
+            return selectErr
+        }
+
+        /* a product deleted and created again under the same id since the caller read it is another product */
+        if false == before.CreatedAt.Equal(createdAt) {
+            return nil
+        }
+
+        after := *before
+        after.PictureKey = pictureKey
+        after.UpdatedAt = time.Now()
+
+        if _, updateErr := tx.NewUpdate().Model(&after).Column("picture_key", "updated_at").WherePK().Exec(ctx); nil != updateErr {
+            return updateErr
+        }
+
+        if recordErr := instance.recorder.RecordUpdate(ctx, persistence.AuditEntityProduct, id, before, &after); nil != recordErr {
+            return recordErr
+        }
+
+        replacement = PictureReplacement{Product: after.toEntity(), PreviousPictureKey: before.PictureKey}
+        found = true
+
+        return nil
+    })
+    if nil != txErr {
+        cause := txErr
+        if true == pictureRecordPrecededTheCommit(unitEntered, unitFailed, txErr) {
+            cause = errors.Join(ErrPictureKeyNotRecorded, txErr)
+        }
+
+        return PictureReplacement{}, false, exception.NewError(
+            "replacing the picture of the "+persistence.AuditEntityProduct+" "+id+" did not complete",
+            exceptioncontract.Context{"entity": persistence.AuditEntityProduct, "operation": "update", "id": id},
+            cause,
+        )
+    }
+
+    return replacement, found, nil
+}
+
+/* pictureRecordPrecededTheCommit answers whether a failed unit is known not to have committed: it never began, its work failed and was rolled back, or its commit is refused on an ended context; any other commit error may have reached the server after it committed */
+func pictureRecordPrecededTheCommit(unitEntered bool, unitFailed bool, txErr error) bool {
+    if false == unitEntered || true == unitFailed {
+        return true
+    }
+
+    return true == errors.Is(txErr, sql.ErrTxDone) || true == errors.Is(txErr, context.Canceled) || true == errors.Is(txErr, context.DeadlineExceeded)
 }
 
 func (instance *bunProductRepository) PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (bool, error) {

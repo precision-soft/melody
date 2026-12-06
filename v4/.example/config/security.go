@@ -66,9 +66,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewRegexRule("^/outbox", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
-        melodyaccesscontrol.NewRegexRule("^/storage", melodyaccesscontrol.RuleConfig{
-            Attributes: []string{entity.RoleEditor},
-        }),
 
         melodyaccesscontrol.NewSegmentPrefixRule(route.EventsPublishPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},

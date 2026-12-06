@@ -64,6 +64,21 @@
                         <input class="form-control" id="productStock" min="0" step="1" type="number"/>
                     </div>
 
+                    <div class="mb-3 d-none" id="pictureRow">
+                        <label class="form-label" for="productPicture">Picture</label>
+                        <div class="mb-2">
+                            <img alt="Product picture" class="img-thumbnail d-none" id="productPictureImage" style="max-height: 240px"/>
+                            <span class="text-muted small d-none" id="productPictureNone">No picture yet.</span>
+                        </div>
+                        <div class="input-group">
+                            <input accept="image/gif,image/jpeg,image/png,image/webp" class="form-control" id="productPicture" type="file"/>
+                            <button class="btn btn-outline-primary" id="pictureUploadButton" type="button">
+                                <i class="fa-solid fa-upload me-1"></i>Upload
+                            </button>
+                        </div>
+                        <div class="form-text">A GIF, JPEG, PNG or WebP image of at most 1 MiB; a new picture replaces the current one.</div>
+                    </div>
+
                     <div class="row g-2" id="timestampsRow">
                         <div class="col-md-6">
                             <label class="form-label" for="productCreatedAt">Created at</label>
@@ -139,6 +154,23 @@
             const updatedAtInput = $('#productUpdatedAt');
             const debug = $('#debug');
             const productViews = $('#productViews');
+            const pictureRow = $('#pictureRow');
+            const pictureInput = $('#productPicture');
+            const pictureImage = $('#productPictureImage');
+            const pictureNone = $('#productPictureNone');
+
+            /* the picture is streamed by the application under the product's route; the version query makes a replaced picture load again */
+            const renderPicture = (product) => {
+                if (true !== product?.hasPicture) {
+                    pictureImage.addClass('d-none').removeAttr('src');
+                    pictureNone.removeClass('d-none');
+                    return;
+                }
+
+                const pictureUrl = window.melodyExample.routing.route('example.products.api.picture.read', {id: productId});
+                pictureImage.attr('src', pictureUrl + '?version=' + encodeURIComponent(String(product?.updatedAt ?? ''))).removeClass('d-none');
+                pictureNone.addClass('d-none');
+            };
 
             /* the window is a key of the deployment, so the line names its span rather than saying "day" */
             const windowLabel = (seconds) => {
@@ -227,7 +259,9 @@
                     populateSelectOptions(currencyIdInput, detail?.currencies ?? [], 'id', 'code');
 
                     renderProduct(detail?.product ?? null);
+                    renderPicture(detail?.product ?? null);
                     renderViews(detail);
+                    pictureRow.removeClass('d-none');
                     deleteButton.removeClass('d-none');
                     debug.text(JSON.stringify(detailResult, null, 2));
                     window.melodyExample.ui.setStatus('');
@@ -274,6 +308,44 @@
                     updatedAtInput.val(updateResult?.payload?.updatedAt ?? '');
                     debug.text(JSON.stringify(updateResult, null, 2));
                     window.melodyExample.ui.setStatus('Saved.');
+                } catch (err) {
+                    window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
+                }
+            });
+
+            $('#pictureUploadButton').on('click', async () => {
+                const file = pictureInput.prop('files')?.[0];
+                if (undefined === file) {
+                    window.melodyExample.ui.setStatus('Choose a picture first.', 'warning');
+                    return;
+                }
+
+                try {
+                    const formData = new FormData();
+                    formData.append('picture', file);
+
+                    const response = await fetch(
+                        window.melodyExample.routing.route('example.products.api.picture.upload', {id: productId}),
+                        {
+                            method: 'POST',
+                            body: formData,
+                            credentials: 'same-origin',
+                            headers: {
+                                Accept: 'application/json',
+                                'X-CSRF-Token': String($('meta[name="csrf-token"]').attr('content') ?? '').trim()
+                            }
+                        }
+                    );
+                    const result = await response.json().catch(() => ({}));
+                    if (false === response.ok || true !== result?.success) {
+                        throw new Error((Array.isArray(result?.errors) ? result.errors.join('; ') : '') || ('HTTP ' + String(response.status)));
+                    }
+
+                    renderProduct(result?.payload ?? null);
+                    renderPicture(result?.payload ?? null);
+                    pictureInput.val('');
+                    debug.text(JSON.stringify(result, null, 2));
+                    window.melodyExample.ui.setStatus('Picture saved.');
                 } catch (err) {
                     window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
                 }

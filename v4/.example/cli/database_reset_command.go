@@ -19,6 +19,8 @@ import (
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    melodystorage "github.com/precision-soft/melody/v4/storage"
+    melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
 const databaseResetFlagForce = "force"
@@ -120,6 +122,14 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
     /* the catalogue is reset whole before the archive, so an archive refusal cannot leave an empty catalogue behind */
     if true == storage.IsPersistent() {
+        /* the pictures go before the rows that name them, so a store that refuses leaves the catalogue untouched */
+        pictureCount, pictureErr := deleteProductPictures(runtimeInstance, storage)
+        if nil != pictureErr {
+            return databaseResetStepFailure("deleting the products' pictures from the object store", "catalogue", databaseLocationLabel(storage.Location()), pictureErr)
+        }
+
+        fmt.Fprintf(writer, "catalogue reset: %d product pictures were deleted from the object store\n", pictureCount)
+
         if resetErr := migration.Reset(ctx, storage.Database()); nil != resetErr {
             return databaseResetStepFailure("dropping and recreating the schema", "catalogue", databaseLocationLabel(storage.Location()), resetErr)
         }
@@ -220,6 +230,7 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
             "  - the bun bookkeeping tables, so an older set's rows go with them",
             fmt.Sprintf("  - the rows of %s and %s, which this application wrote", persistence.AuditTable, melodyaudit.DefaultTransactionTable),
             fmt.Sprintf("  - the rows of %s, the notices still waiting for the relay", outbox.DefaultTableName),
+            "  - the product pictures the products name, in the object store under product/",
         )
 
         /* the accounts are removed with their table, so the tokens naming them are named too: on redis they are released, and in a server's own memory the plan says they stay, since a console command cannot reach them */
@@ -290,6 +301,51 @@ func clearOutbox(runtimeInstance melodycontainercontract.Runtime, storage *persi
     }
 
     return execErr
+}
+
+/* deleteProductPictures deletes from the object store every picture a product names and answers how many; a product table the schema never created names none */
+func deleteProductPictures(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) (int, error) {
+    rows, queryErr := storage.Database().QueryContext(runtimeInstance.Context(), "SELECT `picture_key` FROM `"+migration.ProductTableName+"` WHERE `picture_key` IS NOT NULL")
+
+    var mysqlErr *mysql.MySQLError
+    if true == errors.As(queryErr, &mysqlErr) && mysqlTableMissingErrorNumber == mysqlErr.Number {
+        return 0, nil
+    }
+    if nil != queryErr {
+        return 0, queryErr
+    }
+    defer rows.Close()
+
+    pictureKeyList := []string{}
+    for rows.Next() {
+        pictureKey := ""
+        if scanErr := rows.Scan(&pictureKey); nil != scanErr {
+            return 0, scanErr
+        }
+
+        pictureKeyList = append(pictureKeyList, pictureKey)
+    }
+    if rowsErr := rows.Err(); nil != rowsErr {
+        return 0, rowsErr
+    }
+
+    if 0 == len(pictureKeyList) {
+        return 0, nil
+    }
+
+    pictureStorage, resolveErr := melodystorage.FromRuntime(runtimeInstance)
+    if nil != resolveErr {
+        return 0, resolveErr
+    }
+
+    for _, pictureKey := range pictureKeyList {
+        deleteErr := pictureStorage.Delete(pictureKey, melodystoragecontract.DeleteOptions{})
+        if nil != deleteErr && false == exception.ChainIs(deleteErr, melodystoragecontract.ErrObjectNotFound) {
+            return 0, deleteErr
+        }
+    }
+
+    return len(pictureKeyList), nil
 }
 
 /* mysqlTableMissingErrorNumber is ER_NO_SUCH_TABLE */

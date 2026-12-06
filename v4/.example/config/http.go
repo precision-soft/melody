@@ -14,7 +14,6 @@ import (
     handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     handlerreport "github.com/precision-soft/melody/v4/.example/handler/report"
     handlersecure "github.com/precision-soft/melody/v4/.example/handler/secure"
-    handlerstorage "github.com/precision-soft/melody/v4/.example/handler/storage"
     handlertwofactor "github.com/precision-soft/melody/v4/.example/handler/twofactor"
     handleruser "github.com/precision-soft/melody/v4/.example/handler/user"
     "github.com/precision-soft/melody/v4/.example/page"
@@ -37,8 +36,8 @@ import (
     melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
-/* above the application's MELODY_HTTP_MAX_REQUEST_BODY_BYTES */
-const StorageObjectMaxBodyBytes = 1 << 20
+/* ProductPictureMaxBodyBytes is the picture upload's own body cap, above the application's MELODY_HTTP_MAX_REQUEST_BODY_BYTES: the largest picture and the multipart envelope around it */
+const ProductPictureMaxBodyBytes = service.ProductPictureMaximumBytes + 64<<10
 
 func SecurityHeaders() melodyhttpmiddleware.SecurityHeadersConfig {
     return melodyhttpmiddleware.SecurityHeadersConfig{ContentSecurityPolicy: page.ContentSecurityPolicy}
@@ -122,16 +121,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
         router.Handle("/outbox/status", handleroutbox.StatusHandler(catalogueDatabase, outboxStore), melodyhttp.RouteOptions{Name: "example.outbox.status", Methods: []string{"GET"}})
     }
 
-    if nil != instance.storageClient {
-        /* resolved at each request, so the first upload after an outage checks the bucket again */
-        objectStorage := melodycontainer.Lazy[melodystoragecontract.Storage](kernelInstance.ServiceContainer(), melodystorage.ServiceStorage)
-
-        /* the one route whose body may outgrow the application's cap carries its own, so no other door is raised with it */
-        router.Handle("/storage/object", instance.throttledWrite(handlerstorage.PutHandler(objectStorage)), melodyhttp.RouteOptions{Name: "example.storage.put", Methods: []string{"POST"}, Protection: melodyhttp.RouteProtectionConfig{MaxBodyBytes: melodybound.Of(StorageObjectMaxBodyBytes)}})
-        router.Handle("/storage/object", handlerstorage.GetHandler(objectStorage), melodyhttp.RouteOptions{Name: "example.storage.get", Methods: []string{"GET"}})
-        router.Handle("/storage/object/link", handlerstorage.LinkHandler(objectStorage), melodyhttp.RouteOptions{Name: "example.storage.link", Methods: []string{"GET"}})
-    }
-
     router.Handle(route.EventsStreamPattern, handlerevent.StreamHandler(instance.eventStreamSlots, instance.eventStreamRevision()), melodyhttp.RouteOptions{Name: route.EventsStreamName, Methods: []string{"GET"}})
     router.Handle(route.EventsPublishPattern, instance.throttledWrite(handlerevent.PublishHandler(instance.messageBusDispatch)), melodyhttp.RouteOptions{Name: route.EventsPublishName, Methods: []string{"POST"}})
 
@@ -149,7 +138,16 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
     router.Handle(route.ProductsApiReadAllPattern, handlerproduct.ApiReadAllHandler(), frontendRoute(route.ProductsApiReadAllName, "GET"))
     router.Handle(route.ProductsApiReadPattern, handlerproduct.ApiReadHandler(), frontendRoute(route.ProductsApiReadName, "GET"))
     router.Handle(route.ProductsApiUpdatePattern, instance.throttledWrite(handlerproduct.ApiUpdateHandler()), frontendJsonRoute(route.ProductsApiUpdateName, "PUT", reflect.TypeFor[handlerproduct.UpdateRequest]()))
-    router.Handle(route.ProductsApiDeletePattern, instance.throttledWrite(handlerproduct.ApiDeleteHandler()), frontendRoute(route.ProductsApiDeleteName, "DELETE"))
+    /* the S3 storage with S3_ENDPOINT, the local disk otherwise, resolved at each request, so the first upload after an outage checks the bucket again */
+    pictureStorage := melodycontainer.Lazy[melodystoragecontract.Storage](kernelInstance.ServiceContainer(), melodystorage.ServiceStorage)
+
+    router.Handle(route.ProductsApiDeletePattern, instance.throttledWrite(handlerproduct.ApiDeleteHandler(pictureStorage)), frontendRoute(route.ProductsApiDeleteName, "DELETE"))
+
+    /* the one route whose body may outgrow the application's cap carries its own, so no other door is raised with it */
+    pictureUploadOptions := frontendRoute(route.ProductsApiPictureUploadName, "POST")
+    pictureUploadOptions.Protection = melodyhttp.RouteProtectionConfig{MaxBodyBytes: melodybound.Of(ProductPictureMaxBodyBytes)}
+    router.Handle(route.ProductsApiPicturePattern, instance.throttledWrite(handlerproduct.ApiPictureUploadHandler(pictureStorage)), pictureUploadOptions)
+    router.Handle(route.ProductsApiPicturePattern, handlerproduct.ApiPictureReadHandler(pictureStorage), frontendRoute(route.ProductsApiPictureReadName, "GET"))
 
     router.Handle(route.UsersListPagePattern, handleruser.ListPageHandler(), frontendRoute(route.UsersListPageName, "GET"))
     router.Handle(route.UsersCreatePagePattern, handleruser.CreatePageHandler(), frontendRoute(route.UsersCreatePageName, "GET"))

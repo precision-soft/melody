@@ -576,7 +576,7 @@ func TestBunProductRepository_DeleteLocksTheRowAndRecordsInTheSameTransaction(t 
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = productRowAnswering(true)
 
-    deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(exampleTestRuntime(), "prod-7")
+    _, deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(exampleTestRuntime(), "prod-7")
     if nil != deleteErr || false == deleted {
         t.Fatalf("expected the product deleted, got %v (%v)", deleted, deleteErr)
     }
@@ -596,7 +596,7 @@ func TestBunProductRepository_DeleteOfAnAbsentRowAnswersFalseAndWritesNothing(t 
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = productRowAnswering(false)
 
-    deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(exampleTestRuntime(), "prod-7")
+    _, deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(exampleTestRuntime(), "prod-7")
     if nil != deleteErr || true == deleted {
         t.Fatalf("expected an absent product answered false, got %v (%v)", deleted, deleteErr)
     }
@@ -614,7 +614,7 @@ func TestBunProductRepository_ADeleteUnderAUnitOfWorkJoinsItsTransaction(t *test
     repositoryInstance := newBunProductRepository(persistence.NewCatalogStorage(database))
 
     unitErr := melodybunorm.RunInTransaction(exampleTestRuntime(), database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
-        deleted, deleteErr := repositoryInstance.DeleteById(transactionRuntime, "prod-7")
+        _, deleted, deleteErr := repositoryInstance.DeleteById(transactionRuntime, "prod-7")
         if nil == deleteErr && false == deleted {
             return errors.New("the product was not deleted")
         }
@@ -643,7 +643,7 @@ func TestBunProductRepository_TheDeletionNoticeIsWrittenInsideTheDeletesUnitAfte
         return noticeErr
     }))
 
-    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    _, deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
     if nil != deleteErr || false == deleted {
         t.Fatalf("expected the product deleted, got deleted=%v err=%v", deleted, deleteErr)
     }
@@ -665,7 +665,7 @@ func TestBunProductRepository_ANoticeThatFailsRollsTheDeleteBack(t *testing.T) {
         return noticeErr
     }))
 
-    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    _, deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
     if false == errors.Is(deleteErr, noticeErr) || true == deleted {
         t.Fatalf("expected the notice's refusal answered and nothing deleted, got deleted=%v err=%v", deleted, deleteErr)
     }
@@ -689,7 +689,7 @@ func TestBunProductRepository_TheDeletionNoticeIsPreparedBeforeTheDeletesUnitOpe
         }, nil
     })
 
-    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    _, deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
     if nil != deleteErr || false == deleted {
         t.Fatalf("expected the product deleted, got deleted=%v err=%v", deleted, deleteErr)
     }
@@ -708,7 +708,7 @@ func TestBunProductRepository_ANoticeThatCannotBePreparedOpensNoUnit(t *testing.
         return nil, prepareErr
     })
 
-    deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
+    _, deleted, deleteErr := newBunProductRepository(storage).DeleteById(exampleTestRuntime(), "prod-7")
     if false == errors.Is(deleteErr, prepareErr) || true == deleted || 0 != len(recorder.recordedQueries()) {
         t.Fatalf("expected the refusal answered before any statement, got deleted=%v err=%v queries %q", deleted, deleteErr, recorder.recordedQueries())
     }
@@ -818,7 +818,7 @@ func TestBunProductRepository_ADeleteOnAPoolOfOneRunsInItsUnitAndNamesTheActor(t
             recorder.queryHook = productRowAnswering(true)
         },
         func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
-            deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(runtimeInstance, "prod-7")
+            _, deleted, deleteErr := newBunProductRepository(persistence.NewCatalogStorage(database)).DeleteById(runtimeInstance, "prod-7")
             if nil == deleteErr && false == deleted {
                 return errors.New("the product was not deleted")
             }
@@ -838,11 +838,11 @@ func TestRuntimeDoors_RefuseANilRuntimeByNameOnBothTwins(t *testing.T) {
 
     for name, door := range map[string]func() error{
         "bun product delete": func() error {
-            _, deleteErr := newBunProductRepository(storage).DeleteById(nil, "prod-1")
+            _, _, deleteErr := newBunProductRepository(storage).DeleteById(nil, "prod-1")
             return deleteErr
         },
         "in-memory product delete": func() error {
-            _, deleteErr := newInMemoryProductRepository(true).DeleteById(nil, "prod-1")
+            _, _, deleteErr := newInMemoryProductRepository(true).DeleteById(nil, "prod-1")
             return deleteErr
         },
         "bun user update": func() error {

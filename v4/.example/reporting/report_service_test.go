@@ -360,8 +360,12 @@ func (instance *emptyProductRepository) Update(runtimeInstance melodycontainerco
     return false, nil
 }
 
-func (instance *emptyProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
-    return false, nil
+func (instance *emptyProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error) {
+    return "", false, nil
+}
+
+func (instance *emptyProductRepository) ReplacePicture(runtimeInstance melodycontainercontract.Runtime, id string, createdAt time.Time, pictureKey string) (repository.PictureReplacement, bool, error) {
+    return repository.PictureReplacement{}, false, nil
 }
 
 func (instance *emptyProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (bool, error) {

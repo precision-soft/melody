@@ -68,6 +68,10 @@ const (
     ProductsApiDeleteName    = "example.products.api.delete"
     ProductsApiDeletePattern = ProductsPrefix + "/api/delete/:id/"
 
+    ProductsApiPictureUploadName = "example.products.api.picture.upload"
+    ProductsApiPictureReadName   = "example.products.api.picture.read"
+    ProductsApiPicturePattern    = ProductsPrefix + "/api/picture/:id/"
+
     CategoriesPrefix = "/categories"
 
     CategoriesApiGroupPrefix     = CategoriesPrefix + "/api"

@@ -244,7 +244,7 @@ func TestProductService_AnswersTheCommittedRowWhenADispatchFails(t *testing.T) {
 
     catalogue.logger.records = nil
     catalogue.prime(t, CacheKeyProductList, CacheKeyProductById("prod-committed"), CacheKeyProductViews("prod-committed"), CacheKeyProductDailyViews("prod-committed"))
-    deleted, deleteErr := catalogue.product.DeleteById(catalogue.runtime, "prod-committed")
+    deleted, deleteErr := catalogue.product.DeleteById(catalogue.runtime, nil, "prod-committed")
     if nil != deleteErr || false == deleted {
         t.Fatalf("expected the delete answered, got %t, %v", deleted, deleteErr)
     }
@@ -350,7 +350,7 @@ func TestProductService_TheDeleteHandsTheRepositoryTheCallersActor(t *testing.T)
     dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
     productService := NewProductService(recording, nil, nil, newTtlRecordingCache(), dispatcher, melodyclock.NewSystemClock(), time.Hour)
 
-    if _, deleteErr := productService.DeleteById(editorRuntime(t, "editor-7"), "prod-1"); nil != deleteErr {
+    if _, deleteErr := productService.DeleteById(editorRuntime(t, "editor-7"), nil, "prod-1"); nil != deleteErr {
         t.Fatalf("delete: %v", deleteErr)
     }
 

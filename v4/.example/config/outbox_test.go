@@ -187,7 +187,7 @@ func TestProductDeletionNotice_ACommittedDeleteLeavesExactlyOneNoticeAndARolledB
     requestScope.MustOverrideProtectedInstance(melodyhttp.ServiceRequestContext, melodyhttp.NewRequestContext(requestId, time.Now()), melodycontainer.OverrideOptions{})
     requestRuntime := melodyruntime.NewRequest(t.Context(), requestScope)
 
-    deleted, deleteErr := productRepository.DeleteById(requestRuntime, committedId)
+    _, deleted, deleteErr := productRepository.DeleteById(requestRuntime, committedId)
     if nil != deleteErr || false == deleted {
         t.Fatalf("delete %s: deleted=%v err=%v", committedId, deleted, deleteErr)
     }
@@ -205,7 +205,7 @@ func TestProductDeletionNotice_ACommittedDeleteLeavesExactlyOneNoticeAndARolledB
 
     errRollBack := errors.New("the unit rolls back")
     unitErr := melodybunorm.RunInTransaction(runtimeInstance, database, melodybunorm.TransactionOptions{}, func(unitRuntime melodycontainercontract.Runtime) error {
-        if unitDeleted, unitDeleteErr := productRepository.DeleteById(unitRuntime, rolledBackId); nil != unitDeleteErr || false == unitDeleted {
+        if _, unitDeleted, unitDeleteErr := productRepository.DeleteById(unitRuntime, rolledBackId); nil != unitDeleteErr || false == unitDeleted {
             return fmt.Errorf("delete inside the unit: deleted=%v err=%v", unitDeleted, unitDeleteErr)
         }
         if 1 != noticeCountInside(t, unitRuntime, database, noticeTable, rolledBackId) {

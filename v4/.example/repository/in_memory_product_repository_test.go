@@ -57,13 +57,13 @@ func TestInMemoryProductRepositoryConcurrentReadAndDelete(t *testing.T) {
                 return
             }
 
-            _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-first")
+            _, _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-first")
             if nil != deleteErr {
                 t.Errorf("delete first: %v", deleteErr)
                 return
             }
 
-            _, deleteErr = repositoryInstance.DeleteById(exampleTestRuntime(), "prod-second")
+            _, _, deleteErr = repositoryInstance.DeleteById(exampleTestRuntime(), "prod-second")
             if nil != deleteErr {
                 t.Errorf("delete second: %v", deleteErr)
                 return
@@ -142,7 +142,7 @@ func TestInMemoryProductRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *t
     runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryProductRepository(true)
 
-    if _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-5"); nil != deleteErr {
+    if _, _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-5"); nil != deleteErr {
         t.Fatalf("delete: %v", deleteErr)
     }
 
@@ -189,5 +189,59 @@ func TestInMemoryProductRepositoryCreate_TheMintsAfterTheHighestAdmittedIdentifi
         if mintErr := repositoryInstance.Create(runtimeInstance, entity.NewProduct("", "Probe", "black", "cat-1", 1, "cur-eur", 1, now, now)); nil != mintErr {
             t.Fatalf("mint %d: expected it to land, got %v", mint, mintErr)
         }
+    }
+}
+
+func TestInMemoryProductRepository_ReplacePictureAnswersTheReplacedKeyAndStoresACopy(t *testing.T) {
+    repositoryInstance := newInMemoryProductRepository(true)
+
+    before, _, _ := repositoryInstance.FindById(exampleTestRuntime(), "prod-1")
+
+    first, found, firstErr := repositoryInstance.ReplacePicture(exampleTestRuntime(), "prod-1", before.CreatedAt, "product/first")
+    if nil != firstErr || false == found || "" != first.PreviousPictureKey || "product/first" != first.Product.PictureKey || "" != before.PictureKey {
+        t.Fatalf("expected the first key stored on a copy, got %+v, %t, %v (the read entity %+v)", first, found, firstErr, before)
+    }
+
+    second, _, _ := repositoryInstance.ReplacePicture(exampleTestRuntime(), "prod-1", before.CreatedAt, "product/second")
+    if "product/first" != second.PreviousPictureKey {
+        t.Fatalf("expected the first key answered as replaced, got %+v", second)
+    }
+
+    if _, found, _ := repositoryInstance.ReplacePicture(exampleTestRuntime(), "prod-absent", before.CreatedAt, "product/x"); true == found {
+        t.Fatalf("expected an absent product answered not found")
+    }
+
+    if _, found, _ := repositoryInstance.ReplacePicture(exampleTestRuntime(), "prod-1", before.CreatedAt.Add(time.Microsecond), "product/other"); true == found {
+        t.Fatalf("expected a product created at another instant answered not found")
+    }
+
+    if stored, _, _ := repositoryInstance.FindById(exampleTestRuntime(), "prod-1"); "product/second" != stored.PictureKey {
+        t.Fatalf("expected the key of the product read kept, got %s", stored.PictureKey)
+    }
+}
+
+func TestInMemoryProductRepository_UpdateOfTheDetailsKeepsTheStoredPictureKey(t *testing.T) {
+    repositoryInstance := newInMemoryProductRepository(true)
+
+    stale, _, _ := repositoryInstance.FindById(exampleTestRuntime(), "prod-1")
+    modified := *stale
+
+    if _, _, replaceErr := repositoryInstance.ReplacePicture(exampleTestRuntime(), "prod-1", stale.CreatedAt, "product/concurrent"); nil != replaceErr {
+        t.Fatalf("replace: %v", replaceErr)
+    }
+
+    modified.Name = "Renamed"
+    if _, updateErr := repositoryInstance.Update(exampleTestRuntime(), &modified); nil != updateErr {
+        t.Fatalf("update: %v", updateErr)
+    }
+
+    stored, _, _ := repositoryInstance.FindById(exampleTestRuntime(), "prod-1")
+    if "Renamed" != stored.Name || "product/concurrent" != stored.PictureKey {
+        t.Fatalf("expected the details written and the concurrent picture kept, got %+v", stored)
+    }
+
+    pictureKey, deleted, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "prod-1")
+    if nil != deleteErr || false == deleted || "product/concurrent" != pictureKey {
+        t.Fatalf("expected the deleted product's key answered, got %q, %t, %v", pictureKey, deleted, deleteErr)
     }
 }

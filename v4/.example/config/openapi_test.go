@@ -71,3 +71,23 @@ func TestOpenApiRegistry_DescribesTheExampleRoutesWithTheirTypes(t *testing.T) {
         }
     }
 }
+
+func TestOpenApiRegistry_DescribesThePictureUploadAsAMultipartBodyWithItsPicturePart(t *testing.T) {
+    module := &Module{applicationVersion: "9.9.9"}
+    module.buildOpenApi()
+
+    descriptor, exists := module.openApiRegistry.Get(route.ProductsApiPictureUploadName)
+    if false == exists || nil == descriptor.RequestBody || nil != descriptor.RequestType || true != descriptor.RequestBody.Required {
+        t.Fatalf("expected the upload described by a required body and no request type, got %+v", descriptor)
+    }
+
+    multipart, held := descriptor.RequestBody.Content["multipart/form-data"]
+    if false == held || 1 != len(descriptor.RequestBody.Content) || nil == multipart.Schema {
+        t.Fatalf("expected a multipart/form-data body alone, got %v", descriptor.RequestBody.Content)
+    }
+
+    picture := multipart.Schema.Properties[handlerproduct.PictureFormField]
+    if nil == picture || "binary" != picture.Format || false == reflect.DeepEqual([]string{handlerproduct.PictureFormField}, multipart.Schema.Required) {
+        t.Fatalf("expected the required binary part %s, got %+v", handlerproduct.PictureFormField, multipart.Schema)
+    }
+}

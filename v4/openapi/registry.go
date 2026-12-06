@@ -33,6 +33,9 @@ type Descriptor struct {
     Tags        []string
     RequestType reflect.Type
 
+    /* RequestBody describes a body no Go type derives, a multipart upload's; it is refused beside a request type, so the body keeps one source. */
+    RequestBody *RequestBody
+
     /* Responses holds one entry per status, each built by Response; an entry repeating a status replaces the earlier one. */
     Responses []ResponseDescription
 }
@@ -57,12 +60,21 @@ func (instance *Registry) Describe(routeName string, descriptor Descriptor) *Reg
     return instance
 }
 
-/* copyDescriptor detaches Tags and Responses, so neither a later write by the caller nor a reader of Get reaches the stored descriptor; a repeated status keeps the place of its first entry and the type of its last. */
+/* copyDescriptor detaches Tags, Responses and the request body's content map, so neither a later write by the caller nor a reader of Get reaches the stored descriptor; a repeated status keeps the place of its first entry and the type of its last. */
 func copyDescriptor(descriptor Descriptor) Descriptor {
     copied := descriptor
 
     if nil != descriptor.Tags {
         copied.Tags = append(make([]string, 0, len(descriptor.Tags)), descriptor.Tags...)
+    }
+
+    if nil != descriptor.RequestBody {
+        requestBody := *descriptor.RequestBody
+        requestBody.Content = make(map[string]MediaType, len(descriptor.RequestBody.Content))
+        for mediaType, content := range descriptor.RequestBody.Content {
+            requestBody.Content[mediaType] = content
+        }
+        copied.RequestBody = &requestBody
     }
 
     if nil != descriptor.Responses {

@@ -205,6 +205,7 @@ var runtimeHeldResolverCallAllowed = map[string]runtimeHeldResolverAllowance{
     "v4/.example/handler/currency/update_handler.go:MustGetCurrencyService":          {count: 1, decision: exampleOwnAccessor},
     "v4/.example/handler/product/create_handler.go:MustGetProductService":            {count: 1, decision: exampleOwnAccessor},
     "v4/.example/handler/product/delete_handler.go:MustGetProductService":            {count: 1, decision: exampleOwnAccessor},
+    "v4/.example/handler/product/picture_handler.go:MustGetProductService":           {count: 2, decision: exampleOwnAccessor},
     "v4/.example/handler/product/read_handler.go:MustGetCategoryService":             {count: 1, decision: exampleOwnAccessor},
     "v4/.example/handler/product/read_handler.go:MustGetCurrencyService":             {count: 1, decision: exampleOwnAccessor},
     "v4/.example/handler/product/read_handler.go:MustGetProductService":              {count: 2, decision: exampleOwnAccessor},

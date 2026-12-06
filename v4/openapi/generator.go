@@ -140,9 +140,21 @@ func refuseDescriptionsOfNoRoute(routeDefinitions []httpcontract.RouteDefinition
     }
 }
 
-/* resolveRequestType reads the body type from the route when the descriptor names none, and refuses a descriptor naming another type than the route declares, so the body type has one source. */
+/* resolveRequestType reads the body type from the route when the descriptor names none, and refuses a descriptor naming another type than the route declares, or a request body beside a type, so the body has one source. */
 func resolveRequestType(routeDefinition httpcontract.RouteDefinition, descriptor Descriptor) reflect.Type {
     routeRequestType := routeDefinition.RequestType()
+
+    if nil != descriptor.RequestBody && (nil != descriptor.RequestType || nil != routeRequestType) {
+        exception.Panic(
+            exception.NewError(
+                "the openapi descriptor describes a request body beside a request type",
+                map[string]any{
+                    "routeName": routeDefinition.Name(),
+                },
+                nil,
+            ),
+        )
+    }
 
     if nil == descriptor.RequestType {
         return routeRequestType
@@ -238,6 +250,11 @@ func buildOperation(
                 "application/json": {Schema: schemaFromType(requestType, components, names)},
             },
         }
+    }
+
+    if true == hasDescriptor && nil != descriptor.RequestBody && true == methodAcceptsRequestBody(method) {
+        /* each operation gets its own content map, as its own tags */
+        operation.RequestBody = copyDescriptor(Descriptor{RequestBody: descriptor.RequestBody}).RequestBody
     }
 
     if true == hasDescriptor {

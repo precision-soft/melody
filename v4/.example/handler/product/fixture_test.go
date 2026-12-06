@@ -4,6 +4,8 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "bytes"
     "context"
+    "io"
+    nethttp "net/http"
     "net/http/httptest"
     "testing"
     "time"
@@ -31,6 +33,8 @@ import (
     melodysecurity "github.com/precision-soft/melody/v4/security"
     melodyserializer "github.com/precision-soft/melody/v4/serializer"
     melodyserializercontract "github.com/precision-soft/melody/v4/serializer/contract"
+    melodystorage "github.com/precision-soft/melody/v4/storage"
+    melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
     melodyvalidation "github.com/precision-soft/melody/v4/validation"
 )
 
@@ -43,10 +47,12 @@ func (instance *stubEnvironmentSource) Load(ctx context.Context) (map[string]str
 }
 
 type productDoorFixture struct {
-    container         melodycontainercontract.Container
-    productRepository repository.ProductRepository
-    cache             melodycachecontract.Cache
-    requestContext    context.Context
+    container            melodycontainercontract.Container
+    productRepository    repository.ProductRepository
+    cache                melodycachecontract.Cache
+    requestContext       context.Context
+    pictureDirectory     string
+    pictureStorageHandle *melodycontainer.LazyService[melodystoragecontract.Storage]
 }
 
 type productDoorStores struct {
@@ -177,11 +183,23 @@ func newProductDoorFixtureOver(t *testing.T, wrap func(stores productDoorStores)
         melodycontainer.RegisterOptions{},
     )
 
+    pictureDirectory := t.TempDir()
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodystorage.ServiceStorage,
+        func(resolver melodycontainercontract.Resolver) (melodystoragecontract.Storage, error) {
+            return melodystorage.NewLocalStorage(pictureDirectory, melodystorage.LocalStorageConfig{}), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
     return &productDoorFixture{
-        container:         containerInstance,
-        productRepository: productRepository,
-        cache:             cacheInstance,
-        requestContext:    context.Background(),
+        container:            containerInstance,
+        productRepository:    productRepository,
+        cache:                cacheInstance,
+        requestContext:       context.Background(),
+        pictureDirectory:     pictureDirectory,
+        pictureStorageHandle: melodycontainer.Lazy[melodystoragecontract.Storage](containerInstance, melodystorage.ServiceStorage),
     }
 }
 
@@ -192,6 +210,19 @@ func (instance *productDoorFixture) call(t *testing.T, handler melodyhttpcontrac
 }
 
 func (instance *productDoorFixture) callAt(t *testing.T, handler melodyhttpcontract.Handler, method string, target string, body string, parameters map[string]string) (int, string) {
+    t.Helper()
+
+    httpRequest := httptest.NewRequest(method, target, bytes.NewBufferString(body))
+    httpRequest.Header.Set("Content-Type", "application/json")
+    httpRequest.Header.Set("Accept", "application/json")
+
+    status, _, responseBody := instance.serve(t, handler, httpRequest, []string{entity.RoleUser, entity.RoleEditor}, parameters)
+
+    return status, responseBody
+}
+
+/* serve hands the request to the door under a signed-in viewer holding the roles, and answers the status, the headers and the body */
+func (instance *productDoorFixture) serve(t *testing.T, handler melodyhttpcontract.Handler, httpRequest *nethttp.Request, roleList []string, parameters map[string]string) (int, nethttp.Header, string) {
     t.Helper()
 
     runtimeInstance := melodyruntime.NewRequest(instance.requestContext, instance.container.NewScope())
@@ -205,12 +236,8 @@ func (instance *productDoorFixture) callAt(t *testing.T, handler melodyhttpcontr
 
     melodysecurity.SecurityContextSetOnRuntime(
         runtimeInstance,
-        melodysecurity.NewSecurityContext(firewall, melodysecurity.NewAuthenticatedToken("user-2", []string{entity.RoleUser, entity.RoleEditor}, nil)),
+        melodysecurity.NewSecurityContext(firewall, melodysecurity.NewAuthenticatedToken("user-2", roleList, nil)),
     )
-
-    httpRequest := httptest.NewRequest(method, target, bytes.NewBufferString(body))
-    httpRequest.Header.Set("Content-Type", "application/json")
-    httpRequest.Header.Set("Accept", "application/json")
 
     request := melodyhttp.NewRequest(
         httpRequest,
@@ -231,8 +258,12 @@ func (instance *productDoorFixture) callAt(t *testing.T, handler melodyhttpcontr
     }
 
     reader := response.BodyReader()
+    if closer, closes := reader.(io.Closer); true == closes {
+        defer closer.Close()
+    }
+
     if nil == reader {
-        return response.StatusCode(), ""
+        return response.StatusCode(), response.Headers(), ""
     }
 
     buffer := &bytes.Buffer{}
@@ -240,7 +271,7 @@ func (instance *productDoorFixture) callAt(t *testing.T, handler melodyhttpcontr
         t.Fatalf("read body: %v", copyErr)
     }
 
-    return response.StatusCode(), buffer.String()
+    return response.StatusCode(), response.Headers(), buffer.String()
 }
 
 func (instance *productDoorFixture) stored(t *testing.T, id string) (*entity.Product, bool) {

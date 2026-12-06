@@ -149,6 +149,7 @@ LIVE_ENVIRONMENT_EXPORT_STRING="export AMQP_DSN='amqp://guest:guest@rabbitmq:567
 # the live job of .github/workflows/ci.yml names the same tests in the same order
 LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING="TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider TestRegisterServerSentEventHubService_ClosesTheHubBeforeTheRedisConnectionItsBackplaneCaptured TestOutboxSchema_ACreatedTableHoldsEveryColumnAndAnExistingOneIsNotAlteredOnMySql TestOutboxSchema_ACreatedTableHoldsALongBlobPayloadAndAnExistingOneIsLeftOnMySql TestAuditSchema_EnsureSchemaIndexesTheTrailByRowAndByTransactionOnMySql TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue TestGeneratedServices_TheTrailsCloseWritesItsEntriesToTheDatabaseJournalOnMySql TestProductDeletionNotice_ACommittedDeleteLeavesExactlyOneNoticeAndARolledBackOneNoneOnMySql TestAccountWelcomeNotice_ACommittedCreationLeavesExactlyOneNoticeAndAFailedOrRolledBackOneNeitherOnMySql"
 LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING="TestBunCategoryRepository_AReadInsideAUnitOfWorkSeesItsUncommittedWriteOnMySql TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnMySql TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCompletesOnMySql"
+LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING="TestProductPictureDoors_UploadReadReplaceAndDeleteAgainstTheObjectStoreOnLocalstack"
 
 
 # every integration module is discovered rather than listed, so a module added later joins this lane without
@@ -189,6 +190,9 @@ run_live_go_suites() {
     UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/v4/.example && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./config ${LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING}")
     UNIT_MODULE_LIST+=("v4/.example")
     UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/v4/.example && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./repository ${LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING}")
+    # the product picture doors against the object store on localstack
+    UNIT_MODULE_LIST+=("v4/.example")
+    UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/v4/.example && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./handler/product ${LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING}")
 
     local UNIT_KEY_LIST=()
     local BACKEND_NEEDED_BOOLEAN="false"

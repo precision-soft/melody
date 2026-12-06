@@ -27,7 +27,7 @@ type openApiPin struct {
 
 func openApiPinFor(target supervisedExample) openApiPin {
     if true == target.catalogueTranslated {
-        return openApiPin{path: "/categories/api/update/{id}", method: "put", operation: "example.categories.api.update", schema: "CategoryResponse", describedOperationCount: 6}
+        return openApiPin{path: "/categories/api/update/{id}", method: "put", operation: "example.categories.api.update", schema: "CategoryResponse", describedOperationCount: 7}
     }
 
     return openApiPin{path: "/{_locale}/i18n/greeting", method: "get", operation: "example.i18n.greeting", schema: "GreetingResponse", describedOperationCount: 4}
@@ -57,6 +57,27 @@ func runOpenApiCheck(target supervisedExample) {
     assertOpenApiBootedRoutes(document, openApiPinFor(target))
     assertOpenApiReferencesResolve(document)
     assertOpenApiRequestSchemaCarriesTheValidateConstraints(document)
+
+    if true == target.catalogueTranslated {
+        assertOpenApiPictureUploadCarriesItsMultipartBody(document)
+    }
+}
+
+/* the fourth major's picture upload takes a multipart part, which its descriptor publishes since no type derives it */
+func assertOpenApiPictureUploadCarriesItsMultipartBody(document map[string]any) {
+    paths, _ := document["paths"].(map[string]any)
+    pathItem, _ := paths["/products/api/picture/{id}"].(map[string]any)
+    operation, _ := pathItem["post"].(map[string]any)
+    requestBody, _ := operation["requestBody"].(map[string]any)
+    content, _ := requestBody["content"].(map[string]any)
+    mediaType, _ := content["multipart/form-data"].(map[string]any)
+    schema, _ := mediaType["schema"].(map[string]any)
+    properties, _ := schema["properties"].(map[string]any)
+    picture, _ := properties["picture"].(map[string]any)
+    if true != requestBody["required"] || "binary" != picture["format"] {
+        fail("%s: post /products/api/picture/{id} publishes no multipart body with a binary picture part (%v)", openApiLabel, requestBody)
+    }
+    pass("post /products/api/picture/{id} publishes its required multipart/form-data body with the binary picture part")
 }
 
 func assertOpenApiInfo(document map[string]any) {

@@ -34,6 +34,7 @@ type Product struct {
     Price       float64
     CurrencyId  string
     Stock       int64
+    PictureKey  string
     CreatedAt   time.Time
     UpdatedAt   time.Time
 }

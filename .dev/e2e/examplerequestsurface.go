@@ -285,16 +285,17 @@ func assertExampleRequestBodyLimit(major exampleMajor) {
     pass("[%s] a create past the 64 KiB body limit is refused 413 payload too large, where one just under it reaches the validation's 400", major.label)
 }
 
-/* the file server answers ahead of routing, behind the firewall, so a file under public/ named like one of the application's doors would be served to a signed-in caller in place of the door. The example reserves its doors' prefixes (MELODY_STATIC_EXCLUDED_PATHS), so a file planted in the workspace's public/storage/object is not served on /storage/object: the storage door answers, or the not-found handler where no object store is wired, but never the planted content. The control is the workspace's own public/test.txt, still served, so the static surface is on */
+/* the file server answers ahead of routing, behind the firewall, so a file under public/ named like one of the application's doors would be served to a signed-in caller in place of the door. The example reserves its doors' prefixes (MELODY_STATIC_EXCLUDED_PATHS), so a file planted in the workspace's public/ under the major's excludedStaticDoor is not served on that path: the door answers, or the not-found handler where its backend is not wired, but never the planted content. The control is the workspace's own public/test.txt, still served, so the static surface is on */
 func assertExampleExcludedStaticPaths(major exampleMajor, application *exampleApplication) {
     const plantedContent = "planted-e2e-static-shadow"
 
-    plantedPath := filepath.Join(filepath.Dir(application.logPath), "public", "storage", "object")
+    door := major.excludedStaticDoor
+    plantedPath := filepath.Join(append([]string{filepath.Dir(application.logPath), "public"}, strings.Split(strings.Trim(door, "/"), "/")...)...)
     if mkdirErr := os.MkdirAll(filepath.Dir(plantedPath), 0o755); nil != mkdirErr {
-        fail("[%s] plant a file under the workspace's public/storage: %v", major.label, mkdirErr)
+        fail("[%s] plant a file under the workspace's public%s: %v", major.label, door, mkdirErr)
     }
     if writeErr := os.WriteFile(plantedPath, []byte(plantedContent), 0o644); nil != writeErr {
-        fail("[%s] plant a file under the workspace's public/storage: %v", major.label, writeErr)
+        fail("[%s] plant a file under the workspace's public%s: %v", major.label, door, writeErr)
     }
     defer func() {
         _ = os.RemoveAll(filepath.Dir(plantedPath))
@@ -311,11 +312,11 @@ func assertExampleExcludedStaticPaths(major exampleMajor, application *exampleAp
         fail("[%s] /test.txt answered %d, wanted the static surface's 200 as the control", major.label, control.statusCode)
     }
 
-    shadowed := editor.call("GET", "/storage/object?key=zz-e2e-absent", "application/json", "", "")
+    shadowed := editor.call("GET", door+"?key=zz-e2e-absent", "application/json", "", "")
     if true == strings.Contains(shadowed.body, plantedContent) || false == json.Valid([]byte(shadowed.body)) {
-        fail("[%s] /storage/object answered %d with the file planted under public/ instead of the door: %s", major.label, shadowed.statusCode, exampleTruncate(shadowed.body))
+        fail("[%s] %s answered %d with the file planted under public/ instead of the door: %s", major.label, door, shadowed.statusCode, exampleTruncate(shadowed.body))
     }
-    pass("[%s] a file planted under public/storage is not served in place of the /storage door (answered %d in json), while /test.txt is still served", major.label, shadowed.statusCode)
+    pass("[%s] a file planted under public%s is not served in place of the door (answered %d in json), while /test.txt is still served", major.label, door, shadowed.statusCode)
 }
 
 /* the example opens a door that is one path with an exact rule: /health and /openapi.json are public, and a neighbouring spelling a prefix rule would have opened — /healthz, /openapiXjson, where the unescaped dot of a regex matched any character — falls to the catch-all and is refused an anonymous caller */

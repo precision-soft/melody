@@ -32,6 +32,8 @@ import (
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodystorage "github.com/precision-soft/melody/v4/storage"
+    melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
     melodylockcontract "github.com/precision-soft/melody/v4/lock/contract"
@@ -383,6 +385,16 @@ func newResetRuntimeWithArchive(
     )
 
     repository.RegisterSeeders(serviceContainer)
+
+    pictureStorage := melodystorage.NewLocalStorage(t.TempDir(), melodystorage.LocalStorageConfig{})
+    melodycontainer.MustRegister(
+        serviceContainer,
+        melodystorage.ServiceStorage,
+        func(resolver melodycontainercontract.Resolver) (melodystoragecontract.Storage, error) {
+            return pictureStorage, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
 
     backend := melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{Clock: melodyclock.NewSystemClock()})
     cacheInstance := &clearCountingCache{Cache: melodycache.NewManager(backend, melodycache.NewJsonSerializer(), melodycache.ManagerConfig{OwnsBackend: true})}

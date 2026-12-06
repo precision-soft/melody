@@ -270,11 +270,13 @@ func (instance *ProductService) Update(
     return &modified, true, nil
 }
 
+/* DeleteById deletes the product, drops its cache entries, then deletes its picture: the store is resolved only for a product that held one, and a picture the store fails to delete, or one whose store cannot be resolved, is left behind and journaled, the product staying deleted. */
 func (instance *ProductService) DeleteById(
     runtimeInstance melodycontainercontract.Runtime,
+    pictureStorageSource ProductPictureStorageSource,
     productId string,
 ) (bool, error) {
-    deleted, deleteErr := instance.productRepository.DeleteById(WriteRuntime(runtimeInstance), productId)
+    pictureKey, deleted, deleteErr := instance.productRepository.DeleteById(WriteRuntime(runtimeInstance), productId)
     if nil != deleteErr {
         return false, deleteErr
     }
@@ -283,6 +285,10 @@ func (instance *ProductService) DeleteById(
     }
 
     dispatchCommitted(runtimeInstance, instance.eventDispatcher, instance.cache, event.EventProductDeleted, event.NewProductDeletedEvent(productId), productId, CacheKeyProductList, CacheKeyProductById(productId), CacheKeyProductViews(productId), CacheKeyProductDailyViews(productId))
+
+    if "" != pictureKey {
+        deleteProductPictureFrom(runtimeInstance, pictureStorageSource, productId, pictureKey)
+    }
 
     return true, nil
 }

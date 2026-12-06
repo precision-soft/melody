@@ -1,10 +1,13 @@
 package config
 
 import (
+    "strconv"
+
     handlercategory "github.com/precision-soft/melody/v4/.example/handler/category"
     handlercurrency "github.com/precision-soft/melody/v4/.example/handler/currency"
     handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/route"
+    "github.com/precision-soft/melody/v4/.example/service"
     melodyopenapi "github.com/precision-soft/melody/v4/openapi"
 )
 
@@ -32,6 +35,24 @@ func (instance *Module) buildOpenApi() {
         Tags:        []string{OpenApiTagProducts},
         RequestType: melodyopenapi.TypeOf[handlerproduct.CreateRequest](),
         Responses:   []melodyopenapi.ResponseDescription{melodyopenapi.Response[handlerproduct.ProductResponse](201)},
+    })
+
+    /* a multipart body, which no json schema derives from a type */
+    instance.openApiRegistry.Describe(route.ProductsApiPictureUploadName, melodyopenapi.Descriptor{
+        Summary:     "Replace a product's picture",
+        Description: "The multipart part named " + handlerproduct.PictureFormField + ", a gif, jpeg, png or webp image as its bytes read, at most " + strconv.Itoa(service.ProductPictureMaximumBytes) + " bytes: a larger picture or a body past the route's cap is answered 413, any other type 415, a body without the part 400, an unknown product 404.",
+        Tags:        []string{OpenApiTagProducts},
+        RequestBody: &melodyopenapi.RequestBody{
+            Required: true,
+            Content: map[string]melodyopenapi.MediaType{
+                "multipart/form-data": {Schema: &melodyopenapi.Schema{
+                    Type:       "object",
+                    Properties: map[string]*melodyopenapi.Schema{handlerproduct.PictureFormField: {Type: "string", Format: "binary"}},
+                    Required:   []string{handlerproduct.PictureFormField},
+                }},
+            },
+        },
+        Responses: []melodyopenapi.ResponseDescription{melodyopenapi.Response[handlerproduct.ProductResponse](200)},
     })
 
     instance.openApiRegistry.Describe(route.CategoriesApiCreateName, melodyopenapi.Descriptor{

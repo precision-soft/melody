@@ -87,6 +87,12 @@ const createCurrencyTableSql = "CREATE TABLE IF NOT EXISTS `melody_example_v4_cu
     "PRIMARY KEY (`id`), " +
     "UNIQUE KEY `" + CurrencyCodeIndexName + "` (`code`))"
 
+/* ProductTableName is the product table, whose rows name the pictures in the object store */
+const ProductTableName = "melody_example_v4_product"
+
+/* ProductPictureKeyColumnWidth is the width of the product's picture_key column, which every picture key must fit */
+const ProductPictureKeyColumnWidth = "255"
+
 /* the two instants are DATETIME(6) because the model declares them so: a product created and updated inside the same second is ordered by the microseconds, and a DATETIME without them would collapse the pair */
 const createProductTableSql = "CREATE TABLE IF NOT EXISTS `melody_example_v4_product` (" +
     "`id` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
@@ -96,6 +102,7 @@ const createProductTableSql = "CREATE TABLE IF NOT EXISTS `melody_example_v4_pro
     "`price` DOUBLE NOT NULL, " +
     "`currency_id` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
     "`stock` BIGINT NOT NULL, " +
+    "`picture_key` VARCHAR(" + ProductPictureKeyColumnWidth + ") COLLATE utf8mb4_bin NULL, " +
     "`created_at` DATETIME(6) NOT NULL, " +
     "`updated_at` DATETIME(6) NOT NULL, " +
     "PRIMARY KEY (`id`), " +
@@ -172,7 +179,7 @@ var schemaTableNameList = []string{
     "melody_example_v4_catalog_journal",
     IdentifierSequenceTableName,
     "melody_example_v4_user",
-    "melody_example_v4_product",
+    ProductTableName,
     "melody_example_v4_currency",
     "melody_example_v4_category",
 }
