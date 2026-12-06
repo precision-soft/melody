@@ -8,6 +8,10 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Security
+
+- httpclient: **Behavioural change**: once a redirect chain has left the original origin, every later hop goes without the headers the client attaches, a hop that comes back to the origin included. Such a hop carried them again, to a path the other origin chose: from another port of the origin's hostname, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; from another hostname, the configured headers and the request's headers, net/http withholding the other three itself (measured on Go 1.26.11). See `UPGRADE.md`.
+
 ## [v3.14.7] - 2026-12-02 - Private Static Answers and the Matched Route
 
 ### Added

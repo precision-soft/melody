@@ -449,6 +449,210 @@ func TestHttpClient_KeepsCredentialHeadersOnSameOriginRedirect(t *testing.T) {
     }
 }
 
+type redirectDoor func(client *HttpClient, urlString string, options ...httpclientcontract.RequestOption) (int, error)
+
+/* redirectDoors runs one chain through the buffered and the streaming door, which build their net/http clients apart. */
+func redirectDoors() map[string]redirectDoor {
+    return map[string]redirectDoor{
+        "buffered": func(client *HttpClient, urlString string, options ...httpclientcontract.RequestOption) (int, error) {
+            response, requestErr := client.Get(urlString, options...)
+            if nil != requestErr {
+                return 0, requestErr
+            }
+
+            return response.StatusCode(), nil
+        },
+        "stream": func(client *HttpClient, urlString string, options ...httpclientcontract.RequestOption) (int, error) {
+            streamResponse, requestErr := client.RequestStream(http.MethodGet, urlString, options...)
+            if nil != requestErr {
+                return 0, requestErr
+            }
+            defer streamResponse.Close()
+
+            return streamResponse.StatusCode(), nil
+        },
+    }
+}
+
+/* redirectChainHeaders follows a chain over the named servers, "origin" first, with a client that sends its own X-Api-Key, and hands back the headers each hop received, in order. A hop to the server it comes from is a relative Location, a hop to another one an absolute url carrying a query that server chose. */
+func redirectChainHeaders(t *testing.T, door redirectDoor, chain []string, options ...httpclientcontract.RequestOption) []http.Header {
+    t.Helper()
+
+    if "origin" != chain[0] {
+        t.Fatalf("a chain starts on the origin, got %q", chain[0])
+    }
+
+    var mutex sync.Mutex
+    received := make([]http.Header, len(chain))
+    serverUrls := map[string]string{}
+
+    for _, serverName := range chain {
+        mutex.Lock()
+        _, exists := serverUrls[serverName]
+        mutex.Unlock()
+        if true == exists {
+            continue
+        }
+
+        currentName := serverName
+        server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+            hopIndex, parseErr := strconv.Atoi(strings.TrimPrefix(request.URL.Path, "/hop/"))
+            if nil != parseErr || hopIndex < 0 || hopIndex >= len(chain) || currentName != chain[hopIndex] {
+                writer.WriteHeader(http.StatusNotFound)
+                return
+            }
+
+            mutex.Lock()
+            received[hopIndex] = request.Header.Clone()
+            nextUrl := ""
+            if hopIndex+1 < len(chain) {
+                nextUrl = fmt.Sprintf("/hop/%d?chosen=by-%s", hopIndex+1, currentName)
+                if currentName != chain[hopIndex+1] {
+                    nextUrl = serverUrls[chain[hopIndex+1]] + nextUrl
+                }
+            }
+            mutex.Unlock()
+
+            if "" == nextUrl {
+                writer.WriteHeader(http.StatusOK)
+                return
+            }
+
+            http.Redirect(writer, request, nextUrl, http.StatusFound)
+        }))
+        t.Cleanup(server.Close)
+
+        mutex.Lock()
+        serverUrls[serverName] = server.URL
+        mutex.Unlock()
+    }
+
+    client := NewHttpClient(NewHttpClientConfig("", 5*time.Second, map[string]string{"X-Api-Key": "client-secret"}))
+    defer client.Close()
+
+    mutex.Lock()
+    startUrl := serverUrls["origin"] + "/hop/0"
+    mutex.Unlock()
+
+    statusCode, requestErr := door(client, startUrl, options...)
+    if nil != requestErr {
+        t.Fatalf("unexpected request error: %v", requestErr)
+    }
+
+    if http.StatusOK != statusCode {
+        t.Fatalf("unexpected status code: %d", statusCode)
+    }
+
+    mutex.Lock()
+    defer mutex.Unlock()
+
+    for hopIndex, headers := range received {
+        if nil == headers {
+            t.Fatalf("hop %d of the chain %v was never reached", hopIndex, chain)
+        }
+    }
+
+    return received
+}
+
+type redirectAuthorizationCase struct {
+    option        httpclientcontract.RequestOption
+    authorization string
+}
+
+func redirectAuthorizationCases() map[string]redirectAuthorizationCase {
+    return map[string]redirectAuthorizationCase{
+        "bearer": {option: WithBearerToken("bearer-secret"), authorization: "Bearer bearer-secret"},
+        "basic":  {option: WithBasicAuth("user", "basic-secret"), authorization: "Basic " + base64.StdEncoding.EncodeToString([]byte("user:basic-secret"))},
+    }
+}
+
+/* net/http builds every hop from the first request's headers, so a policy that compared each hop with the first request alone, or with the hop before it alone, handed the credentials back on a hop the foreign host sent to the origin, to a path that host chose. Once the chain has left the origin, no later hop gets them back, on either door. A per-request Cookie would travel by the same per-request name list as X-Call-Key and prove nothing more, so it is not sent here. */
+func TestHttpClient_AHopComingBackToTheOriginAfterTheChainLeftItCarriesNoCredential(t *testing.T) {
+    chains := map[string][]string{
+        "back_and_on_within_the_origin": {"origin", "foreign", "origin", "origin"},
+        "through_two_foreign_origins":   {"origin", "foreign", "other", "origin"},
+    }
+
+    strippedHeaders := map[string]string{
+        "X-Api-Key":           "the client's configured header",
+        "X-Call-Key":          "a per-request header",
+        "Proxy-Authorization": "a per-request proxy credential",
+        "Authorization":       "the bearer or basic credential",
+        "Referer":             "the previous hop's url",
+    }
+
+    for doorName, door := range redirectDoors() {
+        for chainName, chain := range chains {
+            for authorizationName, authorizationCase := range redirectAuthorizationCases() {
+                t.Run(doorName+"/"+chainName+"/"+authorizationName, func(t *testing.T) {
+                    received := redirectChainHeaders(
+                        t,
+                        door,
+                        chain,
+                        authorizationCase.option,
+                        WithHeader("X-Call-Key", "call-secret"),
+                        WithHeader("Proxy-Authorization", "Basic proxy-secret"),
+                    )
+
+                    if "client-secret" != received[0].Get("X-Api-Key") {
+                        t.Fatalf("expected the first request to carry the configured header, got %q", received[0].Get("X-Api-Key"))
+                    }
+
+                    chainLeft := false
+                    for hopIndex, hopServer := range chain {
+                        if "origin" != hopServer {
+                            chainLeft = true
+                        }
+
+                        if false == chainLeft {
+                            continue
+                        }
+
+                        for headerName, proves := range strippedHeaders {
+                            if "" != received[hopIndex].Get(headerName) {
+                                t.Fatalf("expected no %s (%s) on hop %d to %s once the chain left the origin, got %q", headerName, proves, hopIndex, hopServer, received[hopIndex].Get(headerName))
+                            }
+                        }
+                    }
+                })
+            }
+        }
+    }
+}
+
+func TestHttpClient_AChainThatNeverLeavesTheOriginKeepsEveryCredential(t *testing.T) {
+    for doorName, door := range redirectDoors() {
+        for authorizationName, authorizationCase := range redirectAuthorizationCases() {
+            t.Run(doorName+"/"+authorizationName, func(t *testing.T) {
+                received := redirectChainHeaders(
+                    t,
+                    door,
+                    []string{"origin", "origin", "origin"},
+                    authorizationCase.option,
+                    WithHeader("X-Call-Key", "call-secret"),
+                    WithHeader("Proxy-Authorization", "Basic proxy-secret"),
+                    WithHeader("Cookie", "session=cookie-secret"),
+                )
+
+                expected := map[string]string{
+                    "X-Api-Key":           "client-secret",
+                    "X-Call-Key":          "call-secret",
+                    "Proxy-Authorization": "Basic proxy-secret",
+                    "Authorization":       authorizationCase.authorization,
+                    "Cookie":              "session=cookie-secret",
+                }
+                finalHop := received[len(received)-1]
+                for headerName, value := range expected {
+                    if value != finalHop.Get(headerName) {
+                        t.Fatalf("expected %s %q to survive a chain on the origin, got %q", headerName, value, finalHop.Get(headerName))
+                    }
+                }
+            })
+        }
+    }
+}
+
 /* int64(math.MaxInt)+1 wraps negative, so io.LimitReader would read zero bytes and hand back an empty body with no error. */
 func TestHttpClient_MaxResponseBodyBytesAtMaxIntDoesNotOverflow(t *testing.T) {
     server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

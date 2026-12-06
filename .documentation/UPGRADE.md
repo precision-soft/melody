@@ -22,6 +22,15 @@ From the move on, that document plays this file's role: it records, per v3 relea
 
 ## Unreleased
 
+### Httpclient: a hop back to the origin after a redirect chain left it carries no credential
+
+**What changed.** The client's [redirect policy](../httpclient/http_client.go) strips the credentials it attaches from every hop once the chain has left the original origin, a hop that comes back to the origin included: the configured headers, the request's headers, the bearer or basic `Authorization`, `Cookie` and `Proxy-Authorization`. It compared each hop with the first request alone, and net/http builds every hop from the first request's headers, so a foreign host that redirected back to the origin had them sent again to a path it chose. Measured on Go 1.26.11: when the other origin was the origin's hostname on another port, every one of them came back, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; when it was another hostname, only the configured headers and the request's headers came back, because net/http withheld `Authorization`, `Cookie` and `Proxy-Authorization` itself. What net/http withholds on its own depends on the Go
+release the application is built with. A chain that never leaves the origin keeps them, as before.
+
+**Symptom.** A request whose redirects pass through another origin and come back, a sign-in bounce through an identity provider for one, reaches every hop after the other origin without the headers the client attaches: without the credentials, so the origin answers as to an anonymous caller, and without every other configured or per-request header as well, an `Accept`, a `User-Agent` or a correlation id among them, so the hop can also negotiate another representation.
+
+**Remedy.** Send the request to the url the chain ends on, with the credential it needs, rather than through the redirects of the other origin. The client follows every redirect and exposes no url but the one it was asked for, so the caller learns the url a chain ends on out of band.
+
 ### Config: a separatorless last line of a .env file is refused
 
 **What changed.** A `.env` line without `=` or `:` is refused on the last line of a file, with or without a final newline, as it already was on every other line; it used to be dropped without a word. Shipped in `v1.19.2`.

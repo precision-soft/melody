@@ -93,7 +93,7 @@ type requestCredentialHeadersKeyType struct{}
 
 var requestCredentialHeadersKey = requestCredentialHeadersKeyType{}
 
-/* credentialStrippingRedirectPolicy keeps net/http's ten-redirect cap and removes every credential the client attaches once the redirect leaves the original origin, a scheme downgrade included; net/http strips only Authorization, WWW-Authenticate and Cookie, and only across domains. It is a method, not a closure over the header map, since net/http runs it on the request goroutine while SetHeader may be writing that map. */
+/* credentialStrippingRedirectPolicy keeps net/http's ten-redirect cap and removes every credential the client attaches from every hop once the chain has left the original origin, a scheme downgrade included, even a hop that comes back to it, since net/http builds each hop from the first request's headers; net/http strips only Authorization, WWW-Authenticate and Cookie, and only across domains. It is a method, not a closure over the header map, since net/http runs it on the request goroutine while SetHeader may be writing that map. */
 func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.Request, via []*nethttp.Request) error {
     if defaultMaxRedirects <= len(via) {
         return exception.NewError(
@@ -106,7 +106,7 @@ func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.R
         )
     }
 
-    if true == isSameOrigin(via[0].URL, request.URL) {
+    if true == chainStayedOnOrigin(request, via) {
         return nil
     }
 
@@ -146,6 +146,17 @@ func withRequestCredentialHeaders(request *nethttp.Request, headers map[string]s
     return request.WithContext(
         context.WithValue(request.Context(), requestCredentialHeadersKey, headerNames),
     )
+}
+
+/* chainStayedOnOrigin holds while every earlier hop and this one sit on the first request's origin; once the chain has left it, no later hop counts as same-origin again. */
+func chainStayedOnOrigin(request *nethttp.Request, via []*nethttp.Request) bool {
+    for _, previousRequest := range via[1:] {
+        if false == isSameOrigin(via[0].URL, previousRequest.URL) {
+            return false
+        }
+    }
+
+    return isSameOrigin(via[0].URL, request.URL)
 }
 
 /* isSameOrigin compares the scheme, the case-insensitive host and the effective port, so "https://host" and "https://host:443" are one origin. */
