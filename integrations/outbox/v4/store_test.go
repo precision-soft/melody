@@ -1269,3 +1269,32 @@ func TestMaintenanceBatchSize_DefaultsZeroAndRefusesOutOfBounds(t *testing.T) {
         }
     }
 }
+
+type outboxPassedDeadlineContext struct {
+    context.Context
+    deadline time.Time
+}
+
+func (instance outboxPassedDeadlineContext) Deadline() (time.Time, bool) {
+    return instance.deadline, true
+}
+
+func TestStore_AMaintenanceBatchFailingAtItsDeadlineBeforeTheContextIsDoneNamesItsBound(t *testing.T) {
+    store := &Store{maintenanceBatchTimeout: bound.Resolved[time.Duration]{Value: 500 * time.Millisecond}}
+    cause := errors.New("i/o timeout")
+
+    passed := outboxPassedDeadlineContext{Context: context.Background(), deadline: time.Now().Add(-time.Millisecond)}
+    failure := store.maintenanceBatchFailure(passed, cause)
+    if storeMaintenanceBatchTimeoutRule.Name != exception.LogContext(failure, exception.LogContextOptions{})["bound"] {
+        t.Fatalf("expected a failure at a passed deadline to name its bound, got %v", failure)
+    }
+
+    ahead := outboxPassedDeadlineContext{Context: context.Background(), deadline: time.Now().Add(time.Hour)}
+    if failure := store.maintenanceBatchFailure(ahead, cause); cause != failure {
+        t.Fatalf("expected a failure before the deadline handed on as it is, got %v", failure)
+    }
+
+    if failure := store.maintenanceBatchFailure(context.Background(), cause); cause != failure {
+        t.Fatalf("expected a failure with no deadline handed on as it is, got %v", failure)
+    }
+}

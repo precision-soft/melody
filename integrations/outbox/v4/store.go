@@ -746,9 +746,9 @@ func (instance *Store) maintenanceBatch(
     return touched, ids, nil
 }
 
-/* the batch context carries no cancellation, so its error is the batch's own timeout */
+/* the batch context carries no cancellation, so its error is the batch's own timeout; a driver's network deadline can fail the statement before the context marks itself done, so a passed deadline counts too */
 func (instance *Store) maintenanceBatchFailure(batchContext context.Context, cause error) error {
-    if nil == batchContext.Err() {
+    if nil == batchContext.Err() && false == maintenanceDeadlinePassed(batchContext) {
         return cause
     }
 
@@ -757,6 +757,15 @@ func (instance *Store) maintenanceBatchFailure(batchContext context.Context, cau
         map[string]any{"bound": storeMaintenanceBatchTimeoutRule.Name, "timeout": instance.maintenanceBatchTimeout.Value.String()},
         cause,
     )
+}
+
+func maintenanceDeadlinePassed(batchContext context.Context) bool {
+    deadline, hasDeadline := batchContext.Deadline()
+    if false == hasDeadline {
+        return false
+    }
+
+    return false == time.Now().Before(deadline)
 }
 
 func maintenanceLimit(limit int) (int, error) {
