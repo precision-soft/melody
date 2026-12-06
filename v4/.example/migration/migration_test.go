@@ -65,6 +65,17 @@ func TestUpSchemaHoldsTheFoldedUsernameUnique(t *testing.T) {
     }
 }
 
+func TestUpSchemaHoldsTheStoredEmailUnique(t *testing.T) {
+    for _, wanted := range []string{
+        "`email` VARCHAR(254) COLLATE utf8mb4_bin NOT NULL",
+        "UNIQUE KEY `" + UserEmailIndexName + "` (`email`)",
+    } {
+        if false == strings.Contains(createUserTableSql, wanted) {
+            t.Fatalf("expected the user table to declare %s, got %s", wanted, createUserTableSql)
+        }
+    }
+}
+
 func TestUpSchemaTiesATwoFactorRowToItsAccount(t *testing.T) {
     if false == strings.Contains(createTwoFactorTableSql, "FOREIGN KEY (`user_identifier`) REFERENCES `melody_example_v4_user` (`id`) ON DELETE CASCADE") {
         t.Fatalf("expected the two-factor table to cascade its rows with the account, got %s", createTwoFactorTableSql)

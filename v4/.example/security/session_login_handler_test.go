@@ -144,7 +144,7 @@ func TestSessionLoginHandlerAnswersTheLookupsFailureAsUnavailable(t *testing.T) 
 func TestSessionLoginHandlerOpensASessionThePasswordChangeRevokes(t *testing.T) {
     runtimeInstance, request := loginRequest(t)
 
-    account := entity.NewUser("user-2", "editor", "original-hash", []string{"ROLE_EDITOR"})
+    account := entity.NewUser("user-2", "editor", "", "original-hash", []string{"ROLE_EDITOR"})
     lookup := func(runtimeInstance melodycontainercontract.Runtime, userId string) (*entity.User, bool, error) {
         return account, true, nil
     }
@@ -203,16 +203,16 @@ func TestSessionLoginHandlerRefusesAnAccountThatIsNotAvailable(t *testing.T) {
             return nil, false, nil
         },
         "an account the lookup did not find": func(runtimeInstance melodycontainercontract.Runtime, userId string) (*entity.User, bool, error) {
-            return entity.NewUser(userId, "editor", testPasswordHash, []string{"ROLE_EDITOR"}), false, nil
+            return entity.NewUser(userId, "editor", "", testPasswordHash, []string{"ROLE_EDITOR"}), false, nil
         },
         "another account": func(runtimeInstance melodycontainercontract.Runtime, userId string) (*entity.User, bool, error) {
-            return entity.NewUser("another-user", "editor", testPasswordHash, []string{"ROLE_EDITOR"}), true, nil
+            return entity.NewUser("another-user", "editor", "", testPasswordHash, []string{"ROLE_EDITOR"}), true, nil
         },
         "an account without a password hash": func(runtimeInstance melodycontainercontract.Runtime, userId string) (*entity.User, bool, error) {
-            return entity.NewUser(userId, "editor", "", []string{"ROLE_EDITOR"}), true, nil
+            return entity.NewUser(userId, "editor", "", "", []string{"ROLE_EDITOR"}), true, nil
         },
         "an account without roles": func(runtimeInstance melodycontainercontract.Runtime, userId string) (*entity.User, bool, error) {
-            return entity.NewUser(userId, "editor", testPasswordHash, nil), true, nil
+            return entity.NewUser(userId, "editor", "", testPasswordHash, nil), true, nil
         },
     } {
         t.Run(name, func(t *testing.T) {

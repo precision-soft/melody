@@ -24,12 +24,14 @@ func IsKnownRole(role string) bool {
 func NewUser(
     id string,
     username string,
+    email string,
     password string,
     roles []string,
 ) *User {
     return &User{
         Id:       id,
         Username: username,
+        Email:    email,
         Password: password,
         Roles:    roles,
     }
@@ -38,6 +40,7 @@ func NewUser(
 type User struct {
     Id       string
     Username string
+    Email    string
     Password string
     Roles    []string
 }
@@ -46,6 +49,7 @@ type User struct {
 type UserProfile struct {
     Id       string
     Username string
+    Email    string
     Roles    []string
 }
 
@@ -53,6 +57,7 @@ func (instance *User) Profile() *UserProfile {
     return &UserProfile{
         Id:       instance.Id,
         Username: instance.Username,
+        Email:    instance.Email,
         Roles:    append([]string{}, instance.Roles...),
     }
 }

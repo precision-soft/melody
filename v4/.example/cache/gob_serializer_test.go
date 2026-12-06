@@ -104,11 +104,11 @@ func TestLayoutDescriptionOf_LooksThroughAMapToItsElement(t *testing.T) {
 }
 
 func TestGobSerializer_RefusesAWholeUser(t *testing.T) {
-    if _, serializeErr := NewGobSerializer().Serialize(entity.NewUser("user-1", "user", "digest", []string{entity.RoleUser})); nil == serializeErr {
+    if _, serializeErr := NewGobSerializer().Serialize(entity.NewUser("user-1", "user", "", "digest", []string{entity.RoleUser})); nil == serializeErr {
         t.Fatal("expected a whole account, digest included, refused by the serializer")
     }
 
-    if _, serializeErr := NewGobSerializer().Serialize(entity.NewUser("user-1", "user", "digest", []string{entity.RoleUser}).Profile()); nil != serializeErr {
+    if _, serializeErr := NewGobSerializer().Serialize(entity.NewUser("user-1", "user", "", "digest", []string{entity.RoleUser}).Profile()); nil != serializeErr {
         t.Fatalf("expected the profile serialized, got %v", serializeErr)
     }
 }

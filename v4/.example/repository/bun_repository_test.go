@@ -116,6 +116,10 @@ func identifierMintLockAnswering(acquired int64) func(query string) ([]string, [
             return []string{"acquired"}, [][]driver.Value{{acquired}}, nil
         }
 
+        if true == strings.Contains(query, "count(*)") {
+            return []string{"count"}, [][]driver.Value{{int64(0)}}, nil
+        }
+
         return []string{}, nil, nil
     }
 }
@@ -1018,10 +1022,10 @@ func TestRepositoryFamilies_RefuseANilRuntimeUnderTheDoorsOwnNameOnBothTwins(t *
             return findErr
         },
         "repository.bunUserRepository.Create": func() error {
-            return newBunUserRepository(storage).Create(nil, entity.NewUser("", "probe", "digest", []string{entity.RoleUser}))
+            return newBunUserRepository(storage).Create(nil, entity.NewUser("", "probe", "probe@example.test", "digest", []string{entity.RoleUser}))
         },
         "repository.inMemoryUserRepository.Create": func() error {
-            return newInMemoryUserRepository(true).Create(nil, entity.NewUser("", "probe", "digest", []string{entity.RoleUser}))
+            return newInMemoryUserRepository(true).Create(nil, entity.NewUser("", "probe", "probe@example.test", "digest", []string{entity.RoleUser}))
         },
         "repository.bunCatalogJournalRepository.AppendBatch": func() error {
             return newBunCatalogJournalRepository(database).AppendBatch(nil, []*CatalogJournalEntry{{Action: CatalogJournalActionCreated, Subject: "category", SubjectId: "cat-1"}})
@@ -1207,7 +1211,7 @@ func TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql(t 
 
     t.Run("user create, listing and find", func(t *testing.T) {
         userRepository := newBunUserRepository(persistence.NewCatalogStorage(database))
-        user := entity.NewUser(fmt.Sprintf("user-unit-probe-%d", probeSuffix), fmt.Sprintf("unit-probe-%d", probeSuffix), "digest", []string{entity.RoleUser})
+        user := entity.NewUser(fmt.Sprintf("user-unit-probe-%d", probeSuffix), fmt.Sprintf("unit-probe-%d", probeSuffix), fmt.Sprintf("unit-probe-%d@example.test", probeSuffix), "digest", []string{entity.RoleUser})
 
         inRolledBackUnit(t, database, outerRuntime, func(transactionRuntime melodycontainercontract.Runtime) error {
             if createErr := userRepository.Create(transactionRuntime, user); nil != createErr {
@@ -1394,10 +1398,10 @@ func TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnM
         repositoryInstance := newBunUserRepository(storage)
 
         assertAMintInsideAUnitReadsTheUnitsRows(t, database, "user-", identifierListOf[userRow], func(transactionRuntime melodycontainercontract.Runtime, id string) error {
-            _, insertErr := melodybunorm.Executor(transactionRuntime, database).NewInsert().Model(newUserRow(entity.NewUser(id, fmt.Sprintf("planted-%d", probeSuffix), "digest", []string{entity.RoleUser}))).Exec(transactionRuntime.Context())
+            _, insertErr := melodybunorm.Executor(transactionRuntime, database).NewInsert().Model(newUserRow(entity.NewUser(id, fmt.Sprintf("planted-%d", probeSuffix), fmt.Sprintf("planted-%d@example.test", probeSuffix), "digest", []string{entity.RoleUser}))).Exec(transactionRuntime.Context())
             return insertErr
         }, func(transactionRuntime melodycontainercontract.Runtime) (string, error) {
-            user := entity.NewUser("", fmt.Sprintf("minted-%d", probeSuffix), "digest", []string{entity.RoleUser})
+            user := entity.NewUser("", fmt.Sprintf("minted-%d", probeSuffix), fmt.Sprintf("minted-%d@example.test", probeSuffix), "digest", []string{entity.RoleUser})
             createErr := repositoryInstance.Create(transactionRuntime, user)
             return user.Id, createErr
         }, func(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
@@ -1414,7 +1418,7 @@ func TestInsertWithMintedIdentifier_RefusesOnlyWhenThePoolCapCannotGiveTheCreate
         }
     }
     createUser := func(storage *persistence.CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error {
-        return newBunUserRepository(storage).Create(runtimeInstance, entity.NewUser("", "probe", "digest", []string{entity.RoleUser}))
+        return newBunUserRepository(storage).Create(runtimeInstance, entity.NewUser("", "probe", "probe@example.test", "digest", []string{entity.RoleUser}))
     }
     createProduct := func(storage *persistence.CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error {
         return newBunProductRepository(storage).Create(runtimeInstance, entity.NewProduct("", "Probe", "Probe", "cat-1", 1, "cur-1", 1, time.Time{}, time.Time{}))
@@ -1508,7 +1512,7 @@ func TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCo
 
     t.Run("user on a pool of one outside a unit", func(t *testing.T) {
         database := openLiveCappedDatabase(t, 1)
-        user := entity.NewUser("", fmt.Sprintf("pool-of-one-%d", probeSuffix), "digest", []string{entity.RoleUser})
+        user := entity.NewUser("", fmt.Sprintf("pool-of-one-%d", probeSuffix), fmt.Sprintf("pool-of-one-%d@example.test", probeSuffix), "digest", []string{entity.RoleUser})
 
         createErr := newBunUserRepository(persistence.NewCatalogStorage(database)).Create(actorRuntimeWithDeadline(t), user)
         if "" != user.Id {
@@ -1565,7 +1569,7 @@ func TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCo
         database := openLiveCappedDatabase(t, 2)
         storage := persistence.NewCatalogStorage(database)
         category := entity.NewCategory("", fmt.Sprintf("Pool of two %d", probeSuffix))
-        user := entity.NewUser("", fmt.Sprintf("pool-of-two-%d", probeSuffix), "digest", []string{entity.RoleUser})
+        user := entity.NewUser("", fmt.Sprintf("pool-of-two-%d", probeSuffix), fmt.Sprintf("pool-of-two-%d@example.test", probeSuffix), "digest", []string{entity.RoleUser})
 
         inRolledBackUnit(t, database, actorRuntimeWithDeadline(t), func(transactionRuntime melodycontainercontract.Runtime) error {
             if createErr := newBunCategoryRepository(database).Create(transactionRuntime, category); nil != createErr {
@@ -1596,7 +1600,7 @@ func newPinnedAuditedCreateDatabase() (*bun.DB, *queryRecorder, *insertHandleRec
 }
 
 func createUserOnThePinnedConnection(t *testing.T, database *bun.DB) error {
-    return newBunUserRepository(persistence.NewCatalogStorage(database)).Create(actorRuntimeWithDeadline(t), entity.NewUser("", "probe", "digest", []string{entity.RoleUser}))
+    return newBunUserRepository(persistence.NewCatalogStorage(database)).Create(actorRuntimeWithDeadline(t), entity.NewUser("", "probe", "probe@example.test", "digest", []string{entity.RoleUser}))
 }
 
 func assertTransactionAroundTheAuditedInsert(t *testing.T, recorder *queryRecorder, end string) {

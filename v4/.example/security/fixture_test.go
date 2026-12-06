@@ -63,7 +63,7 @@ func currentAccountLookup(runtimeInstance melodycontainercontract.Runtime, userI
         roles = []string{"ROLE_USER", "ROLE_ADMIN"}
     }
 
-    return entity.NewUser(userId, "test-user", testPasswordHash, roles), true, nil
+    return entity.NewUser(userId, "test-user", "", testPasswordHash, roles), true, nil
 }
 
 var errAccountRepositoryUnavailable = errors.New("the account repository is unavailable")
@@ -102,7 +102,7 @@ func budgetOverPasswordWithLimiter(limiter melodyhttpcontract.RateLimiter) *Seco
             return nil, false, nil
         }
 
-        return entity.NewUser("user-"+username, username, testPasswordHash, []string{"ROLE_EDITOR"}), true, nil
+        return entity.NewUser("user-"+username, username, "", testPasswordHash, []string{"ROLE_EDITOR"}), true, nil
     })
 
     return NewSecondFactorBudget(password, limiter, melodysecurity.DefaultTotpCodeHeaderName, melodysecurity.DefaultTotpRecoveryHeaderName)

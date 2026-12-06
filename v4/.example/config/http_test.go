@@ -263,7 +263,7 @@ func TestRegisterHttpRoutes_PutsTheBackendSpendingDoorsBehindTheWriteBudget(t *t
         }
     }
 
-    for _, path := range []string{"/messagebus/dispatch", "/outbox/relay", "/storage/object", route.EventsPublishPattern} {
+    for _, path := range []string{"/outbox/relay", "/storage/object", route.EventsPublishPattern} {
         matched, found := router.Match(nethttp.MethodPost, path, "", "http")
         if false == found {
             t.Fatalf("expected a POST route on %s", path)
@@ -277,12 +277,8 @@ func TestRegisterHttpRoutes_PutsTheBackendSpendingDoorsBehindTheWriteBudget(t *t
         }
     }
 
-    matched, _ := router.Match(nethttp.MethodPost, "/messagebus/dispatch", "", "http")
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/messagebus/dispatch", nil)
-    httpRequest.RemoteAddr = "203.0.113.8:41234"
-    response, handlerErr := matched.Handler(runtimeInstance, httptest.NewRecorder(), melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("budget-test", time.Now())}))
-    if nil != handlerErr || nethttp.StatusServiceUnavailable != response.StatusCode() {
-        t.Fatalf("expected the dispatch door answered 503 without AMQP_DSN, got %v (%v)", response, handlerErr)
+    if _, found := router.Match(nethttp.MethodPost, "/messagebus/dispatch", "", "http"); true == found {
+        t.Fatalf("expected no route on /messagebus/dispatch: the welcome mail is written by the account creation")
     }
 }
 
@@ -387,7 +383,6 @@ func TestRegisterHttpRoutes_RegistersEachNamedDoorUnderItsPatternAndMethod(t *te
         pattern string
     }{
         {name: "example.platform.check", method: "GET", pattern: "/platform/check"},
-        {name: "example.messagebus.dispatch", method: "POST", pattern: "/messagebus/dispatch"},
         {name: route.AccessTokenIssueName, method: "POST", pattern: route.AccessTokenIssuePattern},
         {name: route.AccessTokenRevokeDeviceName, method: "POST", pattern: route.AccessTokenRevokeDevicePattern},
         {name: route.AccessTokenRevokeUserName, method: "POST", pattern: route.AccessTokenRevokeUserPattern},

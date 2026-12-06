@@ -63,7 +63,11 @@ func (instance *Module) buildMessageBusTransport() melodymessagebuscontract.Tran
         return melodymessagebus.NewInMemoryTransport(melodymessagebus.InMemoryTransportConfig{BufferSize: melodybound.Of(64)})
     }
 
-    /* the transport is handed a dialer and dials nothing at boot: it owns and closes each connection it dials, and redials after a loss. A dsn that cannot be dialed surfaces at the first publish, through the transport's retry loop. */
+    return instance.welcomeEmailAmqpTransport(dsn)
+}
+
+/* welcomeEmailAmqpTransport is the one declaration of the welcome_email queue, built for the bus and for the outbox relay alike, so the two never declare it with different arguments. It is handed a dialer and dials nothing at boot: it owns and closes each connection it dials, and redials after a loss; a dsn that cannot be dialed surfaces at the first publish, through the transport's retry loop. */
+func (instance *Module) welcomeEmailAmqpTransport(dsn string) melodymessagebuscontract.Transport {
     registry := amqp.NewMessageRegistry()
     amqp.RegisterMessage[message.WelcomeEmail](registry, messageBusWelcomeType)
 

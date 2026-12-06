@@ -4193,6 +4193,14 @@ debug.NewMiddlewareCommand(
 
 **Remedy.** Delete a product to enqueue a notice, and drain it with `melody:outbox:relay` or `POST /outbox/relay`.
 
+### Example: the welcome-email dispatch door is removed
+
+**What changed.** `POST /messagebus/dispatch` and its access rule are gone: the example's welcome mail is written by an account creation (`POST /users/api/create/` or `example:user:create`) to the outbox inside the creation's unit of work, the relay, scheduled every minute by the cron runner, publishes it onto the `welcome_email` queue and `melody:messagebus:consume --transport async` sends it to the address the account holds at the send. An account now holds an email address, required on creation: `example:user:create` takes `--email`, and the create door's body an `email` key. `messagebus:dispatch` stays.
+
+**Symptom.** `POST /messagebus/dispatch` is answered 401 to an anonymous request, as any unknown path is, and 404 to a signed-in one; a creation without an address is answered 400 and `example:user:create` without `--email` refuses before anything is written.
+
+**Remedy.** Create an account with an address to send a welcome mail, run the cron runner (`melody:cron:run`) or drain it with `melody:outbox:relay`, and consume it with `melody:messagebus:consume --transport async`; a pool capped at one connection refuses the creation with `repository.ErrIdentifierMintNeedsASecondConnection`, the creation running in a unit of its own; run `example:db:reset --force` so the user table holds its `email` column.
+
 ### Example: the greeting is removed, the catalogue page is translated
 
 **What changed.** `GET /:_locale/i18n/greeting/` and the public rule over `/en/i18n`, `/ro/i18n` and `/ro-RO/i18n` are gone, with the `example.i18n.greeting` operation of the OpenAPI document. The translator renders the catalogue page at `/:_locale/catalogue/` for `en`, `ro` and `ro-RO`, its headings and its product count in that locale, behind `ROLE_USER` as `/catalogue/`.

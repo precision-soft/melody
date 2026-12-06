@@ -245,7 +245,7 @@ func (instance *Module) registerCatalogStorageService(registrar melodyapplicatio
                 return nil, resolveErr
             }
 
-            return catalogStorageSeeding(persistence.NewCatalogStorageAt(database, instance.catalogLocation).WithProductDeletionNotice(productDeletionNotice(outboxStoreFromRuntime)), seedsAccounts, seedsNomenclature), nil
+            return catalogStorageSeeding(persistence.NewCatalogStorageAt(database, instance.catalogLocation).WithProductDeletionNotice(productDeletionNotice(outboxStoreFromRuntime)).WithAccountWelcomeNotice(accountWelcomeNotice(outboxStoreFromRuntime)), seedsAccounts, seedsNomenclature), nil
         },
         melodycontainer.RegisterOptions{},
     )

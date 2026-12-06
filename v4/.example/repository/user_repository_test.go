@@ -16,11 +16,15 @@ func TestValidateUserNamesTheFirstFieldItFailsOn(t *testing.T) {
         t.Fatalf("expected a blank username to be refused first, got %v", validationErr)
     }
 
-    if validationErr := validateUser(&entity.User{Username: "admin", Password: " "}); nil == validationErr || "password hash is required" != validationErr.Error() {
+    if validationErr := validateUser(&entity.User{Username: "admin", Email: " ", Password: " "}); nil == validationErr || "email is required" != validationErr.Error() {
+        t.Fatalf("expected a blank address to be refused before the password, got %v", validationErr)
+    }
+
+    if validationErr := validateUser(&entity.User{Username: "admin", Email: "admin@example.test", Password: " "}); nil == validationErr || "password hash is required" != validationErr.Error() {
         t.Fatalf("expected a blank password hash to be refused, got %v", validationErr)
     }
 
-    if validationErr := validateUser(&entity.User{Username: "admin", Password: "hash"}); nil != validationErr {
+    if validationErr := validateUser(&entity.User{Username: "admin", Email: "admin@example.test", Password: "hash"}); nil != validationErr {
         t.Fatalf("expected a complete user to pass, got %v", validationErr)
     }
 }
@@ -34,6 +38,12 @@ func TestHoldsRoleMatchesTheExactRoleOnly(t *testing.T) {
 
     if true == holdsRole(roles, "ROLE_ADMIN") || true == holdsRole(roles, "role_user") {
         t.Fatal("expected a role the account does not carry, or another spelling of one, not to be found")
+    }
+}
+
+func TestNormalizedEmailFoldsCaseAndSurroundingSpace(t *testing.T) {
+    if "ada.lovelace@example.test" != NormalizedEmail("  Ada.Lovelace@EXAMPLE.test\t") {
+        t.Fatalf("expected the address trimmed and lower-cased whole, got %q", NormalizedEmail("  Ada.Lovelace@EXAMPLE.test\t"))
     }
 }
 

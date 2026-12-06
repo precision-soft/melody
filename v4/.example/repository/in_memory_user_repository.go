@@ -60,6 +60,11 @@ func (instance *inMemoryUserRepository) Create(runtimeInstance melodycontainerco
         return ErrUsernameAlreadyExists
     }
 
+    user.Email = NormalizedEmail(user.Email)
+    if true == instance.emailTakenByAnotherLocked(user.Email, "") {
+        return ErrEmailAlreadyExists
+    }
+
     if ceilingErr := refuseIdentifierAtCeiling(user.Id, "user-"); nil != ceilingErr {
         return ceilingErr
     }
@@ -109,6 +114,11 @@ func (instance *inMemoryUserRepository) Update(runtimeInstance melodycontainerco
 
         if true == instance.usernameTakenByAnotherLocked(changed.Username, trimmedId) {
             return nil, nil, ErrUsernameAlreadyExists
+        }
+
+        changed.Email = NormalizedEmail(changed.Email)
+        if true == instance.emailTakenByAnotherLocked(changed.Email, trimmedId) {
+            return nil, nil, ErrEmailAlreadyExists
         }
 
         before := *existing
@@ -287,6 +297,20 @@ func (instance *inMemoryUserRepository) usernameTakenByAnotherLocked(username st
         }
 
         if wanted == NormalizedUsername(user.Username) {
+            return true
+        }
+    }
+
+    return false
+}
+
+func (instance *inMemoryUserRepository) emailTakenByAnotherLocked(email string, excludedId string) bool {
+    for _, user := range instance.users {
+        if nil == user || excludedId == user.Id {
+            continue
+        }
+
+        if email == NormalizedEmail(user.Email) {
             return true
         }
     }

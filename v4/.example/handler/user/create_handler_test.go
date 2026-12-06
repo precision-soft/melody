@@ -23,7 +23,7 @@ func TestApiCreateHandlerRefusesARoleCarryingAComma(t *testing.T) {
         nethttp.MethodPost,
         "/users/api/create/",
         nil,
-        `{"username":"smuggled","password":"a-password","roles":["ROLE_X,`+entity.RoleAdmin+`"]}`,
+        `{"username":"smuggled","email":"smuggled@example.test","password":"a-password","roles":["ROLE_X,`+entity.RoleAdmin+`"]}`,
     )
 
     if nethttp.StatusBadRequest != statusCode {
@@ -53,7 +53,7 @@ func TestApiCreateHandlerRefusesAUsernameTheTableCannotHold(t *testing.T) {
         nethttp.MethodPost,
         "/users/api/create/",
         nil,
-        `{"username":"`+longUsername+`","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
+        `{"username":"`+longUsername+`","email":"long-name@example.test","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
     )
 
     if nethttp.StatusBadRequest != statusCode {
@@ -80,7 +80,7 @@ func TestApiCreateHandlerAcceptsAPlainRoleList(t *testing.T) {
         nethttp.MethodPost,
         "/users/api/create/",
         nil,
-        `{"username":"plain","password":"a-password","roles":["`+entity.RoleUser+`","`+entity.RoleEditor+`"]}`,
+        `{"username":"plain","email":"plain@example.test","password":"a-password","roles":["`+entity.RoleUser+`","`+entity.RoleEditor+`"]}`,
     )
 
     if nethttp.StatusCreated != statusCode {
@@ -109,7 +109,7 @@ func TestApiCreateHandlerAnswersTheIndexsRefusalOfATakenUsernameAs400(t *testing
         nethttp.MethodPost,
         "/users/api/create/",
         nil,
-        `{"username":"taken","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
+        `{"username":"taken","email":"taken@example.test","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
     )
 
     if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, "username already exists") {
@@ -129,7 +129,7 @@ func TestApiCreateHandlerAnswersAnyOtherFailedWriteAs500(t *testing.T) {
         nethttp.MethodPost,
         "/users/api/create/",
         nil,
-        `{"username":"plain","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
+        `{"username":"plain","email":"plain@example.test","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
     )
 
     if nethttp.StatusInternalServerError != statusCode {
@@ -148,7 +148,7 @@ func TestApiCreateHandlerRefusesARoleTheApplicationDoesNotKnow(t *testing.T) {
         nethttp.MethodPost,
         "/users/api/create/",
         nil,
-        `{"username":"misspelt","password":"a-password","roles":["ROLE_ADMIM"]}`,
+        `{"username":"misspelt","email":"misspelt@example.test","password":"a-password","roles":["ROLE_ADMIM"]}`,
     )
 
     if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, "ROLE_ADMIM is not one this application knows") {
@@ -166,13 +166,13 @@ func TestApiCreateDoor_AcceptsA72BytePasswordAndRefuses73(t *testing.T) {
     runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
 
     statusCode, body := callDoor(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil,
-        `{"username":"refused-73","password":"`+strings.Repeat("p", security.PasswordMaximumBytes+1)+`","roles":["`+entity.RoleUser+`"]}`)
+        `{"username":"refused-73","email":"refused-73@example.test","password":"`+strings.Repeat("p", security.PasswordMaximumBytes+1)+`","roles":["`+entity.RoleUser+`"]}`)
     if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, security.PasswordTooLongMessage) {
         t.Fatalf("the 73-byte password answered %d: %s", statusCode, body)
     }
 
     statusCode, body = callDoor(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil,
-        `{"username":"accepted-72","password":"`+strings.Repeat("p", security.PasswordMaximumBytes)+`","roles":["`+entity.RoleUser+`"]}`)
+        `{"username":"accepted-72","email":"accepted-72@example.test","password":"`+strings.Repeat("p", security.PasswordMaximumBytes)+`","roles":["`+entity.RoleUser+`"]}`)
     if nethttp.StatusCreated != statusCode {
         t.Fatalf("the 72-byte password answered %d: %s", statusCode, body)
     }
@@ -188,7 +188,7 @@ func TestApiCreateDoor_AcceptsA255ByteUsername(t *testing.T) {
 
     username := strings.Repeat("a", 255)
     statusCode, body := callDoor(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil,
-        `{"username":"`+username+`","password":"a-password","roles":["`+entity.RoleUser+`"]}`)
+        `{"username":"`+username+`","email":"long-name@example.test","password":"a-password","roles":["`+entity.RoleUser+`"]}`)
     if nethttp.StatusCreated != statusCode {
         t.Fatalf("the 255-byte username answered %d: %s", statusCode, body)
     }
@@ -202,7 +202,7 @@ func TestApiCreateDoor_AnswersABodyPastTheLimit413(t *testing.T) {
     userRepository := newRecordingUserRepository(administrator("admin-1"), editor("editor-1"))
     runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
 
-    statusCode, body := callDoorBoundedTo(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil, `{"username":"bounded-account","password":"a-password"}`, 8)
+    statusCode, body := callDoorBoundedTo(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil, `{"username":"bounded-account","email":"bounded-account@example.test","password":"a-password"}`, 8)
     if nethttp.StatusRequestEntityTooLarge != statusCode {
         t.Fatalf("expected 413, got %d: %s", statusCode, body)
     }
@@ -223,7 +223,7 @@ func TestApiCreateHandlerEndsWithTheRequest(t *testing.T) {
         nethttp.MethodPost,
         "/users/api/create/",
         nil,
-        `{"username":"late","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
+        `{"username":"late","email":"late@example.test","password":"a-password","roles":["`+entity.RoleUser+`"]}`,
     )
     if nethttp.StatusInternalServerError != statusCode {
         t.Fatalf("the create answered %d for a request that had ended: %s", statusCode, body)
@@ -244,11 +244,11 @@ func TestApiCreateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
         status      int
         message     string
     }{
-        {"text/plain", `{"username":"typed-account","password":"a-password"}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
-        {"", `{"username":"typed-account","password":"a-password"}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
-        {"application/json", `{"username":"typed-account","password":"a-password"}{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusBadRequest, "invalid json"},
-        {"application/json", `{"username":"typed-account","password":"a-password"} ]`, nethttp.StatusBadRequest, "invalid json"},
-        {"application/json", `{"username":"typed-account","password":["a-password"]}`, nethttp.StatusBadRequest, "invalid json"},
+        {"text/plain", `{"username":"typed-account","email":"typed-account@example.test","password":"a-password"}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
+        {"", `{"username":"typed-account","email":"typed-account@example.test","password":"a-password"}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
+        {"application/json", `{"username":"typed-account","email":"typed-account@example.test","password":"a-password"}{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", `{"username":"typed-account","email":"typed-account@example.test","password":"a-password"} ]`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", `{"username":"typed-account","email":"typed-account@example.test","password":["a-password"]}`, nethttp.StatusBadRequest, "invalid json"},
         {"application/json", ``, nethttp.StatusBadRequest, "empty request body"},
     }
 
@@ -261,5 +261,51 @@ func TestApiCreateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
 
     if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "typed-account"); true == exists {
         t.Fatal("expected nothing stored from a refused body")
+    }
+}
+
+func TestApiCreateHandlerRefusesAMissingOrMalformedAddressBeforeWriting(t *testing.T) {
+    for body, refusal := range map[string]string{
+        `{"username":"no-address","password":"a-password","roles":["` + entity.RoleUser + `"]}`:                              "email is required",
+        `{"username":"no-address","email":"no-address","password":"a-password","roles":["` + entity.RoleUser + `"]}`:       "email is not a valid address",
+        `{"username":"no-address","email":" a@example.test","password":"a-password","roles":["` + entity.RoleUser + `"]}`: "email is not a valid address",
+    } {
+        userRepository := newRecordingUserRepository(administrator("admin-1"))
+        runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+        statusCode, answered := callDoor(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil, body)
+        if nethttp.StatusBadRequest != statusCode || false == strings.Contains(answered, refusal) {
+            t.Fatalf("%s: expected 400 %q, got %d: %s", body, refusal, statusCode, answered)
+        }
+
+        if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "no-address"); true == exists {
+            t.Fatalf("%s: a refused address wrote the account", body)
+        }
+    }
+}
+
+func TestApiCreateHandlerAnswersATakenAddressAs400(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"))
+    userRepository.refuseWrites(fmt.Errorf("audited insert failed: %w", repository.ErrEmailAlreadyExists))
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil, `{"username":"second","email":"taken@example.test","password":"a-password","roles":["`+entity.RoleUser+`"]}`)
+    if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, "email already exists") {
+        t.Fatalf("a taken address answered %d: %s, wanted 400 email already exists", statusCode, body)
+    }
+}
+
+func TestApiCreateHandlerHandsTheAddressToTheDirectoryAndAnswersIt(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"))
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil, `{"username":"addressed","email":"addressed@example.test","password":"a-password","roles":["`+entity.RoleUser+`"]}`)
+    if nethttp.StatusCreated != statusCode || false == strings.Contains(body, `"email":"addressed@example.test"`) {
+        t.Fatalf("expected 201 answering the address, got %d: %s", statusCode, body)
+    }
+
+    created, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "addressed")
+    if false == exists || "addressed@example.test" != created.Email {
+        t.Fatalf("expected the address handed to the directory, got %+v", created)
     }
 }

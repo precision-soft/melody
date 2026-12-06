@@ -59,9 +59,10 @@
                 <table class="table table-sm align-middle" id="usersTable">
                     <thead>
                     <tr>
-                        <th style="width: 20%">Id</th>
-                        <th style="width: 30%">Username</th>
-                        <th style="width: 35%">Roles</th>
+                        <th style="width: 15%">Id</th>
+                        <th style="width: 20%">Username</th>
+                        <th style="width: 25%">Email</th>
+                        <th style="width: 25%">Roles</th>
                         <th class="text-end" style="width: 15%">Actions</th>
                     </tr>
                     </thead>
@@ -87,6 +88,7 @@
             for (const user of users) {
                 const id = String(user?.id ?? '').trim();
                 const username = String(user?.username ?? '').trim();
+                const email = String(user?.email ?? '').trim();
                 const roles = Array.isArray(user?.roles) ? user.roles.map((r) => String(r)).join(', ') : '';
 
                 const editUrl = window.melodyExample.routing.route('example.users.update.page', {id: id});
@@ -108,6 +110,7 @@
                 const row = $('<tr/>');
                 row.append($('<td class="text-muted"/>').text(id));
                 row.append($('<td/>').append(usernameLink));
+                row.append($('<td/>').text(email));
                 row.append($('<td/>').append(rolesBadge));
                 row.append($('<td class="text-end"/>').append(deleteButton));
 

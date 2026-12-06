@@ -425,7 +425,7 @@ func assertExampleIdentityAndGrammarDoors(major exampleMajor, application *examp
         "/users/api/create/",
         "application/json",
         "application/json",
-        `{"username":"café-probe","password":"probe-pass","roles":["ROLE_USER"]}`,
+        `{"username":"café-probe","email":"cafe-probe-first@example.test","password":"probe-pass","roles":["ROLE_USER"]}`,
     )
     if http.StatusCreated != created.statusCode {
         fail("[%s] creating the accented probe user answered %d: %s", major.label, created.statusCode, exampleTruncate(created.body))
@@ -454,7 +454,7 @@ func assertExampleIdentityAndGrammarDoors(major exampleMajor, application *examp
         "/users/api/create/",
         "application/json",
         "application/json",
-        `{"username":"café-probe","password":"probe-pass","roles":["ROLE_USER"]}`,
+        `{"username":"café-probe","email":"cafe-probe-duplicate@example.test","password":"probe-pass","roles":["ROLE_USER"]}`,
     )
     if http.StatusBadRequest != duplicate.statusCode {
         fail("[%s] creating the probe user twice answered %d: %s", major.label, duplicate.statusCode, exampleTruncate(duplicate.body))
@@ -488,7 +488,7 @@ func assertExampleIdentityAndGrammarDoors(major exampleMajor, application *examp
         "/users/api/create/",
         "application/json",
         "application/json",
-        `{"username":"café-probe","password":"probe-pass","roles":["ROLE_USER"]}`,
+        `{"username":"café-probe","email":"cafe-probe-again@example.test","password":"probe-pass","roles":["ROLE_USER"]}`,
     )
     if http.StatusCreated != reused.statusCode {
         fail("[%s] the pre-rename spelling could not be registered again (%d) — the by-username cache entry survived the rename: %s", major.label, reused.statusCode, exampleTruncate(reused.body))

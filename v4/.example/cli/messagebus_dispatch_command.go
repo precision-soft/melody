@@ -89,9 +89,9 @@ func (instance *MessageBusDispatchCommand) Run(
     }
 
     messages := []message.WelcomeEmail{
-        {UserId: 1, Address: "ada@example.com"},
-        {UserId: 2, Address: "alan@example.com"},
-        {UserId: 3, Address: "grace@example.com"},
+        {UserId: "user-1"},
+        {UserId: "user-2"},
+        {UserId: "user-3"},
     }
 
     /* false while the message is still owed, true once it was counted, so a redelivery is not counted twice */

@@ -13,7 +13,7 @@ import (
 
 func TestDeviceAccountEnricher_HoldsTheTokenToItsAccount(t *testing.T) {
     directory := map[string]*entity.User{
-        "user-2": entity.NewUser("user-2", "editor", "hash", []string{entity.RoleUser}),
+        "user-2": entity.NewUser("user-2", "editor", "", "hash", []string{entity.RoleUser}),
     }
     enricher := newDeviceAccountEnricher(func(runtimeInstance containercontract.Runtime, userIdentifier string) (*entity.User, bool, error) {
         if "user-broken" == userIdentifier {

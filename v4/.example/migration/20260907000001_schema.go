@@ -16,6 +16,9 @@ const CurrencyCodeIndexName = "melody_example_v4_currency_code"
 /* UserUsernameIndexName is the one spelling of the unique key on the folded username. The schema owns it, so this step and the repository that maps the driver's duplicate-key refusal onto the public message read the same constant: a name written in two places is a constraint and a refusal that can drift apart. */
 const UserUsernameIndexName = "melody_example_v4_user_username_normalized"
 
+/* UserEmailIndexName is the one spelling of the unique key on the stored address, which the application writes lower-cased: the schema and the repository mapping its refusal read this constant. */
+const UserEmailIndexName = "melody_example_v4_user_email"
+
 /* ProductCurrencyForeignKeyName and ProductCategoryForeignKeyName are the spellings of the two references a product holds, read by the repositories that map the database's refusal: a currency or a category a product names cannot be deleted from under it, and a product cannot name one that does not exist. */
 const (
     ProductCurrencyForeignKeyName = "melody_example_v4_product_currency"
@@ -104,10 +107,12 @@ const createUserTableSql = "CREATE TABLE IF NOT EXISTS `melody_example_v4_user` 
     "`id` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
     "`username` VARCHAR(255) NOT NULL, " +
     "`username_normalized` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
+    "`email` VARCHAR(254) COLLATE utf8mb4_bin NOT NULL, " +
     "`password` VARCHAR(255) NOT NULL, " +
     "`roles` VARCHAR(255) NOT NULL, " +
     "PRIMARY KEY (`id`), " +
-    "UNIQUE KEY `" + UserUsernameIndexName + "` (`username_normalized`))"
+    "UNIQUE KEY `" + UserUsernameIndexName + "` (`username_normalized`), " +
+    "UNIQUE KEY `" + UserEmailIndexName + "` (`email`))"
 
 const createIdentifierSequenceTableSql = "CREATE TABLE IF NOT EXISTS `" + IdentifierSequenceTableName + "` (" +
     "`entity` VARCHAR(64) NOT NULL, " +

@@ -11,6 +11,7 @@ import (
 /* bound by the openapi descriptor in config; keep it exported */
 type CreateRequest struct {
     Username string   `json:"username"`
+    Email    string   `json:"email"`
     Password string   `json:"password"`
     Roles    []string `json:"roles"`
 }

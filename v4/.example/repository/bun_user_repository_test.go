@@ -56,7 +56,7 @@ func TestUsernameTakenByAnotherQuery_ComparesTheColumnTheApplicationFolded(t *te
 
 /* Go folds the Georgian Mtavruli capitals onto Mkhedruli and MySQL's LOWER() leaves them */
 func TestNewUserRow_WritesTheNameAsNormalizedUsernameFoldsIt(t *testing.T) {
-    row := newUserRow(entity.NewUser("user-1", "ᲐᲜᲐ", "hash", []string{entity.RoleUser}))
+    row := newUserRow(entity.NewUser("user-1", "ᲐᲜᲐ", "", "hash", []string{entity.RoleUser}))
 
     if "ანა" != row.UsernameNormalized || NormalizedUsername("ანა") != row.UsernameNormalized {
         t.Fatalf("the folded column holds %q; wanted Go's folding, %q", row.UsernameNormalized, NormalizedUsername("ანა"))
@@ -183,7 +183,7 @@ func lockedUserRows(id string, username string, password string, roles string) f
         }
 
         if true == strings.Contains(query, "FOR UPDATE") {
-            return []string{"id", "username", "password", "roles"}, [][]driver.Value{{id, username, password, roles}}, nil
+            return []string{"id", "username", "email", "password", "roles"}, [][]driver.Value{{id, username, username + "@example.test", password, roles}}, nil
         }
 
         return []string{}, nil, nil
@@ -375,4 +375,154 @@ func TestBunUserRepository_TheTransactionalWritesOnAPoolOfOneRunInTheirUnitAndNa
             )
         })
     }
+}
+
+func TestNewUserRow_StoresTheAddressTrimmedAndLowerCased(t *testing.T) {
+    row := newUserRow(entity.NewUser("user-1", "ada", "  Ada.Lovelace@Example.TEST ", "hash", []string{entity.RoleUser}))
+
+    if "ada.lovelace@example.test" != row.Email {
+        t.Fatalf("expected the address stored as NormalizedEmail folds it, got %q", row.Email)
+    }
+}
+
+func TestAsAccountKeyAlreadyExists_TranslatesTheEmailAndTheUsernameIndexRefusals(t *testing.T) {
+    emailRefusal := fmt.Errorf("Error 1062 (23000): Duplicate entry 'ada@example.test' for key 'melody_example_v4_user.%s'", migration.UserEmailIndexName)
+    if translated := asAccountKeyAlreadyExists(emailRefusal); false == errors.Is(translated, ErrEmailAlreadyExists) {
+        t.Fatalf("expected the email index refusal answered as a taken address, got %v", translated)
+    }
+
+    usernameRefusal := fmt.Errorf("Error 1062 (23000): Duplicate entry 'ada' for key 'melody_example_v4_user.%s'", migration.UserUsernameIndexName)
+    if translated := asAccountKeyAlreadyExists(usernameRefusal); false == errors.Is(translated, ErrUsernameAlreadyExists) {
+        t.Fatalf("expected the username index refusal answered as a taken name, got %v", translated)
+    }
+
+    otherFailure := errors.New("connection reset")
+    if translated := asAccountKeyAlreadyExists(otherFailure); otherFailure != translated {
+        t.Fatalf("expected any other failure left alone, got %v", translated)
+    }
+}
+
+const welcomeNoticeProbeStatement = "INSERT INTO welcome_notice_probe"
+
+func welcomeNoticeRecording(recorded *[]string, writeErr error) persistence.AccountWelcomeNotice {
+    return func(runtimeInstance melodycontainercontract.Runtime) (persistence.AccountWelcomeNoticeWriter, error) {
+        return func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, userId string) error {
+            if _, execErr := executor.ExecContext(unitRuntime.Context(), welcomeNoticeProbeStatement); nil != execErr {
+                return execErr
+            }
+
+            *recorded = append(*recorded, userId)
+
+            return writeErr
+        }, nil
+    }
+}
+
+func TestBunUserRepository_TheWelcomeNoticeIsWrittenInsideTheCreationsUnitAfterTheAccountsRow(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = countingRows(0)
+
+    recorded := []string{}
+    repositoryInstance := newBunUserRepository(persistence.NewCatalogStorage(database).WithAccountWelcomeNotice(welcomeNoticeRecording(&recorded, nil)))
+
+    if createErr := repositoryInstance.Create(exampleTestRuntime(), entity.NewUser("user-77", "ada", " Ada@Example.Test ", "digest", []string{entity.RoleUser})); nil != createErr {
+        t.Fatalf("expected the account created, got %v", createErr)
+    }
+
+    if 1 != len(recorded) || "user-77" != recorded[0] {
+        t.Fatalf("expected one notice naming the account, got %+v", recorded)
+    }
+
+    queries := recorder.recordedQueries()
+    begin := indexOfEqual(queries, "BEGIN")
+    insert := indexOfPrefix(queries, "INSERT INTO `melody_example_v4_user`")
+    notice := indexOfEqual(queries, welcomeNoticeProbeStatement)
+    commit := indexOfEqual(queries, "COMMIT")
+    if 1 != countEqual(queries, "BEGIN") || false == (begin < insert && insert < notice && notice < commit) {
+        t.Fatalf("expected the account's row then its notice inside one unit, got %q", queries)
+    }
+}
+
+func TestBunUserRepository_ANoticeThatFailsRollsTheCreationBack(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = countingRows(0)
+
+    noticeErr := errors.New("the outbox refused the notice")
+    recorded := []string{}
+    repositoryInstance := newBunUserRepository(persistence.NewCatalogStorage(database).WithAccountWelcomeNotice(welcomeNoticeRecording(&recorded, noticeErr)))
+
+    createErr := repositoryInstance.Create(exampleTestRuntime(), entity.NewUser("user-77", "ada", "ada@example.test", "digest", []string{entity.RoleUser}))
+    if false == errors.Is(createErr, noticeErr) {
+        t.Fatalf("expected the notice's failure answered, got %v", createErr)
+    }
+
+    queries := recorder.recordedQueries()
+    if 1 != countEqual(queries, "ROLLBACK") || 0 != countEqual(queries, "COMMIT") || -1 == indexOfPrefix(queries, "INSERT INTO `melody_example_v4_user`") {
+        t.Fatalf("expected the inserted account rolled back with its unit, got %q", queries)
+    }
+}
+
+func TestBunUserRepository_ANoticeThatCannotBePreparedOpensNoUnit(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = countingRows(0)
+
+    prepareErr := errors.New("the outbox store does not resolve")
+    repositoryInstance := newBunUserRepository(persistence.NewCatalogStorage(database).WithAccountWelcomeNotice(func(runtimeInstance melodycontainercontract.Runtime) (persistence.AccountWelcomeNoticeWriter, error) {
+        return nil, prepareErr
+    }))
+
+    createErr := repositoryInstance.Create(exampleTestRuntime(), entity.NewUser("user-77", "ada", "ada@example.test", "digest", []string{entity.RoleUser}))
+    if false == errors.Is(createErr, prepareErr) || 0 != len(recorder.recordedQueries()) {
+        t.Fatalf("expected the refusal answered before any statement, got %v and %q", createErr, recorder.recordedQueries())
+    }
+}
+
+func TestBunUserRepository_ATakenAddressIsRefusedInAnySpellingBeforeTheInsert(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = countingRows(1)
+
+    createErr := newBunUserRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), entity.NewUser("user-77", "ada", "ADA@example.test", "digest", []string{entity.RoleUser}))
+    if false == errors.Is(createErr, ErrEmailAlreadyExists) {
+        t.Fatalf("expected the taken address refused, got %v", createErr)
+    }
+
+    queries := recorder.recordedQueries()
+    countQuery := indexOfPrefix(queries, "SELECT count(*)")
+    if -1 == countQuery || false == strings.Contains(queries[countQuery], "email = 'ada@example.test'") || -1 != indexOfPrefix(queries, "INSERT INTO `melody_example_v4_user`") {
+        t.Fatalf("expected the lower-cased address looked up and nothing inserted, got %q", queries)
+    }
+}
+
+func TestBunUserRepository_AnAccountWithoutAnAddressIsRefusedBeforeAnyStatement(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    createErr := newBunUserRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), entity.NewUser("user-77", "ada", "  ", "digest", []string{entity.RoleUser}))
+    if nil == createErr || "email is required" != createErr.Error() || 0 != len(recorder.recordedQueries()) {
+        t.Fatalf("expected the address required before any statement, got %v and %q", createErr, recorder.recordedQueries())
+    }
+}
+
+func TestEmailTakenByAnother_LooksTheAddressUpAmongTheOtherAccountsOnly(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = countingRows(0)
+
+    taken, takenErr := emailTakenByAnother(t.Context(), database, " Ada@Example.Test", "user-1")
+    if nil != takenErr || true == taken {
+        t.Fatalf("expected the address free, got %v and %v", taken, takenErr)
+    }
+
+    queries := recorder.recordedQueries()
+    if 1 != len(queries) || false == strings.Contains(queries[0], "email = 'ada@example.test'") || false == strings.Contains(queries[0], "id != 'user-1'") {
+        t.Fatalf("expected one lookup of the lower-cased address excluding the account itself, got %q", queries)
+    }
+}
+
+func indexOfPrefix(queries []string, prefix string) int {
+    for index, query := range queries {
+        if true == strings.HasPrefix(query, prefix) {
+            return index
+        }
+    }
+
+    return -1
 }

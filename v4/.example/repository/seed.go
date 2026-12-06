@@ -99,9 +99,9 @@ func seedUserList() []*entity.User {
     passwordHashList := seedPasswordHashList()
 
     return []*entity.User{
-        entity.NewUser("user-1", "user", passwordHashList[0], []string{entity.RoleUser}),
-        entity.NewUser("user-2", "editor", passwordHashList[1], []string{entity.RoleEditor}),
-        entity.NewUser("user-3", "admin", passwordHashList[2], []string{entity.RoleAdmin}),
+        entity.NewUser("user-1", "user", "user@example.test", passwordHashList[0], []string{entity.RoleUser}),
+        entity.NewUser("user-2", "editor", "editor@example.test", passwordHashList[1], []string{entity.RoleEditor}),
+        entity.NewUser("user-3", "admin", "admin@example.test", passwordHashList[2], []string{entity.RoleAdmin}),
     }
 }
 

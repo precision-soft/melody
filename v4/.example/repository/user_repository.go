@@ -2,6 +2,7 @@ package repository
 
 import (
     "context"
+    "errors"
     "fmt"
     "strings"
 
@@ -33,6 +34,7 @@ type UserRepository interface {
 
 type UserChange struct {
     Username     *string
+    Email        *string
     PasswordHash *string
     Roles        []string
 }
@@ -43,6 +45,10 @@ func (instance UserChange) applyTo(current *entity.User) *entity.User {
 
     if nil != instance.Username {
         changed.Username = *instance.Username
+    }
+
+    if nil != instance.Email {
+        changed.Email = *instance.Email
     }
 
     if nil != instance.PasswordHash {
@@ -106,6 +112,10 @@ func validateUser(user *entity.User) error {
         return fmt.Errorf("username is required")
     }
 
+    if "" == NormalizedEmail(user.Email) {
+        return fmt.Errorf("email is required")
+    }
+
     if "" == strings.TrimSpace(user.Password) {
         return fmt.Errorf("password hash is required")
     }
@@ -120,3 +130,10 @@ func nextUserId(existingIdList []string) string {
 func NormalizedUsername(username string) string {
     return strings.ToLower(strings.TrimSpace(username))
 }
+
+/* NormalizedEmail is the address as stored and compared: trimmed and lower-cased whole, the local part included, so two spellings that differ by case are one account's address */
+func NormalizedEmail(email string) string {
+    return strings.ToLower(strings.TrimSpace(email))
+}
+
+var ErrEmailAlreadyExists = errors.New("email already exists")

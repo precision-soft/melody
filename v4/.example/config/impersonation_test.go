@@ -67,8 +67,8 @@ func TestDirectoryImpersonatedUserResolver_SwitchesToAnAccountByItsIdWithItsStor
 func TestDirectoryImpersonatedUserResolver_DeniesWhatItMayNotTakeOn(t *testing.T) {
     userRepository := seededUserRepository(t)
     for _, account := range []*entity.User{
-        entity.NewUser("user-9", "switcher", "digest", []string{melodysecuritycontract.RoleAllowedToSwitch}),
-        entity.NewUser("user-10", "roleless", "digest", []string{}),
+        entity.NewUser("user-9", "switcher", "switcher@example.test", "digest", []string{melodysecuritycontract.RoleAllowedToSwitch}),
+        entity.NewUser("user-10", "roleless", "roleless@example.test", "digest", []string{}),
     } {
         if createErr := userRepository.Create(exampleTestRuntime(), account); nil != createErr {
             t.Fatalf("create %s: %v", account.Id, createErr)

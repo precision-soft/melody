@@ -377,3 +377,45 @@ func TestApiUpdateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
         }
     }
 }
+
+func TestApiUpdateHandlerRefusesAMalformedAddressAndWritesNothing(t *testing.T) {
+    for _, typed := range []string{"no-address", " editor@example.test", "editor..one@example.test", "Editor <editor@example.test>"} {
+        userRepository := newRecordingUserRepository(administrator("admin-1"), &entity.User{Id: "editor-1", Username: "editor", Email: "editor@example.test", Password: "H1", Roles: []string{entity.RoleUser, entity.RoleEditor}})
+        runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+        statusCode, body := callDoor(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"}, `{"email":"`+typed+`"}`)
+        if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, "email is not a valid address") {
+            t.Fatalf("%q: expected 400 email is not a valid address, got %d: %s", typed, statusCode, body)
+        }
+
+        if "editor@example.test" != userRepository.stored(t, "editor-1").Email {
+            t.Fatalf("%q: the refused address reached the directory", typed)
+        }
+    }
+}
+
+func TestApiUpdateHandlerAnswersATakenAddressAs400(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"), editor("editor-1"))
+    userRepository.refuseWrites(fmt.Errorf("audited update failed: %w", repository.ErrEmailAlreadyExists))
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"}, `{"email":"admin@example.test"}`)
+    if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, "email already exists") {
+        t.Fatalf("a taken address answered %d: %s, wanted 400 email already exists", statusCode, body)
+    }
+}
+
+func TestApiUpdateHandlerHandsANamedAddressToTheDirectoryAndKeepsAnOmittedOne(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"), &entity.User{Id: "editor-1", Username: "editor", Email: "editor@example.test", Password: "H1", Roles: []string{entity.RoleUser, entity.RoleEditor}})
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"}, `{"username":"editor-renamed"}`)
+    if nethttp.StatusOK != statusCode || "editor@example.test" != userRepository.stored(t, "editor-1").Email {
+        t.Fatalf("expected an omitted address kept, got %d: %s and %q", statusCode, body, userRepository.stored(t, "editor-1").Email)
+    }
+
+    statusCode, body = callDoor(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"}, `{"email":"moved@example.test"}`)
+    if nethttp.StatusOK != statusCode || false == strings.Contains(body, `"email":"moved@example.test"`) || "moved@example.test" != userRepository.stored(t, "editor-1").Email {
+        t.Fatalf("expected 200 answering the address it handed to the directory, got %d: %s", statusCode, body)
+    }
+}

@@ -2,6 +2,8 @@ package config
 
 import (
     "context"
+    "fmt"
+    "reflect"
     "testing"
     "time"
 
@@ -112,5 +114,43 @@ func TestRegisterMessageBusServices_TheDispatchBusOwnsTheTypeAndTheConsumeBusIsB
     consume, consumeErr := melodycontainer.FromResolver[melodymessagebuscontract.Bus](t.Context(), containerInstance, melodymessagebus.ServiceConsumeBus)
     if nil != consumeErr || moduleInstance.messageBusConsume != consume {
         t.Fatalf("expected the consume bus by name, got %v, %v", consume, consumeErr)
+    }
+}
+
+func TestBuildOutboxTransport_DeclaresTheWelcomeQueueAsTheMessageBusDoes(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{environmentKeyAmqpDsn: "amqp://guest:guest@broker.invalid:5672/"})
+
+    busTransport := moduleInstance.buildMessageBusTransport()
+    t.Cleanup(func() { _ = busTransport.CloseWithContext(context.Background()) })
+
+    outboxTransport, buildErr := moduleInstance.buildOutboxTransport()
+    if nil != buildErr {
+        t.Fatalf("build the outbox transport: %v", buildErr)
+    }
+    t.Cleanup(func() { _ = outboxTransport.CloseWithContext(context.Background()) })
+
+    routing, isRouting := outboxTransport.(*outboxRoutingTransport)
+    if false == isRouting {
+        t.Fatalf("expected the outbox's routing transport, got %T", outboxTransport)
+    }
+
+    busDeclaration := reflect.ValueOf(busTransport).Elem()
+    welcomeDeclaration := reflect.ValueOf(routing.welcome).Elem()
+    for _, field := range []string{"queue", "exchange", "exchangeKind", "queueSuffixes", "routingKey", "prefetch", "deadLetter", "deadLetterQueueArgs", "delayBuckets"} {
+        if false == busDeclaration.FieldByName(field).IsValid() {
+            t.Fatalf("expected the amqp transport to hold %s", field)
+        }
+
+        busValue := fmt.Sprint(busDeclaration.FieldByName(field))
+        welcomeValue := fmt.Sprint(welcomeDeclaration.FieldByName(field))
+        if busValue != welcomeValue {
+            t.Fatalf("expected the welcome queue declared alike by the bus and the outbox, %s is %s and %s", field, busValue, welcomeValue)
+        }
+    }
+
+    busTypes := fmt.Sprint(busDeclaration.FieldByName("registry").Elem().FieldByName("typeByName").MapKeys())
+    welcomeTypes := fmt.Sprint(welcomeDeclaration.FieldByName("registry").Elem().FieldByName("typeByName").MapKeys())
+    if "[welcome_email]" != busTypes || busTypes != welcomeTypes {
+        t.Fatalf("expected both registries to carry the welcome message alone, got %s and %s", busTypes, welcomeTypes)
     }
 }

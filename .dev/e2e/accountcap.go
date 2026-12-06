@@ -32,7 +32,7 @@ func assertAccountCapsHold(administrator *http.Client, target supervisedExample)
     username := liveExampleUnique("cap-probe")
     password := "cap-probe-password"
 
-    output := runExampleMintCommandWithInput(target, accountCapLabel, password+"\n", "example:user:create", "--role", "ROLE_EDITOR", username)
+    output := runExampleMintCommandWithInput(target, accountCapLabel, password+"\n", exampleUserCreateArguments(target, username)...)
     match := exampleCreatedUserPattern.FindStringSubmatch(output)
     if 2 != len(match) {
         fail("%s: example:user:create printed no created account: %s", accountCapLabel, exampleTail(output, 5))

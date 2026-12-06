@@ -342,7 +342,7 @@ func assertExampleStreamEndsWithTheAccount(label string, major exampleMajor, wor
     username := liveExampleUnique("e2e-revision")
     password := "revision-password"
 
-    created := exampleWrite(admin, "POST", "/users/api/create/", `{"username":"`+username+`","password":"`+password+`","roles":["`+exampleEditorRole+`"]}`)
+    created := exampleWrite(admin, "POST", "/users/api/create/", `{"username":"`+username+`","email":"`+username+`@example.test","password":"`+password+`","roles":["`+exampleEditorRole+`"]}`)
     account := struct {
         Payload struct {
             Id string `json:"id"`

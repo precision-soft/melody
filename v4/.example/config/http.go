@@ -69,8 +69,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
         instance.buildInProcessCatalogWriteThrottle(kernelInstance.Clock())
     }
 
-    router.Handle("/messagebus/dispatch", instance.throttledWrite(handler.WelcomeEmailDispatchHandler("" != instance.parameterValue(parameterAmqpDsn))), melodyhttp.RouteOptions{Name: "example.messagebus.dispatch", Methods: []string{"POST"}})
-
     /* the example.metrics route is contributed by the opentelemetry module */
 
     /* the /ws route is contributed by the websocket module */

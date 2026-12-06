@@ -213,9 +213,9 @@ func otherProducerEnvelope(messageId string) melodymessagebuscontract.Envelope {
     )
 }
 
-const dispatchedLines = "dispatched welcome email for user: 1\n" +
-    "dispatched welcome email for user: 2\n" +
-    "dispatched welcome email for user: 3\n"
+const dispatchedLines = "dispatched welcome email for user: user-1\n" +
+    "dispatched welcome email for user: user-2\n" +
+    "dispatched welcome email for user: user-3\n"
 
 func TestMessageBusDispatchCommandReportsOnTheCommandWriter(t *testing.T) {
     fixture := newCommandFixture(t)

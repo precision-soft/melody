@@ -25,7 +25,7 @@ func TestPasswordAuthenticator_SupportsOnlyARequestCarryingBothCredentials(t *te
 }
 
 func TestPasswordAuthenticator_PublishesTheAcceptedAccountUnderItsIdentity(t *testing.T) {
-    account := entity.NewUser("user-2", "editor", testPasswordHash, []string{"ROLE_EDITOR"})
+    account := entity.NewUser("user-2", "editor", "", testPasswordHash, []string{"ROLE_EDITOR"})
 
     authenticator := NewPasswordAuthenticator(func(runtimeInstance melodycontainercontract.Runtime, username string, password string) (*entity.User, bool, error) {
         if "editor" != username || "secret" != password {

@@ -144,6 +144,9 @@ func (instance *recordingUserRepository) Update(runtimeInstance melodycontainerc
     if nil != change.Username {
         changed.Username = *change.Username
     }
+    if nil != change.Email {
+        changed.Email = *change.Email
+    }
     if nil != change.PasswordHash {
         changed.Password = *change.PasswordHash
     }

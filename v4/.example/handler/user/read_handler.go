@@ -36,6 +36,7 @@ func ApiReadAllHandler() melodyhttpcontract.Handler {
                 map[string]any{
                     "id":       user.Id,
                     "username": user.Username,
+                    "email":    user.Email,
                     "roles":    append([]string{}, user.Roles...),
                 },
             )
@@ -74,6 +75,7 @@ func ApiReadHandler() melodyhttpcontract.Handler {
         payload := map[string]any{
             "id":       user.Id,
             "username": user.Username,
+            "email":    user.Email,
             "roles":    append([]string{}, user.Roles...),
         }
 

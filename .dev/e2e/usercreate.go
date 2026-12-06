@@ -26,12 +26,12 @@ func assertConsoleCreatedAccountSignsIn(administrator *http.Client, target super
     username := liveExampleUnique("console-operator")
     password := "console-chosen-password"
 
-    refusedCommand := runExampleMintCommandExpectingRefusal(target, userCreateLabel, "", "example:user:create", "--role", "ROLE_EDITOR", username, password)
+    refusedCommand := runExampleMintCommandExpectingRefusal(target, userCreateLabel, "", append(exampleUserCreateArguments(target, username), password)...)
     if false == strings.Contains(refusedCommand, "never from an argument") {
         fail("%s: a password passed as an argument was not refused: %s", userCreateLabel, exampleTail(refusedCommand, 5))
     }
 
-    output := runExampleMintCommandWithInput(target, userCreateLabel, password+"\n", "example:user:create", "--role", "ROLE_EDITOR", username)
+    output := runExampleMintCommandWithInput(target, userCreateLabel, password+"\n", exampleUserCreateArguments(target, username)...)
     match := exampleCreatedUserPattern.FindStringSubmatch(output)
     if 2 != len(match) {
         fail("%s: example:user:create printed no created account: %s", userCreateLabel, exampleTail(output, 5))
@@ -52,6 +52,16 @@ func assertConsoleCreatedAccountSignsIn(administrator *http.Client, target super
     removeExampleAuditTrail(target, userCreateLabel, database, "user", userId)
 
     pass("example:user:create wrote %q (%s) with the password read from standard input, the account signed in with it, and a password passed as an argument was refused", username, userId)
+}
+
+/* exampleUserCreateArguments names an editor account; a major whose accounts carry an address is handed one on the account's name */
+func exampleUserCreateArguments(target supervisedExample, username string) []string {
+    arguments := []string{"example:user:create", "--role", "ROLE_EDITOR"}
+    if true == target.accountsCarryAnEmail {
+        arguments = append(arguments, "--email", username+"@example.test")
+    }
+
+    return append(arguments, username)
 }
 
 /* deleteExampleAccount removes an account through the admin door, the door that publishes its deletion */

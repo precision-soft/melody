@@ -51,7 +51,7 @@ type streamAccount struct {
 
 func newStreamAccount(roles []string) *streamAccount {
     return &streamAccount{
-        user:        entity.NewUser("reader-1", "reader", streamAccountPasswordHash, roles),
+        user:        entity.NewUser("reader-1", "reader", "", streamAccountPasswordHash, roles),
         sessionLive: true,
     }
 }
@@ -70,7 +70,7 @@ func (instance *streamAccount) lookup(runtimeInstance melodycontainercontract.Ru
         return nil, false, nil
     }
 
-    return entity.NewUser(instance.user.Id, instance.user.Username, instance.user.Password, slices.Clone(instance.user.Roles)), true, nil
+    return entity.NewUser(instance.user.Id, instance.user.Username, "", instance.user.Password, slices.Clone(instance.user.Roles)), true, nil
 }
 
 func (instance *streamAccount) live(runtimeInstance melodycontainercontract.Runtime, sessionId string) (bool, error) {

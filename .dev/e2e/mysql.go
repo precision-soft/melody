@@ -405,7 +405,7 @@ func countMysqlEnrollments(target supervisedExample, database *bun.DB, user stri
 }
 
 func createMysqlUserProbe(client *http.Client, baseUrl string, username string) string {
-    body := `{"username":"` + username + `","password":"first-password","roles":["ROLE_USER"]}`
+    body := `{"username":"` + username + `","email":"` + username + `@example.test","password":"first-password","roles":["ROLE_USER"]}`
 
     payload := requireMysqlWrite(client, "POST", baseUrl, "/users/api/create/", body, "create the redaction probe account")
 

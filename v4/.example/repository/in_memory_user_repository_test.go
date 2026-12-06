@@ -1,6 +1,7 @@
 package repository
 
 import (
+    "errors"
     "sync"
     "testing"
 
@@ -38,13 +39,13 @@ func TestInMemoryUserRepositoryConcurrentReadAndDelete(t *testing.T) {
         defer waitGroup.Done()
 
         for round := 0; round < concurrentRounds; round++ {
-            createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("user-first", "first", "hash", []string{entity.RoleUser}))
+            createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("user-first", "first", "first@example.test", "hash", []string{entity.RoleUser}))
             if nil != createErr {
                 t.Errorf("create first: %v", createErr)
                 return
             }
 
-            createErr = repositoryInstance.Create(runtimeInstance, entity.NewUser("user-second", "second", "hash", []string{entity.RoleUser}))
+            createErr = repositoryInstance.Create(runtimeInstance, entity.NewUser("user-second", "second", "second@example.test", "hash", []string{entity.RoleUser}))
             if nil != createErr {
                 t.Errorf("create second: %v", createErr)
                 return
@@ -98,12 +99,12 @@ func TestInMemoryUserRepositoryRefusesAnIdentifierThatIsAlreadyTaken(t *testing.
     runtimeInstance := exampleTestRuntime()
     repositoryInstance := newInMemoryUserRepository(true)
 
-    first := entity.NewUser("user-90", "zz-first", "digest", []string{entity.RoleUser})
+    first := entity.NewUser("user-90", "zz-first", "zz-first@example.test", "digest", []string{entity.RoleUser})
     if createErr := repositoryInstance.Create(runtimeInstance, first); nil != createErr {
         t.Fatalf("expected a free identifier to be accepted, got %v", createErr)
     }
 
-    createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("user-90", "zz-second", "digest", []string{entity.RoleUser}))
+    createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("user-90", "zz-second", "zz-second@example.test", "digest", []string{entity.RoleUser}))
     if nil == createErr {
         t.Fatalf("expected the occupied identifier to be refused")
     }
@@ -185,12 +186,43 @@ func TestInMemoryUserRepositoryCreate_NeverMintsADeletedSeededIdentifier(t *test
         t.Fatalf("delete: %v", deleteErr)
     }
 
-    user := entity.NewUser("", "probe", "hash", []string{entity.RoleUser})
+    user := entity.NewUser("", "probe", "probe@example.test", "hash", []string{entity.RoleUser})
     if createErr := repositoryInstance.Create(runtimeInstance, user); nil != createErr {
         t.Fatalf("create: %v", createErr)
     }
 
     if "user-4" != user.Id {
         t.Fatalf("expected user-4 after the seeded user-3 was deleted, got %q", user.Id)
+    }
+}
+
+func TestInMemoryUserRepository_StoresTheAddressLowerCasedAndRefusesItInAnyOtherSpelling(t *testing.T) {
+    repositoryInstance := newInMemoryUserRepository(true)
+    runtimeInstance := exampleTestRuntime()
+
+    created := entity.NewUser("", "ada", " Ada@Example.Test ", "digest", []string{entity.RoleUser})
+    if createErr := repositoryInstance.Create(runtimeInstance, created); nil != createErr {
+        t.Fatalf("create: %v", createErr)
+    }
+    if "ada@example.test" != created.Email {
+        t.Fatalf("expected the address stored lower-cased, got %q", created.Email)
+    }
+
+    if createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("", "grace", "ADA@example.test", "digest", []string{entity.RoleUser})); false == errors.Is(createErr, ErrEmailAlreadyExists) {
+        t.Fatalf("expected the address taken in another spelling refused, got %v", createErr)
+    }
+
+    if createErr := repositoryInstance.Create(runtimeInstance, entity.NewUser("", "grace", "EDITOR@example.test", "digest", []string{entity.RoleUser})); false == errors.Is(createErr, ErrEmailAlreadyExists) {
+        t.Fatalf("expected a seeded address refused, got %v", createErr)
+    }
+
+    taken := "Ada@example.test"
+    if _, _, updateErr := repositoryInstance.Update(runtimeInstance, "user-1", UserChange{Email: &taken}, nil); false == errors.Is(updateErr, ErrEmailAlreadyExists) {
+        t.Fatalf("expected an update onto a taken address refused, got %v", updateErr)
+    }
+
+    own := "ADA@example.test"
+    if _, after, updateErr := repositoryInstance.Update(runtimeInstance, created.Id, UserChange{Email: &own}, nil); nil != updateErr || "ada@example.test" != after.Email {
+        t.Fatalf("expected an account to keep its own address in another spelling, got %+v and %v", after, updateErr)
     }
 }

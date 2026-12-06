@@ -10,6 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
+    "github.com/precision-soft/melody/v4/.example/validation"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -27,6 +28,10 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
             /* the username becomes a cache key component and a 255-byte column, so a longer spelling is turned away before the row lands */
             if false == service.CacheSafeIdentifier(repository.NormalizedUsername(normalizedUsername)) {
                 return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username must stay within 255 bytes"), nil
+            }
+
+            if emailRefusal := validation.EmailAddressRefusal(dto.Email); "" != emailRefusal {
+                return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, emailRefusal), nil
             }
 
             normalizedPassword := strings.TrimSpace(dto.Password)
@@ -66,6 +71,7 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
                 runtimeInstance,
                 "",
                 normalizedUsername,
+                dto.Email,
                 passwordHash,
                 normalizeRoles(dto.Roles),
             )
@@ -75,12 +81,17 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
                     return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username already exists"), nil
                 }
 
+                if true == errors.Is(createErr, repository.ErrEmailAlreadyExists) {
+                    return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "email already exists"), nil
+                }
+
                 return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to create user", createErr), nil
             }
 
             return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusCreated, map[string]any{
                 "id":       user.Id,
                 "username": user.Username,
+                "email":    user.Email,
                 "roles":    append([]string{}, user.Roles...),
             }), nil
         },

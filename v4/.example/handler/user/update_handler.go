@@ -10,6 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
+    "github.com/precision-soft/melody/v4/.example/validation"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -34,7 +35,7 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
 
         updateUser := melodyhttp.JsonHandler(
             func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateRequest) (melodyhttpcontract.Response, error) {
-                /* the change carries only what the body names: an omitted username, password or role list is never written, so the directory keeps whatever it holds when the locked write runs */
+                /* the change carries only what the body names: an omitted username, email, password or role list is never written, so the directory keeps whatever it holds when the locked write runs */
                 change := repository.UserChange{}
 
                 normalizedUsername := strings.TrimSpace(dto.Username)
@@ -45,6 +46,14 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                     }
 
                     change.Username = &normalizedUsername
+                }
+
+                if "" != dto.Email {
+                    if emailRefusal := validation.EmailAddressRefusal(dto.Email); "" != emailRefusal {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, emailRefusal), nil
+                    }
+
+                    change.Email = &dto.Email
                 }
 
                 normalizedPassword := strings.TrimSpace(dto.Password)
@@ -91,6 +100,10 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                         return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username already exists"), nil
                     }
 
+                    if true == errors.Is(updateErr, repository.ErrEmailAlreadyExists) {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "email already exists"), nil
+                    }
+
                     return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to update user", updateErr), nil
                 }
 
@@ -101,6 +114,7 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                 return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{
                     "id":       updatedUser.Id,
                     "username": updatedUser.Username,
+                    "email":    updatedUser.Email,
                     "roles":    append([]string{}, updatedUser.Roles...),
                 }), nil
             },
@@ -123,6 +137,7 @@ func Actor(runtimeInstance melodycontainercontract.Runtime) (string, []string) {
 /* bound by the openapi descriptor in config; keep it exported */
 type UpdateRequest struct {
     Username string   `json:"username"`
+    Email    string   `json:"email"`
     Password string   `json:"password"`
     Roles    []string `json:"roles"`
 }

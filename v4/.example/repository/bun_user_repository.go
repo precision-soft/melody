@@ -24,6 +24,7 @@ type userRow struct {
     Id       string `bun:"id,pk"`
     Username string `bun:"username,notnull"`
     UsernameNormalized string `bun:"username_normalized,notnull"`
+    Email    string `bun:"email,notnull"`
     /* the trail records that the password changed and never its values */
     Password string `bun:"password,notnull" audit:"redact"`
     Roles    string `bun:"roles,notnull"`
@@ -34,6 +35,7 @@ func newUserRow(user *entity.User) *userRow {
         Id:                 user.Id,
         Username:           user.Username,
         UsernameNormalized: NormalizedUsername(user.Username),
+        Email:              NormalizedEmail(user.Email),
         Password:           user.Password,
         Roles:              strings.Join(user.Roles, ","),
     }
@@ -51,11 +53,11 @@ func (instance *userRow) toEntity() *entity.User {
         roles = append(roles, trimmedRole)
     }
 
-    return entity.NewUser(instance.Id, instance.Username, instance.Password, roles)
+    return entity.NewUser(instance.Id, instance.Username, instance.Email, instance.Password, roles)
 }
 
 func newBunUserRepository(storage *persistence.CatalogStorage) *bunUserRepository {
-    return &bunUserRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), seedsAccounts: storage.SeedsAccounts()}
+    return &bunUserRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), seedsAccounts: storage.SeedsAccounts(), welcomeNotice: storage.AccountWelcomeNotice()}
 }
 
 const userIdentifierMintLockName = "melody_example_v4_user.id"
@@ -65,6 +67,7 @@ type bunUserRepository struct {
     tracker       *melodyaudit.Tracker
     recorder      *melodyaudit.Recorder
     seedsAccounts bool
+    welcomeNotice persistence.AccountWelcomeNotice
 }
 
 func (instance *bunUserRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
@@ -188,12 +191,29 @@ func (instance *bunUserRepository) Create(runtimeInstance melodycontainercontrac
         return refuseErr
     }
 
-    ctx := runtimeInstance.Context()
-
     validationErr := validateUser(user)
     if nil != validationErr {
         return validationErr
     }
+
+    user.Email = NormalizedEmail(user.Email)
+
+    if nil == instance.welcomeNotice {
+        return instance.create(runtimeInstance, user, nil)
+    }
+
+    noticeWriter, prepareErr := instance.welcomeNotice(runtimeInstance)
+    if nil != prepareErr {
+        return prepareErr
+    }
+
+    return melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        return instance.create(transactionRuntime, user, noticeWriter)
+    })
+}
+
+func (instance *bunUserRepository) create(runtimeInstance melodycontainercontract.Runtime, user *entity.User, noticeWriter persistence.AccountWelcomeNoticeWriter) error {
+    ctx := runtimeInstance.Context()
 
     _, usernameExists, usernameErr := instance.FindByUsername(runtimeInstance, user.Username)
     if nil != usernameErr {
@@ -202,6 +222,15 @@ func (instance *bunUserRepository) Create(runtimeInstance melodycontainercontrac
 
     if true == usernameExists {
         return ErrUsernameAlreadyExists
+    }
+
+    emailTaken, emailErr := emailTakenByAnother(ctx, melodybunorm.Executor(runtimeInstance, instance.database), user.Email, "")
+    if nil != emailErr {
+        return emailErr
+    }
+
+    if true == emailTaken {
+        return ErrEmailAlreadyExists
     }
 
     mintsIdentifier := "" == strings.TrimSpace(user.Id)
@@ -240,8 +269,15 @@ func (instance *bunUserRepository) Create(runtimeInstance melodycontainercontrac
             return auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityUser, user.Id, newUserRow(user))
         },
     )
+    if nil != insertErr {
+        return asAccountKeyAlreadyExists(insertErr)
+    }
 
-    return asUsernameAlreadyExists(insertErr)
+    if nil == noticeWriter {
+        return nil
+    }
+
+    return noticeWriter(runtimeInstance, melodybunorm.Executor(runtimeInstance, instance.database), user.Id)
 }
 
 func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change UserChange, guard UserGuard) (*entity.User, *entity.User, error) {
@@ -288,6 +324,17 @@ func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontrac
             return nil
         }
 
+        emailTaken, emailErr := emailTakenByAnother(ctx, tx, changed.Email, trimmedId)
+        if nil != emailErr {
+            return emailErr
+        }
+
+        if true == emailTaken {
+            refusal = ErrEmailAlreadyExists
+
+            return nil
+        }
+
         after := newUserRow(changed)
         if _, updateErr := tx.NewUpdate().Model(after).WherePK().Exec(ctx); nil != updateErr {
             return updateErr
@@ -308,8 +355,8 @@ func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontrac
     }
 
     if nil != txErr {
-        if usernameErr := asUsernameAlreadyExists(txErr); true == errors.Is(usernameErr, ErrUsernameAlreadyExists) {
-            return nil, nil, usernameErr
+        if keyErr := asAccountKeyAlreadyExists(txErr); true == errors.Is(keyErr, ErrUsernameAlreadyExists) || true == errors.Is(keyErr, ErrEmailAlreadyExists) {
+            return nil, nil, keyErr
         }
 
         return nil, nil, exception.NewError(
@@ -369,6 +416,7 @@ func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercont
         after := newUserRow(entity.NewUser(
             current.Id,
             current.Username,
+            current.Email,
             current.Password,
             append(append([]string{}, current.Roles...), role),
         ))
@@ -474,6 +522,14 @@ func asUsernameAlreadyExists(writeErr error) error {
     return ErrUsernameAlreadyExists
 }
 
+func asAccountKeyAlreadyExists(writeErr error) error {
+    if true == errorChainNamesKey(writeErr, migration.UserEmailIndexName) {
+        return ErrEmailAlreadyExists
+    }
+
+    return asUsernameAlreadyExists(writeErr)
+}
+
 func errorChainNamesKey(err error, indexName string) bool {
     return errorChainHolds(err, func(text string) bool {
         return duplicateRefusalNamesKey(text, indexName)
@@ -538,6 +594,20 @@ func usernameTakenByAnother(ctx context.Context, database bun.IDB, username stri
     }
 
     count, countErr := usernameTakenByAnotherQuery(database, wanted, excludedId).Count(ctx)
+    if nil != countErr {
+        return false, countErr
+    }
+
+    return 0 < count, nil
+}
+
+func emailTakenByAnother(ctx context.Context, database bun.IDB, email string, excludedId string) (bool, error) {
+    count, countErr := database.
+        NewSelect().
+        Model((*userRow)(nil)).
+        Where("email = ?", NormalizedEmail(email)).
+        Where("id != ?", excludedId).
+        Count(ctx)
     if nil != countErr {
         return false, countErr
     }

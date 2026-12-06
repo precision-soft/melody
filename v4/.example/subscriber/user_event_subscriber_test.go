@@ -64,7 +64,7 @@ func dispatchUserUpdated(runtimeInstance melodycontainercontract.Runtime, user *
 func TestUserEventSubscriber_DropsBothSpellingsOnARename(t *testing.T) {
     cacheInstance, runtimeInstance := userUpdateUnderTest(t)
 
-    renamed := entity.NewUser("user-7", "grace", "hash", []string{entity.RoleUser})
+    renamed := entity.NewUser("user-7", "grace", "", "hash", []string{entity.RoleUser})
     keyList := []string{
         service.CacheKeyUserByUsername("ada"),
         service.CacheKeyUserByUsername("grace"),
@@ -89,7 +89,7 @@ func TestUserEventSubscriber_DropsBothSpellingsOnARename(t *testing.T) {
 func TestUserEventSubscriber_DeletesTheUsernameOnceWhenTheNameIsKept(t *testing.T) {
     cacheInstance, runtimeInstance := userUpdateUnderTest(t)
 
-    dispatchUserUpdated(runtimeInstance, entity.NewUser("user-7", "grace", "hash", []string{entity.RoleUser}), "grace")
+    dispatchUserUpdated(runtimeInstance, entity.NewUser("user-7", "grace", "", "hash", []string{entity.RoleUser}), "grace")
 
     if deletes := cacheInstance.deletes[service.CacheKeyUserByUsername("grace")]; 1 != deletes {
         t.Fatalf("expected the kept username dropped once, got %d", deletes)
@@ -109,7 +109,7 @@ func TestUserEventSubscriber_DropsTheEntriesUnderACanceledEvent(t *testing.T) {
     canceledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    dispatchUserUpdated(melodyruntime.WithContext(runtimeInstance, canceledContext), entity.NewUser("user-7", "grace", "hash", []string{entity.RoleUser}), "grace")
+    dispatchUserUpdated(melodyruntime.WithContext(runtimeInstance, canceledContext), entity.NewUser("user-7", "grace", "", "hash", []string{entity.RoleUser}), "grace")
 
     for _, key := range keyList {
         if held, _ := cacheInstance.Has(exampleTestRuntime(), key); true == held {
@@ -119,7 +119,7 @@ func TestUserEventSubscriber_DropsTheEntriesUnderACanceledEvent(t *testing.T) {
 }
 
 func TestUserEventSubscriber_BroadcastsOnTheUserDirectoryTopicAlone(t *testing.T) {
-    user := entity.NewUser("user-7", "grace", "hash", []string{entity.RoleUser})
+    user := entity.NewUser("user-7", "grace", "", "hash", []string{entity.RoleUser})
     eventList := map[string]any{
         event.EventUserCreated: event.NewUserCreatedEvent(user),
         event.EventUserUpdated: event.NewUserUpdatedEvent(user, "grace"),

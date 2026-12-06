@@ -217,7 +217,7 @@ func TestSessionTokenResolverAnswersTheAccountsCurrentAuthority(t *testing.T) {
         "an account demoted since the login answers its current role only": {
             sessionVersion: SessionCredentialVersion("original-hash"),
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "original-hash", []string{"ROLE_USER"}), true, nil
+                return entity.NewUser(userId, "editor", "", "original-hash", []string{"ROLE_USER"}), true, nil
             },
             authenticated: true,
             roles:         []string{"ROLE_USER"},
@@ -232,48 +232,48 @@ func TestSessionTokenResolverAnswersTheAccountsCurrentAuthority(t *testing.T) {
         "a changed password": {
             sessionVersion: SessionCredentialVersion("original-hash"),
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "replacement-hash", []string{"ROLE_EDITOR"}), true, nil
+                return entity.NewUser(userId, "editor", "", "replacement-hash", []string{"ROLE_EDITOR"}), true, nil
             },
             cleared: true,
         },
         "an account left without roles": {
             sessionVersion: SessionCredentialVersion("original-hash"),
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "original-hash", nil), true, nil
+                return entity.NewUser(userId, "editor", "", "original-hash", nil), true, nil
             },
             cleared: true,
         },
         "an account without a password hash": {
             sessionVersion: SessionCredentialVersion(""),
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "", []string{"ROLE_EDITOR"}), true, nil
+                return entity.NewUser(userId, "editor", "", "", []string{"ROLE_EDITOR"}), true, nil
             },
             cleared: true,
         },
         "the lookup answering another account": {
             sessionVersion: SessionCredentialVersion("original-hash"),
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser("another-user", "editor", "original-hash", []string{"ROLE_EDITOR"}), true, nil
+                return entity.NewUser("another-user", "editor", "", "original-hash", []string{"ROLE_EDITOR"}), true, nil
             },
             cleared: true,
         },
         "a session written before the credential version": {
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "original-hash", []string{"ROLE_EDITOR"}), true, nil
+                return entity.NewUser(userId, "editor", "", "original-hash", []string{"ROLE_EDITOR"}), true, nil
             },
             cleared: true,
         },
         "a credential version that is not a string": {
             sessionVersion: 7,
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "original-hash", []string{"ROLE_EDITOR"}), true, nil
+                return entity.NewUser(userId, "editor", "", "original-hash", []string{"ROLE_EDITOR"}), true, nil
             },
             cleared: true,
         },
         "an empty credential version": {
             sessionVersion: "",
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "", []string{"ROLE_EDITOR"}), true, nil
+                return entity.NewUser(userId, "editor", "", "", []string{"ROLE_EDITOR"}), true, nil
             },
             cleared: true,
         },
@@ -286,7 +286,7 @@ func TestSessionTokenResolverAnswersTheAccountsCurrentAuthority(t *testing.T) {
         "an account the lookup did not find": {
             sessionVersion: SessionCredentialVersion("original-hash"),
             account: func(userId string) (*entity.User, bool, error) {
-                return entity.NewUser(userId, "editor", "original-hash", []string{"ROLE_EDITOR"}), false, nil
+                return entity.NewUser(userId, "editor", "", "original-hash", []string{"ROLE_EDITOR"}), false, nil
             },
             cleared: true,
         },

@@ -60,9 +60,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewRegexRule("^/platform/check", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        melodyaccesscontrol.NewRegexRule("^/messagebus/dispatch", melodyaccesscontrol.RuleConfig{
-            Attributes: []string{entity.RoleEditor},
-        }),
         melodyaccesscontrol.NewRegexRule("^/twofactor", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),

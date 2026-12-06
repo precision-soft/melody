@@ -176,7 +176,7 @@ func newFlagContext(role string, user string) *melodyclicontract.CommandContext 
 
 func newFlagContextWithWriter(role string, user string, writer io.Writer) *melodyclicontract.CommandContext {
     return parsedContextValues{
-        StringValues:   map[string]string{"role": role},
+        StringValues:   map[string]string{"role": role, "email": user + "@example.test"},
         ArgumentValues: []string{user},
         WriterValue:    writer,
     }.parse()

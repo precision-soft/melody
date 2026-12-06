@@ -43,6 +43,12 @@ type ProductDeletionNotice func(runtimeInstance melodycontainercontract.Runtime)
 /* runs inside the delete's unit of work; an error rolls the delete back */
 type ProductDeletionNoticeWriter func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, productId string, productName string) error
 
+/* called before the account creation's unit opens, as the product deletion notice is */
+type AccountWelcomeNotice func(runtimeInstance melodycontainercontract.Runtime) (AccountWelcomeNoticeWriter, error)
+
+/* runs inside the account creation's unit of work, after the account's row; an error rolls the creation back */
+type AccountWelcomeNoticeWriter func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, userId string) error
+
 /* always registered, so one generated provider serves an application with and without a database */
 type CatalogStorage struct {
     database                *bun.DB
@@ -51,6 +57,7 @@ type CatalogStorage struct {
     tracker                 *melodyaudit.Tracker
     recorder                *melodyaudit.Recorder
     productDeletionNotice   ProductDeletionNotice
+    accountWelcomeNotice    AccountWelcomeNotice
     seedsAccounts           bool
     /* the zero value seeds, so a handle nobody marked starts from the example's nomenclature */
     withoutNomenclatureSeed bool
@@ -113,6 +120,16 @@ func (instance *CatalogStorage) WithProductDeletionNotice(notice ProductDeletion
 
 func (instance *CatalogStorage) ProductDeletionNotice() ProductDeletionNotice {
     return instance.productDeletionNotice
+}
+
+func (instance *CatalogStorage) WithAccountWelcomeNotice(notice AccountWelcomeNotice) *CatalogStorage {
+    instance.accountWelcomeNotice = notice
+
+    return instance
+}
+
+func (instance *CatalogStorage) AccountWelcomeNotice() AccountWelcomeNotice {
+    return instance.accountWelcomeNotice
 }
 
 func (instance *CatalogStorage) Database() *bun.DB {

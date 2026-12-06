@@ -49,6 +49,8 @@ type supervisedExample struct {
 
     catalogueTranslated bool
 
+    accountsCarryAnEmail bool
+
     /* 0 for a major that writes none */
     formatVersion int
 }
@@ -86,6 +88,7 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         formatVersion:    4,
         sessionsInRedis:  true,
         catalogueTranslated: true,
+        accountsCarryAnEmail: true,
         switchTarget:     "user-2",
         loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",
         prometheusJob:    "melody-example-v4",

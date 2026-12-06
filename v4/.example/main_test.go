@@ -174,18 +174,23 @@ func environmentFilesWithAmqpDsn(t *testing.T, dsn string) fs.FS {
     return fstest.MapFS{".env": &fstest.MapFile{Data: []byte(strings.Join(lines, "\n"))}}
 }
 
-/* the file server answers ahead of routing, so every door, each locale of a localized one expanded, must sit under an entry of MELODY_STATIC_EXCLUDED_PATHS, matched as the file server matches it */
+/* the file server answers ahead of routing, so every door, each locale of a localized one expanded, must sit under an entry of MELODY_STATIC_EXCLUDED_PATHS, matched as the file server matches it, and every entry must claim a door, a stale one hiding a file under public/ for nothing */
 func requireEveryDoorExcludedFromStaticFiles(t *testing.T, definitions []httpcontract.RouteDefinition, excludedPathList []string) {
     t.Helper()
 
+    claims := func(excludedPath string, path string) bool {
+        if true == strings.HasPrefix(path, excludedPath) {
+            return true
+        }
+
+        trimmedExcludedPath := strings.TrimRight(excludedPath, "/")
+
+        return "" != trimmedExcludedPath && path == trimmedExcludedPath
+    }
+
     covered := func(path string) bool {
         for _, excludedPath := range excludedPathList {
-            if true == strings.HasPrefix(path, excludedPath) {
-                return true
-            }
-
-            trimmedExcludedPath := strings.TrimRight(excludedPath, "/")
-            if "" != trimmedExcludedPath && path == trimmedExcludedPath {
+            if true == claims(excludedPath, path) {
                 return true
             }
         }
@@ -196,6 +201,7 @@ func requireEveryDoorExcludedFromStaticFiles(t *testing.T, definitions []httpcon
     const localePrefix = "/:_locale"
 
     uncovered := []string{}
+    doorPathList := []string{}
     for _, definition := range definitions {
         pathList := []string{definition.Pattern()}
         if true == strings.HasPrefix(definition.Pattern(), localePrefix) {
@@ -205,6 +211,7 @@ func requireEveryDoorExcludedFromStaticFiles(t *testing.T, definitions []httpcon
             }
         }
 
+        doorPathList = append(doorPathList, pathList...)
         for _, path := range pathList {
             if false == covered(path) {
                 uncovered = append(uncovered, path)
@@ -218,6 +225,26 @@ func requireEveryDoorExcludedFromStaticFiles(t *testing.T, definitions []httpcon
 
     if 0 != len(uncovered) {
         t.Fatalf("expected every door claimed by MELODY_STATIC_EXCLUDED_PATHS, a file under public/ could shadow %v", uncovered)
+    }
+
+    stale := []string{}
+    for _, excludedPath := range excludedPathList {
+        claimsADoor := false
+        for _, path := range doorPathList {
+            if true == claims(excludedPath, path) {
+                claimsADoor = true
+
+                break
+            }
+        }
+
+        if false == claimsADoor {
+            stale = append(stale, excludedPath)
+        }
+    }
+
+    if 0 != len(stale) {
+        t.Fatalf("expected every MELODY_STATIC_EXCLUDED_PATHS entry to claim a door, %v claims none", stale)
     }
 }
 

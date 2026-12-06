@@ -137,7 +137,7 @@ func assertExampleHoldsOneUsernameAgainstConcurrentCreates(label string, client 
 }
 
 func createExampleUser(client *exampleClient, username string) (int, string) {
-    body := `{"username":"` + username + `","password":"concurrent-password","roles":["ROLE_USER"]}`
+    body := `{"username":"` + username + `","email":"` + username + `@example.test","password":"concurrent-password","roles":["ROLE_USER"]}`
     response := client.call("POST", "/users/api/create/", "application/json", "application/json", body)
 
     created := struct {

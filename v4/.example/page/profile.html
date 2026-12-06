@@ -38,6 +38,12 @@
                     </div>
 
                     <div class="mb-3">
+                        <label class="form-label" for="email">Email</label>
+                        <input class="form-control" id="email" type="email"/>
+                        <div class="form-text">A new account gets its welcome mail here.</div>
+                    </div>
+
+                    <div class="mb-3">
                         <label class="form-label" for="password">Password</label>
                         <input class="form-control" id="password" type="password"/>
                         <div class="form-text">For update, leave empty to keep unchanged.</div>
@@ -102,6 +108,7 @@
         const saveLabel = $('#saveLabel');
         const userIdRow = $('#userIdRow');
         const userIdInput = $('#userId');
+        const emailInput = $('#email');
         const passwordInput = $('#password');
         const rolesSelect = $('#roles');
         const deleteButton = $('#deleteButton');
@@ -174,6 +181,7 @@
 
                 userIdInput.val(user.id ?? '');
                 usernameInput.val(user.username ?? '');
+                emailInput.val(user.email ?? '');
                 setSelectedRoles(user.roles ?? []);
 
                 deleteButton.removeClass('d-none');
@@ -194,6 +202,7 @@
 
             const dto = {
                 username: String(usernameInput.val() ?? '').trim(),
+                email: String(emailInput.val() ?? '').trim(),
                 password: String(passwordInput.val() ?? '').trim(),
                 roles: getSelectedRoles()
             };

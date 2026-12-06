@@ -425,7 +425,7 @@ func TestUserService_CreateDropsTheKeysWhenAListenerFails(t *testing.T) {
     keyList := []string{CacheKeyUserById("user-9"), CacheKeyUserByUsername("operator"), CacheKeyUserList}
     underTest.prime(t, keyList...)
 
-    _, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "digest", []string{entity.RoleUser})
+    _, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "operator@example.test", "digest", []string{entity.RoleUser})
     if nil == createErr || false == strings.Contains(createErr.Error(), "refused") {
         t.Fatalf("expected the listener's failure answered, got %v", createErr)
     }
@@ -497,7 +497,7 @@ func TestUserService_CreateAnswersTheDropFailureWhenTheCacheIsDown(t *testing.T)
         return &deleteFailingCache{Cache: cacheInstance}
     })
 
-    _, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "digest", []string{entity.RoleUser})
+    _, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "operator@example.test", "digest", []string{entity.RoleUser})
     if nil == createErr || false == strings.Contains(createErr.Error(), "cache down") {
         t.Fatalf("expected the failed drop answered, got %v", createErr)
     }

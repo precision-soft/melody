@@ -4,6 +4,7 @@ import (
     "time"
 
     melodycron "github.com/precision-soft/melody/integrations/cron/v4"
+    outbox "github.com/precision-soft/melody/integrations/outbox/v4"
     "github.com/precision-soft/melody/v4/.example/cli"
     "github.com/precision-soft/melody/v4/bound"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
@@ -13,15 +14,16 @@ import (
 const (
     cronTimezoneName        = "Europe/Bucharest"
     cronRatesRefreshTimeout = 5 * time.Minute
+    cronOutboxRelayLimit    = "--" + outbox.RelayLimitFlagName + "=1"
 )
 
-func newCronConfiguration(kernelInstance melodykernelcontract.Kernel) *melodycron.Configuration {
-    return cronConfiguration(kernelInstance.Config().MustGet("app.cron.product_user").MustString())
+func (instance *Module) newCronConfiguration(_ melodykernelcontract.Kernel) *melodycron.Configuration {
+    return cronConfiguration(instance.parameterValue(parameterCronProductUser), instance.catalogueWired)
 }
 
-/* cronConfiguration is the schedule itself, under the account the catalogue commands run as, evaluated on the catalogue's business day in Bucharest: the hourly reading fires on the Bucharest hour whatever zone the process runs in. */
-func cronConfiguration(productUser string) *melodycron.Configuration {
-    return melodycron.NewConfiguration().
+/* cronConfiguration is the schedule itself, under the account the catalogue commands run as, evaluated on the catalogue's business day in Bucharest: the hourly reading fires on the Bucharest hour whatever zone the process runs in. The outbox relay is scheduled where the outbox exists, with the catalogue's database. */
+func cronConfiguration(productUser string, relaysOutbox bool) *melodycron.Configuration {
+    configuration := melodycron.NewConfiguration().
         InTimezone(cronTimezoneName).
         /* the reading is what a request would otherwise take on a cold cache, so it is taken on the hour and left warm for whoever asks next */
         Schedule(melodycron.CommandName(cli.NewCatalogReportRefreshCommand), melodycron.EntryConfig{
@@ -47,14 +49,31 @@ func cronConfiguration(productUser string) *melodycron.Configuration {
             Schedule:  &melodycron.Schedule{Minute: "*", Hour: "*"},
             TickDedup: melodycron.EntryTickDedupConfig{Disabled: true},
         })
+
+    if true == relaysOutbox {
+        /* one batch every minute, the welcome mails and the product notices alike, under the relay's lock, so a mail waits about a minute beside a running consumer */
+        configuration.Schedule(outbox.RelayCommandName, melodycron.EntryConfig{
+            Schedule:  &melodycron.Schedule{Minute: "*", Hour: "*"},
+            User:      productUser,
+            Arguments: []string{cronOutboxRelayLimit},
+        })
+    }
+
+    return configuration
 }
 
 /* cronRunnerCommands are the commands the cron Configuration schedules by name, handed to the in-process melody:cron:run scheduler; the one Configuration drives both the generated manifest and the runner. */
-func cronRunnerCommands() []clicontract.Command {
-    return []clicontract.Command{
+func cronRunnerCommands(relaysOutbox bool) []clicontract.Command {
+    commands := []clicontract.Command{
         cli.NewCatalogReportRefreshCommand(),
         cli.NewCurrencyRefreshRatesCommand(),
         cli.NewProductListCommand(),
         cli.NewApplicationInformationCommand(),
     }
+
+    if true == relaysOutbox {
+        commands = append(commands, outbox.NewRelayCommand(outbox.RelayCommandConfig{}))
+    }
+
+    return commands
 }

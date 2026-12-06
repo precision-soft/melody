@@ -53,11 +53,10 @@ func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) 
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
     expectations := map[string]string{
-        "/storage/object":      entity.RoleEditor,
-        "/outbox/relay":        entity.RoleEditor,
-        "/outbox/status":       entity.RoleEditor,
-        "/messagebus/dispatch": entity.RoleEditor,
-        "/platform/check":      entity.RoleUser,
+        "/storage/object": entity.RoleEditor,
+        "/outbox/relay":   entity.RoleEditor,
+        "/outbox/status":  entity.RoleEditor,
+        "/platform/check": entity.RoleUser,
     }
 
     for path, role := range expectations {

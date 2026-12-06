@@ -30,6 +30,32 @@ func TestUserCreateCommand_CreatesAnAccountThatSignsInWithThePasswordReadFromIts
     if false == slices.Equal([]string{entity.RoleAdmin}, account.Roles) {
         t.Fatalf("expected the account to hold the role it was given, it holds %v", account.Roles)
     }
+
+    if "operator@example.test" != account.Email {
+        t.Fatalf("expected the account to hold the address it was given, it holds %q", account.Email)
+    }
+}
+
+func TestUserCreateCommand_RefusesAMalformedAndATakenAddressBeforeWriting(t *testing.T) {
+    fixture := newCommandFixture(t)
+
+    for email, refusal := range map[string]string{
+        "":                   "email is required",
+        "operator":           "email is not a valid address",
+        "ADMIN@example.test": "already belongs to an account",
+    } {
+        runErr := NewUserCreateCommand(fixture.lazyUserService(), strings.NewReader("password\n")).Run(fixture.runtime, parsedContextValues{
+            StringValues:   map[string]string{"role": entity.RoleUser, "email": email},
+            ArgumentValues: []string{"operator"},
+        }.parse())
+        if nil == runErr || false == strings.Contains(runErr.Error(), refusal) {
+            t.Fatalf("%q: expected %q, got %v", email, refusal, runErr)
+        }
+    }
+
+    if _, found, _ := fixture.userRepository.FindByUsername(exampleTestRuntime(), "operator"); true == found {
+        t.Fatal("expected no account written for a refused address")
+    }
 }
 
 func TestUserCreateCommand_RefusesAPasswordOnTheCommandLine(t *testing.T) {

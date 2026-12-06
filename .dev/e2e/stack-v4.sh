@@ -1483,17 +1483,17 @@ else
 fi
 
 # the entry count in the envelope is deterministic whatever the wall minute: configured counts entries, not
-# dispatches. v3 and v4 schedule FOUR commands where v1 and v2 schedule three — the fourth is the exchange-rate
-# refresh, which only the examples that call an outbound provider carry — so the number is asserted per major
+# dispatches. v4 schedules FIVE commands with its catalogue database: the four of v3 (v1 and v2 schedule three, the
+# exchange-rate refresh being the fourth) and the outbox relay every minute, so the number is asserted per major
 # rather than shared, and it moves in the same edit that adds or removes an
 # entry from the Configuration.
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . melody:cron:run --once --format=json 2>/dev/null"
 RUNNER_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
 
-if grep -q '"configured":4' <<<"${RUNNER_JSON_STRING}"; then
-    check_pass "the v4 runner's json envelope counts the four configured entries"
+if grep -q '"configured":5' <<<"${RUNNER_JSON_STRING}"; then
+    check_pass "the v4 runner's json envelope counts the five configured entries, the outbox relay among them"
 else
-    check_fail "the v4 runner's json envelope does not count the four configured entries: ${RUNNER_JSON_STRING:-<empty>}"
+    check_fail "the v4 runner's json envelope does not count the five configured entries: ${RUNNER_JSON_STRING:-<empty>}"
 fi
 
 # the information command is the worker's minute heartbeat, so the once-run dispatches it whatever the wall minute
@@ -1669,12 +1669,30 @@ OUTBOX_QUEUE_BEFORE_STRING="$(outbox_queue_depth)"
 # each relay below takes the OLDEST pending row, so a row an earlier run left pending would be the one published and
 # this run's would read as unsent; a leftover is a finding of its own, named, never purged in silence. The deleted
 # product's id is this run's and is the notice's reference, so the message read back is told from any other run's by it
-OUTBOX_PENDING_BEFORE_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT CONCAT(COUNT(*), ':', COALESCE(GROUP_CONCAT(id ORDER BY id), '')) FROM melody_outbox WHERE status = 'pending'")"
+OUTBOX_PENDING_BEFORE_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT CONCAT(COUNT(*), ':', COALESCE(GROUP_CONCAT(id ORDER BY id), '')) FROM melody_outbox WHERE status = 'pending' AND type_name = 'outbox_notice'")"
 if [[ "0:" == "${OUTBOX_PENDING_BEFORE_STRING}" ]]; then
     check_pass "the outbox holds no pending row before the section runs, so each relay below takes this run's row"
 else
     check_fail "the outbox holds pending rows an earlier run left (count:ids ${OUTBOX_PENDING_BEFORE_STRING:-<no answer>}); the relays below would publish them instead of this run's"
 fi
+
+# every account an earlier section created left its welcome notice pending, since the development stack runs the
+# http process alone, no cron worker relaying; a relay batch takes the oldest rows, so that backlog is published first, onto its own welcome_email queue, until
+# none is left or a pass publishes none
+flush_welcome_backlog() {
+    local PENDING_STRING
+    local PREVIOUS_STRING=""
+    for _ in $(seq 1 10); do
+        PENDING_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT COUNT(*) FROM melody_outbox WHERE status = 'pending' AND type_name = 'welcome_email'")"
+        if [[ "0" == "${PENDING_STRING}" ]] || [[ "${PREVIOUS_STRING}" == "${PENDING_STRING}" ]]; then
+            return 0
+        fi
+        PREVIOUS_STRING="${PENDING_STRING}"
+        run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . melody:outbox:relay --limit 1 >/dev/null 2>&1"
+    done
+}
+flush_welcome_backlog
+
 OUTBOX_RELAY_REFERENCE_STRING="stack-e2e-relay-$(date +%s)"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${RAW_STATUS_SNIPPET}
@@ -1817,45 +1835,42 @@ check_section_end "V4 OUTBOX FACTORIES END-TO-END" "${TAG_VALIDATE}" "e2e"
 fi
 
 # ---------------------------------------------------------------------------------------------------
-# MESSAGE BUS ASYNC TRANSPORT — http dispatch hands the message to the broker, a separate consumer handles it
+# WELCOME MAIL THROUGH THE OUTBOX — an account created through the admin door writes its welcome notice in its unit,
+# the relay publishes it to the async transport, a separate consumer sends it, mailpit receives it
 # ---------------------------------------------------------------------------------------------------
 
-check_section_start "V4 MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
+check_section_start "V4 WELCOME MAIL THROUGH THE OUTBOX" "${TAG_VALIDATE}" "e2e"
 
-# The property is that a dispatch does NOT handle its message inline: the example routes WelcomeEmail to the
-# "async" transport (config/messagebus.go), so POST /messagebus/dispatch on the supervised app must hand the message
-# to rabbitmq and return, and the handler must run only when melody:messagebus:consume pulls it from a SEPARATE
-# process. That is why this check lives here and not in the run.sh harness: the consumer is a second process with
-# its own lifecycle, started, bounded, killed and read for its exit status while the supervised app keeps serving.
-#
-# The handler's own marker ("welcome email handed to the mailer", written by messagehandler.HandleWelcomeEmail to the example's
-# MELODY_LOG_PATH file, var/log/dev.log) is counted at three points, and the MIDDLE one carries the check: after
-# the http dispatch it must NOT have grown. A marker that grew there means the message was handled inline and the
-# async transport was never involved — and the http response is a 202 either way, so nothing else reveals it.
-#
-# The queue is DRAINED first, and that is load-bearing rather than hygiene: a message left in rabbitmq by an
-# earlier run (or by an interrupted consume) would be picked up by this run's consumer and stand in for this run's
-# message, so the +1 assertion would pass without the dispatch having contributed anything.
-#
-# Neither consumer is bounded with `timeout`, even though the dev image ships it: `timeout go run .` signals
-# `go run`, which dies and ORPHANS the compiled binary it started — the consumer then keeps running and keeps
-# eating messages out of the queue for the rest of the session (measured: four orphans stealing this check's own
-# messages). Each consumer is therefore started as a background job in its OWN process group (`set -m`) and the
-# whole group is signalled, which reaches the compiled child. This is the background-PID-and-kill pattern the
-# exclusive-command check uses, with the process group added because of the `go run` indirection.
+# The creation must not send the mail inline: the account and its notice commit together, the relay publishes the
+# notice onto the welcome_email queue and only melody:messagebus:consume, a SEPARATE process, hands it to the mailer.
+# So mailpit is read for the address after the creation (none), and again after the relay and the consumer (exactly
+# one). The queue is drained first, so a message an earlier run left cannot stand in for this run's.
+# Neither consumer is bounded with `timeout`: `timeout go run .` orphans the compiled binary, which keeps eating the
+# queue; each runs in its own process group (`set -m`) and the whole group is signalled.
+EXAMPLE_ADMIN_SIGN_IN_SNIPPET="${EXAMPLE_SIGN_IN_SNIPPET//'{"username":"editor","password":"editor"}'/'{"username":"admin","password":"admin"}'}"
+WELCOME_RUN_STRING="$(date +%s)"
+WELCOME_USERNAME_STRING="welcome-probe-${WELCOME_RUN_STRING}"
+WELCOME_ADDRESS_STRING="${WELCOME_USERNAME_STRING}@example.test"
+WELCOME_TYPED_ADDRESS_STRING="Welcome-Probe-${WELCOME_RUN_STRING}@Example.Test"
+WELCOME_MAILPIT_SEARCH_STRING="${MAILPIT_API_URL%/}/api/v1/search?query=to%3A${WELCOME_USERNAME_STRING}%40example.test"
+
+flush_welcome_backlog
+
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "STATUS_BODY=\$(wget -q -O- \"\${EXAMPLE_V4_BASE_URL}/health\" 2>/dev/null || true)
     case \"\${STATUS_BODY}\" in
-        *'\"success\":true'*) echo messagebus_reachable=1 ;;
-        *) echo messagebus_reachable=0; exit 0 ;;
+        *'\"success\":true'*) echo welcome_reachable=1 ;;
+        *) echo welcome_reachable=0; exit 0 ;;
     esac
-    # drain: consume with no limit until the queue is empty, then stop the consumer by signalling its process group
+    welcome_mail_count() {
+        wget -q -O- '${WELCOME_MAILPIT_SEARCH_STRING}' 2>/dev/null | grep -o '\"Subject\":\"Welcome to the Melody shop\"' | wc -l | tr -d ' '
+    }
     set -m
-    go run . melody:messagebus:consume --transport async --limit 0 >/tmp/messagebus-drain.log 2>&1 &
+    go run . melody:messagebus:consume --transport async --limit 0 >/tmp/welcome-drain.log 2>&1 &
     DRAIN_PID=\$!
     set +m
     DRAIN_STARTED=0
     for _ in \$(seq 1 900); do
-        if grep -q 'messagebus:consume\\] \\[started' /tmp/messagebus-drain.log 2>/dev/null; then
+        if grep -q 'messagebus:consume\\] \\[started' /tmp/welcome-drain.log 2>/dev/null; then
             DRAIN_STARTED=1
             break
         fi
@@ -1863,7 +1878,6 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "STATUS_BODY=\$(wget -q -O- 
     done
     if [ \"\${DRAIN_STARTED}\" -ne 1 ]; then
         echo 'drain_start_timeout=1'
-        cat /tmp/messagebus-drain.log
         kill -TERM -- -\${DRAIN_PID} 2>/dev/null || true
         wait \${DRAIN_PID} 2>/dev/null || true
         exit 0
@@ -1871,117 +1885,114 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "STATUS_BODY=\$(wget -q -O- 
     sleep 3
     kill -TERM -- -\${DRAIN_PID} 2>/dev/null || true
     wait \${DRAIN_PID} 2>/dev/null || true
-    BEFORE_HANDLED=\$(grep -c 'welcome email handed to the mailer' var/log/dev.log 2>/dev/null || true)
-    echo \"before_handled=\${BEFORE_HANDLED:-0}\"
-    ANONYMOUS_STATUS=\$(wget -q -S -O /dev/null --post-data='' \"\${EXAMPLE_V4_BASE_URL}/messagebus/dispatch\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | head -1)
-    echo \"anonymous_status=\${ANONYMOUS_STATUS:-none}\"
-${EXAMPLE_SIGN_IN_SNIPPET}
-    wget -q -O- --post-data='' --header=\"\${SESSION_COOKIE_HEADER}\" --header=\"\${CSRF_HEADER}\" \"\${EXAMPLE_V4_BASE_URL}/messagebus/dispatch\" 2>/dev/null || true
-    echo ''
+${EXAMPLE_ADMIN_SIGN_IN_SNIPPET}
+    CREATED=\$(wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" --header=\"\${CSRF_HEADER}\" --header='Content-Type: application/json' --header='Accept: application/json' --post-data='{\"username\":\"${WELCOME_USERNAME_STRING}\",\"email\":\"${WELCOME_TYPED_ADDRESS_STRING}\",\"password\":\"welcome-probe-password\",\"roles\":[\"ROLE_USER\"]}' \"\${EXAMPLE_V4_BASE_URL}/users/api/create/\" 2>/dev/null || true)
+    case \"\${CREATED}\" in
+        *'\"success\":true'*) echo account_created=1 ;;
+        *) echo account_created=0; printf '%s\n' \"\${CREATED}\" ;;
+    esac
+    printf '%s' \"\${CREATED}\" | grep -o '\"email\":\"[^\"]*\"' | head -1 | sed 's/^/answered_/'
+    CREATED_ID=\$(printf '%s' \"\${CREATED}\" | grep -o '\"id\":\"[^\"]*\"' | head -1 | cut -d'\"' -f4)
+    echo \"created_id=\${CREATED_ID}\"
 ${EXAMPLE_SIGN_OUT_SNIPPET}
+    # the outbox available_at has second precision, so the relay claims the row only once it is a full second old
     sleep 2
-    INLINE_HANDLED=\$(grep -c 'welcome email handed to the mailer' var/log/dev.log 2>/dev/null || true)
-    echo \"inline_handled=\${INLINE_HANDLED:-0}\"
+    echo \"mail_before_relay=\$(welcome_mail_count)\"
+    go run . melody:outbox:relay --limit 1 >/tmp/welcome-relay.log 2>&1
+    echo \"relay_status=\$?\"
+    sleep 2
+    echo \"mail_after_relay=\$(welcome_mail_count)\"
     set -m
-    go run . melody:messagebus:consume --transport async --limit 1 >/tmp/messagebus-consume.log 2>&1 &
+    go run . melody:messagebus:consume --transport async --limit 0 >/tmp/welcome-consume.log 2>&1 &
     CONSUME_PID=\$!
     set +m
-    CONSUME_EXITED=0
     for _ in \$(seq 1 900); do
-        if ! kill -0 \${CONSUME_PID} 2>/dev/null; then
-            CONSUME_EXITED=1
+        if [ \"\$(welcome_mail_count)\" -ge 1 ] 2>/dev/null; then
             break
         fi
         sleep 0.2
     done
-    if [ \"\${CONSUME_EXITED}\" -ne 1 ]; then
-        echo 'consume_timeout=1'
-        kill -TERM -- -\${CONSUME_PID} 2>/dev/null || true
-        wait \${CONSUME_PID} 2>/dev/null || true
-        cat /tmp/messagebus-consume.log
-        exit 0
-    fi
-    wait \${CONSUME_PID}
-    echo \"consume_status=\$?\"
-    AFTER_HANDLED=\$(grep -c 'welcome email handed to the mailer' var/log/dev.log 2>/dev/null || true)
-    echo \"after_handled=\${AFTER_HANDLED:-0}\"
-    grep 'welcome email handed to the mailer' var/log/dev.log 2>/dev/null | tail -1 | sed 's/^/welcome_record=/'"
-MESSAGE_BUS_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+    # a second copy, were the relay or the consumer to send one, has the time to land before the count
+    sleep 3
+    kill -TERM -- -\${CONSUME_PID} 2>/dev/null || true
+    wait \${CONSUME_PID} 2>/dev/null || true
+    echo \"mail_after_consume=\$(welcome_mail_count)\"
+    grep 'welcome email handed to the mailer' var/log/dev.log 2>/dev/null | grep -F \"\\\"userId\\\":\\\"\${CREATED_ID:-none}\\\"\" | tail -1 | sed 's/^/welcome_record=/'"
+WELCOME_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
-printf '%s\n' "${MESSAGE_BUS_OUTPUT_STRING}"
+printf '%s\n' "${WELCOME_OUTPUT_STRING}"
 
-# the supervised app is one half of this check; when it is down nothing about the transport was exercised, so say
-# that distinctly instead of letting the empty responses trip the assertions below
-if ! grep -q 'messagebus_reachable=1' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
-    check_fail "the dev-supervised example on EXAMPLE_V4_BASE_URL is unreachable (reflex restarts it on .go/.env changes; ./dc restart dev forces a resync) — nothing was exercised: no message was dispatched and no consumer ran, this is not a message bus failure"
-    check_section_end "V4 MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
-elif grep -q 'drain_start_timeout=1' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
-    check_fail "the draining consumer never printed its start marker within the wait budget (cold build cache still compiling?) — the queue was NOT drained, so nothing below would have been this run's own message; this is not a message bus failure"
-    check_section_end "V4 MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
-elif grep -q 'consume_timeout=1' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
-    check_fail "melody:messagebus:consume --limit 1 never exited within the wait budget — it received no message to consume, so the async delivery could not be observed"
-    check_section_end "V4 MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
+welcome_value() {
+    printf '%s' "${WELCOME_OUTPUT_STRING}" | grep -o "^$1=[0-9]*" | head -1 | cut -d= -f2
+}
+
+if ! grep -q 'welcome_reachable=1' <<<"${WELCOME_OUTPUT_STRING}"; then
+    check_fail "the dev-supervised example on EXAMPLE_V4_BASE_URL is unreachable (reflex restarts it on .go/.env changes; ./dc restart dev forces a resync) — no account was created and no mail was relayed, this is not a welcome mail failure"
+elif grep -q 'drain_start_timeout=1' <<<"${WELCOME_OUTPUT_STRING}"; then
+    check_fail "the draining consumer never printed its start marker within the wait budget (cold build cache still compiling?) — the queue was NOT drained, so nothing below would have been this run's own message"
 else
 
-# the dispatch door sends a mail per call, so it carries ROLE_EDITOR: the anonymous arm keeps it off the public rule
-# table, and the session is what the dispatch below goes through
-if grep -q 'anonymous_status=401' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
-    check_pass "POST /messagebus/dispatch refuses an anonymous client with 401"
+if grep -qx 'account_created=1' <<<"${WELCOME_OUTPUT_STRING}" && grep -qF "answered_\"email\":\"${WELCOME_ADDRESS_STRING}\"" <<<"${WELCOME_OUTPUT_STRING}"; then
+    check_pass "the admin door created ${WELCOME_USERNAME_STRING} and answered the address lower-cased (${WELCOME_TYPED_ADDRESS_STRING} -> ${WELCOME_ADDRESS_STRING})"
 else
-    check_fail "POST /messagebus/dispatch did not answer 401 to an anonymous client ($(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o 'anonymous_status=[a-z0-9]*' | head -1)) — the dispatch door is public"
+    check_fail "the admin door did not create ${WELCOME_USERNAME_STRING} answering its lower-cased address"
 fi
 
-if grep -q 'example_session=1' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
-    check_pass "the seeded editor signed in on the supervised example and the dispatch carries its session"
+WELCOME_STORED_ADDRESS_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT email FROM melody_example_v4_user WHERE username = '${WELCOME_USERNAME_STRING}'")"
+WELCOME_ID_STRING="$(printf '%s' "${WELCOME_OUTPUT_STRING}" | grep -o '^created_id=.*' | head -1 | cut -d= -f2 || true)"
+WELCOME_NOTICE_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT CONCAT(COUNT(*), ':', COALESCE(MAX(status), '')) FROM melody_outbox WHERE type_name = 'welcome_email' AND CONVERT(payload USING utf8mb4) = '{\"userId\":\"${WELCOME_ID_STRING:-none}\"}'")"
+if [[ "${WELCOME_ADDRESS_STRING}" == "${WELCOME_STORED_ADDRESS_STRING}" ]] && [[ "1:sent" == "${WELCOME_NOTICE_STRING}" ]]; then
+    check_pass "the account holds its address lower-cased and exactly one welcome notice naming its id alone, sent by the relay (read out of band)"
 else
-    check_fail "the seeded editor could not sign in on the supervised example — the dispatch was sent without a session"
+    check_fail "wanted the stored address ${WELCOME_ADDRESS_STRING} and one sent welcome notice, got ${WELCOME_STORED_ADDRESS_STRING:-<none>} and count:status ${WELCOME_NOTICE_STRING:-<no answer>}"
 fi
 
-if grep -q '"status":"dispatched"' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
-    check_pass "POST /messagebus/dispatch dispatched the message on the supervised application"
+if grep -qx 'relay_status=0' <<<"${WELCOME_OUTPUT_STRING}"; then
+    check_pass "melody:outbox:relay --limit 1 ran as a separate process and exited zero"
 else
-    check_fail "POST /messagebus/dispatch did not report \"status\":\"dispatched\""
+    check_fail "melody:outbox:relay --limit 1 did not exit zero"
 fi
 
-MESSAGE_BUS_BEFORE_INTEGER="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o 'before_handled=[0-9]*' | head -1 | cut -d= -f2 || true)"
-MESSAGE_BUS_INLINE_INTEGER="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o 'inline_handled=[0-9]*' | head -1 | cut -d= -f2 || true)"
-MESSAGE_BUS_AFTER_INTEGER="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o 'after_handled=[0-9]*' | head -1 | cut -d= -f2 || true)"
-
-# the assertion that carries the section: an inline handler would already have logged the marker here
-if [[ "${MESSAGE_BUS_INLINE_INTEGER:-0}" -eq "${MESSAGE_BUS_BEFORE_INTEGER:-0}" ]]; then
-    check_pass "the handler had NOT run after the http dispatch (${MESSAGE_BUS_BEFORE_INTEGER:-0} -> ${MESSAGE_BUS_INLINE_INTEGER:-0}) — the message went to the async transport instead of being handled inline"
+# the assertion that carries the section: neither the creation nor the relay sends the mail, the consumer does
+if [[ "0" == "$(welcome_value mail_before_relay)" ]] && [[ "0" == "$(welcome_value mail_after_relay)" ]]; then
+    check_pass "mailpit held no welcome mail to ${WELCOME_ADDRESS_STRING} after the creation nor after the relay — the mail went through the async transport"
 else
-    check_fail "the handler ran during the http dispatch (${MESSAGE_BUS_BEFORE_INTEGER:-0} -> ${MESSAGE_BUS_INLINE_INTEGER:-0}) — the message was handled inline and never reached the async transport"
+    check_fail "a welcome mail reached mailpit before the consumer ran (after the creation $(welcome_value mail_before_relay), after the relay $(welcome_value mail_after_relay))"
 fi
 
-if grep -q 'consume_status=0' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
-    check_pass "melody:messagebus:consume --transport async --limit 1 ran as a separate process and exited zero"
+if [[ "1" == "$(welcome_value mail_after_consume)" ]]; then
+    check_pass "the separate consumer sent exactly one welcome mail to ${WELCOME_ADDRESS_STRING}, read in mailpit"
 else
-    check_fail "melody:messagebus:consume --transport async --limit 1 did not exit zero"
-fi
-
-# exactly one, not "grew": more than one would mean the drain left a message behind and this run's assertion was
-# standing on somebody else's message
-if [[ "$((${MESSAGE_BUS_AFTER_INTEGER:-0} - ${MESSAGE_BUS_INLINE_INTEGER:-0}))" -eq 1 ]]; then
-    check_pass "the separate consumer handled exactly one message (${MESSAGE_BUS_INLINE_INTEGER:-0} -> ${MESSAGE_BUS_AFTER_INTEGER:-0})"
-else
-    check_fail "the marker moved by $((${MESSAGE_BUS_AFTER_INTEGER:-0} - ${MESSAGE_BUS_INLINE_INTEGER:-0})) after the consume (${MESSAGE_BUS_INLINE_INTEGER:-0} -> ${MESSAGE_BUS_AFTER_INTEGER:-0}), wanted exactly 1"
+    check_fail "mailpit holds $(welcome_value mail_after_consume) welcome mails to ${WELCOME_ADDRESS_STRING}, wanted exactly one"
 fi
 
 # the record the consumer wrote, as the file journal writes every record: one json object per line whose message and
-# level come first, a UTC stamp at full nanosecond width (so the stamps sort as text) and the context carrying the id
-# of the consumer's process, which is what ties a line to the process that handled the message
-MESSAGE_BUS_WELCOME_RECORD_STRING="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o '^welcome_record=.*' | head -1 | cut -d= -f2- || true)"
-if grep -qE '^\{"message":"welcome email handed to the mailer","level":"info","time":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9}Z","context":\{.*"processId":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"' <<<"${MESSAGE_BUS_WELCOME_RECORD_STRING}"; then
+# level come first, a UTC stamp at full nanosecond width and the context carrying the id of the consumer's process
+WELCOME_RECORD_STRING="$(printf '%s' "${WELCOME_OUTPUT_STRING}" | grep -o '^welcome_record=.*' | head -1 | cut -d= -f2- || true)"
+if grep -qE '^\{"message":"welcome email handed to the mailer","level":"info","time":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9}Z","context":\{.*"processId":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"' <<<"${WELCOME_RECORD_STRING}"; then
     check_pass "the consumer's record is one json line: message, level, a full-width UTC stamp and the consumer's process id"
 else
-    check_fail "the consumer's record is not in the journal's json form (${MESSAGE_BUS_WELCOME_RECORD_STRING:-<none>})"
+    check_fail "the consumer's record is not in the journal's json form (${WELCOME_RECORD_STRING:-<none>})"
 fi
 
-check_section_end "V4 MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
-
-
 fi
+
+# the probe account goes through the admin door, so its cache and its trail end as any deleted account's do
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${RAW_STATUS_SNIPPET}
+${EXAMPLE_ADMIN_SIGN_IN_SNIPPET}
+    PROBE_HOST_PORT=\"\${EXAMPLE_V4_BASE_URL#http://}\"
+    PROBE_ID=\$(wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/users/api/read/\" 2>/dev/null | grep -o '{[^{}]*\"username\":\"${WELCOME_USERNAME_STRING}\"[^{}]*}' | grep -o '\"id\":\"[^\"]*\"' | cut -d'\"' -f4)
+    if [ -n \"\${PROBE_ID}\" ]; then
+        echo \"probe_deleted=\$(raw_status \"\${PROBE_HOST_PORT}\" 'DELETE /users/api/delete/%s/ HTTP/1.1\r\nHost: %s\r\n%s\r\n%s\r\nAccept: application/json\r\nConnection: close\r\n\r\n' \"\${PROBE_ID}\" \"\${PROBE_HOST_PORT}\" \"\${SESSION_COOKIE_HEADER}\" \"\${CSRF_HEADER}\")\"
+    fi
+${EXAMPLE_SIGN_OUT_SNIPPET}"
+if [[ "0" == "$(e2e_mysql_scalar "melody_example_v4" "SELECT COUNT(*) FROM melody_example_v4_user WHERE username = '${WELCOME_USERNAME_STRING}'")" ]]; then
+    check_pass "the probe account ${WELCOME_USERNAME_STRING} was deleted through the admin door"
+else
+    check_fail "the probe account ${WELCOME_USERNAME_STRING} is left in the directory (${RUN_IN_DEV_OUTPUT_STRING:-<no output>})"
+fi
+
+check_section_end "V4 WELCOME MAIL THROUGH THE OUTBOX" "${TAG_VALIDATE}" "e2e"
 
 # ---------------------------------------------------------------------------------------------------
 # ENCRYPT FACTORY COMMAND — the bulk command resolves its database through the module factory at first run

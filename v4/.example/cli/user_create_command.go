@@ -12,13 +12,14 @@ import (
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
+    "github.com/precision-soft/melody/v4/.example/validation"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
 )
 
-/* UserCreateCommand creates an account from the console: the door the first administrator of a deployment comes through, since outside development the directory starts empty. The username is its one argument and the role its required --role flag, spelt as example:grant:role spells it; the password is read from the first line of its input — standard input in the wiring — and never from an argument, where the shell history and the process list would keep it. The account is written through the user service, so the trail records it and the created event runs its listeners, as the admin create door does. */
+/* UserCreateCommand creates an account from the console: the door the first administrator of a deployment comes through, since outside development the directory starts empty. The username is its one argument, the role its required --role flag, spelt as example:grant:role spells it, and the address its required --email flag; the password is read from the first line of its input — standard input in the wiring — and never from an argument, where the shell history and the process list would keep it. The account is written through the user service, so the trail records it and the created event runs its listeners, as the admin create door does. */
 type UserCreateCommand struct {
     userService   *melodycontainer.LazyService[*service.UserService]
     passwordInput io.Reader
@@ -33,7 +34,7 @@ func (instance *UserCreateCommand) Name() string {
 }
 
 func (instance *UserCreateCommand) Description() string {
-    return "creates the account named as the argument with the --role it is given; the password is read from standard input, never from an argument"
+    return "creates the account named as the argument with the --role and the --email it is given; the password is read from standard input, never from an argument"
 }
 
 func (instance *UserCreateCommand) Flags() []melodyclicontract.Flag {
@@ -43,6 +44,11 @@ func (instance *UserCreateCommand) Flags() []melodyclicontract.Flag {
             Usage:    "the application role the account holds",
             Required: true,
             Aliases:  []string{"r"},
+        },
+        &melodyclicontract.StringFlag{
+            Name:     "email",
+            Usage:    "the account's address, where its welcome mail goes",
+            Required: true,
         },
     }
 }
@@ -87,6 +93,11 @@ func (instance *UserCreateCommand) Run(runtimeInstance melodycontainercontract.R
         return fmt.Errorf("role %q is not one this application knows (%s)", role, strings.Join(entity.KnownRoleList(), ", "))
     }
 
+    email := commandContext.String("email")
+    if emailRefusal := validation.EmailAddressRefusal(email); "" != emailRefusal {
+        return errors.New(emailRefusal)
+    }
+
     password, readErr := instance.readPassword(runtimeInstance.Context())
     if nil != readErr {
         return readErr
@@ -102,10 +113,14 @@ func (instance *UserCreateCommand) Run(runtimeInstance melodycontainercontract.R
         return resolveErr
     }
 
-    user, createErr := userService.Create(runtimeInstance, "", username, passwordHash, []string{role})
+    user, createErr := userService.Create(runtimeInstance, "", username, email, passwordHash, []string{role})
     if nil != createErr {
         if true == errors.Is(createErr, repository.ErrUsernameAlreadyExists) {
             return fmt.Errorf("user %q already exists", username)
+        }
+
+        if true == errors.Is(createErr, repository.ErrEmailAlreadyExists) {
+            return fmt.Errorf("the address %q already belongs to an account", email)
         }
 
         return createErr

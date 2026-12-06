@@ -202,7 +202,7 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
     defer database.Close()
 
     username := liveExampleUnique("token-owner")
-    created := postExampleJson(administrator, baseUrl, "/users/api/create/", map[string]any{"username": username, "password": "probe-pass", "roles": []string{"ROLE_EDITOR"}})
+    created := postExampleJson(administrator, baseUrl, "/users/api/create/", map[string]any{"username": username, "email": username + "@example.test", "password": "probe-pass", "roles": []string{"ROLE_EDITOR"}})
     if http.StatusCreated != created.statusCode {
         fail("opaque token revocation: creating the probe account answered %d: %s", created.statusCode, created.body)
     }

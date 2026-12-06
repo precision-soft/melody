@@ -158,10 +158,11 @@ func (instance *UserService) Create(
     runtimeInstance melodycontainercontract.Runtime,
     userId string,
     username string,
+    email string,
     passwordHash string,
     roles []string,
 ) (*entity.User, error) {
-    user := entity.NewUser(userId, username, passwordHash, roles)
+    user := entity.NewUser(userId, username, email, passwordHash, roles)
 
     createErr := instance.userRepository.Create(WriteRuntime(runtimeInstance), user)
     if nil != createErr {
