@@ -16,7 +16,7 @@ type RequestOptions struct {
     Body any
     Json any
 
-    /* Timeout bounds the whole exchange: absent is the client's timeout, unlimited no deadline. On RequestStream, absent and unlimited leave the stream without a whole-stream deadline, and a value bounds the whole stream. */
+    /* Timeout bounds the whole exchange, a stream's body read included: absent is the client's timeout, unlimited no deadline, the door of a long-lived RequestStream. */
     Timeout bound.Duration
 
     /* BearerToken and BasicAuth write the Authorization header over the client's own headers. Setting both is refused, and so is either beside an Authorization entry in Headers. */

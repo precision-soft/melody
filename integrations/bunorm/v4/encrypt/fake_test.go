@@ -36,3 +36,23 @@ func TestFakeCipher_ServesABoundColumnAsIdentity(t *testing.T) {
         t.Fatalf("expected the identity candidate, got %q (%v)", candidates, candidatesErr)
     }
 }
+
+func TestIsFakeCipher_SeesAFakeBehindADecorator(t *testing.T) {
+    fake := NewFakeCipher()
+
+    for _, currentCase := range []struct {
+        name     string
+        cipher   Cipher
+        expected bool
+    }{
+        {"the fake itself", fake, true},
+        {"one decorator", &unwrappingCipher{inner: fake}, true},
+        {"two decorators", &unwrappingCipher{inner: &unwrappingCipher{inner: fake}}, true},
+        {"a decorator over nothing", &unwrappingCipher{inner: nil}, false},
+        {"a real cipher behind a decorator", &unwrappingCipher{inner: newCrmCipher(t)}, false},
+    } {
+        if currentCase.expected != isFakeCipher(currentCase.cipher) {
+            t.Fatalf("%s: expected %v", currentCase.name, currentCase.expected)
+        }
+    }
+}

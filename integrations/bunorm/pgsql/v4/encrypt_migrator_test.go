@@ -5,6 +5,7 @@ import (
     "context"
     "crypto/sha256"
     "database/sql"
+    "database/sql/driver"
     "encoding/hex"
     "errors"
     "net/url"
@@ -1171,4 +1172,62 @@ func TestMigrator_OnPostgreSql_TheEncryptDatabaseCommandEncryptsAndDecryptsATabl
             }
         }
     })
+}
+
+func TestEncryptDatabaseCommand_WarnsWhenItRunsOverPgdriverAndNotOverPgx(t *testing.T) {
+    pgxConfig, parseErr := pgx.ParseConfig("postgres://melody:melody@127.0.0.1:1/melody?sslmode=disable&connect_timeout=1")
+    if nil != parseErr {
+        t.Fatalf("parse: %v", parseErr)
+    }
+
+    unreachablePgdriver := func() *pgdriver.Connector {
+        return pgdriver.NewConnector(pgdriver.WithAddr("127.0.0.1:1"), pgdriver.WithInsecure(true), pgdriver.WithDialTimeout(time.Second))
+    }
+
+    for _, currentCase := range []struct {
+        name     string
+        database *bun.DB
+        silenced bool
+        warned   bool
+    }{
+        {"pgdriver", bun.NewDB(sql.OpenDB(unreachablePgdriver()), pgdialect.New()), false, true},
+        {"pgdriver behind a decorating wrapper", bun.NewDB(sql.OpenDB(&decoratingConnector{parent: &decoratingConnector{parent: unreachablePgdriver()}}), pgdialect.New()), false, true},
+        {"pgdriver with the warning silenced", bun.NewDB(sql.OpenDB(unreachablePgdriver()), pgdialect.New()), true, false},
+        {"pgx", bun.NewDB(stdlib.OpenDB(*pgxConfig), pgdialect.New()), false, false},
+    } {
+        t.Cleanup(func() { _ = currentCase.database.Close() })
+
+        command := encrypt.NewEncryptDatabaseCommand(encryptProbeCipher("v1", "v1"), encrypt.EncryptDatabaseCommandConfig{Database: currentCase.database, PgdriverWarningSilenced: currentCase.silenced})
+        output := &bytes.Buffer{}
+
+        runErr := melodycli.DispatchCommand(context.Background(), command, encryptProbeRuntimeWithin(t, 5*time.Second), []string{command.Name(), "--table", "unreachable", "--column", "secret"}, output, melodycli.DispatchOptions{})
+        if nil == runErr {
+            t.Fatalf("%s: expected the unreachable database to fail the run", currentCase.name)
+        }
+
+        if currentCase.warned != strings.Contains(output.String(), "runs over bun's pgdriver") {
+            t.Fatalf("%s: expected the pgdriver warning %v, got %q", currentCase.name, currentCase.warned, output.String())
+        }
+    }
+}
+
+/* decoratingConnector and decoratingDriver wrap a connector as otelsql or a logging driver does, the parent kept in a field */
+type decoratingConnector struct {
+    parent driver.Connector
+}
+
+func (instance *decoratingConnector) Connect(ctx context.Context) (driver.Conn, error) {
+    return instance.parent.Connect(ctx)
+}
+
+func (instance *decoratingConnector) Driver() driver.Driver {
+    return decoratingDriver{parent: instance.parent.Driver()}
+}
+
+type decoratingDriver struct {
+    parent driver.Driver
+}
+
+func (instance decoratingDriver) Open(name string) (driver.Conn, error) {
+    return instance.parent.Open(name)
 }

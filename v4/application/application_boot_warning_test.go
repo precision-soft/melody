@@ -597,3 +597,42 @@ func TestBootModuleBootWarnings_ARegistrarKeptPastItsPhaseIsRefused(t *testing.T
         t.Fatalf("expected nothing collected or declared late, got %v", applicationInstance.bootWarnings)
     }
 }
+
+func TestBoot_WarnsOfAMailerLogTransportOutsideDevelopmentInEveryMode(t *testing.T) {
+    countLogTransportWarnings := func(applicationInstance *Application) int {
+        count := 0
+        for _, bootWarning := range applicationInstance.bootWarnings {
+            if internal.BootWarningNameMailerLogTransportOutsideDevelopment == bootWarning.Name {
+                count++
+            }
+        }
+
+        return count
+    }
+
+    for _, testCase := range []struct {
+        name        string
+        environment string
+        mode        string
+        built       bool
+        expected    int
+    }{
+        {"none built in production", config.EnvironmentProduction, config.ModeHttp, false, 0},
+        {"one built in production, http", config.EnvironmentProduction, config.ModeHttp, true, 1},
+        {"one built in production, cli", config.EnvironmentProduction, config.ModeCli, true, 1},
+        {"one built in development", config.EnvironmentDevelopment, config.ModeHttp, true, 0},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            if true == testCase.built {
+                internal.RecordLogTransportBuilt()
+                t.Cleanup(internal.ForgetLogTransportBuilt)
+            }
+
+            applicationInstance := bootServingTestApplication(t, testCase.environment, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: testCase.mode})}, nil)
+
+            if testCase.expected != countLogTransportWarnings(applicationInstance) {
+                t.Fatalf("expected %d log transport warnings, got %d", testCase.expected, countLogTransportWarnings(applicationInstance))
+            }
+        })
+    }
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+    "fmt"
     "os"
     "path/filepath"
     "strings"
@@ -57,6 +58,8 @@ const BootWarningNameSample = "sample.warning"
         "v4/sample/sample.go": `package sample
 
 import (
+    "crypto/tls"
+    "fmt"
     "os"
     "time"
 
@@ -71,6 +74,13 @@ type SampleLabel string
 
 const SampleModeOpen SampleMode = "open"
 
+type SampleOrder int
+
+const (
+    SampleOrderAscending SampleOrder = iota
+    SampleOrderDescending
+)
+
 type SampleConfig struct {
     Size            bound.Count
     Disabled        bool
@@ -81,6 +91,26 @@ type SampleConfig struct {
     HeadersDisabled []string
     Label           SampleLabel
     Wait            time.Duration
+    Order           SampleOrder
+    Decide          func(string) bool
+    Hosts           []string
+    Transport       *tls.Config
+    Namer           fmt.Stringer
+    Count           int
+}
+
+type SampleSpecification struct {
+    Strict bool
+}
+
+type Kernel struct{}
+
+func (instance Kernel) DebugMode() bool {
+    return false
+}
+
+func Profiles(kernel Kernel) bool {
+    return kernel.DebugMode()
 }
 
 func SizeOf() int {
@@ -98,6 +128,8 @@ var sizeRule = bound.Rule[int]{Name: "SampleConfig.Size", Default: 8, Minimum: 1
 var widthRule = bound.Rule[int]{Name: "SampleConfig.Width", Default: 8, Minimum: 1, Maximum: 64}
 
 var openRule = bound.Rule[int]{Name: "SampleConfig.Open", Default: 8, UnlimitedAdmitted: true}
+
+var endlessRule = bound.Rule[int]{Name: "SampleConfig.Endless", Default: 8, DefaultUnlimited: true}
 
 var backoffRule = bound.BackoffRule{Name: "SampleConfig.Backoff", InitialDefault: 1}
 
@@ -184,13 +216,14 @@ var cleanRowList = []string{
     "| `v4/sample.SampleConfig.Size` | limit | memory | 8 | `value:v4/sample.SampleConfig.Size` | class T | — |",
     "| `v4/sample.SampleConfig.Width` | limit | memory | 8 | `value:v4/sample.SampleConfig.Size` | a terminal is never wider | — |",
     "| `v4/sample.SampleConfig.Open` | limit | memory | 8 | `off:v4/sample.SampleConfig.Size` | — | — |",
+    "| `v4/sample.SampleConfig.Endless` | limit | memory | unlimited | `off:v4/sample.SampleConfig.Size` | — | — |",
     "| `v4/sample.SampleConfig.Backoff` | limit | a retry storm | 1 | `value:v4/sample.Configure` | class T | — |",
     "| `v4/sample.namedRule#1` | limit | memory | 1 | `value:v4/sample.Configure`, `env:MELODY_SAMPLE_SIZE` | class T | — |",
     "| `v4/sample.Write#1` | mode | a world-readable directory | 0750 | none | the owner's | — |",
     "| `v4/sample.sampleFileMode` | mode | a world-readable file | 0640 | `env:MELODY_MODULE_KEY` | — | — |",
     "| `v4/sample.WriteHelper#1` | mode | a world-readable file | 0644 | none | handed to a helper | — |",
     "| `v4/sample.modeOf#1` | mode | a world-readable file | 0600 | none | returned | — |",
-    "| `v4/config.EnvironmentDevelopment` | switch | a development aid left open | shut | `env:MELODY_SAMPLE_SIZE` | opens v4/sample.Opens and v4/sample.Selects | — |",
+    "| `v4/config.EnvironmentDevelopment` | switch | a development aid left open | shut | `env:MELODY_SAMPLE_SIZE` | opens v4/sample.Opens, v4/sample.Selects and v4/sample.Profiles | — |",
     "| `sample.warning` | warning | a silent misconfiguration | written | `env:MELODY_SAMPLE_SIZE` | — | — |",
     "| `sample.moduleWarning` | warning | a silent misconfiguration | written | none | written always | — |",
     "| `v4/sample.SampleConfig.Disabled` | protection | the sample | on | `off:v4/sample.SampleConfig.Disabled` | — | — |",
@@ -200,6 +233,14 @@ var cleanRowList = []string{
 /* cleanNotDoorList writes off the one candidate field that turns nothing off */
 var cleanNotDoorList = []string{
     "v4/sample.SampleConfig.Verbose ~ prints more, loosens nothing",
+    "v4/sample.SampleConfig.Name ~ a name",
+    "v4/sample.SampleConfig.Label ~ a label",
+    "v4/sample.SampleConfig.Order ~ the order of a listing, SampleOrderAscending or SampleOrderDescending",
+    "v4/sample.SampleConfig.Decide ~ the application's own code",
+    "v4/sample.SampleConfig.Hosts ~ addresses the deployment owns",
+    "v4/sample.SampleConfig.Transport ~ the dial's own configuration",
+    "v4/sample.SampleConfig.Namer ~ a collaborator",
+    "v4/sample.SampleSpecification.Strict ~ refuses more, loosens nothing",
 }
 
 func runCheck(t *testing.T, rootDirectory string, rowList []string) []failure {
@@ -366,7 +407,7 @@ func TestCheck_ARepeatedKeyAndAMalformedRowFail(t *testing.T) {
 
     malformed := append(append([]string{}, cleanRowList...), "| `v4/sample.Read` | refusal | short |")
     failureList := runCheck(t, rootDirectory, malformed)
-    expectFailure(t, failureList, kindRow, "line 19", "the table has 7")
+    expectFailure(t, failureList, kindRow, fmt.Sprintf("line %d", 5+len(cleanRowList)), "the table has 7")
 
     unknownKind := append(append([]string{}, cleanRowList...), "| `v4/sample.Read` | guess | — | — | none | by design | — |")
     expectFailure(t, runCheck(t, rootDirectory, unknownKind), kindRow, "v4/sample.Read", "is none of")
@@ -381,18 +422,18 @@ func TestMeasure_ReadsWhatTheBandEnumerates(t *testing.T) {
         t.Fatalf("measure: %v", measureErr)
     }
 
-    for _, key := range []string{"v4/sample.SampleConfig.Size", "v4/sample.SampleConfig.Width", "v4/sample.SampleConfig.Open", "v4/sample.SampleConfig.Backoff", "v4/sample.namedRule#1", "v4/sample.Write#1", "v4/sample.sampleFileMode", "v4/sample.WriteHelper#1", "v4/sample.modeOf#1", "sample.warning", "sample.moduleWarning"} {
+    for _, key := range []string{"v4/sample.SampleConfig.Size", "v4/sample.SampleConfig.Width", "v4/sample.SampleConfig.Open", "v4/sample.SampleConfig.Endless", "v4/sample.SampleConfig.Backoff", "v4/sample.namedRule#1", "v4/sample.Write#1", "v4/sample.sampleFileMode", "v4/sample.WriteHelper#1", "v4/sample.modeOf#1", "sample.warning", "sample.moduleWarning"} {
         if _, isItem := measured.itemMap[key]; false == isItem {
             t.Fatalf("expected the item %s, got %v", key, sortedKeyList(measured.itemMap))
         }
     }
 
-    if 11 != len(measured.itemMap) {
-        t.Fatalf("expected 11 items (neither the mode handed in as a variable, the mode constant handed to a helper, the access mask nor the zero of an error return is one), got %v", sortedKeyList(measured.itemMap))
+    if 12 != len(measured.itemMap) {
+        t.Fatalf("expected 12 items (neither the mode handed in as a variable, the mode constant handed to a helper, the access mask nor the zero of an error return is one), got %v", sortedKeyList(measured.itemMap))
     }
 
-    if "v4/sample/sample.go" != strings.Split(measured.developmentSiteMap["v4/sample.Opens"], ":")[0] || "" == measured.developmentSiteMap["v4/sample.Selects"] || 2 != len(measured.developmentSiteMap) {
-        t.Fatalf("expected the comparison and the case clause with the development value as sites, got %v", measured.developmentSiteMap)
+    if "v4/sample/sample.go" != strings.Split(measured.developmentSiteMap["v4/sample.Opens"], ":")[0] || "" == measured.developmentSiteMap["v4/sample.Selects"] || "" == measured.developmentSiteMap["v4/sample.Profiles"] || 3 != len(measured.developmentSiteMap) {
+        t.Fatalf("expected the comparison, the case clause with the development value and the DebugMode call as sites, got %v", measured.developmentSiteMap)
     }
 
     if true != measured.itemMap["v4/sample.SampleConfig.Open"].unlimitedAdmitted || true == measured.itemMap["v4/sample.SampleConfig.Size"].unlimitedAdmitted {
@@ -411,13 +452,19 @@ func TestMeasure_ReadsWhatTheBandEnumerates(t *testing.T) {
         t.Fatalf("a constant whose name does not end in Key is no env key")
     }
 
-    expectedFieldList := []string{"v4/sample.SampleConfig.Disabled", "v4/sample.SampleConfig.HeadersDisabled", "v4/sample.SampleConfig.Mode", "v4/sample.SampleConfig.Size", "v4/sample.SampleConfig.Trusted", "v4/sample.SampleConfig.Verbose"}
+    expectedFieldList := []string{"v4/sample.SampleConfig.Decide", "v4/sample.SampleConfig.Disabled", "v4/sample.SampleConfig.HeadersDisabled", "v4/sample.SampleConfig.Hosts", "v4/sample.SampleConfig.Label", "v4/sample.SampleConfig.Mode", "v4/sample.SampleConfig.Name", "v4/sample.SampleConfig.Namer", "v4/sample.SampleConfig.Order", "v4/sample.SampleConfig.Size", "v4/sample.SampleConfig.Transport", "v4/sample.SampleConfig.Trusted", "v4/sample.SampleConfig.Verbose", "v4/sample.SampleSpecification.Strict"}
     if fieldList := sortedKeyList(measured.doorFieldMap); strings.Join(expectedFieldList, ",") != strings.Join(fieldList, ",") {
-        t.Fatalf("expected every bool, the enumerated mode, the *Disabled list and the limit of the configuration, not the result's, the name, the label nor the standard library's duration, got %v", fieldList)
+        t.Fatalf("expected every bool, enumeration, *Disabled list, limit, function, string, string list, TLS configuration and interface of a configuration or a specification, not the result's, the plain int nor the standard library's duration, got %v", fieldList)
     }
 
-    if _, isDoor := measured.doorFieldMap["v4/sample.SampleConfig.Label"]; true == isDoor {
-        t.Fatalf("a named string type with no constant is no enumeration")
+    if _, isEnumerated := measured.enumerationValueMap["v4/sample.SampleConfig.Label"]; true == isEnumerated {
+        t.Fatalf("a named string type with no constant is no enumeration, only a wide field")
+    }
+    if "SampleOrderAscending,SampleOrderDescending" != strings.Join(measured.enumerationValueMap["v4/sample.SampleConfig.Order"], ",") {
+        t.Fatalf("expected the order's two constants, got %v", measured.enumerationValueMap["v4/sample.SampleConfig.Order"])
+    }
+    if "8" != strings.Join(measured.itemMap["v4/sample.SampleConfig.Size"].defaultFigureList, ",") || 0 != len(measured.itemMap["v4/sample.SampleConfig.Backoff"].defaultFigureList) || 0 != len(measured.itemMap["v4/sample.SampleConfig.Endless"].defaultFigureList) {
+        t.Fatalf("expected the size rule's default figure and none for the backoff nor a rule whose default is unlimited, got %v", measured.itemMap["v4/sample.SampleConfig.Size"].defaultFigureList)
     }
 }
 
@@ -467,8 +514,8 @@ func TestCheck_EveryBoolEnumerationAndDisabledFieldIsADoorUnlessWrittenOff(t *te
 func TestCheck_ANotDoorLineMustNameAnUncitedCandidate(t *testing.T) {
     rootDirectory := writeFixtureRepository(t)
 
-    stale := append(append([]string{}, cleanNotDoorList...), "v4/sample.SampleConfig.Name ~ a name")
-    expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, stale), kindDoor, "v4/sample.SampleConfig.Name", "names no field")
+    stale := append(append([]string{}, cleanNotDoorList...), "v4/sample.SampleConfig.Wait ~ a wait")
+    expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, stale), kindDoor, "v4/sample.SampleConfig.Wait", "names no field")
 
     contradicted := append(append([]string{}, cleanNotDoorList...), "v4/sample.SampleConfig.Trusted ~ loosens nothing")
     expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, contradicted), kindDoor, "v4/sample.SampleConfig.Trusted", "one of the two is wrong")
@@ -508,8 +555,9 @@ func TestCheck_ALimitWithoutAFigureFails(t *testing.T) {
     blank := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Size`", "| `v4/sample.SampleConfig.Size` | limit | memory | defaultSize | `value:v4/sample.SampleConfig.Size` | class T | — |")
     expectFailure(t, runCheck(t, rootDirectory, blank), kindLimit, "v4/sample.SampleConfig.Size", "states no figure")
 
+    /* the backoff rule declares no constant default, so a cell without a figure is the band's whole check on it */
     for _, admitted := range []string{"unlimited", "no default: refused when absent"} {
-        stated := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Size`", "| `v4/sample.SampleConfig.Size` | limit | memory | "+admitted+" | `value:v4/sample.SampleConfig.Size` | class T | — |")
+        stated := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Backoff`", "| `v4/sample.SampleConfig.Backoff` | limit | a retry storm | "+admitted+" | `value:v4/sample.Configure` | class T | — |")
         if failureList := runCheck(t, rootDirectory, stated); 0 != len(failureList) {
             t.Fatalf("expected %q admitted, got %+v", admitted, failureList)
         }
@@ -536,10 +584,10 @@ func TestCheck_AnEnvironmentDoorOnASwitchPasses(t *testing.T) {
 func TestCheck_EveryComparisonWithTheDevelopmentValueIsNamedByItsRow(t *testing.T) {
     rootDirectory := writeFixtureRepository(t)
 
-    rowList := replaceRow(cleanRowList, "| `v4/config.EnvironmentDevelopment`", "| `v4/config.EnvironmentDevelopment` | switch | a development aid left open | shut | `env:MELODY_SAMPLE_SIZE` | opens v4/sample.Opens | — |")
+    rowList := replaceRow(cleanRowList, "| `v4/config.EnvironmentDevelopment`", "| `v4/config.EnvironmentDevelopment` | switch | a development aid left open | shut | `env:MELODY_SAMPLE_SIZE` | opens v4/sample.Opens and v4/sample.Profiles | — |")
     expectFailure(t, runCheck(t, rootDirectory, rowList), kindSwitch, "v4/config.EnvironmentDevelopment", "v4/sample.Selects compares with the development environment's value")
 
-    expectFailure(t, runCheck(t, rootDirectory, replaceRow(cleanRowList, "| `v4/config.EnvironmentDevelopment`", "")), kindSwitch, "v4/config.EnvironmentDevelopment", "2 declaration(s) compare")
+    expectFailure(t, runCheck(t, rootDirectory, replaceRow(cleanRowList, "| `v4/config.EnvironmentDevelopment`", "")), kindSwitch, "v4/config.EnvironmentDevelopment", "3 declaration(s) compare")
 }
 
 func TestCheck_AModeHandedToAHelperOrReturnedNeedsItsRow(t *testing.T) {
@@ -566,4 +614,145 @@ func TestCheck_EveryEnvironmentKeyIsCitedOrWrittenOff(t *testing.T) {
 
     expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, append(append([]string{}, cleanNotDoorList...), "env:MELODY_MODULE_KEY ~ names the module")), kindDoor, "env:MELODY_MODULE_KEY", "a row cites as a door")
     expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, append(append([]string{}, cleanNotDoorList...), "env:MELODY_GONE ~ gone")), kindDoor, "env:MELODY_GONE", "names no declared env key")
+}
+
+func TestCheck_AWideFieldIsADoorUnlessWrittenOff(t *testing.T) {
+    rootDirectory := writeFixtureRepository(t)
+
+    for _, field := range []string{"Decide", "Hosts", "Transport", "Namer", "Name"} {
+        notDoorList := []string{}
+        for _, line := range cleanNotDoorList {
+            if false == strings.HasPrefix(line, "v4/sample.SampleConfig."+field+" ~") {
+                notDoorList = append(notDoorList, line)
+            }
+        }
+        expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, notDoorList), kindDoor, "v4/sample.SampleConfig."+field, "no not-doors line")
+    }
+}
+
+func TestCheck_ANotDoorLineOnAnEnumerationNamesEveryValue(t *testing.T) {
+    rootDirectory := writeFixtureRepository(t)
+
+    notDoorList := []string{}
+    for _, line := range cleanNotDoorList {
+        if true == strings.HasPrefix(line, "v4/sample.SampleConfig.Order ~") {
+            line = "v4/sample.SampleConfig.Order ~ the order of a listing, SampleOrderAscending by default"
+        }
+        notDoorList = append(notDoorList, line)
+    }
+
+    expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, notDoorList), kindDoor, "v4/sample.SampleConfig.Order", "without naming its value SampleOrderDescending")
+}
+
+func TestCheck_AnEnvironmentDoorOnAProtectionNeedsTheHardensSentence(t *testing.T) {
+    rowList := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Disabled`", "| `v4/sample.SampleConfig.Disabled` | protection | the sample | on | `off:v4/sample.SampleConfig.Disabled`, `env:MELODY_SAMPLE_SIZE` | the key hardens or loosens it | — |")
+
+    expectFailure(t, runCheck(t, writeFixtureRepository(t), rowList), kindRow, "v4/sample.SampleConfig.Disabled", "a protection is turned off in Go only")
+}
+
+func TestCheck_ADebugModeCallIsADevelopmentSite(t *testing.T) {
+    rowList := replaceRow(cleanRowList, "| `v4/config.EnvironmentDevelopment`", "| `v4/config.EnvironmentDevelopment` | switch | a development aid left open | shut | `env:MELODY_SAMPLE_SIZE` | opens v4/sample.Opens and v4/sample.Selects | — |")
+
+    expectFailure(t, runCheck(t, writeFixtureRepository(t), rowList), kindSwitch, "v4/config.EnvironmentDevelopment", "v4/sample.Profiles")
+}
+
+func TestCheck_ALimitDefaultCellStatesTheRulesDefault(t *testing.T) {
+    rootDirectory := writeFixtureRepository(t)
+
+    wrong := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Size`", "| `v4/sample.SampleConfig.Size` | limit | memory | 80 min 8 | `value:v4/sample.SampleConfig.Size` | class T | — |")
+    expectFailure(t, runCheck(t, rootDirectory, wrong), kindLimit, "v4/sample.SampleConfig.Size", "does not state the rule's default")
+
+    for _, cell := range []string{"inherited: SampleConfig.Width, 8", "absent: the Width, 8 min 1"} {
+        inherited := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Size`", "| `v4/sample.SampleConfig.Size` | limit | memory | "+cell+" | `value:v4/sample.SampleConfig.Size` | class T | — |")
+        if failureList := runCheck(t, rootDirectory, inherited); 0 != len(failureList) {
+            t.Fatalf("expected the cell %q naming the rule it inherits and its default to pass, got %+v", cell, failureList)
+        }
+    }
+
+    staleInherited := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Size`", "| `v4/sample.SampleConfig.Size` | limit | memory | inherited: SampleConfig.Width, 64 | `value:v4/sample.SampleConfig.Size` | class T | — |")
+    expectFailure(t, runCheck(t, rootDirectory, staleInherited), kindLimit, "v4/sample.SampleConfig.Size", "does not state the default of the rule it names")
+
+    unnamedInherited := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Size`", "| `v4/sample.SampleConfig.Size` | limit | memory | inherited: the width's 64 | `value:v4/sample.SampleConfig.Size` | class T | — |")
+    expectFailure(t, runCheck(t, rootDirectory, unnamedInherited), kindLimit, "v4/sample.SampleConfig.Size", "names no rule the band knows")
+
+    inheritedBackoff := replaceRow(cleanRowList, "| `v4/sample.SampleConfig.Backoff`", "| `v4/sample.SampleConfig.Backoff` | limit | a retry storm | inherited: the provider's, 1s doubling | `value:v4/sample.Configure` | class T | — |")
+    if failureList := runCheck(t, rootDirectory, inheritedBackoff); 0 != len(failureList) {
+        t.Fatalf("expected a backoff's inherited curve not compared, got %+v", failureList)
+    }
+}
+
+func TestInheritedSourceFigureList_ReadsTheRuleTheCellNames(t *testing.T) {
+    measured := &inventory{itemMap: map[string]item{
+        "v4/other.ClientConfig.Timeout":    {kind: kindLimit, defaultFigureList: []string{"30s"}},
+        "v4/sample.SampleConfig.Width":     {kind: kindLimit, defaultFigureList: []string{"8"}},
+        "v4/sample.RequestOptions.Timeout": {kind: kindLimit, defaultFigureList: []string{"9s"}},
+    }}
+
+    for _, testCase := range []struct {
+        rowKey   string
+        cell     string
+        expected string
+    }{
+        {"v4/sample.RequestOptions.Timeout", "absent: ClientConfig.Timeout, 30s", "30s"},
+        {"v4/sample.RequestOptions.Timeout", "absent: the Timeout, 30s", ""},
+        {"v4/sample.SampleConfig.Size", "inherited: the Width, 8", "8"},
+        {"v4/sample.SampleConfig.Size", "inherited: the Widths, 8", ""},
+    } {
+        if actual := strings.Join(measured.inheritedSourceFigureList(testCase.rowKey, testCase.cell), ","); testCase.expected != actual {
+            t.Fatalf("row %s cell %q: expected %q, got %q", testCase.rowKey, testCase.cell, testCase.expected, actual)
+        }
+    }
+}
+
+func TestCheck_ANotDoorLineNamesAnEnumerationValueWhole(t *testing.T) {
+    rootDirectory := writeFixtureRepository(t)
+
+    notDoorList := []string{}
+    for _, line := range cleanNotDoorList {
+        if true == strings.HasPrefix(line, "v4/sample.SampleConfig.Order ~") {
+            line = "v4/sample.SampleConfig.Order ~ the order of a listing, SampleOrderAscending or SampleOrderDescendingStable"
+        }
+        notDoorList = append(notDoorList, line)
+    }
+
+    expectFailure(t, runCheckWithNotDoors(t, rootDirectory, cleanRowList, notDoorList), kindDoor, "v4/sample.SampleConfig.Order", "without naming its value SampleOrderDescending")
+}
+
+func TestMergeNotDoors_RefusesAFieldWrittenOffInBothFiles(t *testing.T) {
+    merged, mergeErr := mergeNotDoors([]notDoorLine{{field: "v4/sample.A", reason: "prints", lineNumber: 2}}, []notDoorLine{{field: "v4/sample.B", reason: "names", lineNumber: 3}})
+    if nil != mergeErr || 2 != len(merged) {
+        t.Fatalf("expected two lines merged, got %v %v", merged, mergeErr)
+    }
+
+    _, mergeErr = mergeNotDoors([]notDoorLine{{field: "v4/sample.A", reason: "prints", lineNumber: 2}}, []notDoorLine{{field: "v4/sample.A", reason: "names", lineNumber: 3}})
+    if nil == mergeErr || false == strings.Contains(mergeErr.Error(), "written off in the not-doors file too") {
+        t.Fatalf("expected the repeat refused, got %v", mergeErr)
+    }
+}
+
+func TestDefaultFigureSpellings_WritesEveryFormARowMayUse(t *testing.T) {
+    for _, testCase := range []struct {
+        cell     string
+        figure   []string
+        expected bool
+    }{
+        {"30s min 1s", []string{"30s"}, true},
+        {"300s", []string{"30s"}, false},
+        {"1 min 30s", []string{"30s"}, false},
+        {"10_000 min 1", []string{"10000", "10_000"}, true},
+        {"1 MiB, min 1", []string{"1048576", "1_048_576", "1024 KiB", "1 MiB"}, true},
+        {"8 MiB min 1", []string{"8"}, false},
+        {"16 KiB", []string{"16"}, false},
+        {"8 bytes", []string{"8"}, false},
+        {"8 entries min 1", []string{"8"}, true},
+        {"8, then 8 MiB", []string{"8"}, true},
+    } {
+        if actual := cellHoldsFigure(testCase.cell, testCase.figure); testCase.expected != actual {
+            t.Fatalf("cell %q figures %v: expected %v", testCase.cell, testCase.figure, testCase.expected)
+        }
+    }
+
+    if "1_048_576" != groupedDecimal(1048576) || "8" != groupedDecimal(8) || "10_000" != groupedDecimal(10000) {
+        t.Fatalf("expected the grouping of a Go literal")
+    }
 }

@@ -1,0 +1,293 @@
+# the wide fields of a v4 configuration that turn nothing off: a function, a string, a string list, a *tls.Config or an
+# interface field the band reads as a door candidate, since a type cannot say whether it widens. One line each,
+# `field ~ reason`; a field a row names as a door does not belong here, and a field in this file and in
+# defaults.not-doors is refused. Seeded from the tree on 2026-12-06 with one reason per class of field, then reviewed
+# field by field against each field's GoDoc and code on 2026-12-06: a function or a list that widens what a protection
+# admits is a row's door, not a line here.
+integrations/amqp/v4.ModuleConfig.Connection ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/amqp/v4.ProviderConfig.ConnectionName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.QueueSuffixConfig.DeadLetterExchange ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.QueueSuffixConfig.DeadLetterQueue ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.QueueSuffixConfig.Delay ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.ReplayDeadLettersOptions.MessageTypes ~ the content of one message, answer or call; it loosens nothing
+integrations/amqp/v4.ServerSentEventBackplaneConfig.Exchange ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.ServerSentEventBackplaneConfig.Logger ~ where the journal goes; it loosens nothing
+integrations/amqp/v4.TransportConfig.Exchange ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.TransportConfig.ExchangeKind ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.TransportConfig.RoutingKey ~ names or places a thing the deployment owns; it loosens nothing
+integrations/amqp/v4.TransportConfig.Serializer ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/aws/s3/v4.BucketCheckConfig.Region ~ an address the deployment owns; it loosens nothing
+integrations/aws/s3/v4.Config.AccessKey ~ a credential, a value the deployment owns; it loosens nothing
+integrations/aws/s3/v4.Config.Region ~ an address the deployment owns; it loosens nothing
+integrations/aws/s3/v4.Config.SecretKey ~ a credential, a value the deployment owns; it loosens nothing
+integrations/aws/s3/v4.EnsureBucketOptions.Region ~ an address the deployment owns; it loosens nothing
+integrations/aws/s3/v4.ModuleConfig.Bucket ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/migrate/v4.CommandConfig.CommandPrefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/migrate/v4.CommandConfig.CreateTemplatePath ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/migrate/v4.CommandConfig.ManagerFlagName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/migrate/v4.CommandConfig.ManagerName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/migrate/v4.CommandConfig.ManagerRegistryServiceId ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/migrate/v4.ContextConfig.Name ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/migrate/v4.RunnerOptions.Writer ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/bunorm/mysql/v4.ModuleConfig.DatabaseFactory ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/bunorm/pgsql/v4.ModuleConfig.DatabaseFactory ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/bunorm/v4.ManagerRegistryConfig.Logger ~ where the journal goes; it loosens nothing
+integrations/bunorm/v4.ProviderDefinition.Name ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4.ProviderDefinition.Provider ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/bunorm/v4.SplitterConfig.ReplicaNames ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/audit.AsyncStorageConfig.Logger ~ where the journal goes; it loosens nothing
+integrations/bunorm/v4/audit.EntityOptions.Table ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/audit.RecorderConfig.Logger ~ where the journal goes; it loosens nothing
+integrations/bunorm/v4/audit.RegistryConfig.DefaultTable ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/audit.RegistryConfig.TransactionTable ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/audit.TransactionOptions.Actor ~ the content of one message, answer or call; it loosens nothing
+integrations/bunorm/v4/encrypt.ColumnSealBinding.Label ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/encrypt.CommandContextConfig.Cipher ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/bunorm/v4/encrypt.CommandContextConfig.DatabaseFactory ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/bunorm/v4/encrypt.CommandContextConfig.Name ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/encrypt.EncryptDatabaseCommandConfig.CommandName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/encrypt.EncryptDatabaseCommandConfig.DatabaseResolver ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/bunorm/v4/encrypt.EncryptOptions.KeyId ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/encrypt.KeyRing.CurrentKeyId ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/encrypt.ModuleConfig.Cipher ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/bunorm/v4/encrypt.ModuleConfig.DatabaseFactory ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/bunorm/v4/encrypt.SealBindingConfig.Reference ~ the marker a bound column is parameterized by, naming the column the binding declares; the binding's refusals stay and it loosens nothing
+integrations/bunorm/v4/encrypt.TableSpecification.Columns ~ says what a route, a rule or a run applies to; it loosens nothing
+integrations/bunorm/v4/encrypt.TableSpecification.PrimaryKey ~ says what a route, a rule or a run applies to; it loosens nothing
+integrations/bunorm/v4/encrypt.TableSpecification.Table ~ names or places a thing the deployment owns; it loosens nothing
+integrations/bunorm/v4/internal/transactioncontext.Binding.Handle ~ the unit of work's handle the framework carries to the code inside it; it loosens nothing
+integrations/cron/v4.EntryConfig.Arguments ~ an operational value the deployment owns; it loosens nothing
+integrations/cron/v4.EntryConfig.Command ~ an operational value the deployment owns; it loosens nothing
+integrations/cron/v4.EntryConfig.DestinationFile ~ an operational value the deployment owns; it loosens nothing
+integrations/cron/v4.EntryConfig.LogFileName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/cron/v4.EntryConfig.User ~ an operational value the deployment owns; it loosens nothing
+integrations/cron/v4.ModuleConfig.Configuration ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/cron/v4.RenderOptions.ApplicationName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/cron/v4.RenderOptions.HeartbeatCommand ~ an operational value the deployment owns; it loosens nothing
+integrations/cron/v4.RenderOptions.HeartbeatPath ~ names or places a thing the deployment owns; it loosens nothing
+integrations/cron/v4.RenderOptions.HeartbeatUser ~ an operational value the deployment owns; it loosens nothing
+integrations/cron/v4.RenderOptions.Image ~ names or places a thing the deployment owns; it loosens nothing
+integrations/cron/v4.RenderOptions.Namespace ~ names or places a thing the deployment owns; it loosens nothing
+integrations/cron/v4.RenderOptions.RestartPolicy ~ an operational value the deployment owns; it loosens nothing
+integrations/cron/v4.TickDedupConfig.KeyPrefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/cron/v4.TickDedupConfig.Locker ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/opentelemetry/v4.HandlerDecoratorConfig.Meter ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/opentelemetry/v4.ModuleConfig.MetricsPath ~ names or places a thing the deployment owns; it loosens nothing
+integrations/opentelemetry/v4.ModuleConfig.MetricsRouteName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/opentelemetry/v4.PrometheusConfig.MeterName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/opentelemetry/v4/otlp.Config.Protocol ~ names or places a thing the deployment owns; it loosens nothing
+integrations/opentelemetry/v4/otlp.Config.ServiceName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/opentelemetry/v4/otlp.Config.ServiceVersion ~ names or places a thing the deployment owns; it loosens nothing
+integrations/opentelemetry/v4/otlp.ModuleConfig.Endpoint ~ an address the deployment owns; it loosens nothing
+integrations/opentelemetry/v4/otlp.ModuleConfig.TracerName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/outbox/v4.ClaimOptions.Transport ~ names or places a thing the deployment owns; it loosens nothing
+integrations/outbox/v4.EnqueueOptions.Transport ~ names or places a thing the deployment owns; it loosens nothing
+integrations/outbox/v4.ModuleConfig.Relay ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/outbox/v4.ModuleConfig.Store ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/outbox/v4.RelayConfig.LockName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/outbox/v4.RelayConfig.Locker ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/outbox/v4.RelayConfig.TransportName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/outbox/v4.StoreConfig.TableName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4.ClientConfig.ClientName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4.LockerConfig.KeyPrefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4.ModuleConfig.Connection ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/rueidis/v4.NonceGuardConfig.KeyPrefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4.ProviderConfig.Logger ~ where the journal goes; it loosens nothing
+integrations/rueidis/v4.RateLimiterConfig.KeyPrefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4.ServerSentEventBackplaneConfig.Channel ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4.ServerSentEventBackplaneConfig.Logger ~ where the journal goes; it loosens nothing
+integrations/rueidis/v4.SessionStorageConfig.KeyPrefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4.SessionStorageConfig.Logger ~ where the journal goes; it loosens nothing
+integrations/rueidis/v4.TokenStoreConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+integrations/rueidis/v4.TokenStoreConfig.Prefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/rueidis/v4/cache.BackendConfig.Prefix ~ names or places a thing the deployment owns; it loosens nothing
+integrations/websocket/v4.StreamConfig.Hub ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+integrations/websocket/v4.StreamConfig.Path ~ names or places a thing the deployment owns; it loosens nothing
+integrations/websocket/v4.StreamConfig.RouteName ~ names or places a thing the deployment owns; it loosens nothing
+integrations/websocket/v4.StreamHandlerConfig.ConnectionOptions ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/websocket/v4.StreamHandlerConfig.OnMessage ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+integrations/websocket/v4.StreamHandlerConfig.TopicResolver ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/application.ApplicationConfig.EnvironmentFiles ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/application.ApplicationConfig.HttpPublicUrl ~ an address the deployment owns; it loosens nothing
+v4/application.ApplicationConfig.Namespace ~ names or places a thing the deployment owns; it loosens nothing
+v4/application.ApplicationConfig.PublicFiles ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/application.ApplicationConfig.Version ~ an operational value the deployment owns; it loosens nothing
+v4/application.RuntimeFlagsConfig.Mode ~ an operational value the deployment owns; it loosens nothing
+v4/application.RuntimeFlagsConfig.Role ~ an operational value the deployment owns; it loosens nothing
+v4/atomicfile.WriteConfig.TemporaryPattern ~ names or places a thing the deployment owns; it loosens nothing
+v4/cache.InMemoryBackendConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/cli.DispatchOptions.ApplicationVersion ~ an operational value the deployment owns; it loosens nothing
+v4/cli.RootConfig.ErrorWriter ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/cli.RootConfig.Version ~ an operational value the deployment owns; it loosens nothing
+v4/cli.RootConfig.Writer ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/cli/output.MetaConfig.Arguments ~ an operational value the deployment owns; it loosens nothing
+v4/cli/output.Options.ApplicationVersion ~ an operational value the deployment owns; it loosens nothing
+v4/config.ConfigurationConfig.HttpPublicUrl ~ an address the deployment owns; it loosens nothing
+v4/config.ConfigurationConfig.Namespace ~ names or places a thing the deployment owns; it loosens nothing
+v4/config.EnvironmentSourceConfig.BaseDirectory ~ names or places a thing the deployment owns; it loosens nothing
+v4/config.EnvironmentSourceConfig.FileSystem ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/container/contract.RegisterOptions.OptionalTeardownDependencyNames ~ orders the container's teardown by the names it lists; it loosens nothing
+v4/container/contract.RegisterOptions.TeardownDependencyNames ~ orders the container's teardown by the names it lists; it loosens nothing
+v4/event.EventDispatcherConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/event/contract.EventConfig.TagsToRunAfterFailure ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/event/contract.ListenerConfig.Name ~ names or places a thing the deployment owns; it loosens nothing
+v4/event/contract.ListenerConfig.Tags ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/exception.HttpErrorConfig.Cause ~ the content of one message, answer or call; it loosens nothing
+v4/exception.HttpErrorConfig.Challenge ~ the content of one message, answer or call; it loosens nothing
+v4/exception.HttpErrorConfig.Code ~ the content of one message, answer or call; it loosens nothing
+v4/exception.HttpErrorConfig.Key ~ the content of one message, answer or call; it loosens nothing
+v4/exception.HttpErrorConfig.Message ~ the content of one message, answer or call; it loosens nothing
+v4/http.DiscardedBodyOptions.Logger ~ where the journal goes; it loosens nothing
+v4/http.JsonHandlerConfig.ErrorResponder ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/http.KernelConfig.NotFoundHandler ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/http.RequestConfig.RequestContext ~ the content of one message, answer or call; it loosens nothing
+v4/http.ServerSentEventHubConfig.Logger ~ where the journal goes; it loosens nothing
+v4/http.UrlGeneratorConfig.PublicUrl ~ an address the deployment owns; it loosens nothing
+v4/http/contract.GroupConfig.NamePrefix ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/contract.GroupConfig.PathPrefix ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/contract.PathOptions.Fragment ~ the content of one message, answer or call; it loosens nothing
+v4/http/contract.RouteOptions.Host ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/contract.RouteOptions.Locales ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/contract.RouteOptions.Methods ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/contract.RouteOptions.Name ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/contract.RouteOptions.RequestType ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/contract.RouteOptions.Schemes ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/middleware.CompressionConfig.ExcludedContentTypes ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/middleware.LimiterConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/http/middleware.RateLimitConfig.OnLimitExceeded ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.After ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.Before ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.EnabledEnvironments ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.Factory ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.FunctionName ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.Groups ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.Module ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/middleware/pipeline.HttpMiddlewareDefinition.Name ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/static.Config.ExcludedPathList ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/http/static.Config.FileSystem ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/http/static.Config.IndexFile ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/static.Config.PublicDirectory ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/static.Config.Root ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/static.Config.StripPrefix ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/static.ServeOptions.Logger ~ where the journal goes; it loosens nothing
+v4/httpclient.HttpClientConfig.BaseUrl ~ an address the deployment owns; it loosens nothing
+v4/httpclient.HttpClientConfig.Signer ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/httpclient.ResponseConfig.Status ~ the content of one message, answer or call; it loosens nothing
+v4/httpclient.TransportConfig.Proxy ~ chooses each request's proxy, nil reading HTTP_PROXY, HTTPS_PROXY and NO_PROXY from the process environment as net/http does; it routes and loosens no check, the TLS session verified end to end
+v4/httpclient/contract.RequestOptions.BearerToken ~ a credential, a value the deployment owns; it loosens nothing
+v4/httpclient/contract.RequestOptions.Body ~ the content of one message, answer or call; it loosens nothing
+v4/httpclient/contract.RequestOptions.Json ~ the content of one message, answer or call; it loosens nothing
+v4/httpclient/contract.RequestOptions.Signer ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/lock.ExclusiveCommandConfig.LockName ~ names or places a thing the deployment owns; it loosens nothing
+v4/lock.InMemoryLockerConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/lock.LeaderGateConfig.OnCampaignError ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/lock.LeaderGateConfig.OnElected ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/lock.LeaderGateConfig.OnLost ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/logging.ExitOptions.BeforeExit ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/logging.JsonLoggerConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/logging.RotationConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/mailer.LogTransportConfig.Logger ~ where the journal goes; it loosens nothing
+v4/mailer.SmtpConfig.LocalName ~ names or places a thing the deployment owns; it loosens nothing
+v4/mailer.SmtpConfig.Password ~ a credential, a value the deployment owns; it loosens nothing
+v4/mailer.SmtpConfig.Username ~ a credential, a value the deployment owns; it loosens nothing
+v4/messagebus.InMemoryTransportConfig.Logger ~ where the journal goes; it loosens nothing
+v4/messagebus.RetryPolicy.FailureTransportName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.ActorConfig.Impersonator ~ the content of one message, answer or call; it loosens nothing
+v4/security.ActorConfig.Roles ~ the grant the deployment writes for its own credential; it loosens no framework default
+v4/security.ApiKeyHeaderAuthenticatorConfig.HeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.ApiKeyHeaderAuthenticatorConfig.Roles ~ the grant the deployment writes for its own credential; it loosens no framework default
+v4/security.ApiKeyHeaderAuthenticatorConfig.UserIdentifier ~ the grant the deployment writes for its own credential; it loosens no framework default
+v4/security.ApiKeyHeaderRuleConfig.HeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.BearerTokenSourceConfig.Enricher ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/security.CacheFailedAttemptStoreConfig.Cache ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/security.CacheFailedAttemptStoreConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.CacheFailedAttemptStoreConfig.KeyPrefix ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.CompiledFirewallConfig.AccessDecisionManager ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.AccessDeniedHandler ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.Challenge ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.CsrfTokenName ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.CsrfTokenPath ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.EntryPoint ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LoginAuthenticator ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LoginHandler ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LoginMethods ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LoginName ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LoginPath ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LoginTargetPath ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LogoutHandler ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LogoutMethods ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LogoutName ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LogoutPath ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.LogoutTargetPath ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.Matcher ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.MatcherDescription ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.Name ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CompiledFirewallConfig.TokenSource ~ a compiled firewall's field, filled by Compile from the checked configuration or by a hand that builds the firewall itself
+v4/security.CsrfConfig.FieldName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.CsrfConfig.HeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.HmacEnvelopeSignerConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.HmacEnvelopeSignerConfig.HeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.HmacKeyRing.CurrentKeyId ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.HmacRequestSignerConfig.Actor ~ the content of one message, answer or call; it loosens nothing
+v4/security.HmacTokenSourceConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.HmacTokenSourceConfig.HeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.ImpersonationTokenSourceConfig.HeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.InMemoryTokenStoreConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.JsonEntryPointConfig.Challenge ~ the content of one message, answer or call; it loosens nothing
+v4/security.JwtConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.JwtConfig.DeviceClaim ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtConfig.RevocationEpochStore ~ opt-in: nil checks no revocation epoch, the store being what a deployment that revokes by epoch hands in; JwtConfig.RevocationEpochSkew bounds one that is set
+v4/security.JwtConfig.RolesClaim ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtConfig.ScopeClaim ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtConfig.SubjectClaim ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtIssueOptions.Subject ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtIssuerConfig.Audience ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtIssuerConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.JwtIssuerConfig.Issuer ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtIssuerConfig.SubjectClaim ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.JwtKeyRingConfig.CurrentKeyId ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.MemoryNonceGuardConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.SignOptions.Actor ~ the content of one message, answer or call; it loosens nothing
+v4/security.TotpSecondFactorAuthenticatorConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/security.TotpSecondFactorAuthenticatorConfig.CodeHeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security.TotpSecondFactorAuthenticatorConfig.FailedAttemptStore ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/security.TotpSecondFactorAuthenticatorConfig.RecoveryHeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/accesscontrol.RuleConfig.Attributes ~ the grant a rule demands, roles or PUBLIC_ACCESS alone, written by the deployment for its own paths; no framework default stands behind it, at least one is required and a public regex must be anchored
+v4/security/config.FirewallConfig.Challenge ~ the content of one message, answer or call; it loosens nothing
+v4/security/config.FirewallCsrfConfig.FieldName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.FirewallCsrfConfig.HeaderName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.FirewallCsrfConfig.TokenName ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.FirewallCsrfConfig.TokenPath ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.FirewallOverride.AccessDecisionManager ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/security/config.FirewallOverride.AccessDeniedHandler ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/security/config.FirewallOverride.EntryPoint ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/security/config.GlobalConfig.AccessDecisionManager ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/security/config.GlobalConfig.AccessDeniedHandler ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/security/config.GlobalConfig.EntryPoint ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/security/config.LoginConfig.Authenticator ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
+v4/security/config.LoginConfig.Handler ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/security/config.LoginConfig.Methods ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/security/config.LoginConfig.Name ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.LoginConfig.Path ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.LoginConfig.TargetPath ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.LogoutConfig.Handler ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/security/config.LogoutConfig.Methods ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/security/config.LogoutConfig.Name ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.LogoutConfig.Path ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/config.LogoutConfig.TargetPath ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/contract.RevocationOptions.DeviceIdentifier ~ names or places a thing the deployment owns; it loosens nothing
+v4/security/totp.Options.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/session.FileStorageConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/session.FileStorageConfig.Logger ~ where the journal goes; it loosens nothing
+v4/session.InMemoryStorageConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/session.ManagerConfig.Clock ~ the source of time, the door of a test; it loosens nothing
+v4/session/contract.DeleteOptions.ReplacedBy ~ the content of one message, answer or call; it loosens nothing
+v4/storage/contract.PresignOptions.Method ~ the content of one message, answer or call; it loosens nothing
+v4/storage/contract.PutOptions.ContentType ~ the content of one message, answer or call; it loosens nothing
+v4/translation.ManagerConfig.FallbackLocales ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/translation/contract.TranslateOptions.Domain ~ the content of one message, answer or call; it loosens nothing
+v4/translation/contract.TranslateOptions.Locale ~ the content of one message, answer or call; it loosens nothing
+v4/wiring.GenerateConfig.BuildTags ~ says what a route, a rule or a run applies to; it loosens nothing
+v4/wiring.GenerateConfig.FunctionName ~ names or places a thing the deployment owns; it loosens nothing
+v4/wiring.GenerateConfig.PackageName ~ names or places a thing the deployment owns; it loosens nothing
+v4/wiring.GenerateConfig.ScopedFunctionName ~ names or places a thing the deployment owns; it loosens nothing

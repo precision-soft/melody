@@ -6,6 +6,7 @@ import (
     "database/sql"
     "fmt"
     "net"
+    "net/url"
     "strings"
     "time"
 
@@ -38,22 +39,24 @@ func NewProvider(config ProviderConfig) *Provider {
     }
 
     return &Provider{
-        pool:          resolved.pool,
-        timeout:       resolved.timeout,
-        retry:         resolved.retry,
-        postBuildHook: config.PostBuildHook,
-        insecure:      config.Insecure,
-        tlsConfig:     config.TlsConfig,
+        pool:                       resolved.pool,
+        timeout:                    resolved.timeout,
+        retry:                      resolved.retry,
+        postBuildHook:              config.PostBuildHook,
+        insecure:                   config.Insecure,
+        tlsConfig:                  config.TlsConfig,
+        tlsConfigSkipsVerification: sessionSkipsVerification(config.TlsConfig),
     }
 }
 
 type Provider struct {
-    pool          resolvedPool
-    timeout       resolvedTimeout
-    retry         resolvedRetry
-    postBuildHook PostBuildHook
-    insecure      bool
-    tlsConfig     *tls.Config
+    pool                       resolvedPool
+    timeout                    resolvedTimeout
+    retry                      resolvedRetry
+    postBuildHook              PostBuildHook
+    insecure                   bool
+    tlsConfig                  *tls.Config
+    tlsConfigSkipsVerification bool
 }
 
 /* Open opens under the runtime's context: a nil runtime, or one carrying no context, is refused before anything is routed; an already-cancelled context is refused before the attempt, the retry sleeps watch it beside the clock, and the configuration hook and the boot ping derive their budgets from it; the dial and the handshake are bounded by the connect timeout under the caller's context, and the dialect query bun runs at construction goes over the connection the ping established. A nil logger reads as the emergency logger for the open's own records and a typed nil is refused naming the argument, since the terminal branches mark the returned error as logged; the diagnostics routing takes the logger as handed, so a nil, like an already-cancelled context, routes nothing and leaves bun's channel where the last routing put it. */
@@ -290,6 +293,24 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
                 hookErr,
             )
         }
+
+        /* the hook is handed the configuration last, so the session it leaves is judged again, as the driver resolves it: plaintext is Insecure's alone */
+        session, plaintextFallback, resolved := resolvedTlsSession(driverConfig)
+        if false == instance.insecure && true == resolved && (nil == session || true == plaintextFallback) {
+            return nil, exception.NewError(
+                "mysql database open refused: the post-build hook left the connection without a TLS session or with a plaintext fallback; set ProviderConfig.Insecure for a plaintext connection",
+                parameters.SafeContext(),
+                ErrPostBuildHookDroppedTls,
+            )
+        }
+
+        if false == instance.insecure && false == instance.tlsConfigSkipsVerification && true == sessionSkipsVerification(session) {
+            return nil, exception.NewError(
+                "mysql database open refused: the post-build hook left a TLS session that checks no certificate; verify in VerifyPeerCertificate or VerifyConnection, or set ProviderConfig.Insecure",
+                parameters.SafeContext(),
+                ErrPostBuildHookDroppedTls,
+            )
+        }
     }
 
     connector, connectorErr := driver.NewConnector(driverConfig)
@@ -480,6 +501,25 @@ func dialAddressOf(host string, port string) string {
     }
 
     return host + ":" + port
+}
+
+/* resolvedTlsSession answers the TLS session and the plaintext fallback the driver dials under, a nil TLS beside a TLSConfig name resolved as NewConnector resolves it ("true", "skip-verify", "preferred" or a name registered with RegisterTLSConfig) through ParseDSN, the driver's one public door to that resolution; false for a name the driver refuses, which NewConnector then refuses by its own error */
+func resolvedTlsSession(driverConfig *driver.Config) (*tls.Config, bool, bool) {
+    if nil != driverConfig.TLS || "" == driverConfig.TLSConfig {
+        return driverConfig.TLS, driverConfig.AllowFallbackToPlaintext, true
+    }
+
+    probe, parseErr := driver.ParseDSN("/?tls=" + url.QueryEscape(driverConfig.TLSConfig))
+    if nil != parseErr {
+        return nil, driverConfig.AllowFallbackToPlaintext, false
+    }
+
+    return probe.TLS, true == driverConfig.AllowFallbackToPlaintext || true == probe.AllowFallbackToPlaintext, true
+}
+
+/* sessionSkipsVerification answers whether a TLS session checks no certificate: InsecureSkipVerify with neither a VerifyPeerCertificate nor a VerifyConnection of its own, the shape of a custom verification */
+func sessionSkipsVerification(session *tls.Config) bool {
+    return nil != session && true == session.InsecureSkipVerify && nil == session.VerifyPeerCertificate && nil == session.VerifyConnection
 }
 
 /* tlsServerNameOf answers the name a certificate is verified against for the configured host: a bracketed IPv6 literal loses its brackets and a scoped one its zone, since no certificate carries either and a name keeping them can never verify, while a host name or a plain address is answered as it is */

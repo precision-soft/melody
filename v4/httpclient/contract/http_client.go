@@ -18,6 +18,6 @@ type Client interface {
 
     Request(runtimeInstance containercontract.Runtime, method string, urlString string, options RequestOptions) (Response, error)
 
-    /* RequestStream hands back a response whose body is still open, bound to the runtime's context: cancelling it ends the request and the body read. The caller closes it on every path, since the stream carries no whole-stream deadline unless the request sets its Timeout to a value. */
+    /* RequestStream hands back a response whose body is still open, bound to the runtime's context: cancelling it ends the request and the body read. The caller closes it on every path; the stream is bounded by the request's Timeout like a buffered exchange, absent being the client's, and bound.UnlimitedDuration() leaves a long-lived stream with no whole-exchange deadline. */
     RequestStream(runtimeInstance containercontract.Runtime, method string, urlString string, options RequestOptions) (StreamResponse, error)
 }

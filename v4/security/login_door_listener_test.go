@@ -1894,9 +1894,15 @@ func TestCsrfTokenDoor_SessionUnavailable_503(t *testing.T) {
 func meteredCsrfTokenFixture(t *testing.T, limit int) *csrfFixture {
     t.Helper()
 
+    return meteredCsrfTokenFixtureKeyedBy(t, limit, nil)
+}
+
+func meteredCsrfTokenFixtureKeyedBy(t *testing.T, limit int, clientIpResolver httpmiddleware.ClientIpResolver) *csrfFixture {
+    t.Helper()
+
     return newCsrfFixture(t, func(config *CompiledFirewallConfig) {
         config.CsrfTokenPath = csrfTokenPath
-        config.LoginRateLimit = httpmiddleware.NewRateLimitGate(httpmiddleware.NewFixedWindowLimiter("test", limit, 60_000_000_000, httpmiddleware.LimiterConfig{}), httpmiddleware.RateLimitConfig{})
+        config.LoginRateLimit = httpmiddleware.NewRateLimitGate(httpmiddleware.NewFixedWindowLimiter("test", limit, 60_000_000_000, httpmiddleware.LimiterConfig{}), httpmiddleware.RateLimitConfig{ClientIpResolver: clientIpResolver})
     })
 }
 
@@ -2448,5 +2454,45 @@ func TestLoginDoor_ASignInStartsTheAbsoluteLifetimeAndASecondOneRestartsIt(t *te
 
     if second := signIn(firstId); false == second.Equal(frozenClock.Now()) || firstId == fixture.login.sessionWrittenTo {
         t.Fatalf("expected the second sign-in to restart the lifetime on a rotated id, got %v", second)
+    }
+}
+
+func TestLoginDoor_TheLimiterKeysTheClientTheKernelsTrustedProxyAttests(t *testing.T) {
+    trusting := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+
+    for _, testCase := range []struct {
+        name             string
+        policy           httpcontract.ForwardedHeadersPolicy
+        clientIpResolver httpmiddleware.ClientIpResolver
+        secondRefused    bool
+    }{
+        {"the login door's resolver behind the trusted proxy: each client spends its own budget", trusting, httpmiddleware.KernelAttestedClientIp, false},
+        {"the login door's resolver without the policy: every client spends the proxy's budget", httpcontract.ForwardedHeadersPolicy{}, httpmiddleware.KernelAttestedClientIp, true},
+        {"an application limiter behind the trusted proxy keys on the peer", trusting, nil, true},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            fixture := meteredCsrfTokenFixtureKeyedBy(t, 1, testCase.clientIpResolver)
+            fixture.kernel.httpKernel = http.NewKernel(fixture.kernel.httpRouter, http.KernelConfig{ForwardedHeadersPolicy: testCase.policy})
+
+            serveFrom := func(client string) int {
+                request := httptest.NewRequest(nethttp.MethodGet, csrfTokenPath, nil)
+                request.RemoteAddr = "10.0.0.1:4000"
+                request.Header.Set("Accept", "application/json")
+                request.Header.Set("X-Forwarded-For", client)
+
+                recorder := httptest.NewRecorder()
+                fixture.kernel.httpKernel.ServeHttp(fixture.container).ServeHTTP(recorder, request)
+
+                return recorder.Code
+            }
+
+            if code := serveFrom("203.0.113.7"); nethttp.StatusOK != code {
+                t.Fatalf("expected the first client served, got %d", code)
+            }
+
+            if refused := nethttp.StatusTooManyRequests == serveFrom("203.0.113.8"); testCase.secondRefused != refused {
+                t.Fatalf("expected the second client refused %v, got refused %v", testCase.secondRefused, refused)
+            }
+        })
     }
 }

@@ -506,7 +506,7 @@ type RateLimitConfig struct {
     /* OnLimitExceeded answers a request over budget; nil answers 429 through the framework's exception, with the decision's Retry-After. */
     OnLimitExceeded OnLimitExceeded
 
-    /* ClientIpResolver reads the client address the default key charges, an IPv6 one on its /64; nil reads the direct peer, so behind a reverse proxy every client shares the proxy's budget: pass NewForwardedClientIpResolver with the kernel's policy there. */
+    /* ClientIpResolver reads the client address the default key charges, an IPv6 one on its /64; nil reads the direct peer, so behind a reverse proxy every client shares the proxy's budget: pass NewForwardedClientIpResolver with a policy trusting only the proxies, or KernelAttestedClientIp to follow the kernel's. */
     ClientIpResolver ClientIpResolver
 }
 
@@ -609,7 +609,7 @@ func RateLimitMiddleware(limiter httpcontract.RateLimiter, config RateLimitConfi
 
 /* QuickLimitConfig is what the two address-keyed quick doors declare beside their budget. */
 type QuickLimitConfig struct {
-    /* ClientIpResolver reads the address the budget is charged to, an IPv6 one on its /64; nil reads the direct peer, so behind a reverse proxy every client shares the proxy's budget: pass NewForwardedClientIpResolver with the kernel's policy there. */
+    /* ClientIpResolver reads the address the budget is charged to, an IPv6 one on its /64; nil reads the direct peer, so behind a reverse proxy every client shares the proxy's budget: pass NewForwardedClientIpResolver with a policy trusting only the proxies, or KernelAttestedClientIp to follow the kernel's. */
     ClientIpResolver ClientIpResolver
 
     /* Window is the span the budget is counted over: 1m by default, at least 1ms, unlimited refused. */

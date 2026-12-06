@@ -1883,3 +1883,66 @@ func TestProvider_ValidateConnectionParametersRefusesAnInvalidPort(t *testing.T)
         t.Fatalf("expected the parameters admitted, got %v", validateErr)
     }
 }
+
+func TestProvider_APostBuildHookThatDropsTheTlsSessionIsRefusedUnlessInsecure(t *testing.T) {
+    if registerErr := driver.RegisterTLSConfig("melody-r2-registered", &tls.Config{MinVersion: tls.VersionTLS12}); nil != registerErr {
+        t.Fatalf("register: %v", registerErr)
+    }
+    defer driver.DeregisterTLSConfig("melody-r2-registered")
+
+    namedSession := func(name string) func(driverConfig *driver.Config) {
+        return func(driverConfig *driver.Config) {
+            driverConfig.TLS = nil
+            driverConfig.TLSConfig = name
+        }
+    }
+
+    for _, currentCase := range []struct {
+        name      string
+        insecure  bool
+        tlsConfig *tls.Config
+        hook      func(driverConfig *driver.Config)
+        refused   bool
+    }{
+        {"no session without Insecure", false, nil, func(driverConfig *driver.Config) { driverConfig.TLS = nil }, true},
+        {"a plaintext fallback without Insecure", false, nil, func(driverConfig *driver.Config) { driverConfig.AllowFallbackToPlaintext = true }, true},
+        {"the session kept", false, nil, func(driverConfig *driver.Config) {}, false},
+        {"no session with Insecure", true, nil, func(driverConfig *driver.Config) { driverConfig.TLS = nil }, false},
+        {"a registered TLSConfig name the driver resolves", false, nil, namedSession("melody-r2-registered"), false},
+        {"the name true", false, nil, namedSession("true"), false},
+        {"the name false", false, nil, namedSession("false"), true},
+        {"the name preferred, a plaintext fallback", false, nil, namedSession("preferred"), true},
+        {"the name skip-verify", false, nil, namedSession("skip-verify"), true},
+        {"a name the driver does not know is the driver's refusal", false, nil, namedSession("melody-r2-unknown"), false},
+        {"the hook skips the certificate check", false, nil, func(driverConfig *driver.Config) { driverConfig.TLS.InsecureSkipVerify = true }, true},
+        {
+            "the hook skips the check and verifies on its own",
+            false,
+            nil,
+            func(driverConfig *driver.Config) {
+                driverConfig.TLS.InsecureSkipVerify = true
+                driverConfig.TLS.VerifyConnection = func(state tls.ConnectionState) error { return nil }
+            },
+            false,
+        },
+        {"a TlsConfig of the application's own that skips the check", false, &tls.Config{InsecureSkipVerify: true}, func(driverConfig *driver.Config) {}, false},
+    } {
+        hook := currentCase.hook
+        provider := NewProvider(ProviderConfig{
+            Insecure:  currentCase.insecure,
+            TlsConfig: currentCase.tlsConfig,
+            PostBuildHook: func(runtimeInstance containercontract.Runtime, driverConfig *driver.Config) error {
+                hook(driverConfig)
+
+                return nil
+            },
+            Retry:   singleAttemptRetry,
+            Timeout: TimeoutConfig{ConnectTimeout: bound.Of(time.Millisecond)},
+        })
+
+        _, openErr := provider.Open(testRuntime(), newTestParameters("203.0.113.1", "3306", "melody", "melody_user", "melody_password"), &capturingProviderLogger{})
+        if currentCase.refused != errors.Is(openErr, ErrPostBuildHookDroppedTls) {
+            t.Fatalf("%s: expected the refusal %v, got %v", currentCase.name, currentCase.refused, openErr)
+        }
+    }
+}

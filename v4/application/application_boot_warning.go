@@ -6,6 +6,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -194,3 +195,16 @@ func (instance *Application) refuseUnknownBootWarningCodes() {
 
 var _ applicationcontract.BootWarningRegistrar = (*moduleBootWarningRegistrar)(nil)
 var _ applicationcontract.HttpRouteBootWarningRegistrar = (*httpRouteBootWarningRegistrar)(nil)
+
+/* the log transport writes every message, a reset link or a one-time code included, to the journal in clear: a staging deployment may mean it, so it is a warning, not a refusal */
+func (instance *Application) collectLogTransportOutsideDevelopment() {
+    if 0 == internal.LogTransportsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
+        return
+    }
+
+    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+        Name:    internal.BootWarningNameMailerLogTransportOutsideDevelopment,
+        Message: "a mailer log transport was built outside the development environment: every message it is handed, its recipients, subject and bodies, is written to the journal instead of being delivered; wire a delivering transport, or silence the code where the journal is meant to hold the mail",
+        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "transports": internal.LogTransportsBuilt()},
+    })
+}

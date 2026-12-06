@@ -3,6 +3,7 @@ package pgsql
 import (
     "context"
     "crypto/tls"
+    "crypto/x509"
     "errors"
     "fmt"
     "io"
@@ -1889,5 +1890,49 @@ func TestRunInTransaction_ARepositoryThroughExecutorCompletesOnAPoolOfOne(t *tes
     })
     if unitErr != failedErr || 0 != count("failed") {
         t.Fatalf("expected a failed unit to leave no row, got %d (%v)", count("failed"), failedErr)
+    }
+}
+
+func TestProvider_APostBuildHookThatDropsTheTlsSessionIsRefusedUnlessInsecure(t *testing.T) {
+    for _, currentCase := range []struct {
+        name      string
+        insecure  bool
+        tlsConfig *tls.Config
+        hook      func(connector *pgdriver.Connector)
+        refused   bool
+    }{
+        {"no session without Insecure", false, nil, func(connector *pgdriver.Connector) { connector.Config().TLSConfig = nil }, true},
+        {"no session with Insecure", true, nil, func(connector *pgdriver.Connector) { connector.Config().TLSConfig = nil }, false},
+        {"the session kept", false, nil, func(connector *pgdriver.Connector) {}, false},
+        {"the hook skips the certificate check", false, nil, func(connector *pgdriver.Connector) { connector.Config().TLSConfig.InsecureSkipVerify = true }, true},
+        {
+            "the hook skips the check and verifies on its own",
+            false,
+            nil,
+            func(connector *pgdriver.Connector) {
+                connector.Config().TLSConfig.InsecureSkipVerify = true
+                connector.Config().TLSConfig.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error { return nil }
+            },
+            false,
+        },
+        {"a TlsConfig of the application's own that skips the check", false, &tls.Config{InsecureSkipVerify: true}, func(connector *pgdriver.Connector) {}, false},
+    } {
+        hook := currentCase.hook
+        provider := NewProvider(ProviderConfig{
+            Insecure:  currentCase.insecure,
+            TlsConfig: currentCase.tlsConfig,
+            PostBuildHook: func(runtimeInstance containercontract.Runtime, connector *pgdriver.Connector) error {
+                hook(connector)
+
+                return nil
+            },
+            Retry:   singleAttemptRetry,
+            Timeout: TimeoutConfig{ConnectTimeout: bound.Of(time.Millisecond)},
+        })
+
+        _, openErr := provider.Open(testRuntimeUnder(context.Background()), newTestParameters("203.0.113.1", "5432", "melody", "melody", "melody"), &capturingProviderLogger{})
+        if currentCase.refused != errors.Is(openErr, ErrPostBuildHookDroppedTls) {
+            t.Fatalf("%s: expected the refusal %v, got %v", currentCase.name, currentCase.refused, openErr)
+        }
     }
 }

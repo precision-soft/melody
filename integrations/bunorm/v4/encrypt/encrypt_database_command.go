@@ -1,6 +1,7 @@
 package encrypt
 
 import (
+    "database/sql/driver"
     "fmt"
     "io"
     "os"
@@ -24,6 +25,17 @@ const (
     EncryptDatabaseModeDecrypt   = "decrypt"
 )
 
+/* the command's other flags, which a deployment names in its scripts */
+const (
+    EncryptDatabaseTableFlagName         = "table"
+    EncryptDatabasePrimaryKeyFlagName    = "primary-key"
+    EncryptDatabaseColumnFlagName        = "column"
+    EncryptDatabaseTargetKeyFlagName     = "target-key"
+    EncryptDatabaseBatchFlagName         = "batch"
+    EncryptDatabaseDeterministicFlagName = "deterministic"
+    EncryptDatabaseSealBindingFlagName   = "seal-binding"
+)
+
 /* EncryptDatabaseCommandConfig declares what the bulk command runs against beside its cipher: exactly one of Database, a prebuilt handle, and DatabaseResolver, run at the first command run under the run's runtime and memoized on success, a failure returned from the run and retried on the next one; both or neither is refused naming the two fields. CommandName names the command, melody:encrypt:database when left out. */
 type EncryptDatabaseCommandConfig struct {
     Database         *bun.DB
@@ -32,6 +44,9 @@ type EncryptDatabaseCommandConfig struct {
 
     /* SealBindings are the bound columns of the command's compartment, the module handing each command its own: a --column whose <table>.<column> is a declared label runs bound, and --seal-binding column=label binds a column of a table spelled otherwise to a declared label. A nil Reference and a label declared twice are refused at construction, naming the field and the index. */
     SealBindings []SealBindingConfig
+
+    /* PgdriverWarningSilenced drops the run's warning over bun's pgdriver, for a deployment whose PostgreSQL already keeps the statement text out of pg_stat_activity and its log with the settings the README names; Go only, off by default. */
+    PgdriverWarningSilenced bool
 }
 
 /* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; a nil or typed-nil cipher, a cipher whose Unwrap chain cycles or runs past eight links, and a config with both or neither database field panic, and so does a Database of neither the MySQL nor the PostgreSQL dialect, at construction. */
@@ -75,10 +90,11 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
     }
 
     command := &EncryptDatabaseCommand{
-        databaseResolver:    config.DatabaseResolver,
-        cipher:              cipher,
-        commandName:         config.CommandName,
-        sealBindingsByLabel: sealBindingsByLabel,
+        databaseResolver:        config.DatabaseResolver,
+        cipher:                  cipher,
+        commandName:             config.CommandName,
+        sealBindingsByLabel:     sealBindingsByLabel,
+        pgdriverWarningSilenced: config.PgdriverWarningSilenced,
     }
 
     if nil != config.Database {
@@ -89,12 +105,13 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
 }
 
 type EncryptDatabaseCommand struct {
-    migrator            *Migrator
-    databaseResolver    func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
-    cipher              Cipher
-    commandName         string
-    sealBindingsByLabel map[string]SealBindingConfig
-    resolveMutex        sync.Mutex
+    migrator                *Migrator
+    databaseResolver        func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
+    cipher                  Cipher
+    commandName             string
+    sealBindingsByLabel     map[string]SealBindingConfig
+    pgdriverWarningSilenced bool
+    resolveMutex            sync.Mutex
 }
 
 /* the resolver runs under the lock, so racing runs cannot each open a pool and leak the loser's */
@@ -130,14 +147,14 @@ func (instance *EncryptDatabaseCommand) Description() string {
 
 func (instance *EncryptDatabaseCommand) Flags() []clicontract.Flag {
     return []clicontract.Flag{
-        &clicontract.StringFlag{Name: "table", Usage: "table to process"},
-        &clicontract.StringFlag{Name: "primary-key", Value: "id", Usage: "orderable primary key column used for pagination"},
-        &clicontract.StringSliceFlag{Name: "column", Usage: "encrypted column to process (repeatable)"},
+        &clicontract.StringFlag{Name: EncryptDatabaseTableFlagName, Usage: "table to process"},
+        &clicontract.StringFlag{Name: EncryptDatabasePrimaryKeyFlagName, Value: "id", Usage: "orderable primary key column used for pagination"},
+        &clicontract.StringSliceFlag{Name: EncryptDatabaseColumnFlagName, Usage: "encrypted column to process (repeatable)"},
         &clicontract.StringFlag{Name: EncryptDatabaseModeFlagName, Value: EncryptDatabaseModeEncrypt, Usage: "encrypt | reencrypt | decrypt"},
-        &clicontract.StringFlag{Name: "target-key", Usage: "key id to re-encrypt under (mode=reencrypt)"},
-        &clicontract.IntFlag{Name: "batch", Value: defaultMigrateBatchSize, Usage: "rows per batch", Config: output.DecimalIntegerConfig},
-        &clicontract.BoolFlag{Name: "deterministic", Usage: "seal the columns deterministically (searchable); without it a rotation keeps each stored value's mode, and a run onto the key a bound seal or an unbound column's seal already carries converts it to random"},
-        &clicontract.StringSliceFlag{Name: "seal-binding", Usage: "column=label binding a --column to a declared seal binding whose label is not <table>.<column> (repeatable)"},
+        &clicontract.StringFlag{Name: EncryptDatabaseTargetKeyFlagName, Usage: "key id to re-encrypt under (mode=reencrypt)"},
+        &clicontract.IntFlag{Name: EncryptDatabaseBatchFlagName, Value: defaultMigrateBatchSize, Usage: "rows per batch", Config: output.DecimalIntegerConfig},
+        &clicontract.BoolFlag{Name: EncryptDatabaseDeterministicFlagName, Usage: "seal the columns deterministically (searchable); without it a rotation keeps each stored value's mode, and a run onto the key a bound seal or an unbound column's seal already carries converts it to random"},
+        &clicontract.StringSliceFlag{Name: EncryptDatabaseSealBindingFlagName, Usage: "column=label binding a --column to a declared seal binding whose label is not <table>.<column> (repeatable)"},
     }
 }
 
@@ -146,24 +163,24 @@ func (instance *EncryptDatabaseCommand) Run(
     commandContext *clicontract.CommandContext,
 ) error {
     specification := TableSpecification{
-        Table:         commandContext.String("table"),
-        PrimaryKey:    commandContext.String("primary-key"),
-        Columns:       commandContext.StringSlice("column"),
-        BatchSize:     batchSizeOf(commandContext.Int("batch")),
-        Deterministic: commandContext.Bool("deterministic"),
+        Table:         commandContext.String(EncryptDatabaseTableFlagName),
+        PrimaryKey:    commandContext.String(EncryptDatabasePrimaryKeyFlagName),
+        Columns:       commandContext.StringSlice(EncryptDatabaseColumnFlagName),
+        BatchSize:     batchSizeOf(commandContext.Int(EncryptDatabaseBatchFlagName)),
+        Deterministic: commandContext.Bool(EncryptDatabaseDeterministicFlagName),
     }
 
     /* named in the message, since the exit line does not print the cause */
     if _, batchSizeErr := resolveBatchSize(specification); nil != batchSizeErr {
         return exception.NewError(
             "--batch must be at least 1; zero selects the default",
-            map[string]any{"batch": commandContext.Int("batch"), "field": "TableSpecification.BatchSize"},
+            map[string]any{"batch": commandContext.Int(EncryptDatabaseBatchFlagName), "field": "TableSpecification.BatchSize"},
             batchSizeErr,
         )
     }
 
     mode := commandContext.String(EncryptDatabaseModeFlagName)
-    targetKey := commandContext.String("target-key")
+    targetKey := commandContext.String(EncryptDatabaseTargetKeyFlagName)
     ctx := runtimeInstance.Context()
 
     migrator, migratorErr := instance.resolveMigrator(runtimeInstance)
@@ -188,12 +205,16 @@ func (instance *EncryptDatabaseCommand) Run(
         return exception.NewError("--deterministic is not read by mode decrypt", map[string]any{"mode": mode}, nil)
     }
 
-    sealBindings, sealBindingsErr := instance.resolveSealBindings(specification.Table, specification.Columns, commandContext.StringSlice("seal-binding"))
+    sealBindings, sealBindingsErr := instance.resolveSealBindings(specification.Table, specification.Columns, commandContext.StringSlice(EncryptDatabaseSealBindingFlagName))
     if nil != sealBindingsErr {
         return sealBindingsErr
     }
 
     specification.SealBindings = sealBindings
+
+    if false == instance.pgdriverWarningSilenced && true == runsOverPgdriver(migrator.database) {
+        warnPgdriverStatementText(runtimeInstance, commandContext, specification.Table)
+    }
 
     /* a non-strict sql_mode keeps an overflowing ciphertext; decrypting only shortens a value */
     var stats migrateStats
@@ -402,4 +423,79 @@ func everyColumnNamed(columnList []string) bool {
     }
 
     return true
+}
+
+/* pgdriverPackagePath is bun's PostgreSQL driver, which writes every argument into the statement text */
+const pgdriverPackagePath = "github.com/uptrace/bun/driver/pgdriver"
+
+/* pgdriverStatementTextWarning is the run's warning over bun's pgdriver: the plaintext and the seal of each row travel inside the statement text the server shows and logs */
+const pgdriverStatementTextWarning = "warning: the database runs over bun's pgdriver, which writes every value into the statement text, so pg_stat_activity and the server's statement log carry the plaintext and the seal of each row; run the migration on pgx, or with the log settings the encrypt README names"
+
+/* pgdriverUnwrapDepth bounds the walk through the wrappers around a database/sql driver */
+const pgdriverUnwrapDepth = 8
+
+var driverInterfaceType = reflect.TypeOf((*driver.Driver)(nil)).Elem()
+
+var connectorInterfaceType = reflect.TypeOf((*driver.Connector)(nil)).Elem()
+
+/* runsOverPgdriver answers whether the handle's database/sql driver is bun's pgdriver, also behind a wrapper (otelsql, a logging or metrics driver) that holds the driver or the connector it decorates in a field, to pgdriverUnwrapDepth wrappers; a wrapper that keeps it out of every field, and pgx's simple protocol, which writes the values into the text too, are not seen behind database/sql */
+func runsOverPgdriver(database *bun.DB) bool {
+    if nil == database || nil == database.DB {
+        return false
+    }
+
+    return holdsPgdriver(reflect.ValueOf(database.DB.Driver()), pgdriverUnwrapDepth)
+}
+
+/* holdsPgdriver reads the value's own type, then every field whose type is a driver.Driver or a driver.Connector, the shape a decorating wrapper keeps its parent in */
+func holdsPgdriver(value reflect.Value, depth int) bool {
+    for true == value.IsValid() && (reflect.Pointer == value.Kind() || reflect.Interface == value.Kind()) {
+        if true == value.IsNil() {
+            return false
+        }
+
+        value = value.Elem()
+    }
+
+    if false == value.IsValid() {
+        return false
+    }
+
+    if pgdriverPackagePath == value.Type().PkgPath() {
+        return true
+    }
+
+    if 0 == depth || reflect.Struct != value.Kind() {
+        return false
+    }
+
+    for index := 0; index < value.NumField(); index++ {
+        if false == isDriverOrConnectorType(value.Type().Field(index).Type) {
+            continue
+        }
+
+        if true == holdsPgdriver(value.Field(index), depth-1) {
+            return true
+        }
+    }
+
+    return false
+}
+
+func isDriverOrConnectorType(fieldType reflect.Type) bool {
+    for _, candidate := range []reflect.Type{fieldType, reflect.PointerTo(fieldType)} {
+        if true == candidate.Implements(driverInterfaceType) || true == candidate.Implements(connectorInterfaceType) {
+            return true
+        }
+    }
+
+    return false
+}
+
+func warnPgdriverStatementText(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext, table string) {
+    _, _ = fmt.Fprintln(commandErrorWriter(commandContext), pgdriverStatementTextWarning)
+
+    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
+        logger.Warning(pgdriverStatementTextWarning, map[string]any{"table": table, "driver": pgdriverPackagePath})
+    }
 }

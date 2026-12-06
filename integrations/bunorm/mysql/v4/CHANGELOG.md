@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `provider_config.go`, `provider.go`: **Behavioural change**: the TLS session is judged again after `PostBuildHook`: a hook that leaves the connection without one, or with `AllowFallbackToPlaintext`, a nil `TLS` read through the driver's resolution of its `TLSConfig` name, or with a session checking no certificate (`InsecureSkipVerify` or `skip-verify` with neither `VerifyPeerCertificate` nor `VerifyConnection`), while `Insecure` is not set fails the open with the new `ErrPostBuildHookDroppedTls`; `Insecure` is the door of a plaintext connection.
 - `provider.go`, `mysql_error.go`: `Provider.IsConnectionFailure`, the read/write splitter's reading of `ErrInvalidConn`, the driver's answer on a connection it found broken mid-query, as a connection failure.
 - `module.go`, `database_source.go`: `ModuleConfig.DatabaseFactory`, resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens; with `Locker` set exactly one of `Database` and `DatabaseFactory` is required, both refused naming `ModuleConfig.DatabaseFactory`.
 - `provider.go`: `Provider.ValidateConnectionParameters`, so `NewManagerRegistry` refuses at construction a `Port` that is not a decimal port from 1 to 65535.

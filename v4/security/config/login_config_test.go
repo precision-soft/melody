@@ -1,13 +1,28 @@
 package config
 
 import (
+    "context"
+    nethttp "net/http"
+    "net/http/httptest"
     "testing"
 
+    "github.com/precision-soft/melody/v4/clock"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    configcontract "github.com/precision-soft/melody/v4/config/contract"
+    "github.com/precision-soft/melody/v4/container"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/event"
+    eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     httpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/security"
+    "github.com/precision-soft/melody/v4/session"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 type unclaimingMatcher struct{}
@@ -279,4 +294,98 @@ func TestLoginConfig_CsrfDisabledAlone_CountsAsADeclaredDoor(t *testing.T) {
     expectRefusalNamingField(t, "a security firewall door declares a path", "FirewallConfig.Logout.Path", func() {
         NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Logout: LogoutConfig{CsrfDisabled: true}})
     })
+}
+
+type keyRecordingLimiter struct {
+    keys []string
+}
+
+func (instance *keyRecordingLimiter) Allow(runtimeInstance containercontract.Runtime, key string, options httpcontract.AllowOptions) (httpcontract.RateLimitDecision, error) {
+    instance.keys = append(instance.keys, key)
+
+    return httpcontract.RateLimitDecision{Allowed: true}, nil
+}
+
+func (instance *keyRecordingLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
+    return nil
+}
+
+type productionEnvironmentSource struct{}
+
+func (instance *productionEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
+    return map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction}, nil
+}
+
+func TestFirewallDoorRateLimit_TheLoginLimiterKeysTheClientTheKernelAttestsUnlessItsConfigNamesTheKey(t *testing.T) {
+    for _, testCase := range []struct {
+        name          string
+        limiterConfig httpmiddleware.RateLimitConfig
+        expected      string
+    }{
+        {"no key and no resolver: the kernel's attested client", httpmiddleware.RateLimitConfig{}, "203.0.113.7"},
+        {"a resolver of its own wins", httpmiddleware.RateLimitConfig{ClientIpResolver: httpmiddleware.DefaultClientIp}, "10.0.0.1"},
+    } {
+        limiter := &keyRecordingLimiter{}
+        gate := firewallDoorRateLimit(LoginConfig{Limiter: limiter, LimiterConfig: testCase.limiterConfig})
+
+        router := http.NewRouter()
+        router.Handle(
+            "/login",
+            func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                gate.Apply(runtimeInstance, http.NewKernelRequestEvent(runtimeInstance, request))
+
+                return http.TextResponse(nethttp.StatusOK, "served"), nil
+            },
+            http.RouteOptions{Methods: []string{nethttp.MethodGet}},
+        )
+
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        serviceContainer.MustRegister(
+            logging.ServiceLogger,
+            func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+                return logging.NewNopLogger(), nil
+            },
+            container.RegisterOptions{},
+        )
+        serviceContainer.MustRegister(
+            melodyconfig.ServiceConfig,
+            func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+                environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &productionEnvironmentSource{})
+                if nil != environmentErr {
+                    return nil, environmentErr
+                }
+
+                return melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
+            },
+            container.RegisterOptions{},
+        )
+
+        serviceContainer.MustRegister(
+            event.ServiceEventDispatcher,
+            func(resolver containercontract.Resolver) (eventcontract.EventDispatcher, error) {
+                return event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}), nil
+            },
+            container.RegisterOptions{},
+        )
+
+        serviceContainer.MustRegister(
+            session.ServiceSessionManager,
+            func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
+                return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{}), nil
+            },
+            container.RegisterOptions{},
+        )
+
+        request := httptest.NewRequest(nethttp.MethodGet, "/login", nil)
+        request.RemoteAddr = "10.0.0.1:4000"
+        request.Header.Set("X-Forwarded-For", "203.0.113.7")
+
+        policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+        recorder := httptest.NewRecorder()
+        http.NewKernel(router, http.KernelConfig{ForwardedHeadersPolicy: policy}).ServeHttp(serviceContainer).ServeHTTP(recorder, request)
+
+        if nethttp.StatusOK != recorder.Code || 1 != len(limiter.keys) || testCase.expected != limiter.keys[0] {
+            t.Fatalf("%s: expected one charge under %q, got %d %v %s", testCase.name, testCase.expected, recorder.Code, limiter.keys, recorder.Body.String())
+        }
+    }
 }

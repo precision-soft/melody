@@ -214,6 +214,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
 
     instance.checkDefaultSessionStorageBound()
     instance.collectDefaultInMemoryBackendWarnings()
+    instance.collectLogTransportOutsideDevelopment()
 
     instance.bootWarnings = append(instance.bootWarnings, ignoredProcessEnvironmentBootWarnings(configuration, os.Environ())...)
 

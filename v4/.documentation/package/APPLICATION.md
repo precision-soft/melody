@@ -504,7 +504,7 @@ Three container limits have no key, set in Go only: `ContainerTeardownWalk`, a `
 
 ### Http kernel
 
-[`ApplicationConfig.HttpKernel`](../../application/application_new.go), an [`http.KernelConfig`](../../http/kernel.go), is what the http kernel is built with, once, at `NewApplication`: it is the kernel's one source, and nothing configures the kernel after it. Its policies without a key, `MethodPolicy`, `ForwardedHeadersPolicy`, `SessionCookiePolicy.Path`, `.Domain` and `.SameSite`, and `NotFoundHandler`, are read from the field alone. Three values have a key that wins over the field, which is their default:
+[`ApplicationConfig.HttpKernel`](../../application/application_new.go), an [`http.KernelConfig`](../../http/kernel.go), is what the http kernel is built with, once, at `NewApplication`: it is the kernel's one source, and nothing configures the kernel after it. Its policies without a key, `MethodPolicy`, `ForwardedHeadersPolicy`, `SessionCookiePolicy.Path`, `.Domain` and `.SameSite`, `JsonMediaTypeUnchecked` and `NotFoundHandler`, are read from the field alone. Three values have a key that wins over the field, which is their default:
 
 | Field                                       | Key                                   | Admitted                          |
 |---------------------------------------------|---------------------------------------|-----------------------------------|

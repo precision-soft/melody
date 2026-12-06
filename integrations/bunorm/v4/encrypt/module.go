@@ -28,6 +28,9 @@ type ModuleConfig struct {
 
     /* SealBindings declares every bound column of the process, one entry per marker type. */
     SealBindings []SealBindingConfig
+
+    /* PgdriverWarningSilenced is EncryptDatabaseCommandConfig.PgdriverWarningSilenced for every command the module registers, the unsuffixed one and each compartment's; Go only, off by default. */
+    PgdriverWarningSilenced bool
 }
 
 /* SealBindingConfig declares one bound column. Reference is the marker value its column type is parameterized by. The column reads nothing but a seal bound to it: a seal without a binding and a value without the marker are refused, on the column's Scan and in its equality candidates, unless UnboundAdmitted is set. A declaration the module cannot hold is refused at registration naming ModuleConfig.SealBindings and the index: a nil, typed-nil or pointer-form Reference, a label outside <table>.<column> with each part of [A-Za-z0-9_]{1,64}, a cipher name the module installs no cipher under, a marker with fields, with SealBinding on its pointer receiver or embedding DefaultCipherReference by pointer, a marker declared twice, a label declared twice over one cipher instance under one name or two, and a cipher implemented outside the package. */
@@ -351,7 +354,7 @@ func (instance *Module) buildCommand(
     sealBindings []SealBindingConfig,
 ) clicontract.Command {
     if nil == factory {
-        return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{Database: database, CommandName: commandName, SealBindings: sealBindings})
+        return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{Database: database, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
     }
 
     databaseResolver := func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
@@ -379,7 +382,7 @@ func (instance *Module) buildCommand(
         return resolved, nil
     }
 
-    return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{DatabaseResolver: databaseResolver, CommandName: commandName, SealBindings: sealBindings})
+    return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{DatabaseResolver: databaseResolver, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
 }
 
 func (instance *Module) sealBindingsOf(cipherName string) []SealBindingConfig {

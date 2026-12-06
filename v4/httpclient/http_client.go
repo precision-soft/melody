@@ -598,7 +598,7 @@ func (instance *HttpClient) exchange(runtimeInstance containercontract.Runtime, 
     ), nil
 }
 
-/* RequestStream hands the caller a response whose body is still on the wire, bound to the context: cancelling it ends the request and the body read. The caller owns the response and closes it on every path, since the stream carries no whole-stream deadline unless the request sets its Timeout to a value; absent and unlimited both leave it unbounded. The response body cap bounds the stream as it bounds a buffered body, the client's cap included; a stream alone admits an unlimited cap, which reads the body to its end. */
+/* RequestStream hands the caller a response whose body is still on the wire, bound to the context: cancelling it ends the request and the body read. The caller owns the response and closes it on every path. The whole stream is bounded like a buffered exchange: an absent Timeout takes the client's, a value bounds it, and bound.UnlimitedDuration() is the door of a long-lived stream with no whole-exchange deadline, its header phase still bounded by the transport. The response body cap bounds the stream as it bounds a buffered body, the client's cap included; a stream alone admits an unlimited cap, which reads the body to its end. */
 func (instance *HttpClient) RequestStream(
     runtimeInstance containercontract.Runtime,
     method string,
@@ -619,7 +619,7 @@ func (instance *HttpClient) RequestStream(
         return nil, err
     }
 
-    clientInstance := instance.streamClientForRequest(requestOptions.timeout)
+    clientInstance := instance.clientForRequest(requestOptions.timeout)
 
     response, err := clientInstance.Do(requestInstance)
     if nil != err {
@@ -1053,16 +1053,7 @@ func redactQuotedSpans(text string) string {
     }
 }
 
-/* streamClientForRequest drops the whole-request Timeout for the streaming path, since it would force-close a long-lived body mid-read. The header phase stays bounded by the transport, the body belongs to the caller or its context, and a per-request timeout set to a value still bounds the whole stream. */
-func (instance *HttpClient) streamClientForRequest(timeout bound.Duration) *nethttp.Client {
-    if _, set := timeout.Value(); true == set {
-        return instance.clientForRequest(timeout)
-    }
-
-    return instance.clientWithTimeout(0)
-}
-
-/* clientForRequest answers the client for one buffered exchange: the client's own timeout when the request leaves it out, no deadline when it is unlimited, and the request's value otherwise. */
+/* clientForRequest answers the client for one exchange, buffered or streamed: the client's own timeout when the request leaves it out, no deadline when it is unlimited, and the request's value otherwise. */
 func (instance *HttpClient) clientForRequest(timeout bound.Duration) *nethttp.Client {
     if true == timeout.IsAbsent() {
         return instance.client

@@ -732,3 +732,31 @@ func TestNewEncryptDatabaseCommand_RefusesAMalformedCipherChainNamingItsArgument
         }
     }
 }
+
+func TestRunsOverPgdriver_AnswersFalseForAHandleOnAnotherDriver(t *testing.T) {
+    database := bun.NewDB(sql.OpenDB(refusingConnector{message: "unused"}), mysqldialect.New())
+    t.Cleanup(func() { _ = database.Close() })
+
+    if true == runsOverPgdriver(nil) || true == runsOverPgdriver(database) {
+        t.Fatal("expected a nil handle and a handle on another driver not read as pgdriver")
+    }
+}
+
+func TestModule_HandsThePgdriverWarningDoorToEveryCommand(t *testing.T) {
+    database := bun.NewDB(sql.OpenDB(refusingConnector{message: "unused"}), mysqldialect.New())
+    t.Cleanup(func() { _ = database.Close() })
+
+    for _, silenced := range []bool{false, true} {
+        module := NewModule(ModuleConfig{PgdriverWarningSilenced: silenced})
+        resolver := func(runtimeInstance containercontract.Runtime) (*bun.DB, error) { return database, nil }
+
+        for _, command := range []clicontract.Command{
+            module.buildCommand(database, nil, NewFakeCipher(), "", "melody:encrypt:database", nil),
+            module.buildCommand(nil, resolver, NewFakeCipher(), "archive", "melody:encrypt:database:archive", nil),
+        } {
+            if silenced != command.(*EncryptDatabaseCommand).pgdriverWarningSilenced {
+                t.Fatalf("expected the command's pgdriver warning silenced %v", silenced)
+            }
+        }
+    }
+}

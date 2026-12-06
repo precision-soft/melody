@@ -5,6 +5,9 @@ import (
     "net/http/httptest"
     "testing"
 
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    eventcontract "github.com/precision-soft/melody/v4/event/contract"
+    "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
 )
@@ -255,5 +258,60 @@ func TestForwardedClientIpResolver_ReadsEveryForwardedForLine(t *testing.T) {
     ip := resolver(testhelper.NewHttpTestRequestFromHttpRequest(request))
     if "203.0.113.7" != ip {
         t.Fatalf("expected the client the trusted edge attested on the second line, got: %s", ip)
+    }
+}
+
+func TestClientIpKey_AnApplicationLimiterKeysOnThePeerBehindTheKernelsTrustedProxy(t *testing.T) {
+    var defaultKey string
+    var attested string
+    var unservedAttested string
+
+    handler := servedRateLimitKernelWith(
+        t,
+        http.KernelConfig{ForwardedHeadersPolicy: trustingPolicy("10.0.0.0/8")},
+        func(router *http.Router, dispatcher eventcontract.EventDispatcher) {
+            router.Handle(
+                "/limited",
+                SimpleRateLimit(1, QuickLimitConfig{})(func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                    defaultKey = clientIpKey(nil, request)
+                    attested = KernelAttestedClientIp(request)
+
+                    return http.TextResponse(nethttp.StatusOK, "served"), nil
+                }),
+                http.RouteOptions{Methods: []string{nethttp.MethodGet}},
+            )
+        },
+    )
+
+    serveFrom := func(client string) int {
+        request := httptest.NewRequest(nethttp.MethodGet, "/limited", nil)
+        request.RemoteAddr = "10.0.0.1:5555"
+        request.Header.Set("X-Forwarded-For", client)
+
+        recorder := httptest.NewRecorder()
+        handler.ServeHTTP(recorder, request)
+
+        return recorder.Code
+    }
+
+    if code := serveFrom("203.0.113.7"); nethttp.StatusOK != code {
+        t.Fatalf("expected the first client served, got %d", code)
+    }
+
+    if "10.0.0.1" != defaultKey {
+        t.Fatalf("expected an application limiter to key on the direct peer, got %q", defaultKey)
+    }
+
+    if "203.0.113.7" != attested {
+        t.Fatalf("expected KernelAttestedClientIp to read the client the kernel's policy attests, got %q", attested)
+    }
+
+    if code := serveFrom("203.0.113.8"); nethttp.StatusTooManyRequests != code {
+        t.Fatalf("expected a second client through the same proxy to spend the peer's budget, got %d", code)
+    }
+
+    unservedAttested = KernelAttestedClientIp(forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
+    if "10.0.0.1" != unservedAttested {
+        t.Fatalf("expected a request no kernel served to key on the direct peer, got %q", unservedAttested)
     }
 }

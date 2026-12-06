@@ -11,10 +11,10 @@
 # Every env key the framework or a module declares is a door of some value: a row cites it as env:<KEY>, or a
 # line here says why it sets nothing a row tracks. A line naming no declared key, or a key a row cites, fails.
 
-integrations/amqp/v4.ModuleConfig.ConnectionBootFailure ~ hardens only: the zero value warns, the other mode fails the boot
+integrations/amqp/v4.ModuleConfig.ConnectionBootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
 integrations/amqp/v4.ModuleConfig.ConnectionBuiltAtBoot ~ moves the dial into Boot; off dials at first use, nothing guarded
 integrations/amqp/v4.ReplayDeadLettersOptions.DryRun ~ counts what a replay would take and publishes nothing; it guards nothing, an operator's choice per run
-integrations/aws/s3/v4.BucketCheckConfig.BootFailure ~ hardens only: the zero value warns, the other mode fails the boot
+integrations/aws/s3/v4.BucketCheckConfig.BootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
 integrations/aws/s3/v4.BucketCheckConfig.Enabled ~ turns an extra boot check on; off checks nothing the default checked
 integrations/bunorm/migrate/v4.RunnerOptions.NoColor ~ colour of the per-query lines, nothing guarded
 integrations/bunorm/v4.ProviderDefinition.IsDefault ~ selects the default connection among the registered ones
@@ -22,43 +22,42 @@ integrations/bunorm/v4.TransactionOptions.ReadOnly ~ asks the driver for a read-
 integrations/bunorm/v4/audit.EntityOptions.CaptureDeleteBeforeImage ~ widens the trail: the delete is recorded either way, on it carries the row's values too
 integrations/bunorm/v4/audit.RecorderConfig.OwnsStorage ~ ownership of a close: who closes the storage, nothing guarded
 integrations/cron/v4.EntryConfig.LogFileNameRaw ~ the spelling of a derived log file name; the name is confined to the logs directory either way
-integrations/cron/v4.RunnerConfig.Dialect ~ selects which scheduler's day-field grammar the schedule follows; neither runs more than it reads
-integrations/outbox/v4.ModuleConfig.StoreBootFailure ~ hardens only: the zero value warns, the other mode fails the boot
+integrations/cron/v4.RunnerConfig.Dialect ~ selects which scheduler's day-field grammar the schedule follows, RunnerDialectCrontab or RunnerDialectKubernetes; neither runs more than it reads
+integrations/outbox/v4.ModuleConfig.StoreBootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
 integrations/outbox/v4.ModuleConfig.StoreBuiltAtBoot ~ moves the build into Boot; off builds at first use, nothing guarded
 integrations/rueidis/v4.ClientConfig.ClientSideCacheEnabled ~ a performance feature of the client library; off caches nothing
-integrations/rueidis/v4.ModuleConfig.ConnectionBootFailure ~ hardens only: the zero value warns, the other mode fails the boot
+integrations/rueidis/v4.ModuleConfig.ConnectionBootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
 integrations/rueidis/v4.ModuleConfig.ConnectionBuiltAtBoot ~ moves the dial into Boot; off dials at first use, nothing guarded
 integrations/websocket/v4.StreamHandlerConfig.BinaryWrites ~ the frame type of a write, text or binary
 v4/application.ApplicationConfig.ContainerTeardownSequential ~ the order of the teardown, waves or one by one; every service is closed either way
 v4/cache.ManagerConfig.OwnsBackend ~ ownership of a close: who closes the backend, nothing guarded
 v4/cache.NamespacedBackendConfig.OwnsBackend ~ ownership of a close: who closes the inner backend, nothing guarded
 v4/cache/contract.CounterOptions.RefreshTtl ~ the expiry policy of a counter the caller asks for, fixed or sliding
-v4/cli/output.Options.Format ~ the rendering of a command's output, chosen per run
+v4/cli/output.Options.Format ~ the rendering of a command's output, chosen per run: FormatTable, FormatJson or FormatJsonPretty, each printing the same rows
 v4/cli/output.Options.NoColor ~ colour of the output, nothing guarded
-v4/cli/output.Options.Order ~ the order of a listing, chosen per run
+v4/cli/output.Options.Order ~ the order of a listing, chosen per run: SortOrderAscending or SortOrderDescending
 v4/cli/output.Options.Quiet ~ the detail of the output, nothing guarded
 v4/cli/output.Options.Verbose ~ the detail of the output, nothing guarded
 v4/container.ContainerConfig.TeardownSequential ~ the order of the teardown, waves or one by one; every service is closed either way
 v4/container/contract.OverrideOptions.ClosedWithScope ~ ownership of a close: the scope closes the installed value, the root refuses it
-v4/container/contract.RegisterOptions.BootFailure ~ hardens only: the zero value warns, the other mode fails the boot
+v4/container/contract.RegisterOptions.BootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
 v4/container/contract.RegisterOptions.BuiltAtBoot ~ moves the build into Boot; off builds at first use, nothing guarded
-v4/exception.FromErrorOptions.Level ~ the journal level of a record
+v4/exception.FromErrorOptions.Level ~ the journal level of a record, LevelUnknown, LevelDebug, LevelInfo, LevelWarning, LevelError or LevelEmergency; the record is written at each
 v4/http/middleware/pipeline.HttpMiddlewareDefinition.ReplaceExisting ~ replaces a definition the same deployment declared, refused beside AllowDuplicates; no framework middleware is removed by it
-v4/http/static.Config.Mode ~ selects the file system, a directory or an embedded tree; both are confined the same way
+v4/http/static.Config.Mode ~ selects the file system, a directory (ModeFilesystem) or an embedded tree (ModeEmbedded); both are confined the same way
 v4/http/static.Config.WeakEtag ~ the form of the validator, weak or strong
 v4/internal/plaintext.Options.LabelKeys ~ the spelling of the keys of a rendered body
-v4/logging.JsonLoggerConfig.MinLevel ~ the lowest level written; redaction applies at every level
+v4/logging.JsonLoggerConfig.MinLevel ~ the lowest level written, LevelUnknown, LevelDebug, LevelInfo, LevelWarning, LevelError or LevelEmergency; redaction applies at every level
 v4/logging.RecoverOptions.PanicAgain ~ what the deferred recovery does with a panic it logged, chosen per call: nothing is guarded either way
 v4/logging.RotationConfig.Compress ~ gzips the rotated generations from the second up; the size, the age and the count bound the journal either way
 v4/mailer.SmtpConfig.ImplicitTls ~ selects TLS from the first byte in place of STARTTLS; neither form is plaintext, AllowPlaintext is the door
 v4/mailer.SmtpConfig.RequireAuthentication ~ hardens only: on refuses a send without a username, off is the default
 v4/messagebus/contract.NackOptions.Requeue ~ the outcome of one negative acknowledgement, chosen per call
-v4/security.CompiledFirewallConfig.AccessControlSource ~ the diagnostic of where a compiled firewall's access control came from
-v4/security.CompiledFirewallConfig.AccessDecisionManagerSource ~ the diagnostic of where a compiled firewall's decision manager came from
-v4/security.CompiledFirewallConfig.AccessDeniedHandlerSource ~ the diagnostic of where a compiled firewall's denied handler came from
-v4/security.CompiledFirewallConfig.EntryPointSource ~ the diagnostic of where a compiled firewall's entry point came from
-v4/security.CompiledFirewallConfig.RoleHierarchySource ~ the diagnostic of where a compiled firewall's role hierarchy came from
-v4/security/config.FirewallOverride.MergeStrategy ~ orders the access rules the deployment writes itself, global and local; every rule it keeps is the deployment's own
+v4/security.CompiledFirewallConfig.AccessControlSource ~ the diagnostic of where a compiled firewall's access control came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
+v4/security.CompiledFirewallConfig.AccessDecisionManagerSource ~ the diagnostic of where a compiled firewall's decision manager came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
+v4/security.CompiledFirewallConfig.AccessDeniedHandlerSource ~ the diagnostic of where a compiled firewall's denied handler came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
+v4/security.CompiledFirewallConfig.EntryPointSource ~ the diagnostic of where a compiled firewall's entry point came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
+v4/security.CompiledFirewallConfig.RoleHierarchySource ~ the diagnostic of where a compiled firewall's role hierarchy came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
 v4/session.ManagerConfig.OwnsStorage ~ ownership of a close: who closes the storage, nothing guarded
 v4/session/contract.DeleteOptions.Rotated ~ what the manager tells the storage of a delete: a rotation or an end, nothing guarded
 v4/session/contract.DeleteOptions.Retention ~ the manager's tombstone retention handed to the storage, whose door is ManagerConfig.TombstoneRetention

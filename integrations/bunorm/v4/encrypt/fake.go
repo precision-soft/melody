@@ -2,6 +2,8 @@ package encrypt
 
 import (
     "sync/atomic"
+
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 var fakeCipherSequenceNumber atomic.Uint64
@@ -56,10 +58,27 @@ func (instance *fakeCipher) boundCandidates(plaintext string, binding sealBindin
     return [][]byte{[]byte(plaintext)}, nil
 }
 
+/* isFakeCipher walks a decorator's Unwrap chain, so a fake behind a decorator is a fake; the walk stops at the chain's depth bound, a malformed chain being refused where the cipher is configured */
 func isFakeCipher(cipher Cipher) bool {
-    _, isFake := cipher.(*fakeCipher)
+    current := cipher
 
-    return true == isFake
+    for links := 0; maxCipherUnwrapDepth >= links; links++ {
+        if _, isFake := current.(*fakeCipher); true == isFake {
+            return true
+        }
+
+        unwrapper, isUnwrapper := current.(CipherUnwrapper)
+        if false == isUnwrapper {
+            return false
+        }
+
+        current = unwrapper.Unwrap()
+        if true == exception.IsNil(current) {
+            return false
+        }
+    }
+
+    return false
 }
 
 var _ Cipher = (*fakeCipher)(nil)

@@ -7455,3 +7455,107 @@ func TestKernel_ATouchOfAClampedEntryWithoutItsWriteInstantRenewsTheCookieToTheC
         t.Fatalf("expected the cookie renewed to the clamped end of the later read, got %d %+v", later.Code, cookies)
     }
 }
+
+func TestKernel_TheKernelWideJsonMediaTypeDoorReadsAnyBodyOnEveryRoute(t *testing.T) {
+    for _, currentCase := range []struct {
+        name      string
+        unchecked bool
+        expected  int
+    }{
+        {"the default refuses a text/plain json body", false, nethttp.StatusUnsupportedMediaType},
+        {"the kernel's door reads it", true, nethttp.StatusOK},
+    } {
+        t.Run(currentCase.name, func(t *testing.T) {
+            router := NewRouter()
+
+            HandleJson(router, "/items", handleJsonTestHandle, RouteOptions{Methods: []string{nethttp.MethodPost}, Protection: RouteProtectionConfig{SecurityHeadersDisabled: []string{"X-Frame-Options"}}}, JsonHandlerConfig{})
+
+            handler := NewKernel(router, KernelConfig{JsonMediaTypeUnchecked: currentCase.unchecked}).ServeHttp(newHttpTestContainerWithValidator())
+
+            recorder := httptest.NewRecorder()
+            httpRequest := httptest.NewRequest(nethttp.MethodPost, "/items", strings.NewReader(`{"name":"abc"}`))
+            httpRequest.Header.Set("Content-Type", "text/plain")
+            httpRequest.Header.Set("Accept", "application/json")
+
+            handler.ServeHTTP(recorder, httpRequest)
+
+            if currentCase.expected != recorder.Code {
+                t.Fatalf("expected %d, got %d %s", currentCase.expected, recorder.Code, recorder.Body.String())
+            }
+        })
+    }
+}
+
+func TestKernel_TheKernelWideJsonMediaTypeDoorKeepsTheRouteProtection(t *testing.T) {
+    router := NewRouter()
+
+    var seen RouteProtectionConfig
+    router.Handle(
+        "/items",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            seen = RouteProtection(request)
+
+            return TextResponse(nethttp.StatusOK, "seen"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodPost}, Protection: RouteProtectionConfig{CsrfDisabled: true}},
+    )
+
+    handler := NewKernel(router, KernelConfig{JsonMediaTypeUnchecked: true}).ServeHttp(newHttpTestContainerWithValidator())
+
+    handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodPost, "/items", nil))
+
+    if false == seen.JsonMediaTypeUnchecked || false == seen.CsrfDisabled {
+        t.Fatalf("expected the kernel's door beside the route's own protection, got %+v", seen)
+    }
+}
+
+func TestKernel_TheKernelWideJsonMediaTypeDoorReachesAKernelRequestDoorAndAnUnmatchedPath(t *testing.T) {
+    for _, unchecked := range []bool{false, true} {
+        var doorErr error
+        var unmatchedErr error
+
+        serviceContainer := newHttpTestContainerWithValidator()
+
+        event.EventDispatcherMustFromResolver(t.Context(), serviceContainer).AddListener(
+            kernelcontract.EventKernelRequest,
+            func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+                requestEvent, ok := eventValue.Payload().(*KernelRequestEvent)
+                if false == ok || "/door" != requestEvent.Request().HttpRequest().URL.Path {
+                    return nil
+                }
+
+                target := map[string]any{}
+                doorErr = requestEvent.Request().(*Request).BindJson(&target)
+                requestEvent.SetResponse(TextResponse(nethttp.StatusOK, "door"))
+
+                return nil
+            },
+            eventcontract.ListenerConfig{Priority: 50},
+        )
+
+        notFoundHandler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            target := map[string]any{}
+            unmatchedErr = request.(*Request).BindJson(&target)
+
+            return TextResponse(nethttp.StatusNotFound, "nowhere"), nil
+        }
+
+        handler := NewKernel(NewRouter(), KernelConfig{JsonMediaTypeUnchecked: unchecked, NotFoundHandler: notFoundHandler}).ServeHttp(serviceContainer)
+
+        for _, path := range []string{"/door", "/nowhere"} {
+            httpRequest := httptest.NewRequest(nethttp.MethodPost, path, strings.NewReader(`{"name":"abc"}`))
+            httpRequest.Header.Set("Content-Type", "text/plain")
+            handler.ServeHTTP(httptest.NewRecorder(), httpRequest)
+        }
+
+        for name, bindErr := range map[string]error{"the kernel.request door": doorErr, "the unmatched path": unmatchedErr} {
+            if true == unchecked && nil != bindErr {
+                t.Fatalf("%s: expected the kernel's door to read the body, got %v", name, bindErr)
+            }
+
+            if false == unchecked && false == errors.Is(bindErr, ErrUnsupportedMediaType) {
+                t.Fatalf("%s: expected the default to refuse the media type, got %v", name, bindErr)
+            }
+        }
+    }
+}

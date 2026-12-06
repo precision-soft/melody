@@ -51,6 +51,9 @@ type KernelConfig struct {
     /* NotFoundHandler answers a path no route matches; nil is the framework's 404. */
     NotFoundHandler httpcontract.Handler
 
+    /* JsonMediaTypeUnchecked lets every Request.BindJson and JsonHandler the kernel serves read a body whatever its Content-Type, the kernel-wide twin of RouteOptions.Protection.JsonMediaTypeUnchecked: a missing type or one that is neither application/json nor a +json type is refused 415 otherwise. Go only, an api whose clients never set the type. */
+    JsonMediaTypeUnchecked bool
+
     /* UnavailableRetryAfter is the Retry-After of an infrastructure-failure 503: 5s when left out, 1s to 1h in whole seconds, since a hint over an hour sends a client away from an outage that lasts seconds, unlimited refused. */
     UnavailableRetryAfter bound.Duration
 }
@@ -58,8 +61,10 @@ type KernelConfig struct {
 type kernelPolicies struct {
     methodPolicy           MethodPolicy
     forwardedHeadersPolicy httpcontract.ForwardedHeadersPolicy
+    forwardedHeadersView   *forwardedHeadersPolicyView
     sessionCookiePolicy    httpcontract.SessionCookiePolicy
     sessionPolicy          httpcontract.SessionPolicy
+    jsonMediaTypeUnchecked bool
 }
 
 /* NewKernel is the one way to configure a kernel: a field its rule refuses panics naming the field. */
@@ -136,8 +141,10 @@ func (instance *Kernel) applyKernelConfig(kernelConfig KernelConfig) {
     instance.policies = kernelPolicies{
         methodPolicy:           kernelConfig.MethodPolicy,
         forwardedHeadersPolicy: forwardedHeadersPolicy,
+        forwardedHeadersView:   &forwardedHeadersPolicyView{policy: forwardedHeadersPolicy},
         sessionCookiePolicy:    kernelConfig.SessionCookiePolicy,
         sessionPolicy:          kernelConfig.SessionPolicy,
+        jsonMediaTypeUnchecked: kernelConfig.JsonMediaTypeUnchecked,
     }
     instance.middlewares = append(instance.middlewares, kernelConfig.Middlewares...)
     instance.notFoundHandler = kernelConfig.NotFoundHandler
@@ -384,6 +391,14 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
         /* published after the route attributes, so a route cannot replace what the kernel owns */
         melodyRequest.Attributes().Set(RequestAttributeScheme, scheme)
+        melodyRequest.Attributes().Set(RequestAttributeForwardedHeadersPolicy, instance.policies.forwardedHeadersView)
+
+        /* the kernel-wide door reads as every request's route protection, an unmatched path's and a firewall door's included */
+        if true == instance.policies.jsonMediaTypeUnchecked {
+            protection, _ := routeAttributes[RouteAttributeProtection].(httpcontract.RouteProtectionConfig)
+            protection.JsonMediaTypeUnchecked = true
+            melodyRequest.Attributes().Set(RouteAttributeProtection, protection)
+        }
 
         /* a refused path is answered 400 even when a route matches its spelling, so it names no route */
         if false == pathRefused {

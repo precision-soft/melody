@@ -16,6 +16,7 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ### Changed
 
+- tooling: the defaults band (`.dev/validate/defaults.sh`) reads as door candidates every function, string, string list, `*tls.Config` and interface field of a v4 configuration struct, a `Specification` struct's fields included, the ones that turn nothing off written off with their reason in the new `.dev/validate/defaults.wide-fields`, a field written off there and in `defaults.not-doors` refused; a not-doors line on an enumeration field names each of its values as a whole identifier; a limit row's default cell states the rule literal's constant default, a bare count not read against a size unit, and an `absent:` or `inherited:` cell stating a figure names the rule it inherits and states that rule's default; an env door on a protection row needs the sentence `the key only hardens it`; and a call of a kernel's `DebugMode` counts as a development site.
 - `.documentation/package/HTTP.md`: what an error handler installed with `SetErrorHandler` answers and what it takes over from the exception listener.
 - `SECURITY.md`: an application that serves HTTP/2 directly must be built with Go 1.26.9 or newer for four `net/http` advisories, whatever the `go` line of the module says.
 

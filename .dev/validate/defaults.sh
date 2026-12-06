@@ -7,8 +7,10 @@
 # integrations/**/v4, through go/packages and go/types, and enumerates what no reader can be trusted to keep
 # whole by hand: every bound.Rule and bound.BackoffRule literal, every boot-warning code, every fs.FileMode
 # constant and constant mode handed to the os file calls, every declared env key, and every door candidate of a
-# configuration struct: every bool, every field typed by an enumeration of the line's own, every *Disabled field
-# and every bound limit. It then reads the document and refuses:
+# configuration struct: every bool, every field typed by an enumeration of the line's own, every *Disabled field,
+# every bound limit, and every function, string, string list, *tls.Config and interface field, the wide fields a
+# type cannot judge, written off in .dev/validate/defaults.wide-fields when they turn nothing off. It then reads the
+# document and refuses:
 #
 #   - an enumerated default with no row, and a row whose key the code no longer declares;
 #   - a row without its door, a `none` door without a reason, a limit refusing unlimited without a reason or
@@ -20,7 +22,16 @@
 #     and a not-doors line naming no candidate or a field a row names;
 #   - a protects-against cell still a draft, a limit whose default cell states no figure, and a value: door
 #     naming a function that takes nothing, which answers a value and sets none;
+#   - a limit whose default cell does not hold its rule's constant Default, a bare count read against a size
+#     unit (8 against 8 MiB) not counting, and an `absent:` or `inherited:` cell stating a figure that names
+#     no rule (its Type.Field, or its field in the row's own package) or not that rule's default;
+#   - a not-doors line on an enumeration that does not name each of its values as a whole identifier;
 #   - a repeated key and a malformed row.
+#
+# Known limits, left to review: a slice of an enumeration, of functions or of interfaces, a map, and a pointer
+# other than *tls.Config are no door candidates; a wide-fields reason is free text the band does not judge; a
+# Default or DefaultUnlimited that is not a constant, and a BackoffRule's curve, are not compared; a cell's prose
+# past its figure is not read.
 #
 # Every failure is printed `kind ~ key ~ message`; a line of .dev/validate/defaults.baseline with the same
 # kind and key holds it, and a line that holds nothing fails the band. --draft prints the enumerated items and
@@ -62,6 +73,9 @@ if [[ ! -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/v4/.documentation/DEFAULTS.md" ]
 fi
 if [[ ! -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/defaults.not-doors" ]]; then
     fail "the not-doors file .dev/validate/defaults.not-doors does not exist — it writes off, with a reason, each door candidate that turns nothing off"
+fi
+if [[ ! -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/defaults.wide-fields" ]]; then
+    fail "the wide-fields file .dev/validate/defaults.wide-fields does not exist — it writes off, with a reason, each function, string, string list, TLS or interface field of a configuration that turns nothing off"
 fi
 if [[ ! -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/defaults.baseline" ]]; then
     fail "the baseline .dev/validate/defaults.baseline does not exist — an empty file is the baseline of a tree with nothing held"

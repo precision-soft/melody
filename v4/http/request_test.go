@@ -938,3 +938,63 @@ func TestRequest_Post_ReadsTheFormOfEveryUnsafeMethod_AndNoSafeOne(t *testing.T)
         }
     }
 }
+
+func TestRequestForwardedHeadersPolicy_AnswersTheKernelsPolicyAsACopy(t *testing.T) {
+    if _, published := RequestForwardedHeadersPolicy(NewRequest(httptest.NewRequest(nethttp.MethodGet, "/", nil), nil, RequestConfig{})); true == published {
+        t.Fatal("expected a request no kernel served to carry no policy")
+    }
+
+    router := NewRouter()
+
+    var seen httpcontract.ForwardedHeadersPolicy
+    var published bool
+    router.Handle(
+        "/policy",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            seen, published = RequestForwardedHeadersPolicy(request)
+            seen.TrustedProxyList[0] = "changed"
+            seen, _ = RequestForwardedHeadersPolicy(request)
+
+            return TextResponse(nethttp.StatusOK, "seen"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+    NewKernel(router, KernelConfig{ForwardedHeadersPolicy: policy}).ServeHttp(newHttpTestContainer()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/policy", nil))
+
+    if false == published || true != seen.TrustForwardedHeaders || 1 != len(seen.TrustedProxyList) || "10.0.0.0/8" != seen.TrustedProxyList[0] {
+        t.Fatalf("expected the kernel's policy, a copy each read, got %v %+v", published, seen)
+    }
+}
+
+func TestRequestForwardedHeadersPolicy_HandsNoHandlerTheKernelsListAndIgnoresAForgedPolicy(t *testing.T) {
+    router := NewRouter()
+
+    var rawIsPolicy bool
+    var forgedPublished bool
+    router.Handle(
+        "/policy",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            raw, _ := request.Attributes().Get(RequestAttributeForwardedHeadersPolicy)
+            _, rawIsPolicy = raw.(httpcontract.ForwardedHeadersPolicy)
+
+            request.Attributes().Set(RequestAttributeForwardedHeadersPolicy, httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"0.0.0.0/0"}})
+            _, forgedPublished = RequestForwardedHeadersPolicy(request)
+
+            return TextResponse(nethttp.StatusOK, "seen"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+    NewKernel(router, KernelConfig{ForwardedHeadersPolicy: policy}).ServeHttp(newHttpTestContainer()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/policy", nil))
+
+    if true == rawIsPolicy {
+        t.Fatal("expected the attribute to hand out a view, not the kernel's policy with its list")
+    }
+
+    if true == forgedPublished {
+        t.Fatal("expected a policy a handler sets under the key to be read as no policy")
+    }
+}

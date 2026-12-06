@@ -1039,3 +1039,14 @@ func TestModule_AdmitsTheFakeCipherInTheDevelopmentEnvironmentAndARealCipherAnyw
 
     NewModule(ModuleConfig{Cipher: newCrmCipher(t)}).RegisterCliCommands(&fakeKernel{environment: melodyconfig.EnvironmentProduction})
 }
+
+func TestModule_RefusesADecoratedFakeCipherOutsideDevelopment(t *testing.T) {
+    defer func() {
+        recovered := recover()
+        if nil == recovered || false == strings.Contains(fmt.Sprint(recovered), "fake cipher") {
+            t.Fatalf("expected the decorated fake refused outside development, got %v", recovered)
+        }
+    }()
+
+    NewModule(ModuleConfig{Cipher: &unwrappingCipher{inner: NewFakeCipher()}}).refuseFakeCipherOutsideDevelopment(nil)
+}

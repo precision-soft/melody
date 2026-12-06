@@ -34,6 +34,22 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Security: the login door's limiter keys on the client the kernel's trusted proxy attests
+
+**What changed.** The login door's limiter, `LoginConfig.Limiter` with a `LimiterConfig` naming neither a `KeyExtractor` nor a `ClientIpResolver`, keys on [`middleware.KernelAttestedClientIp`](../http/middleware/client_ip.go), the client the serving kernel's `KernelConfig.ForwardedHeadersPolicy` attests, where it keyed on the direct peer. A policy that trusts no forwarded header, the default, keys as before. Every limiter an application builds (`RateLimitMiddleware`, `RegisterRateLimitRequestListener`, `SimpleRateLimit`, `IpRateLimit`, the address fallback of `UserRateLimit`) keeps the direct peer or its own resolver.
+
+**Symptom.** Behind a trusted proxy each client spends its own login budget, where every client shared the proxy's. The residual risk: every address in `TrustedProxyList` can now name the client of the login throttle, so a list wider than the real proxies, a whole VPC or pod range trusted to detect https, lets any peer in it forge `X-Forwarded-For` for a fresh budget per request.
+
+**Remedy.** Keep `TrustedProxyList` to the real proxies. A login door that must trust another list, or the direct peer alone, sets `LimiterConfig.ClientIpResolver`: [`NewForwardedClientIpResolver`](../http/middleware/client_ip.go) with its own policy, or `middleware.DefaultClientIp`.
+
+### Httpclient: a stream takes the client's timeout
+
+**What changed.** [`RequestStream`](../httpclient/http_client.go) left without a `RequestOptions.Timeout` takes the client's `HttpClientConfig.Timeout` (30s by default) as its whole-exchange deadline, body read included, as a buffered request does, where it had no whole-exchange deadline at all. `Timeout: bound.UnlimitedDuration()` is the door of a long-lived stream.
+
+**Symptom.** A stream read longer than the client's timeout (a server-sent event feed, a large download) ends with a deadline error on the body read.
+
+**Remedy.** Set `RequestOptions{Timeout: bound.UnlimitedDuration()}` on a stream meant to outlive the client's timeout, or a value sized for it; the runtime's context still ends it from outside.
+
 ### Session: a storage error keeps the mark its storage gave it
 
 **What changed.** The session manager hands a storage's error on as the storage returned it, where it marked every one with `exception.MarkInfrastructureFailure`: an error the storage marked, a store that could not answer, still answers `503` with `Retry-After`; any other is a refusal and answers `500`. An error met after the runtime's context ended is marked, as the manager's contract states. The in-memory and file storages mark their own outages (a journal or snapshot write the operating system refused) and refuse a new id at `MaxSessions` with [`session.ErrStorageFull`](../session/manager.go), marked, so a full storage still answers `503`; a value that does not encode is a refusal.
@@ -383,12 +399,13 @@ value is not assignable to the registered service type", the type being the conc
 
 **Remedy.** To cap the rows touched, name them through `RequeueDeadOptions.Ids`, or move `PruneSentOptions.SentBefore` back; a loop that called either until it answered fewer than `Limit` makes one call.
 
-### Boot: four new boot warnings
+### Boot: five new boot warnings
 
-**What changed.** The boot writes four new codes:
+**What changed.** The boot writes five new codes:
 - `security.roleHierarchyNotApplied`, in http and cli, when a firewall declares a role hierarchy no voter applies: the compiler wraps only the role voters of the framework's `AccessDecisionManager`, so a decision manager of the application's own, or one without a role voter, never saw the inherited roles.
 - `http.session.inMemoryStorage` and `cache.inMemoryBackend`, in http, when the framework installs its in-memory session storage or cache backend, the application having registered no `session.ServiceSessionStorage` or `cache.ServiceCacheBackend`.
 - `security.attributeOutsideRolePrefix`, in http and cli, for an access rule attribute no role voter judges (see the role voter's section).
+- `mailer.logTransportOutsideDevelopment`, in http and cli, when the process built a `mailer.NewLogTransport` before its boot and `MELODY_ENV` is not `dev`: the transport journals every message, a reset link included, in clear.
 
 **Symptom.** New `WARNING` lines at boot.
 
@@ -457,7 +474,7 @@ set.
 
 **Symptom.** A client that posts json without the header, or under `text/plain`, or a call without a body and without the header, is answered `415`, where a bodyless call was refused `400 empty request body`; a `JsonHandler` with an `ErrorResponder` is handed a refusal whose `Status` is `415`.
 
-**Remedy.** Send `Content-Type: application/json`. A matched route whose clients cannot set it declares `RouteOptions.Protection.JsonMediaTypeUnchecked`, and a single json handler `JsonHandlerConfig.MediaTypeUnchecked`; a firewall door, which carries no route protection, reads such a body through a `JsonHandler` with that field or decodes it by hand.
+**Remedy.** Send `Content-Type: application/json`. An api whose clients never set it sets `ApplicationConfig.HttpKernel.JsonMediaTypeUnchecked`, every request the kernel serves; a matched route whose clients cannot set it declares `RouteOptions.Protection.JsonMediaTypeUnchecked`, and a single json handler `JsonHandlerConfig.MediaTypeUnchecked`; a firewall door, which carries no route protection, reads such a body through a `JsonHandler` with that field or decodes it by hand.
 
 ### Http: `Request.Input` reads the route parameter first
 
@@ -652,6 +669,14 @@ can. Nothing behaves differently; `storage.Exists(boundStorage, key)` keeps its 
 **Symptom.** `not enough arguments in call to limiter.Allow`, `boundStorage.Stat`, `boundStorage.Delete`, `boundCache.Set`, `boundCache.SetMultiple` or `validator.Validate`; a limiter, a storage, a cache or a backend of the application's own no longer satisfies its contract, the compiler saying `wrong type for method Allow` (`Stat`, `Delete`, `Set`, `SetMultiple`).
 
 **Remedy.** Pass the empty struct last: `limiter.Allow(runtimeInstance, key, httpcontract.AllowOptions{})`, `boundStorage.Stat(key, storagecontract.StatOptions{})`, `boundStorage.Delete(key, storagecontract.DeleteOptions{})`, `boundCache.Set(key, value, ttl, cachecontract.SetOptions{})` after the ttl, `validator.Validate(runtimeInstance, data, validation.ValidateOptions{})`. An implementation adds the parameter; one that wraps another implementation hands the options it was given on, so a field added later reaches the inner one without an edit.
+
+### Bunorm mysql and pgsql: a post-build hook cannot drop the TLS session
+
+**What changed.** The provider judges the TLS session again after [`ProviderConfig.PostBuildHook`](../../integrations/bunorm/mysql/v4/provider_config.go), at the open the hook runs in (the first open of a lazy pool, every attempt), not at boot: a hook that leaves the connection without one (a nil `driver.Config.TLS` on MySQL, resolved as the driver resolves a `TLSConfig` name, so `"false"` is none and `"preferred"` a plaintext fallback, or `AllowFallbackToPlaintext`; a nil `pgdriver.Config.TLSConfig` on PostgreSQL), or with a session that checks no certificate (`InsecureSkipVerify`, or the MySQL name `"skip-verify"`, with neither a `VerifyPeerCertificate` nor a `VerifyConnection`), while `Insecure` is not set fails the open with `ErrPostBuildHookDroppedTls`. A `ProviderConfig.TlsConfig` of the application's own that skips the check stays its own, and a name registered with `RegisterTLSConfig` is a session.
+
+**Symptom.** An open whose hook turned TLS or its certificate check off fails, its cause chain holding `ErrPostBuildHookDroppedTls`.
+
+**Remedy.** Set `ProviderConfig.Insecure` for a plaintext connection and drop the hook's TLS line; a hook that verifies the server its own way sets `VerifyPeerCertificate` or `VerifyConnection` beside `InsecureSkipVerify`.
 
 ### Bunorm mysql and pgsql: the post-build hook takes the runtime
 
@@ -2416,7 +2441,7 @@ another, a value is at least one byte, and unlimited is admitted on `RequestStre
 
 ### Httpclient: `RequestStream` takes the runtime first
 
-**What changed.** [`RequestStream`](../httpclient/http_client.go) takes the runtime as its first parameter, the stream bound to its context, and its options as one struct; `RequestStreamWithContext`, the form the third major named so, is removed. A `Timeout` left out or unlimited leaves the stream without a whole-stream deadline and a value bounds the whole stream, where a negative timeout bound the stream to the client's own timeout.
+**What changed.** [`RequestStream`](../httpclient/http_client.go) takes the runtime as its first parameter, the stream bound to its context, and its options as one struct; `RequestStreamWithContext`, the form the third major named so, is removed. A `Timeout` left out takes the client's own timeout, a value bounds the whole stream and `bound.UnlimitedDuration()` leaves it without a whole-stream deadline, where a negative timeout bound the stream to the client's own timeout and zero left it unbounded; see [A stream takes the client's timeout](#httpclient-a-stream-takes-the-clients-timeout).
 
 **Symptom.** A call of `RequestStream(method, url, ...)` or of `RequestStreamWithContext` no longer compiles.
 

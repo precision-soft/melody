@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `provider_config.go`, `provider.go`: **Behavioural change**: the TLS session is judged again after `PostBuildHook`: a hook that leaves the connection without one, or with a session checking no certificate (`InsecureSkipVerify` with neither `VerifyPeerCertificate` nor `VerifyConnection`), while `Insecure` is not set fails the open with the new `ErrPostBuildHookDroppedTls`; `Insecure` is the door of a plaintext connection.
 - `provider.go`, `pgsql_error.go`: `Provider.IsConnectionFailure`, the read/write splitter's reading of the SQLSTATE class 08 and of 57P01, 57P02 and 57P03, the states a server gives a session it ends or refuses, as a connection failure.
 - `module.go`, `database_source.go`: `ModuleConfig.DatabaseFactory`, resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens; with `Locker` set exactly one of `Database` and `DatabaseFactory` is required, both refused naming `ModuleConfig.DatabaseFactory`.
 - `provider.go`: `Provider.ValidateConnectionParameters`, so `NewManagerRegistry` refuses at construction an empty `User` and a `Port` that is not a decimal port from 1 to 65535.

@@ -11,6 +11,7 @@ import (
     "github.com/precision-soft/melody/v4/container"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -273,5 +274,16 @@ func TestLogTransport_RefusesANilRuntime(t *testing.T) {
     _, sendErr := NewLogTransport(LogTransportConfig{Logger: &capturingLogger{}}).Send(nil, mailercontract.Message{})
     if nil == sendErr {
         t.Fatalf("expected a nil runtime refused")
+    }
+}
+
+func TestNewLogTransport_RecordsItselfForTheBootWarningOutsideDevelopment(t *testing.T) {
+    before := internal.LogTransportsBuilt()
+
+    _ = NewLogTransport(LogTransportConfig{})
+    t.Cleanup(internal.ForgetLogTransportBuilt)
+
+    if before+1 != internal.LogTransportsBuilt() {
+        t.Fatalf("expected the log transport recorded, got %d after %d", internal.LogTransportsBuilt(), before)
     }
 }

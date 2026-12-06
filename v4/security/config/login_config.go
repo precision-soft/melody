@@ -47,7 +47,7 @@ type LoginConfig struct {
     /* LimiterDisabled declares the door unmetered on purpose, a limiter in front of the application metering it and the firewall's csrf token path; refused beside a Limiter or a LimiterConfig. */
     LimiterDisabled bool
 
-    /* LimiterConfig declares the key and the answer of Limiter, and is refused without it; the csrf token door's GET carries no body, so a key read from the submitted credentials puts every token request on one key. */
+    /* LimiterConfig declares the key and the answer of Limiter, and is refused without it; the csrf token door's GET carries no body, so a key read from the submitted credentials puts every token request on one key. Without a KeyExtractor or a ClientIpResolver the door keys on httpmiddleware.KernelAttestedClientIp, the client the kernel's ForwardedHeadersPolicy attests; pass DefaultClientIp to key on the direct peer. */
     LimiterConfig httpmiddleware.RateLimitConfig
 }
 
@@ -251,7 +251,12 @@ func firewallDoorRateLimit(config LoginConfig) *httpmiddleware.RateLimitGate {
         return nil
     }
 
-    return httpmiddleware.NewRateLimitGate(config.Limiter, config.LimiterConfig)
+    limiterConfig := config.LimiterConfig
+    if nil == limiterConfig.KeyExtractor && nil == limiterConfig.ClientIpResolver {
+        limiterConfig.ClientIpResolver = httpmiddleware.KernelAttestedClientIp
+    }
+
+    return httpmiddleware.NewRateLimitGate(config.Limiter, limiterConfig)
 }
 
 /* refuseUnreachableFirewallDoors refuses a door no request can reach, as far as the matchers can say at boot: its own firewall's prefix does not claim it, or an earlier firewall's does and the first matching firewall wins. */

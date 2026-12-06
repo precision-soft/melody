@@ -6,6 +6,7 @@ import (
     "mime"
     nethttp "net/http"
     "net/url"
+    "slices"
     "sync"
     "sync/atomic"
 
@@ -21,6 +22,9 @@ import (
 
 /* RequestAttributeScheme names the scheme the kernel publishes after the route's attributes, so a route attribute of the same name cannot replace it; it carries the framework's underscore prefix */
 const RequestAttributeScheme = "_scheme"
+
+/* RequestAttributeForwardedHeadersPolicy names the kernel's KernelConfig.ForwardedHeadersPolicy, published on every request it serves after the route's attributes as a read-only view no handler can change or forge; read it through RequestForwardedHeadersPolicy */
+const RequestAttributeForwardedHeadersPolicy = "_forwardedHeadersPolicy"
 
 const requestAttributeSession = "_session"
 
@@ -320,3 +324,30 @@ func (instance *Request) RequestContext() httpcontract.RequestContext {
 }
 
 var _ httpcontract.Request = (*Request)(nil)
+
+/* forwardedHeadersPolicyView carries the kernel's policy behind an unexported field, so the attribute hands no handler the kernel's own trusted proxy list and no in-process writer can publish a policy of its own under the key */
+type forwardedHeadersPolicyView struct {
+    policy httpcontract.ForwardedHeadersPolicy
+}
+
+/* RequestForwardedHeadersPolicy answers the forwarded headers policy the kernel serving the request holds, its trusted proxy list copied, and false for a request no kernel served */
+func RequestForwardedHeadersPolicy(request httpcontract.Request) (httpcontract.ForwardedHeadersPolicy, bool) {
+    if true == exception.IsNil(request) || true == exception.IsNil(request.Attributes()) {
+        return httpcontract.ForwardedHeadersPolicy{}, false
+    }
+
+    value, exists := request.Attributes().Get(RequestAttributeForwardedHeadersPolicy)
+    if false == exists {
+        return httpcontract.ForwardedHeadersPolicy{}, false
+    }
+
+    view, isView := value.(*forwardedHeadersPolicyView)
+    if false == isView || nil == view {
+        return httpcontract.ForwardedHeadersPolicy{}, false
+    }
+
+    policy := view.policy
+    policy.TrustedProxyList = slices.Clone(policy.TrustedProxyList)
+
+    return policy, true
+}

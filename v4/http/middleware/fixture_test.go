@@ -32,6 +32,12 @@ func (instance *rateLimitKernelEnvironmentSource) Load(ctx context.Context) (map
 func servedRateLimitKernel(t *testing.T, configure func(router *http.Router, dispatcher eventcontract.EventDispatcher)) nethttp.Handler {
     t.Helper()
 
+    return servedRateLimitKernelWith(t, http.KernelConfig{}, configure)
+}
+
+func servedRateLimitKernelWith(t *testing.T, kernelConfig http.KernelConfig, configure func(router *http.Router, dispatcher eventcontract.EventDispatcher)) nethttp.Handler {
+    t.Helper()
+
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
     router := http.NewRouter()
     configure(router, dispatcher)
@@ -71,7 +77,7 @@ func servedRateLimitKernel(t *testing.T, configure func(router *http.Router, dis
         container.RegisterOptions{},
     )
 
-    return http.NewKernel(router, http.KernelConfig{}).ServeHttp(serviceContainer)
+    return http.NewKernel(router, kernelConfig).ServeHttp(serviceContainer)
 }
 
 func rateLimitTestRuntime() containercontract.Runtime {

@@ -339,7 +339,7 @@ The example wires **every v4 platform integration**. Each backend that needs ext
 | [`bunorm/migrate`](../../integrations/bunorm/migrate/v4/) — the `db:*` migration command family                                                  | always on (fails at `Run` without a database)     | —                        | `db:migrate`, `db:status`, `db:rollback`      |
 | [`bunorm/pgsql`](../../integrations/bunorm/pgsql/v4/) — the reading archive's PostgreSQL database and its advisory lock                          | `PGSQL_HOST`                                      | in-memory archive/lock   | `GET /reports/api/history/`                   |
 
-An http boot on a fallback says so: without `REDIS_ADDRESS` the in-memory cache backend writes the boot warning `cache.inMemoryBackend`, and with `APP_SESSION_STORAGE=memory` the in-memory session storage writes `http.session.inMemoryStorage`.
+An http boot on a fallback says so: without `REDIS_ADDRESS` the in-memory cache backend writes the boot warning `cache.inMemoryBackend`, with `APP_SESSION_STORAGE=memory` the in-memory session storage writes `http.session.inMemoryStorage`, and outside development without `SMTP_ADDRESS` the mailer's log transport writes `mailer.logTransportOutsideDevelopment`, at every boot, http or cli.
 
 The local filesystem storage writes under `APP_LOCAL_STORAGE_DIRECTORY`, relative to the project, or the system's temporary directory under `melody-example-storage` when the key is empty.
 

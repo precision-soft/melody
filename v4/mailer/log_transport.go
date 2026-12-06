@@ -4,6 +4,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
@@ -15,13 +16,15 @@ type LogTransportConfig struct {
     Logger loggingcontract.Logger
 }
 
-/* NewLogTransport answers a transport that writes the recipients (To, Cc, Bcc), the subject, both bodies and each attachment's metadata to a logger instead of delivering the message, so a development app never sends real mail. */
+/* NewLogTransport answers a transport that writes the recipients (To, Cc, Bcc), the subject, both bodies and each attachment's metadata to a logger instead of delivering the message, so a development app never sends real mail. A reset link or a one-time code lands in the journal in clear, so an application booting outside MELODY_ENV=dev after building one writes the boot warning mailer.logTransportOutsideDevelopment. The count behind it is process-wide: a transport built after the boot, in a provider resolved later, is not seen, and one another application in the process or a dropped probe built is. */
 func NewLogTransport(config LogTransportConfig) *LogTransport {
     if nil != config.Logger {
         if _, loggerErr := logging.ResolveOptionalLogger(config.Logger, "mailer log transport", "LogTransportConfig.Logger"); nil != loggerErr {
             exception.Panic(exception.FromError(loggerErr))
         }
     }
+
+    internal.RecordLogTransportBuilt()
 
     return &LogTransport{logger: config.Logger}
 }

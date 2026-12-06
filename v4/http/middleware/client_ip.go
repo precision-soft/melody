@@ -6,6 +6,7 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
 )
@@ -25,43 +26,58 @@ func NewForwardedClientIpResolver(policy httpcontract.ForwardedHeadersPolicy) Cl
     policy.TrustedProxyList = copiedTrustedProxyList
 
     return func(request httpcontract.Request) string {
-        if false == policy.TrustForwardedHeaders {
-            return DefaultClientIp(request)
-        }
+        return forwardedClientIp(policy, request)
+    }
+}
 
-        if 0 == len(policy.TrustedProxyList) {
-            return DefaultClientIp(request)
-        }
-
-        directPeer := DefaultClientIp(request)
-        if false == isTrustedProxyAddress(directPeer, policy.TrustedProxyList) {
-            return DefaultClientIp(request)
-        }
-
-        forwardedChain := forwardedForAddresses(request)
-        for index := len(forwardedChain) - 1; index >= 0; index-- {
-            hop := forwardedChain[index]
-
-            if true == isTrustedProxyAddress(hop, policy.TrustedProxyList) {
-                continue
-            }
-
-            /* the first untrusted hop from the right is the client the nearest trusted proxy attested; anything further left is client-controlled and must not be believed */
-            hopHostString := bareAddressFromAuthority(hop)
-
-            hopAddress, hopAddressErr := netip.ParseAddr(hopHostString)
-            if nil != hopAddressErr {
-                /* an unparseable entry means the chain is garbage from here on; never return attacker-shaped input as a limiter key */
-                return DefaultClientIp(request)
-            }
-
-            /* unmapped, so ::ffff:1.2.3.4 and 1.2.3.4 key one bucket */
-            return hopAddress.Unmap().String()
-        }
-
-        /* every hop was a trusted proxy, so the direct peer answers rather than a guess */
+/* KernelAttestedClientIp is the ClientIpResolver the login door's limiter takes when its LimiterConfig names no key and no resolver: the client the serving kernel's KernelConfig.ForwardedHeadersPolicy attests, walked as NewForwardedClientIpResolver walks, and the direct peer for a request no kernel served. Every address in the kernel's trusted list can name the client to a limiter keyed through it, so the list holds the real proxies only. */
+func KernelAttestedClientIp(request httpcontract.Request) string {
+    policy, published := http.RequestForwardedHeadersPolicy(request)
+    if false == published {
         return DefaultClientIp(request)
     }
+
+    return forwardedClientIp(policy, request)
+}
+
+/* forwardedClientIp walks X-Forwarded-For right-to-left under the policy, as NewForwardedClientIpResolver describes, the policy's list already validated */
+func forwardedClientIp(policy httpcontract.ForwardedHeadersPolicy, request httpcontract.Request) string {
+    if false == policy.TrustForwardedHeaders {
+        return DefaultClientIp(request)
+    }
+
+    if 0 == len(policy.TrustedProxyList) {
+        return DefaultClientIp(request)
+    }
+
+    directPeer := DefaultClientIp(request)
+    if false == isTrustedProxyAddress(directPeer, policy.TrustedProxyList) {
+        return DefaultClientIp(request)
+    }
+
+    forwardedChain := forwardedForAddresses(request)
+    for index := len(forwardedChain) - 1; index >= 0; index-- {
+        hop := forwardedChain[index]
+
+        if true == isTrustedProxyAddress(hop, policy.TrustedProxyList) {
+            continue
+        }
+
+        /* the first untrusted hop from the right is the client the nearest trusted proxy attested; anything further left is client-controlled and must not be believed */
+        hopHostString := bareAddressFromAuthority(hop)
+
+        hopAddress, hopAddressErr := netip.ParseAddr(hopHostString)
+        if nil != hopAddressErr {
+            /* an unparseable entry means the chain is garbage from here on; never return attacker-shaped input as a limiter key */
+            return DefaultClientIp(request)
+        }
+
+        /* unmapped, so ::ffff:1.2.3.4 and 1.2.3.4 key one bucket */
+        return hopAddress.Unmap().String()
+    }
+
+    /* every hop was a trusted proxy, so the direct peer answers rather than a guess */
+    return DefaultClientIp(request)
 }
 
 /* bareAddressFromAuthority reduces a peer address or an X-Forwarded-For entry to a bare address literal from any of the four shapes an edge may write: bare, host:port, bracketed IPv6 with a port, and bracketed IPv6 without one. */

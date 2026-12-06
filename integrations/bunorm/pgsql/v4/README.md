@@ -141,9 +141,11 @@ provider := pgsql.NewProvider(pgsql.ProviderConfig{
             return nil
         }
 
-        tlsConfig.InsecureSkipVerify = true
+        tlsConfig.MinVersion = tls.VersionTLS13
 
         return nil
     },
 })
 ```
+
+The TLS session is judged again after the hook, at the open it runs in, not at boot: a hook that leaves `TLSConfig` nil, or sets `InsecureSkipVerify` with neither a `VerifyPeerCertificate` nor a `VerifyConnection` of its own, while `Insecure` is not set fails the open with `ErrPostBuildHookDroppedTls`.

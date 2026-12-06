@@ -1100,25 +1100,20 @@ func TestHttpClient_StreamWithoutAnExplicitCapIsBoundedByTheDefault(t *testing.T
     }
 }
 
-func TestHttpClient_TheRequestTimeoutPicksTheDeadlineOfEachPath(t *testing.T) {
+func TestHttpClient_TheRequestTimeoutPicksTheDeadlineOfEveryPath(t *testing.T) {
     client := newTestHttpClient(t, HttpClientConfig{Timeout: bound.Of(5 * time.Second)})
 
     for _, currentCase := range []struct {
         name     string
         timeout  bound.Duration
-        buffered time.Duration
-        stream   time.Duration
+        deadline time.Duration
     }{
-        {"absent", bound.Duration{}, 5 * time.Second, 0},
-        {"unlimited", bound.UnlimitedDuration(), 0, 0},
-        {"a value", bound.Of(2 * time.Second), 2 * time.Second, 2 * time.Second},
+        {"absent", bound.Duration{}, 5 * time.Second},
+        {"unlimited", bound.UnlimitedDuration(), 0},
+        {"a value", bound.Of(2 * time.Second), 2 * time.Second},
     } {
-        if currentCase.buffered != client.clientForRequest(currentCase.timeout).Timeout {
-            t.Fatalf("%s: expected the buffered deadline %v, got %v", currentCase.name, currentCase.buffered, client.clientForRequest(currentCase.timeout).Timeout)
-        }
-
-        if currentCase.stream != client.streamClientForRequest(currentCase.timeout).Timeout {
-            t.Fatalf("%s: expected the stream deadline %v, got %v", currentCase.name, currentCase.stream, client.streamClientForRequest(currentCase.timeout).Timeout)
+        if currentCase.deadline != client.clientForRequest(currentCase.timeout).Timeout {
+            t.Fatalf("%s: expected the deadline %v, got %v", currentCase.name, currentCase.deadline, client.clientForRequest(currentCase.timeout).Timeout)
         }
     }
 }
@@ -1162,7 +1157,7 @@ func TestHttpClient_AnUnlimitedRequestTimeoutOverridesAShortClientTimeout(t *tes
     }
 }
 
-func TestHttpClient_RequestStreamHasNoDeadlineUnlessItsTimeoutIsAValue(t *testing.T) {
+func TestHttpClient_RequestStreamTakesTheClientTimeoutUnlessItsOwnIsUnlimited(t *testing.T) {
     server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
         writer.WriteHeader(http.StatusOK)
         writer.(http.Flusher).Flush()
@@ -1174,15 +1169,14 @@ func TestHttpClient_RequestStreamHasNoDeadlineUnlessItsTimeoutIsAValue(t *testin
 
     client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL, Timeout: bound.Of(20 * time.Millisecond)})
 
-    unbounded, err := client.RequestStream(testRuntime(), http.MethodGet, "/", RequestOptions{})
+    inherited, err := client.RequestStream(testRuntime(), http.MethodGet, "/", RequestOptions{})
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
-    defer unbounded.Close()
+    defer inherited.Close()
 
-    read, err := io.ReadAll(unbounded.Body())
-    if nil != err || "late" != string(read) {
-        t.Fatalf("expected the stream to outlive the client timeout, got %q (%v)", read, err)
+    if _, err := io.ReadAll(inherited.Body()); nil == err {
+        t.Fatalf("expected the client timeout to end the body read of a stream that sets none")
     }
 
     bounded, err := client.RequestStream(testRuntime(), http.MethodGet, "/", RequestOptions{Timeout: bound.Of(30 * time.Millisecond)})
@@ -1193,6 +1187,17 @@ func TestHttpClient_RequestStreamHasNoDeadlineUnlessItsTimeoutIsAValue(t *testin
 
     if _, err := io.ReadAll(bounded.Body()); nil == err {
         t.Fatalf("expected the stream timeout to end the body read")
+    }
+
+    unbounded, err := client.RequestStream(testRuntime(), http.MethodGet, "/", RequestOptions{Timeout: bound.UnlimitedDuration()})
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+    defer unbounded.Close()
+
+    read, err := io.ReadAll(unbounded.Body())
+    if nil != err || "late" != string(read) {
+        t.Fatalf("expected the unlimited stream to outlive the client timeout, got %q (%v)", read, err)
     }
 }
 
