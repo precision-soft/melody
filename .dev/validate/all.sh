@@ -28,7 +28,7 @@ for ARGUMENT_STRING in "$@"; do
             println "  --staged         validate only modules with staged changes (the vulnerability check runs only when a go.mod or go.sum is staged, the compatibility and api surface checks when any go source, go.mod or go.sum outside the example applications and the dev harness is)"
             println "  --live           run only the live integration suites (mirrors the ci live job)"
             println "  --e2e            run only the live e2e harness and stack checks (mirrors the ci e2e job)"
-            println "  --vulncheck      run only the govulncheck lane against the vulncheck baseline"
+            println "  --vulncheck      run only the two vulnerability lanes: govulncheck against the vulncheck baseline, and every built version, tests included, against the vulnmodule baseline, which fails closed without the network"
             println "  --compatibility  run only the lane that builds every integration against the version its go.mod pins"
             println "  --apidiff        run only the lane that compares the exported surface of every published module with its last tag"
             println "  --defaults       run only the lane that checks v4/.documentation/DEFAULTS.md against the defaults of every v4-line module"
@@ -36,7 +36,7 @@ for ARGUMENT_STRING in "$@"; do
             println "  --fresh          run every unit of --all, ignoring the unit cache, and record them again"
             println ""
             println "--all skips a unit (a module of a lane, or a whole lane) whose inputs are unchanged since it last ran green,"
-            println "recorded under .temp/validate-cache/; the documentary lanes always run, and vulncheck is recorded per utc day"
+            println "recorded under .temp/validate-cache/; the documentary lanes always run, and the two vulnerability lanes are recorded per utc day"
             exit 0
             ;;
         --fresh)
@@ -300,6 +300,11 @@ run_e2e_harness_checks() {
         "cd ${CONTAINER_ROOT_PATH}/.dev/e2e/v4lib && GOWORK=off go vet ./..." \
         "cd ${CONTAINER_ROOT_PATH}/.dev/validate/typecheck && GOWORK=off go vet ./..." \
         "cd ${CONTAINER_ROOT_PATH}/.dev/validate/typecheck && GOWORK=off go test -count=1 ./..."
+
+    # the vulnmodule band's own comparison of hits and baseline rows, beside its comparator's tests above: fixture
+    # output and baseline, no container and no network, so it costs seconds and is not cached
+    run_section "melody vulnmodule band self-test (new hit, stale and malformed rows, --module, a missing SCANNED line, a failed comparator)" "${TAG_VALIDATE}" "vulnmodule" -- \
+        "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/vulnmodule.sh" --self-test
 }
 
 # the package documents against the code of every major. The three majors are near-copies whose documents
@@ -378,6 +383,15 @@ run_vulncheck_checks() {
     fi
 
     run_published_lane_per_module "vulncheck" "melody govulncheck over every module against the vulncheck baseline"
+
+    # the version question beside the reachability one: govulncheck scans an unreleased major through go.work, which
+    # lifts a version a module pins, and does not follow a symbol reached only from test files, so every module's
+    # build list, its tests included, is read with the workspace off and compared with the database's ranges
+    if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/vulnmodule.sh" ]]; then
+        fail "the module-level vulnerability check is missing or not executable: .dev/validate/vulnmodule.sh. It is not optional — it is the only lane that compares the version a module pins, for its consumers and its tests, with an advisory's range; restore it or chmod +x it"
+    fi
+
+    run_published_lane_per_module "vulnmodule" "melody built versions of every module, tests included, against the vulnmodule baseline (GOWORK=off)"
 }
 
 # every integration module against the framework version its own go.mod PINS, rather than against the
@@ -456,14 +470,15 @@ validation_cache_baseline_row_list() {
         awk -F '~' '"" == $0 || /^#/ { next } { module = $1; gsub(/^ +| +$/, "", module); print module "\t" $0 }'
 }
 
-# the three published lanes are recorded per module: every module the lane's own --list discovers is a unit, keyed
+# the four published lanes are recorded per module: every module the lane's own --list discovers is a unit, keyed
 # on what its measurement reads and on its own baseline rows, and the modules whose key moved run together in one
 # invocation of the lane, which records them only when it is green. The modules apidiff and vulncheck load through
-# the workspace are keyed on their melody require closure; compatibility builds each one GOWORK=off against its pins,
-# which the go.mod digest of every key already holds, so its key is the module's own files and the type checker it
-# builds. vulncheck also reads the advisory database, so its key carries the UTC day, and the compatibility rows of
-# the module, which decide whether it scans through go.work. A row naming no discovered module is in every key of
-# its lane, so the lane runs and refuses it.
+# the workspace are keyed on their melody require closure, and so are vulnmodule's, whose local modules replace
+# their own requirements; compatibility builds each one GOWORK=off against its pins, which the go.mod digest of every
+# key already holds, so its key is the module's own files and the type checker it builds. vulncheck and vulnmodule
+# also read the advisory database, so their keys carry the UTC day; vulncheck's carries the compatibility rows of the
+# module, which decide whether it scans through go.work, and vulnmodule's the comparator beside the type checker. A
+# row naming no discovered module is in every key of its lane, so the lane runs and refuses it.
 run_published_lane_per_module() {
     local LANE_STRING="${1:?}"
     local TITLE_STRING="${2:?}"
@@ -493,9 +508,14 @@ run_published_lane_per_module() {
     LANE_KEY_STRING="$(validation_cache_object_list ".dev/validate/${LANE_STRING}.sh")
 orphan rows ${ORPHAN_ROW_DIGEST_STRING}
 tags $(validation_cache_tag_digest)"
-    if [[ "vulncheck" = "${LANE_STRING}" ]]; then
+    if [[ "vulncheck" = "${LANE_STRING}" || "vulnmodule" = "${LANE_STRING}" ]]; then
         LANE_KEY_STRING="${LANE_KEY_STRING}
 day $(date -u +%Y-%m-%d)"
+    fi
+    # the module-level vulnerability lane compares through the comparator beside the type checker
+    if [[ "vulnmodule" = "${LANE_STRING}" ]]; then
+        LANE_KEY_STRING="${LANE_KEY_STRING}
+$(validation_cache_object_list .dev/validate/typecheck)"
     fi
     # the apidiff lane also checks every v4-line module's interfaces against the one contract list, read
     # through the interface lister beside the type checker, so both are part of every module's key
@@ -1366,7 +1386,7 @@ main() {
     local STAGED_NAME_LIST_STRING
     STAGED_NAME_LIST_STRING="$(git diff --cached --name-only 2>/dev/null || true)"
 
-    if grep -qE '(^|/)go\.(mod|sum)$' <<<"${STAGED_NAME_LIST_STRING}"; then
+    if grep -qE '(^|/)go\.(mod|sum)$|^\.dev/validate/(vulncheck|vulnmodule)\.(sh|baseline)$|^\.dev/validate/typecheck/vulnmodule/' <<<"${STAGED_NAME_LIST_STRING}"; then
         run_vulncheck_checks
     else
         info "skip vulnerability check (no staged go.mod or go.sum change)"

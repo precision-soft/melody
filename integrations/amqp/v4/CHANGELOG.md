@@ -80,6 +80,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - `go.mod` — carried from the third major (v3.3.1): `github.com/rabbitmq/amqp091-go` is required at v1.14.0, the fix for [GO-2026-6700](https://pkg.go.dev/vuln/GO-2026-6700), reachable through `Provider.Open`, which dials with `amqp091.DialConfig`.
+- `go.mod`: `golang.org/x/sys` is raised from `v0.24.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement.
 
 ### Documentation
 

@@ -108,3 +108,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `provider.go`: the open retry classifies an end of stream (`io.EOF`, `io.ErrUnexpectedEOF`, `net.ErrClosed`) and a server's `LOADING`, `TRYAGAIN` and `CLUSTERDOWN` by their type, where the words `eof` and `loading` anywhere in a message, a hook's included, made a failure transient.
 - `client_config.go`: `ClientConfig.TlsConfig` is cloned when the provider is built, so a later change of the caller's config changes no client it opens.
 - `cache/backend.go`: a `Clear` or `ClearByPrefix` whose later delete batch fails wraps the part-way failure once, carrying `deletedBeforeFailure` once, where the batch's failure was wrapped again on its way out of the scan.
+
+### Security
+
+- `go.mod`: `golang.org/x/sys` is raised from `v0.39.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement.

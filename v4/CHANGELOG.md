@@ -796,6 +796,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - container: closing a scope releases the providers registered on it and what they capture, so a closed scope a singleton first built through it keeps reachable holds neither a value nor a provider of its own.
 - container: `Register` and `RegisterScoped` refuse a typed-nil registrar as they refuse a nil one, where they dereferenced it.
 
+### Security
+
+- `go.mod`: `golang.org/x/sys` is raised from `v0.24.0` to `v0.44.0`, the version that fixes GO-2026-5024, so a consumer resolving this module's own requirement builds the fix whatever a workspace lifts.
+- example: `go.mod` raises `github.com/klauspost/compress` to `v1.20.2` (GO-2026-6865), `golang.org/x/net` to `v0.62.0` (GO-2026-6860, GO-2026-6866) and `golang.org/x/crypto` to `v0.59.0`, the first tag carrying the fix of GO-2026-5932.
+
 ### Documentation
 
 - bound, container: the rule of a default on the parent and an override per call (`BOUND.md`), and the typed-nil rule naming `exception.IsNil` (`CONTAINER.md`); `DEFAULTS.md` rows for the hub caps and overflow, the in-memory send timeout, the session max ttl, the websocket connection write timeout and `atomicfile`.

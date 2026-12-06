@@ -63,6 +63,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `runner_command.go`: the in-process runner closed a run's scope under `context.Background()`, so a scoped service whose close ignored its context held the run, and the shutdown's wait, forever.
 - `generate_command.go`: a generator running as root refuses, before creating anything, a missing logs root it would create with a mode, `GeneratorConfig.DirectoryMode` narrowed by the process umask, that an entry's user logging in a subdirectory could not enter, where it created a root that user could not traverse; the umask is read from `/proc/self/status`, judged as none where it cannot be read.
 
+### Security
+
+- `go.mod`: `golang.org/x/sys` is raised from `v0.24.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement; the example application follows.
+
 ### Documentation
 
 - `README.md`: the defaults table states the crontab's mode, `0644` for a crontab the generator creates or empties, an existing file keeping its own, and why it has no door.

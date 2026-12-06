@@ -52,6 +52,7 @@ jobs:
                     (cd .dev/e2e/v4lib && go vet ./...)
                     (cd .dev/validate/typecheck && go vet ./...)
                     (cd .dev/validate/typecheck && go test -count=1 ./...)
+                    .dev/validate/vulnmodule.sh --self-test
 
     # the package documents against the code of every major. The three majors are near-copies whose
     # documents drifted independently, and nothing compared them: a symbol one major documents while
@@ -263,7 +264,10 @@ jobs:
     # has to run inside it. A fresh image built here on a newer golang base fails the stale rows loudly —
     # which is the signal that the local image is behind and the baseline is due a reseed, not a fault of
     # this job. Kept off pull requests because it builds the dev image; `workflow_dispatch` runs it on a
-    # branch on demand.
+    # branch on demand. The same entry point runs run_vulncheck_checks' second lane, `.dev/validate/vulnmodule.sh`:
+    # every module's build list, its tests included, read with the workspace off and compared with the
+    # advisories' ranges against `.dev/validate/vulnmodule.baseline`, the version a module pins for its
+    # consumers that go.work lifts and govulncheck's test-only blind spot.
     vulncheck:
         if: github.event_name != 'pull_request'
         runs-on: ubuntu-latest
@@ -272,7 +276,7 @@ jobs:
             -   uses: actions/checkout@v4
                 with:
                     fetch-depth: 0
-            -   name: govulncheck over every module against the vulncheck baseline
+            -   name: govulncheck and the built versions of every module against the vulncheck and vulnmodule baselines
                 run: .dev/validate/all.sh --vulncheck
 
     # every integration module against the framework version its own go.mod PINS, mirroring

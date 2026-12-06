@@ -10,6 +10,10 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Added
+
+- tooling: `.dev/validate/vulnmodule.sh` and `.dev/validate/vulnmodule.baseline` compare the version of every module a Go module of the tree builds, its tests included, with the affected ranges of the vulnerability database: each module is read with the workspace off, against the versions its own `go.mod` pins and every local module no tag releases replaced by its directory through an alternate `go.mod` under `.temp/`, the modules `go list -deps -test` builds from compared through the comparator under `.dev/validate/typecheck/vulnmodule`, which reads the `vuln.go.dev` index and each candidate advisory's ranges. It sees what govulncheck does not, a version `go.work` lifts and a symbol reached only from a test file; a hit fails unless a baseline row names the module, the advisory, the version and a reason, and a row whose hit is gone fails too. `all.sh` runs it beside vulncheck, per module and per UTC day, `--vulncheck` and the ci job included. A replace naming another module version is compared under the replacement's path and version, the build is listed for linux/amd64, darwin/arm64 and windows/amd64 and judged on the union, a hit only some of them build naming them, the type checker's own module `.dev/validate/typecheck` is compared beside the 48 modules vulncheck discovers, a `go list` that moves a requirement of the alternate `go.mod` is a named error, a version of the database that is not a semantic version is an error, and every read of the database is retried once and then fails, so with no network the band fails closed. A standard library symbol reached only from a test file is seen by neither band: the standard library is vulncheck's, which does not follow test files. `vulnmodule.sh --self-test` runs the band's comparison of hits and baseline rows over a fixture output and baseline, without a container or the network, and `all.sh` and the ci run it beside the comparator's tests.
+
 ### Changed
 
 - `.documentation/package/HTTP.md`: what an error handler installed with `SetErrorHandler` answers and what it takes over from the exception listener.
@@ -17,6 +21,8 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ### Security
 
+- tooling: the type checker's module `.dev/validate/typecheck` raises `golang.org/x/mod` from `v0.30.0` to `v0.40.0` (GO-2026-6179, GO-2026-6180), which lifts `golang.org/x/tools` from `v0.39.0` to `v0.49.0` and `golang.org/x/sync` from `v0.18.0` to `v0.22.0`, within its go 1.25.0.
+- tooling: the e2e harness raises `github.com/klauspost/compress` to `v1.20.2` (GO-2026-6865), `golang.org/x/net` to `v0.57.0` (GO-2026-5026, GO-2026-5942), `golang.org/x/crypto` to `v0.55.0` (GO-2026-6303) and `go.opentelemetry.io/otel` to `v1.42.0` (GO-2026-5158), in `.dev/e2e` and `.dev/e2e/v4lib`, and in `.dev/e2e` `golang.org/x/mod` to `v0.40.0` (GO-2026-6179, GO-2026-6180) and `golang.org/x/text` to `v0.41.0` (GO-2026-5970, GO-2026-6629); the advisories whose fix requires go 1.26, past the go 1.25.0 both modules declare, stay filed in `.dev/validate/vulnmodule.baseline`.
 - tooling: the dev toolchain is go1.26.11, the release that fixes [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (a `net/http` HTTP/1 server crash through a `MaxBytesReader` header race), which govulncheck reports as reachable from every module built on go1.26.10: `go.work` and the standalone `go.mod` files of the e2e harness and the typecheck module name `toolchain go1.26.11`, so the ci jobs and the dev image move with them.
 
 ## [v1.19.4] - 2026-11-06 - Build Version Matches the Release

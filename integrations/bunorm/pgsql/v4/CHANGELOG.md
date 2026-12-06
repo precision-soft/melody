@@ -50,3 +50,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - `go.mod`: `golang.org/x/crypto` v0.52.0 and `go.opentelemetry.io/otel` v1.41.0, past the versions the advisories name. None of them reached code this module calls.
+- `go.mod`: `golang.org/x/crypto` is raised from `v0.52.0` to `v0.55.0`, the version that fixes GO-2026-6303, and `go.opentelemetry.io/otel` with `otel/trace` from `v1.41.0` to `v1.42.0`, the one that fixes GO-2026-5158; GO-2026-6354, GO-2026-6355 and GO-2026-5932 (fixed in x/crypto `v0.56.0` and `v0.59.0`) and GO-2026-6974 and GO-2026-6975 (otel `v1.47.0`) need go 1.26, past the go 1.25.0 this module declares, and stay filed in the module-level vulnerability baseline.

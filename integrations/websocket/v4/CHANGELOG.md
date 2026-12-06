@@ -29,3 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `handler.go`: a failing or panicking `OnMessage` leaves the connection context alive and the 1011 close is sent once a broadcast frame in flight has left, so the peer reads the status rather than an abnormal closure; a peer that never echoes the 1011 close does not hold the handler past `StreamHandlerConfig.CloseHandshakeGrace`.
 - **Behavioural change** — `handler.go`: a refused upgrade is recorded at warning as `websocket upgrade refused`, where it was recorded at error as `websocket upgrade failed`: the library has already answered the client, and the refusal is the client's request.
 - `handler.go`: a stream whose subscription is refused after the upgrade is closed with status 1011, internal error, where the client read 1006.
+
+### Security
+
+- `go.mod`: `golang.org/x/sys` is raised from `v0.24.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement.

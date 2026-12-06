@@ -114,3 +114,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - `go.mod`: `filippo.io/edwards25519` v1.1.1, past the version the advisory names. It did not reach code this module calls.
+- `go.mod`: `golang.org/x/mod` is raised from `v0.33.0` to `v0.40.0`, the version that fixes GO-2026-6179 and GO-2026-6180, and `golang.org/x/sys` from `v0.41.0` to `v0.44.0`, the one that fixes GO-2026-5024; `github.com/joho/godotenv`, which the module's build needs with the workspace off, is listed.

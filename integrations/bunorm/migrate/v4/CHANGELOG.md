@@ -43,3 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `output.go`: the name column of a migrations listing follows the longest name, counted in runes, bounded by `Options.TableMaxWidth`, a longer name wrapping onto continuation rows, where every name was cut at 46 characters and two names sharing their first 46 printed alike.
 - `output.go`: the DETAILS and DATABASE blocks follow the same rule, the value column fitting the longest value, bounded by `Options.TableMaxWidth`, a longer value wrapping onto rows under an empty key, where a migration name was cut at 46 characters and a host, a user or a version at 15.
 - output: a migration's error whose `Unwrap` chain reaches itself no longer holds the command that renders it.
+
+### Security
+
+- `go.mod`: `golang.org/x/sys` is raised from `v0.41.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement, and `github.com/joho/godotenv`, which the module's build needs with the workspace off, is listed.
