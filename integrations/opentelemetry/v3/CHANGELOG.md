@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `go.mod`: **Breaking for a build on go 1.25**: declares `go 1.26.0`, raised from `go 1.25.0`, the floor `go.opentelemetry.io/otel/sdk` v1.47.0 and `golang.org/x/net` v0.60.0 set; a module that requires this release builds with go 1.26 or later, while the framework and the other v3 integrations keep `go 1.25.0`.
+
+### Security
+
+- `go.mod`: `go.opentelemetry.io/otel`, its `sdk`, `sdk/metric`, `metric`, `trace` and the three `otlptrace` exporters at v1.47.0, raised from v1.45.0, past GO-2026-6974, the attribute length limit bypass of the sdk; `golang.org/x/net` at v0.60.0, raised from v0.58.0, past GO-2026-6603, GO-2026-6611, GO-2026-6612 and GO-2026-6617 in the HTTP/2 server, reached through the otlp exporters and grpc. The prometheus exporter stays at v0.66.0, which builds and passes against sdk v1.47.0.
+
 ## [v3.2.3] - 2026-12-02 - Route Pattern on the Lifecycle Span
 
 ### Changed
