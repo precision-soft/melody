@@ -133,12 +133,15 @@ func (instance *EncryptDatabaseCommand) resolveMigrator(runtimeInstance containe
     return instance.migrator, nil
 }
 
+/* EncryptDatabaseCommandName is the bulk command's name when its config names none; a compartment's command is EncryptDatabaseCommandName followed by a colon and the compartment's name. */
+const EncryptDatabaseCommandName = "melody:encrypt:database"
+
 func (instance *EncryptDatabaseCommand) Name() string {
     if "" != instance.commandName {
         return instance.commandName
     }
 
-    return "melody:encrypt:database"
+    return EncryptDatabaseCommandName
 }
 
 func (instance *EncryptDatabaseCommand) Description() string {

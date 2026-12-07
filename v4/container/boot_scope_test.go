@@ -556,3 +556,34 @@ func TestPhaseRefusal_AContainerServiceBuiltThroughAScopeHoldingTheValueIsNotTol
 }
 
 type phaseSingleton struct{}
+
+type bootHeldResolverProbe struct {
+    resolver containercontract.Resolver
+}
+
+func TestBootScopedRefusal_ASingletonBuiltAtBootStopsReadingTheRefusalOnceTheBootScopeClosed(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    MustRegisterScoped[*bootScopedProbe](serviceContainer, "app.boot.scoped", func(resolver containercontract.Resolver) (*bootScopedProbe, error) {
+        return &bootScopedProbe{}, nil
+    }, RegisterOptions{})
+    MustRegister[*bootHeldResolverProbe](serviceContainer, "app.boot.holder", func(resolver containercontract.Resolver) (*bootHeldResolverProbe, error) {
+        return &bootHeldResolverProbe{resolver: resolver}, nil
+    }, RegisterOptions{})
+
+    bootScope := serviceContainer.NewBootScope()
+    holder := MustFromResolver[*bootHeldResolverProbe](context.Background(), bootScope, "app.boot.holder")
+
+    if _, duringBootErr := holder.resolver.Get(context.Background(), "app.boot.scoped"); false == errors.Is(duringBootErr, ErrScopedServiceAtBoot) {
+        t.Fatalf("expected the refusal while the boot scope is open, got %v", duringBootErr)
+    }
+
+    if closeErr := bootScope.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    _, afterBootErr := holder.resolver.Get(context.Background(), "app.boot.scoped")
+    if nil == afterBootErr || true == errors.Is(afterBootErr, ErrScopedServiceAtBoot) {
+        t.Fatalf("expected a closed boot scope to stop answering the boot refusal, got %v", afterBootErr)
+    }
+}

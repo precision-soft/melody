@@ -276,34 +276,60 @@ func TestRenderMessage_AcceptsMultiTokenStructuredIdentifierHeaderWithinLimit(t 
     }
 }
 
-func TestRenderMessage_FiltersReservedCallerHeaders(t *testing.T) {
-    payload, renderErr := RenderMessage(mailercontract.Message{
+func TestRenderMessage_RefusesAReservedCallerHeader(t *testing.T) {
+    for _, header := range []string{"Subject", "content-type", " From "} {
+        payload, renderErr := RenderMessage(mailercontract.Message{
+            From:    mailercontract.Address{Email: "shop@example.com"},
+            To:      []mailercontract.Address{{Email: "ada@example.com"}},
+            Subject: "Hello",
+            Text:    "body",
+            Headers: map[string]string{header: "Spoofed", "X-Campaign": "welcome"},
+        })
+        if nil == renderErr || false == strings.Contains(renderErr.Error(), "cannot be set in Headers") {
+            t.Fatalf("%q: expected the reserved header refused, got %v:\n%s", header, renderErr, payload)
+        }
+    }
+}
+
+func TestRenderMessage_WritesTheCustomHeadersInTheOrderOfTheirNamesAndRefusesTwoSpellingsOfOne(t *testing.T) {
+    message := mailercontract.Message{
         From:    mailercontract.Address{Email: "shop@example.com"},
         To:      []mailercontract.Address{{Email: "ada@example.com"}},
         Subject: "Hello",
         Text:    "body",
-        Headers: map[string]string{
-            "Subject":      "Spoofed",
-            "Content-Type": "text/evil",
-            "X-Campaign":   "welcome",
-        },
-    })
+        Headers: map[string]string{"X-Zeta": "z", "X-Alpha": "a", "X-Mu": "m", "X-Beta": "b", "X-Kappa": "k"},
+    }
+
+    payload, renderErr := RenderMessage(message)
     if nil != renderErr {
         t.Fatalf("render: %v", renderErr)
     }
 
     rendered := string(payload)
-
-    if true == strings.Contains(rendered, "Spoofed") {
-        t.Fatalf("expected a reserved Subject header to be dropped:\n%s", rendered)
+    previous := -1
+    for _, line := range []string{"X-Alpha: a", "X-Beta: b", "X-Kappa: k", "X-Mu: m", "X-Zeta: z"} {
+        position := strings.Index(rendered, line)
+        if position <= previous {
+            t.Fatalf("expected %q after the header before it:\n%s", line, rendered)
+        }
+        previous = position
     }
 
-    if true == strings.Contains(rendered, "text/evil") {
-        t.Fatalf("expected a reserved Content-Type header to be dropped:\n%s", rendered)
+    message.Headers = map[string]string{"X-Campaign": "a", "x-campaign": "b"}
+    if _, renderErr := RenderMessage(message); nil == renderErr || false == strings.Contains(renderErr.Error(), "two spellings") {
+        t.Fatalf("expected two spellings of one header refused, got %v", renderErr)
     }
+}
 
-    if false == strings.Contains(rendered, "X-Campaign: welcome") {
-        t.Fatalf("expected a non-reserved custom header to pass through:\n%s", rendered)
+func TestRenderMessage_RefusesAnAddressThatIsNotABareAddrSpec(t *testing.T) {
+    for name, message := range map[string]mailercontract.Message{
+        "from": {From: mailercontract.Address{Email: "a@b.c>, <x@y.z"}, To: []mailercontract.Address{{Email: "ada@example.com"}}},
+        "to":   {From: mailercontract.Address{Email: "shop@example.com"}, To: []mailercontract.Address{{Email: "a@b.c>, <x@y.z"}}},
+        "cc":   {From: mailercontract.Address{Email: "shop@example.com"}, Cc: []mailercontract.Address{{Email: "a@b.c>, <x@y.z"}}},
+    } {
+        if payload, renderErr := RenderMessage(message); nil == renderErr || true == strings.Contains(string(payload), "x@y.z") {
+            t.Fatalf("%s: expected the injected address refused, got %v:\n%s", name, renderErr, payload)
+        }
     }
 }
 

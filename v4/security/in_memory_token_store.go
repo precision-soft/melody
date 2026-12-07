@@ -222,9 +222,9 @@ func (instance *InMemoryTokenStore) Put(
         return runtimeErr
     }
 
-    expiry, err := securitycontract.ResolveTokenTtl(ttl)
-    if nil != err {
-        return err
+    expiry, ttlErr := securitycontract.ResolveTokenTtl(ttl)
+    if nil != ttlErr {
+        return ttlErr
     }
 
     if utf8Err := refuseNonUtf8TokenStoreUser(claims.UserIdentifier); nil != utf8Err {

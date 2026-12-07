@@ -11,7 +11,6 @@ import (
     "slices"
     "sort"
     "strings"
-    "time"
     "unicode/utf8"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
@@ -19,6 +18,7 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* ContainerCommand describes the container it was built over: the application hands it its own at registration, since a runtime reaches no container. */
@@ -38,12 +38,15 @@ func NewContainerCommand(serviceContainer containercontract.Container) *Containe
     }
 }
 
+/* ContainerCommandName is the name the command registers under */
+const ContainerCommandName = "debug:container"
+
 func (instance *ContainerCommand) Name() string {
-    return "debug:container"
+    return ContainerCommandName
 }
 
 func (instance *ContainerCommand) Description() string {
-    return "List container services"
+    return "list container services"
 }
 
 const containerCommandBuildFlagName = "build"
@@ -68,7 +71,8 @@ func (instance *ContainerCommand) Run(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    startedAt := time.Now()
+    commandClock := clockOfRuntime(runtimeInstance)
+    startedAt := commandClock.Now()
 
     option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
     if nil != normalizeOptionErr {
@@ -89,7 +93,7 @@ func (instance *ContainerCommand) Run(
     /* the zero value is constructible without a container; the refusal travels through the envelope, as debug:middleware's does */
     if true == exception.IsNil(instance.serviceContainer) {
         envelope.SetError("debug.containerNil", "the container command was built without a container: build it with NewContainerCommand", output.ErrorConfig{})
-        envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
         return output.Render(commandContext.Writer, envelope, option)
     }
@@ -112,7 +116,7 @@ func (instance *ContainerCommand) Run(
             &envelope,
         )
 
-        envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
         return output.Render(commandContext.Writer, envelope, option)
     }
@@ -133,7 +137,7 @@ func (instance *ContainerCommand) Run(
         )
     }
 
-    envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+    envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
     return output.Render(commandContext.Writer, envelope, option)
 }
@@ -514,7 +518,26 @@ type containerServiceDetails struct {
     ErrorString      string                        `json:"error"`
     ErrorCauseChain  []string                      `json:"errorCauseChain"`
     ErrorContextJson string                        `json:"errorContextJson"`
+    NotBuilt         string                        `json:"notBuilt,omitempty"`
     Teardown         *containerServiceTeardownItem `json:"teardown,omitempty"`
+}
+
+/* providerErrorText is the failure line of a provider's error, its url and dsn passwords redacted as debug:parameters masks secrets, and never empty, so an error with no message still reads as a failure */
+func providerErrorText(getErr error) string {
+    errorText := internal.RedactUrlUserInfoInText(getErr.Error())
+    if "" == errorText {
+        return fmt.Sprintf("%T with an empty message", getErr)
+    }
+
+    return errorText
+}
+
+func redactedCauseChain(causeChain []string) []string {
+    for index, cause := range causeChain {
+        causeChain[index] = internal.RedactUrlUserInfoInText(cause)
+    }
+
+    return causeChain
 }
 
 /* errorCauseChainDepth bounds the links the report walks, for the cause chain and its context alike: a cycle guard for an Unwrap of the application's own that never ends, on a development command whose reader wants the first causes, so no deployment tunes it. */
@@ -716,9 +739,9 @@ func (instance *ContainerCommand) populateServiceList(
         errorCauseChain := []string{}
 
         if nil != getErr {
-            errorString = getErr.Error()
-            errorCauseChain = normalizeErrorCauseChain(resolveErrorCauseChain(getErr))
-            errorContextJson = resolveErrorContextJson(getErr, options)
+            errorString = providerErrorText(getErr)
+            errorCauseChain = redactedCauseChain(normalizeErrorCauseChain(resolveErrorCauseChain(getErr)))
+            errorContextJson = internal.RedactUrlUserInfoInText(resolveErrorContextJson(getErr, options))
         }
 
         if nil != serviceInstance {
@@ -1327,10 +1350,15 @@ func (instance *ContainerCommand) populateSingleService(
     errorContextJson := emptyErrorContextJsonForFormat(options)
     errorCauseChain := []string{}
 
+    notBuiltReason := sweepNotBuiltReason(getErr, lifetime)
+    if "" != notBuiltReason {
+        getErr = nil
+    }
+
     if nil != getErr {
-        errorString = getErr.Error()
-        errorCauseChain = normalizeErrorCauseChain(resolveErrorCauseChain(getErr))
-        errorContextJson = resolveErrorContextJson(getErr, options)
+        errorString = providerErrorText(getErr)
+        errorCauseChain = redactedCauseChain(normalizeErrorCauseChain(resolveErrorCauseChain(getErr)))
+        errorContextJson = internal.RedactUrlUserInfoInText(resolveErrorContextJson(getErr, options))
 
         /* a registered service that fails to build is a wiring error, not notFound; a registration of either lifetime counts as present */
         errorCode := "debug.buildFailed"
@@ -1376,6 +1404,7 @@ func (instance *ContainerCommand) populateSingleService(
         ErrorString:      errorString,
         ErrorCauseChain:  errorCauseChain,
         ErrorContextJson: errorContextJson,
+        NotBuilt:         notBuiltReason,
         Teardown:         view.forService(serviceName, lifetime),
     }
 
@@ -1400,6 +1429,8 @@ func (instance *ContainerCommand) populateSingleService(
         statusValue := "ok"
         if "" != details.ErrorString {
             statusValue = "error"
+        } else if "" != details.NotBuilt {
+            statusValue = details.NotBuilt
         }
         block.AddRow([]string{"status", statusValue})
 

@@ -8,6 +8,7 @@ import (
     "runtime"
     "runtime/debug"
 
+    "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -392,7 +393,7 @@ func (instance *container) serviceWithCreationGuardLocked(
     /* behind a provider declaring an interface the type was unknown at the registration, so a value carrying Close alone is refused here, closed once */
     if nil == err && true == closeOnlyValueRefused(createdValue, createdCloser) {
         unlockCreation()
-        refusal := refuseCloseOnlyValue(creatingKey, createdValue)
+        refusal := refuseCloseOnlyValue(creatingKey, createdValue, instance.closeFailureStackBytes)
         lockCreation()
 
         err = refusal
@@ -401,7 +402,7 @@ func (instance *container) serviceWithCreationGuardLocked(
     /* a value created while Close ran would never be closed, so it is closed best-effort and the resolution fails, carrying the failure of that close */
     if nil == err && true == instance.isClosed {
         unlockCreation()
-        closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser)
+        closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser, instance.closeFailureStackBytes)
         lockCreation()
 
         err = refusalWithCloseFailure(newContainerClosedError(creatingKey), closeErr)
@@ -417,14 +418,14 @@ func (instance *container) serviceWithCreationGuardLocked(
         if nil != keepErr {
             /* the scope this value was built for closed while the provider ran, so it is closed best-effort and the resolution fails, carrying the failure of that close */
             unlockCreation()
-            closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser)
+            closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser, instance.closeFailureStackBytes)
             lockCreation()
 
             err = refusalWithCloseFailure(keepErr, closeErr)
         } else if true == overrideWins {
             unlockCreation()
             /* the resolution answers the override, so a failure closing the discarded value has no carrier */
-            _ = closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser)
+            _ = closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser, instance.closeFailureStackBytes)
             lockCreation()
 
             createdValue = keptValue
@@ -490,13 +491,13 @@ func newContainerClosedError(creatingKey string) error {
 }
 
 /* closeValueAfterContainerClose closes a value no holder will ever close through the door the teardown would have used, a registration's closer included, under the context of the call that built it: the resolution waits for that close, so the caller's own budget bounds it. */
-func closeValueAfterContainerClose(closeContext context.Context, value any, closer *declaredCloser) error {
+func closeValueAfterContainerClose(closeContext context.Context, value any, closer *declaredCloser, stackLimit bound.Resolved[int]) error {
     contextCloseable, carriesTheDoor := closeDoorWithCloser(value, closer)
     if false == carriesTheDoor {
         return nil
     }
 
-    return closeServiceValueWithin(closeContext, contextCloseable)
+    return closeServiceValueWithin(closeContext, contextCloseable, stackLimit)
 }
 
 func (instance *container) registerResolverWaitLocked(

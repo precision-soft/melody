@@ -4,7 +4,6 @@ import (
     "fmt"
     "sort"
     "strings"
-    "time"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
@@ -34,12 +33,15 @@ type EventCommand struct {
     deferredListenerProvider DeferredListenerProvider
 }
 
+/* EventCommandName is the name the command registers under */
+const EventCommandName = "debug:events"
+
 func (instance *EventCommand) Name() string {
-    return "debug:events"
+    return EventCommandName
 }
 
 func (instance *EventCommand) Description() string {
-    return "List registered events and listeners"
+    return "list registered events and listeners"
 }
 
 func (instance *EventCommand) Flags() []clicontract.Flag {
@@ -50,7 +52,8 @@ func (instance *EventCommand) Run(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    startedAt := time.Now()
+    commandClock := clockOfRuntime(runtimeInstance)
+    startedAt := commandClock.Now()
 
     option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
     if nil != normalizeOptionErr {
@@ -129,7 +132,16 @@ func (instance *EventCommand) Run(
     total := len(items)
     windowed, windowItemsErr := output.WindowItems(items, option.Limit, option.Offset)
     if nil != windowItemsErr {
-        return windowItemsErr
+        envelope.SetError(
+            "debug.optionRefused",
+            "the list window cannot be applied",
+            output.ErrorConfig{
+                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
+            },
+        )
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
+
+        return output.Render(commandContext.Writer, envelope, option)
     }
 
     items = windowed
@@ -248,7 +260,7 @@ func (instance *EventCommand) Run(
         }
     }
 
-    envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+    envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
     return output.Render(commandContext.Writer, envelope, option)
 }

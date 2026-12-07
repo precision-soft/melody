@@ -15,9 +15,9 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
@@ -581,7 +581,7 @@ func (instance *InMemoryBackend) Decrement(runtimeInstance containercontract.Run
         return 0, exception.NewError(
             "delta overflows int64 when negated",
             exceptioncontract.Context{
-                "key": key,
+                "key": renderedCacheKey(key),
             },
             nil,
         )
@@ -691,7 +691,7 @@ func (instance *InMemoryBackend) incrementValue(
             return 0, exception.NewError(
                 "cache value is not a valid int64",
                 exceptioncontract.Context{
-                    "key":           key,
+                    "key":           renderedCacheKey(key),
                     "payloadLength": len(payloadValue),
                 },
                 parseIntErr,
@@ -706,7 +706,7 @@ func (instance *InMemoryBackend) incrementValue(
         return 0, exception.NewError(
             "cache increment overflow",
             exceptioncontract.Context{
-                "key":          key,
+                "key":          renderedCacheKey(key),
                 "currentValue": currentValue,
                 "delta":        delta,
             },
@@ -932,11 +932,11 @@ func (instance *InMemoryBackend) isExpiredAt(item *Item, now time.Time) bool {
         return false
     }
 
-    if now.After(*expiresAt) {
+    if true == now.After(*expiresAt) {
         return true
     }
 
-    if now.Equal(*expiresAt) {
+    if true == now.Equal(*expiresAt) {
         return true
     }
 

@@ -130,3 +130,7 @@ func (instance *Module) buildSecondFactorBudgetLimiter(clockInstance melodyclock
 func checkLoginPassword(runtimeInstance melodycontainercontract.Runtime, username string, password string) (*entity.User, bool, error) {
     return service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).AuthenticateByUsernameAndPassword(runtimeInstance, username, password)
 }
+
+func checkEnrollmentPassword(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, password string) (bool, error) {
+    return service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).PasswordMatchesById(runtimeInstance, userIdentifier, password)
+}

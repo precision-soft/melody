@@ -9,6 +9,7 @@ import (
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
 func newEnvironmentSource(
@@ -23,7 +24,7 @@ func newEnvironmentSource(
         exception.Panic(
             exception.NewError(
                 "embedded environment files are not provided",
-                map[string]any{"buildTag": "melody_env_embedded", "projectDirectory": projectDirectory},
+                exceptioncontract.Context{"buildTag": "melody_env_embedded", "projectDirectory": projectDirectory},
                 nil,
             ),
         )

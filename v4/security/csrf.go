@@ -208,7 +208,7 @@ func originIsTrusted(origin string, trustedOrigins []string) bool {
     return false
 }
 
-/* refuseForgedRequest checks a request the firewall matched and no door answered: a firewall that checks nothing, a route that turned the check off, a safe method and a request presenting no session cookie pass; a stated other origin is refused; a stated same origin passes in CsrfModeOrigin; anything else over a session holding more than the secret must present a token that verifies */
+/* refuseForgedRequest refuses a stated other origin before it reads the session cookie, since a stateful firewall's credential may be one the browser attaches by itself */
 func refuseForgedRequest(
     runtimeInstance containercontract.Runtime,
     requestEvent *http.KernelRequestEvent,
@@ -265,13 +265,13 @@ func checkForgedRequest(
         return nil
     }
 
-    if false == http.RequestCarriesSessionCookie(request) {
-        return nil
-    }
-
     stated, crossSite := requestOriginStatement(request, firewall.csrf.TrustedOrigins)
     if true == crossSite {
         return newCsrfRefusal(firewall, request, "cross-site request refused", CsrfReasonCrossSite)
+    }
+
+    if false == http.RequestCarriesSessionCookie(request) {
+        return nil
     }
 
     if true == stated && CsrfModeOrigin == firewall.csrf.Mode {

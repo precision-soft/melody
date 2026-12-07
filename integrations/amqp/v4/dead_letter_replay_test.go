@@ -489,3 +489,21 @@ func TestTransport_ReplayDeadLetters_ABrokerThatStopsAnsweringEndsTheRunWithinTh
         }
     }
 }
+
+func TestDeadLetterReplay_TheMessageTypeFilterReadsAByteArrayHeaderAsConsumeDoes(t *testing.T) {
+    replay := &deadLetterReplay{options: ReplayDeadLettersOptions{MessageTypes: []string{"order.placed"}}}
+
+    for name, testCase := range map[string]struct {
+        header   any
+        expected bool
+    }{
+        "a long string": {header: "order.placed", expected: true},
+        "a byte array":  {header: []byte("order.placed"), expected: true},
+        "another type":  {header: []byte("order.cancelled"), expected: false},
+        "a number":      {header: int32(7), expected: false},
+    } {
+        if testCase.expected != replay.selected(amqp091.Delivery{Headers: amqp091.Table{HeaderMessageType: testCase.header}}) {
+            t.Fatalf("%s: expected selected %v", name, testCase.expected)
+        }
+    }
+}

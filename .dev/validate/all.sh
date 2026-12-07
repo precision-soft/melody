@@ -292,7 +292,15 @@ run_e2e_harness_checks() {
         fi
     done
 
-    run_cached_unit "e2e-harness" ".dev/e2e" "$(validation_cache_module_key "e2e-harness" ".dev/e2e" ".dev/e2e" ".dev/e2e/v4lib" ".dev/validate/typecheck")" \
+    # the ci mirror test reads ci.yml, all.sh and the example's test files, so they join the key beside the modules
+    local HARNESS_KEY_STRING=""
+    if [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
+        HARNESS_KEY_STRING="$(validation_cache_key "lane e2e-harness" "unit .dev/e2e" \
+            "$(validation_cache_object_list .github/workflows/ci.yml .dev/validate/all.sh .example/migration v3/.example/migration v4/.example/migration v4/.example/config v4/.example/repository v4/.example/handler/product)" \
+            "$(validation_cache_closure_digest_list .dev/e2e .dev/e2e/v4lib .dev/validate/typecheck)")"
+    fi
+
+    run_cached_unit "e2e-harness" ".dev/e2e" "${HARNESS_KEY_STRING}" \
         "melody e2e harness modules (.dev/e2e and .dev/e2e/v4lib, GOWORK=off)" "${TAG_VALIDATE}" "go" -- \
         run_batch_in_service_shell "${SERVICE_NAME_STRING}" \
         "cd ${CONTAINER_ROOT_PATH}/.dev/e2e && GOWORK=off go vet ./..." \
@@ -449,7 +457,7 @@ run_defaults_checks() {
     local UNIT_KEY_STRING=""
     if [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
         UNIT_KEY_STRING="$(validation_cache_key "lane defaults" "unit v4 line" \
-            "$(validation_cache_object_list v4/.documentation/DEFAULTS.md .dev/validate/defaults.baseline .dev/validate/defaults.not-doors .dev/validate/defaults.sh .dev/validate/typecheck)" \
+            "$(validation_cache_object_list v4/.documentation/DEFAULTS.md .dev/validate/defaults.baseline .dev/validate/defaults.not-doors .dev/validate/defaults.wide-fields .dev/validate/defaults.sh .dev/validate/typecheck)" \
             "$(validation_cache_closure_digest_list "${LINE_MODULE_LIST[@]}")")"
     fi
 
@@ -1350,10 +1358,17 @@ main() {
         fi
     done < <(get_integration_module_directory_list)
 
-    if has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/e2e"; then
+    # the lane vets the type checker too, vulnmodule's comparator among it, and its mirror test reads ci.yml, all.sh
+    # and the example paths its cache key names; the staged list is read whole, since grep -q leaving the pipe early
+    # fails git with SIGPIPE, which pipefail turns into a skipped lane
+    local HARNESS_STAGED_PATH_LIST_STRING
+    HARNESS_STAGED_PATH_LIST_STRING="$(git diff --cached --name-only 2>/dev/null || true)"
+    if has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/e2e" ||
+        has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/validate/typecheck" ||
+        grep -qE '^(\.github/workflows/ci\.yml|\.dev/validate/all\.sh|(v3/|v4/)?\.example/migration/.*|v4/\.example/(config|repository|handler/product)/.*)$' <<< "${HARNESS_STAGED_PATH_LIST_STRING}"; then
         run_e2e_harness_checks
     else
-        info "skip .dev/e2e harness (no staged changes)"
+        info "skip .dev/e2e harness (no staged change to the harness, the type checker, ci.yml, all.sh or the example paths its mirror test reads)"
     fi
 
     # ungated on purpose, unlike every lane above it. The check reads the whole tree rather than the staged
@@ -1412,7 +1427,7 @@ main() {
     # gated like the api surface check, on the paths its answer moves with: a v4-line go source outside the
     # example applications, the inventory, its baseline, its door write-offs, the lane and the type checker it builds
     if grep -qE '^(v4|integrations/.+/v4)/.*\.go$' <<<"${PUBLISHED_STAGED_NAME_LIST_STRING}" ||
-        grep -qE '^(v4/\.documentation/DEFAULTS\.md|\.dev/validate/defaults\.(sh|baseline|not-doors)|\.dev/validate/typecheck/.*)$' <<<"${STAGED_NAME_LIST_STRING}"; then
+        grep -qE '^(v4/\.documentation/DEFAULTS\.md|\.dev/validate/defaults\.(sh|baseline|not-doors|wide-fields)|\.dev/validate/typecheck/.*)$' <<<"${STAGED_NAME_LIST_STRING}"; then
         run_defaults_checks
     else
         info "skip defaults inventory check (no staged v4-line go source, DEFAULTS.md, defaults lane or type checker change)"

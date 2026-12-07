@@ -21,9 +21,12 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
+/* DefaultTopic is the hub topic a connection subscribes to when the handler has no TopicResolver */
+const DefaultTopic = "default"
+
 /* StreamHandlerConfig declares one stream handler. A limit outside its rule is refused at NewStreamHandler naming the field, at boot through the module. */
 type StreamHandlerConfig struct {
-    /* TopicResolver names the hub topic a connection subscribes to, "default" when nil; an empty topic it answers refuses the connection. */
+    /* TopicResolver names the hub topic a connection subscribes to, DefaultTopic when nil; an empty topic it answers refuses the connection. */
     TopicResolver func(request httpcontract.Request) string
 
     /* OnMessage receives every inbound frame with the connection it arrived on, nil to drop them. A nil error keeps the connection; a non-nil error is logged once at error and closes the connection with status 1011, as a panic does. */
@@ -208,7 +211,7 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
         }
 
         /* an empty topic is a failed extraction, and subscribing it would pool every mis-resolved client on one shared topic */
-        topic := "default"
+        topic := DefaultTopic
         if nil != config.TopicResolver {
             topic = config.TopicResolver(request)
             if "" == topic {

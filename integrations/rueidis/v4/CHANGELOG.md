@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cache/service_resolver.go`, `cache/module.go`: `BackendConfig.ScanCount` and `DeleteBatch` reach a registered backend, which registration always built with the defaults.
 - `cache/backend.go`: `cache.ErrCallTimeout`, in the chain of the error of a round trip `BackendConfig.CallTimeout` cut and never of one the caller's own deadline or cancellation cut; it unwraps to `context.DeadlineExceeded` and is a timeout.
 - `service_resolver.go`: `ConnectionMustFromRuntime` and `ConnectionMustFromResolver` answer the connection service the package's constructors taking a `*Connection` are handed.
+- `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
 
 ### Changed
 
@@ -110,7 +111,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `provider.go`: the open retry classifies an end of stream (`io.EOF`, `io.ErrUnexpectedEOF`, `net.ErrClosed`) and a server's `LOADING`, `TRYAGAIN` and `CLUSTERDOWN` by their type, where the words `eof` and `loading` anywhere in a message, a hook's included, made a failure transient.
 - `client_config.go`: `ClientConfig.TlsConfig` is cloned when the provider is built, so a later change of the caller's config changes no client it opens.
 - `cache/backend.go`: a `Clear` or `ClearByPrefix` whose later delete batch fails wraps the part-way failure once, carrying `deletedBeforeFailure` once, where the batch's failure was wrapped again on its way out of the scan.
+- `session_storage.go`: a save of a session held under an account re-enters the account's index when the index has lost it, an evicted or deleted index included, so `MaxSessionsPerAccount` counts it again, where the save only followed the index's expiry and an account whose index was lost held sessions past its cap; the readme names `noeviction` as the one safe policy, a `volatile-*` policy evicting the entries, indexes and tombstones, which all carry an expiry.
 
 ### Security
 
 - `go.mod`: `golang.org/x/sys` is raised from `v0.39.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement.
+- `rate_limit.go`, `token_store.go`: a failure names the limiter key and the user identifier by their length, `keyLength` and `userLength`, as the nonce guard does, where the raw key, an address, a username or an email, and the raw identifier went into the error context and the journal.

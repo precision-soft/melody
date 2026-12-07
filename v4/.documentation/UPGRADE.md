@@ -34,6 +34,110 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Opentelemetry: the otlp exporter takes its transport and headers from `Config` alone
+
+**What changed.** The [otlp tracer provider](../../integrations/opentelemetry/v4/otlp/tracer_provider.go) sets its transport from `Config.Insecure` and its headers from `Config.Headers` explicitly, so the vendor's `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_INSECURE`, `OTEL_EXPORTER_OTLP_HEADERS` and their `TRACES_` forms no longer change them; an endpoint with a scheme is refused at construction; the module writes the boot warning `opentelemetry.otlp.ignoredEnvironment` naming the keys it ignores.
+
+**Symptom.** A deployment that set the headers or the insecure flag through the environment exports without those headers, or over TLS, and boots with the warning; an `http://` endpoint fails the boot naming the endpoint.
+
+**Remedy.** Move the headers into `otlp.Config.Headers` and the transport into `otlp.Config.Insecure`, pass the endpoint as `host:port`, and unset the environment keys or list `opentelemetry.otlp.ignoredEnvironment` in `MELODY_BOOT_WARNINGS_IGNORED`.
+
+### Translation: the `#` of a plural over a value that is no number writes the value
+
+**What changed.** A `plural` argument present with a value that is no number resolves the `other` branch, as before, and its `#` writes the value's text, as a plain placeholder would, where it wrote nothing. A `nil` value still writes nothing.
+
+**Symptom.** A message such as `{count, plural, other {# items}}` handed `"many"` reads `many items` where it read ` items`.
+
+**Remedy.** Hand the argument a number; a message that relied on the empty `#` hands the value it wants written.
+
+### Security: a TOTP secret shorter than 16 bytes is refused
+
+**What changed.** [`totp.Verify`](../security/totp/totp.go) and `totp.GenerateCodeAt` refuse a secret whose decoded length is under `Options.MinimumSecretBytes`, 16 bytes when left out, the 128 bits RFC 4226 asks, from 1 to 64, unlimited refused, with `totp secret is shorter than the minimum`, naming the field. `GenerateSecret` writes 20 bytes, so a secret it wrote passes.
+
+**Symptom.** A user enrolled with an 80-bit secret, `JBSWY3DPEHPK3PXP` among the samples, can no longer pass the second factor: `TotpSecondFactorAuthenticator` answers `could not verify the two-factor code`, its cause the refusal.
+
+**Remedy.** Re-enroll those users with `GenerateSecret`; until they are, set `Totp: totp.Options{MinimumSecretBytes: bound.Of(10)}` on `TotpSecondFactorAuthenticatorConfig`, or on the options handed to `Verify`.
+
+### Security: a typed-nil nonce or replay guard is refused
+
+**What changed.** [`NewHmacTokenSource`](../security/hmac_token_source.go) refuses a typed-nil `HmacTokenSourceConfig.NonceGuard`, and [`NewTotpSecondFactorAuthenticator`](../security/totp_second_factor_authenticator.go) a typed-nil `TotpSecondFactorAuthenticatorConfig.ReplayGuard`, panicking with the field's name, where either fell back to an in-process guard; a nil guard is still the in-process one.
+
+**Symptom.** A construction handing a nil pointer of a guard type, a shared guard that failed to build, panics at boot.
+
+**Remedy.** Hand the shared guard the deployment meant to use, or leave the field nil for the in-process guard on one replica.
+
+### Security: a stated cross-site request is refused without the session cookie too
+
+**What changed.** The forgery check of a stateful firewall reads the request's origin statement, `Sec-Fetch-Site` or `Origin`, before it reads the session cookie: a non-safe request stating another origin is refused with the reason `csrf_cross_site`, where a request without the session cookie passed. A firewall whose credential the browser attaches by itself, its own cookie or Basic through a stateful `ResolverTokenSource`, was open to a forged request.
+
+**Symptom.** A cross-site `POST` to a stateful firewall from a browser, without the session cookie, answers `403` where it reached the handler.
+
+**Remedy.** Serve such a caller from a stateless firewall, or list its origin in the firewall's `CsrfConfig.TrustedOrigins`.
+
+### Security: `DecideAny` answers a voter's defect, not `403`
+
+**What changed.** [`AccessDecisionManager.DecideAny`](../security/access_decision_manager.go), with no attribute granted and no outage, answers the first error a voter raised that carries no status, an invalid vote result among them, where it answered `403`.
+
+**Symptom.** A route guarded by several attributes, one of whose voters answers an invalid vote result, answers `500` with the voter's defect where it answered `403`.
+
+**Remedy.** Repair the voter so it answers `VoteGranted`, `VoteDenied` or `VoteAbstain`.
+
+### Session: `AdmitSession` refuses a session the handler cleared
+
+**What changed.** [`Manager.AdmitSession`](../session/manager.go) refuses a session whose values the handler cleared with an error carrying `session.ErrSessionDeleted`, where it deleted the session and answered nil.
+
+**Symptom.** A login handler that clears the session and then signs the user in on it fails the sign-in, and the login door no longer announces `login.success` for it.
+
+**Remedy.** Rotate the session, `Manager.RegenerateSession`, instead of clearing it before the admission.
+
+### Http: `EmptyResponse` carries no `Content-Type`, and a `[]byte` result is `application/octet-stream`
+
+**What changed.** [`EmptyResponse`](../http/response.go) sets no `Content-Type`, where it preset `text/plain; charset=utf-8`, and a `[]byte` a handler returns goes out as `ContentTypeOctetStream`, `application/octet-stream`, where it went out as `text/plain; charset=utf-8`.
+
+**Symptom.** A client that read the body of an `EmptyResponse` given a body, or a `[]byte` result, as text sees no type or the binary one.
+
+**Remedy.** Set the type on the response yourself, `response.Headers().Set("Content-Type", http.ContentTypeTextPlain)`, or return a string for text.
+
+### Http: the router refuses a route no request can reach as written
+
+**What changed.** [`Router.Handle`](../http/router.go) refuses, at registration, a catch-all before the last pattern segment, a method that is not one http method token (`""`, `"GET, POST"`), a scheme other than http or https, and a requirement with an empty name, an empty pattern or a name the pattern does not carry, where each was admitted or skipped. A group's requirement reaches only the routes that carry its parameter.
+
+**Symptom.** The boot panics naming the pattern and the segment, method, scheme or parameter.
+
+**Remedy.** Move the catch-all to the end of the pattern; list each method on its own; drop a scheme other than http or https; remove a requirement on a parameter the pattern does not carry.
+
+### Http: `Router.AllowedMethods` is removed
+
+**What changed.** `Router.AllowedMethods`, which nothing in the framework read and which had drifted from the matcher, is removed; the kernel's `405` keeps its `Allow` header.
+
+**Symptom.** A call to `AllowedMethods` no longer compiles.
+
+**Remedy.** Read the `Allow` header of the kernel's `405`, or walk `Router.RouteDefinitions()` for the methods of the routes a path matches.
+
+### Http: two middleware definitions of one name agree on `Priority`
+
+**What changed.** The [pipeline builder](../http/middleware/pipeline/builder.go) refuses two definitions of one name admitted through `AllowDuplicates` whose `Priority` differs, naming the name, both positions and both priorities, where the later priority was ignored.
+
+**Symptom.** Building the pipeline fails with `middleware definitions of one name disagree on Priority`.
+
+**Remedy.** Give every definition of the name the priority the first one carried, or give the later one a name of its own.
+
+### Httpclient: `Headers` refuses the headers the transport writes
+
+**What changed.** [`Headers`](../httpclient/http_client_config.go) refuses `Host`, `Content-Length`, `Transfer-Encoding` and `Trailer`, naming the header, since net/http writes them from the request itself and drops a value set in the header map.
+
+**Symptom.** A request built with one of them fails with `the header is written by the transport, which drops the value given`.
+
+**Remedy.** Drop the header; set the host on the request's URL and let the transport write the length and the encoding.
+
+### Openapi: a descriptor the generator refuses refuses the boot
+
+**What changed.** [`openapi.VerifyDescriptors`](../openapi/generator.go) answers the refusal `Generate` panics with, and the boot calls it in every mode when the container holds `openapi.ServiceOpenApiRegistry`: a descriptor under a name no route carries, or a request body described beside a route's request type, refuses the boot, where the first read of the document answered `500`, and every read after it.
+
+**Symptom.** The boot panics with `an openapi descriptor names a route the router does not carry` or `the openapi descriptor describes a request body beside a request type`.
+
+**Remedy.** Describe the route under the name it registers, or drop the descriptor's `RequestBody` where the route declares a `RequestType`.
+
 ### Toolchain: the fourth major requires go 1.26
 
 **What changed.** Every module of the fourth major declares `go 1.26.0` in its `go.mod`: the core module, every `integrations/**/v4` module (`aws/s3/v4` and `bunorm/{migrate,mysql,pgsql}/v4` included), the example and the cron integration's example, where the third major's core module and integrations declare `go 1.25.0` and so did the fourth major's core module and every integration but opentelemetry. The floor lets the modules require the versions that fix the advisories filed against them: `golang.org/x/net` v0.62.0, `golang.org/x/crypto` v0.59.0 and `go.opentelemetry.io/otel` v1.47.0, each of which declares go 1.26 itself.
@@ -116,7 +220,8 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Config: a name that looks like a credential marks a secret
 
-**What changed.** [`ApplicationConfig.SecretNamePatterns`](../application/application_new.go), nil being [`config.DefaultSecretNamePatterns()`](../config/secret_name.go) (`*SECRET*`, `*SECRETS*`, `*PASSWORD*`, `*PASSWORDS*`, `*PASSWD*`, `*PASSPHRASE*`, `*TOKEN*`, `*TOKENS*`, `*CREDENTIAL*`, `*CREDENTIALS*`, `*_KEY`, `*APIKEY*`, `*PRIVATE_KEY*`, `*_DSN`, `*DATABASE_URL*`), marks every environment key and parameter whose name one of them matches secret when it is registered, the mark reaching every parameter that reads it as an explicit mark does. A pattern is matched case-insensitively against the words of a name, its runs of letters of any script split at `_`, `.`, `-`, a digit and a camelCase boundary, read a second time with an acronym split before its last capital (`myAPIToken` as `MY API TOKEN`) and a lone letter glued to a digit dropped (`API_KEY_V2` as `API KEY`), a `*` standing for any number of whole words. [`Application.MarkParameterPublic`](../application/application.go)
+**What changed.** [`ApplicationConfig.SecretNamePatterns`](../application/application_new.go), nil being [`config.DefaultSecretNamePatterns()`](../config/secret_name.go) (`*SECRET*`, `*SECRETS*`, `*PASSWORD*`, `*PASSWORDS*`, `*PASSWD*`, `*PASS*`, `*PWD*`, `*PASSPHRASE*`, `*TOKEN*`, `*TOKENS*`, `*CREDENTIAL*`, `*CREDENTIALS*`, `*_KEY`, `*APIKEY*`, `*PRIVATE_KEY*`, `*PRIVATEKEY*`, `*_DSN`, `*DATABASE_URL*`), marks every environment key and parameter whose name one of them matches secret when it is registered, the mark reaching every parameter that reads it as an explicit mark does. A pattern is matched case-insensitively against the words of a name, its runs of letters of any script split at `_`, `.`, `-`, a digit and a camelCase boundary, read a second time with an acronym split before its last capital (`myAPIToken` as `MY API TOKEN`) and a lone letter glued to a digit dropped (`API_KEY_V2` as `API KEY`), a `*` standing for any number of whole words.
+[`Application.MarkParameterPublic`](../application/application.go)
 exempts a parameter and the declared key feeding it, whenever either is registered or declared, and refuses the boot when the name names no parameter and no key, [`Application.MarkParameterPublicOptional`](../application/application.go) dropping such a name without a word; an explicit mark stands. `configcontract.Configuration` gains `MarkPublic(name) bool`.
 
 **Symptom.** `debug:parameters` prints `********` for a value it printed in clear, a key id or an access key id ending in `_KEY` for example, and an `invalid environment value` refusal of such a key withholds its cause; a value reaching a service is unchanged. A malformed pattern refuses `NewApplication`, `a secret name pattern is malformed`, naming `field` and `index`. A `Configuration` of your own no longer compiles.
@@ -277,6 +382,22 @@ envelope, a session snapshot or a backplane event, is translated in one place, t
 
 **Remedy.** An application opening its pools through the bunorm `ManagerRegistry` hands `DatabaseFactory` instead of registering `NewLocker` by hand.
 
+### Bunorm mysql: a lock name carries a namespace, the schema by default
+
+**What changed.** The [`mysql` locker](../../integrations/bunorm/mysql/v4/lock.go) asks the server for `<namespace>:<name>`, folded within 64 characters, where it asked for the bare name: `LockerConfig.Namespace`, left empty the schema the lock's connection is on. A `GET_LOCK` is server-wide, so two applications on one server, each on its own schema, excluded each other under one name.
+
+**Symptom.** During a rolling upgrade a third-major process and a fourth-major one take the same lock name at once; a tool watching `IS_USED_LOCK('<name>')` sees the lock free.
+
+**Remedy.** Stop the third-major processes that take a lock before the fourth-major ones start; watch `<schema>:<name>`; lockers that must exclude each other across schemas declare the same `Namespace`.
+
+### Mailer: a reserved or repeated custom header is refused, and RequireAuthentication needs a password
+
+**What changed.** [`RenderMessage`](../mailer/message.go), and so the smtp transport, refuses a custom `Headers` entry named like a header the message's own fields write (`From`, `To`, `Cc`, `Bcc`, `Reply-To`, `Subject`, `Date`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`), where it dropped it, and a header set under two spellings, where both were written; it refuses an address that is not a bare addr-spec, as the manager did. [`SmtpConfig.RequireAuthentication`](../mailer/smtp_transport.go) is refused at construction without a `Password`, as without a `Username`.
+
+**Symptom.** `mailer message header is written from the message's own fields and cannot be set in Headers`, or `mailer message header is set under two spellings`, naming the header.
+
+**Remedy.** Set the value through the message's own field (`Subject`, `ReplyTo`, `Cc`…) and drop the entry from `Headers`; keep one spelling of each custom header; hand the smtp password, or drop `RequireAuthentication` where the relay takes none.
+
 ### Mailer: the log transport takes a configuration struct and never drops a message
 
 **What changed.** [`NewLogTransport`](../mailer/log_transport.go) takes a `LogTransportConfig` whose `Logger` is the runtime's logger when left out and the emergency logger when the runtime has none either; a typed-nil `Logger` panics at construction naming `LogTransportConfig.Logger`, and `Send` refuses a nil runtime.
@@ -425,11 +546,11 @@ value is not assignable to the registered service type", the type being the conc
 
 ### Outbox: the payload is a LONGBLOB on MySQL, and the claim is indexed
 
-**What changed.** [`Store.EnsureSchema`](../../integrations/outbox/v4/store.go) executes [`Store.SchemaStatements()`](../../integrations/outbox/v4/store_schema.go), which create the `payload` column as `LONGBLOB` on MySQL, where bun gave it `BLOB`, which holds at most 64 KiB, and the index `<table>_claim` on `(transport, status, available_at)` the claim reads. A table that already exists keeps its columns, and gains the index at the next `EnsureSchema` when it lacks it, on either dialect: on MySQL when `information_schema.STATISTICS` of the current schema does not name it; replicas running `EnsureSchema` at once accept the index one of them built. On PostgreSQL the index is built without `CONCURRENTLY`, so on an existing table it blocks writes, `Enqueue` included, while it builds. The MySQL payload column is left as it is: altering it rewrites every row, so it is left to a migration.
+**What changed.** [`Store.EnsureSchema`](../../integrations/outbox/v4/store.go) executes [`Store.SchemaStatements()`](../../integrations/outbox/v4/store_schema.go), which create the `payload` column as `LONGBLOB` on MySQL, where bun gave it `BLOB`, which holds at most 64 KiB, and the index `<table>_claim` on `(transport, status, id, available_at)` the claim reads. A table that already exists keeps its columns, and gains the index at the next `EnsureSchema` when it lacks it, on either dialect: on MySQL when `information_schema.STATISTICS` of the current schema does not name it; replicas running `EnsureSchema` at once accept the index one of them built. On PostgreSQL the index is built without `CONCURRENTLY`, so on an existing table it blocks writes, `Enqueue` included, while it builds. The MySQL payload column is left as it is: altering it rewrites every row, so it is left to a migration.
 
-**Symptom.** None for a new table. On an existing MySQL table, an encoded message over 64 KiB is still refused by the database at enqueue.
+**Symptom.** None for a new table. On an existing MySQL table, an encoded message over 64 KiB is still refused by the database at enqueue. A table carrying an index of that name on other columns, the `(transport, status, available_at)` an earlier build of this major or a migration of the third major created, fails `EnsureSchema` with `the outbox claim index is on other columns`, under `outbox.ErrClaimIndexStale`, naming the columns found.
 
-**Remedy.** `EnsureSchema` adds the claim index. On a large PostgreSQL table build it first, without blocking writes, under the table's configured name: `CREATE INDEX CONCURRENTLY IF NOT EXISTS melody_outbox_claim ON melody_outbox (transport, status, available_at)`; `EnsureSchema` then finds it. Migrate the MySQL payload column once, in a maintenance window: `ALTER TABLE melody_outbox MODIFY COLUMN payload LONGBLOB NOT NULL`, under the table's configured name; a store that does not run `EnsureSchema` adds the index in the same statement, `, ADD INDEX melody_outbox_claim (transport, status, available_at)`. A migration that creates the table runs `SchemaStatements()` rather than a copy of the DDL.
+**Remedy.** `EnsureSchema` adds the claim index. On a large PostgreSQL table build it first, without blocking writes, under the table's configured name: `CREATE INDEX CONCURRENTLY IF NOT EXISTS melody_outbox_claim ON melody_outbox (transport, status, id, available_at)`; `EnsureSchema` then finds it. A table carrying the earlier index drops it first, `DROP INDEX CONCURRENTLY melody_outbox_claim` on PostgreSQL, `ALTER TABLE melody_outbox DROP INDEX melody_outbox_claim` on MySQL, then builds it again. Migrate the MySQL payload column once, in a maintenance window: `ALTER TABLE melody_outbox MODIFY COLUMN payload LONGBLOB NOT NULL`, under the table's configured name; a store that does not run `EnsureSchema` adds the index in the same statement, `, ADD INDEX melody_outbox_claim (transport, status, id, available_at)`. A migration that creates the table runs `SchemaStatements()` rather than a copy of the DDL.
 
 ### Outbox: RequeueDead and PruneSent make one pass, and Limit is the batch size
 
@@ -445,7 +566,7 @@ value is not assignable to the registered service type", the type being the conc
 - `security.roleHierarchyNotApplied`, in http and cli, when a firewall declares a role hierarchy no voter applies: the compiler wraps only the role voters of the framework's `AccessDecisionManager`, so a decision manager of the application's own, or one without a role voter, never saw the inherited roles.
 - `http.session.inMemoryStorage` and `cache.inMemoryBackend`, in http, when the framework installs its in-memory session storage or cache backend, the application having registered no `session.ServiceSessionStorage` or `cache.ServiceCacheBackend`.
 - `security.attributeOutsideRolePrefix`, in http and cli, for an access rule attribute no role voter judges (see the role voter's section).
-- `mailer.logTransportOutsideDevelopment`, in http and cli, when the process built a `mailer.NewLogTransport` before its boot and `MELODY_ENV` is not `dev`: the transport journals every message, a reset link included, in clear.
+- `mailer.logTransportOutsideDevelopment`, in http and cli, when the process built a `mailer.NewLogTransport` before its run, a service built at boot included, or a provider resolved later builds the first one, and `MELODY_ENV` is not `dev`: the transport journals every message, a reset link included, in clear.
 
 **Symptom.** New `WARNING` lines at boot.
 
@@ -957,7 +1078,7 @@ that names none keeping `<namespace>:outbox:relay`. `Pending.Table` names the ta
 **Symptom.** `not enough arguments in call to outbox.NewStore` and `storeInstance.Enqueue`; `undefined: outbox.TableName`; a type implementing `outbox.Repository` no longer compiles, `ClaimDueMessages` having four parameters; `cannot use ctx (variable of interface type context.Context) as containercontract.Runtime value in argument to store.EnsureSchema`. On a table owned by the application's migrations, `could not claim due outbox messages` wrapping the database's unknown-column error for `transport`. Behaviour: a row enqueued with `Transport: "x"` and no relay configured `TransportName: "x"` is never published, and the relay that names none drains only the rows that name none.
 
 **Remedy.** `outbox.NewStore(database, codec, outbox.StoreConfig{})`, `store.Enqueue(ctx, tx, message, outbox.EnqueueOptions{})`, `outbox.DefaultTableName` or `store.TableName()` for the constant; a `Repository` of your own takes `outbox.ClaimOptions` and filters on `Transport`; `store.EnsureSchema(resolver.Runtime())` in the provider that builds the store, or under any runtime the caller holds; `outbox.ModuleConfig.StoreBuiltAtBoot` builds that store inside `Boot`, so the schema is ensured under the boot runtime, its failure following `StoreBootFailure`, rather than under the first request that resolves it. Alter a table of the third major, whether `EnsureSchema` or a migration created it, before the new binary is deployed — MySQL: `ALTER TABLE melody_outbox ADD COLUMN headers TEXT NULL, ADD COLUMN transport VARCHAR(64) NULL;`, PostgreSQL: `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL;` — and, with two
-relays, index `(transport, status, available_at)`. Configure one relay per transport name. Stop every v3 relay on the table before a producer enqueues with `Transport` or `Headers`: a v3 relay claims the rows of every transport name, publishes them through its own transport and drops their headers.
+relays, index `melody_outbox_claim (transport, status, id, available_at)`. Configure one relay per transport name. Stop every v3 relay on the table before a producer enqueues with `Transport` or `Headers`: a v3 relay claims the rows of every transport name, publishes them through its own transport and drops their headers.
 
 ### Messagebus, amqp: envelope headers cross the broker
 
@@ -1313,7 +1434,7 @@ build them.
 
 ### Wiring: a constructor receives the resolution's context, and a process service keeps no request
 
-**What changed.** The generator hands a `context.Context` argument the context of the resolution that builds the service and a `containercontract.Runtime` argument its runtime, where it generated a lookup of a service of that type that failed at the first resolution. It refuses, for a constructor not declared `//melody:scoped`, an argument of a request value (`httpcontract.Request`, `RequestContext`, `Response`, `sessioncontract.Session`, `securitycontract.Token`, `containercontract.Scope`) and a returned struct of the scanned packages that keeps a `context.Context`, a `context.CancelFunc` or a `containercontract.Runtime` in a field while the constructor takes the resolution's context or runtime. `//melody:keeps-context` is the door of the second refusal; a pointer to a context is refused.
+**What changed.** The generator hands a `context.Context` argument the context of the resolution that builds the service and a `containercontract.Runtime` argument its runtime, where it generated a lookup of a service of that type that failed at the first resolution. It refuses, for a constructor not declared `//melody:scoped`, an argument of a request value (`httpcontract.Request`, `RequestContext`, `Response`, `sessioncontract.Session`, `securitycontract.Token`, `containercontract.Scope`) or of a phase value the application reserves (`*http.RequestContext`, `*security.SecurityContext`, `*application.ProcessContext`, `applicationcontract.ProcessContext`) and a returned struct of the scanned packages that keeps a `context.Context`, a `context.CancelFunc` or a `containercontract.Runtime` in a field while the constructor takes the resolution's context or runtime. `//melody:keeps-context` is the door of the second refusal; a pointer to a context is refused.
 
 **Symptom.** `melody:wiring:generate` fails with `a process service cannot be built from a value of one request` or `a process service that takes its resolution cannot keep a context`, naming the constructor, the argument or field, the file and the line.
 

@@ -264,7 +264,9 @@ else
     redis.call("pexpire", KEYS[1], ARGV[2])
 end
 local account = redis.call("hget", KEYS[1], "account")
-if account then
+if account and redis.call("zscore", ARGV[5] .. account, ARGV[3]) == false then
+    enterIndex(ARGV[5] .. account, account, ARGV[3], ARGV[6])
+elseif account then
     followIndexExpiry(ARGV[5] .. account, account, ARGV[6], previous, redis.call("pttl", KEYS[1]))
 elseif ARGV[4] ~= "" then
     redis.call("hset", KEYS[1], "account", ARGV[4])

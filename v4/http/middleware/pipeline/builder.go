@@ -244,6 +244,7 @@ func (instance *Builder) selectDefinitions(
                 position:        position,
                 count:           1,
                 allowDuplicates: definition.AllowDuplicates,
+                priority:        definition.Priority,
             }
             selected = append(selected, definition)
             continue
@@ -265,6 +266,7 @@ func (instance *Builder) selectDefinitions(
             selected[admitted.selectedIndex] = definition
             admitted.position = position
             admitted.allowDuplicates = false
+            admitted.priority = definition.Priority
             continue
         }
 
@@ -277,6 +279,21 @@ func (instance *Builder) selectDefinitions(
                     "earlierAllowDuplicates": admitted.allowDuplicates,
                     "laterPosition":          position,
                     "laterAllowDuplicates":   definition.AllowDuplicates,
+                },
+                nil,
+            )
+        }
+
+        /* the duplicates of a name share one place in the order, so a second priority would be ignored */
+        if true == definition.AllowDuplicates && admitted.priority != definition.Priority {
+            return nil, exception.NewError(
+                "middleware definitions of one name disagree on Priority",
+                exceptioncontract.Context{
+                    "middlewareName":  definition.Name,
+                    "earlierPosition": admitted.position,
+                    "earlierPriority": admitted.priority,
+                    "laterPosition":   position,
+                    "laterPriority":   definition.Priority,
                 },
                 nil,
             )
@@ -304,6 +321,7 @@ type admittedName struct {
     position        int
     count           int
     allowDuplicates bool
+    priority        int
 }
 
 func isEnabledForEnvironment(definition *HttpMiddlewareDefinition, environment string) bool {

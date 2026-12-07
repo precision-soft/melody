@@ -638,7 +638,7 @@ func checkPasswordThroughUserService(runtimeInstance melodycontainercontract.Run
 }
 
 const (
-    secondFactorTestSecret       = "JBSWY3DPEHPK3PXP"
+    secondFactorTestSecret       = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
     secondFactorTestRecoveryCode = "recovery-code-one"
     secondFactorTestAllowance    = 3
 )

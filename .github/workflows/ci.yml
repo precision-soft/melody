@@ -31,7 +31,10 @@ jobs:
                     GOFLAGS: ${{ matrix.tags != '' && format('-tags={0}', matrix.tags) || '' }}
                 run: |
                     set -euo pipefail
-                    for module_directory in $(go list -m -f '{{.Dir}}' | sort); do
+                    # assigned first: a failing go list inside the for list would leave the loop empty and green
+                    module_directory_list="$(go list -m -f '{{.Dir}}' | sort)"
+                    test -n "${module_directory_list}"
+                    for module_directory in ${module_directory_list}; do
                         echo "=== ${module_directory} (tags: '${{ matrix.tags }}') ==="
                         (cd "${module_directory}" && go vet ./... && go test ./...)
                     done

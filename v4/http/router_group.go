@@ -50,9 +50,11 @@ func (instance *RouteGroup) Handle(pattern string, handler httpcontract.Handler,
     }
 
     requirements := copyGroupMap(options.Requirements)
+    groupedParameterNames := routeParameterNames(splitPath(groupedPattern))
 
     for key, value := range instance.requirements {
-        if "" == key {
+        /* a group's requirement constrains the routes that carry its parameter; an empty key goes on to be refused */
+        if _, carried := groupedParameterNames[key]; false == carried && "" != key {
             continue
         }
 

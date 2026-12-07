@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `lock.go`: **Behavioural change**: `LockerConfig.Namespace` is put before every lock name the server is asked for, `<namespace>:<name>` folded within MySQL's 64 characters, and left empty is the schema the lock's connection is on, read at its first acquire, so two applications on one server, each on its own schema, no longer exclude each other under one name, as `GET_LOCK` is server-wide; lockers that must exclude each other across schemas declare the same `Namespace`.
 - `provider_config.go`, `provider.go`: **Behavioural change**: the TLS session is judged again after `PostBuildHook`: a hook that leaves the connection without one, or with `AllowFallbackToPlaintext`, a nil `TLS` read through the driver's resolution of its `TLSConfig` name, or with a session checking no certificate (`InsecureSkipVerify` or `skip-verify` with neither `VerifyPeerCertificate` nor `VerifyConnection`), while `Insecure` is not set fails the open with the new `ErrPostBuildHookDroppedTls`; `Insecure` is the door of a plaintext connection.
 - `provider.go`, `mysql_error.go`: `Provider.IsConnectionFailure`, the read/write splitter's reading of `ErrInvalidConn`, the driver's answer on a connection it found broken mid-query, as a connection failure.
 - `module.go`, `database_source.go`: `ModuleConfig.DatabaseFactory`, resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens; with `Locker` set exactly one of `Database` and `DatabaseFactory` is required, both refused naming `ModuleConfig.DatabaseFactory`.
@@ -15,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `provider_config.go`: `ProviderConfig`, the one struct a provider is built from, `Pool`, `Timeout`, `Retry`, `PostBuildHook`, `Insecure` and `TlsConfig`, its zero value the default.
 - `lock.go`: `LockerConfig`, the one struct a locker is built from, `ReleaseTimeout` 5s when left out, at least 1ms, unlimited refused; `ModuleConfig.Locker` hands it from the module.
+- `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
 
 ### Changed
 

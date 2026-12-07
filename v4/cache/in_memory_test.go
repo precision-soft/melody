@@ -555,6 +555,26 @@ func TestInMemoryBackend_Decrement_MinInt64Delta_ReturnsError(t *testing.T) {
     }
 }
 
+func TestInMemoryBackend_CounterRefusalsQuoteALongKeyCut(t *testing.T) {
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
+    defer backend.CloseWithContext(context.Background())
+
+    longKey := strings.Repeat("k", 900)
+    if err := backend.Set(testRuntime(), longKey, []byte("not a number"), bound.UnlimitedDuration(), cachecontract.SetOptions{}); nil != err {
+        t.Fatalf("set: %v", err)
+    }
+
+    _, decrementErr := backend.Decrement(testRuntime(), longKey, math.MinInt64, cachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()})
+    _, incrementErr := backend.Increment(testRuntime(), longKey, 1, cachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()})
+
+    for name, refusal := range map[string]error{"decrement": decrementErr, "increment": incrementErr} {
+        quoted, _ := exception.LogContext(refusal, exception.LogContextOptions{})["key"].(string)
+        if nil == refusal || false == strings.HasSuffix(quoted, "...(truncated)") || 200 < len(quoted) {
+            t.Fatalf("%s: expected the key quoted cut, got %q (%v)", name, quoted, refusal)
+        }
+    }
+}
+
 func TestInMemoryBackend_IncrementPreservesExistingTtl(t *testing.T) {
     start := time.Unix(10, 0)
     clockInstance := &cacheTestClock{now: start}

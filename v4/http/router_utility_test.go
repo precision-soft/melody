@@ -228,6 +228,31 @@ func TestDetectSchemeWithForwardedHeadersPolicy_UsesForwardedProtoWhenTrustedPro
     }
 }
 
+func TestDetectSchemeWithForwardedHeadersPolicy_AForwardedSchemeOtherThanHttpOrHttpsReadsAsHttp(t *testing.T) {
+    for _, forwardedProto := range []string{"javascript", "ftp", strings.Repeat("x", 4096), " HTTPS "} {
+        netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
+        netRequest.RemoteAddr = "10.1.2.3:4567"
+        netRequest.Header.Set("X-Forwarded-Proto", forwardedProto)
+
+        scheme := detectSchemeWithForwardedHeadersPolicy(
+            netRequest,
+            httpcontract.ForwardedHeadersPolicy{
+                TrustForwardedHeaders: true,
+                TrustedProxyList:      []string{"10.0.0.0/8"},
+            },
+        )
+
+        expected := "http"
+        if " HTTPS " == forwardedProto {
+            expected = "https"
+        }
+
+        if expected != scheme {
+            t.Fatalf("expected %q for the forwarded scheme %q, got %q", expected, forwardedProto, scheme)
+        }
+    }
+}
+
 func TestDetectSchemeWithForwardedHeadersPolicy_TlsWinsOverForwarded(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
     netRequest.RemoteAddr = "10.1.2.3:4567"
@@ -3085,6 +3110,38 @@ func writeResponseRecorded(
     return response, recordingLogger
 }
 
+func TestWriteResponse_AFailedSaveFreesTheReservedPlaceUnderTheSameBudgetAndReleasesIt(t *testing.T) {
+    sessionScope := container.NewContainer(container.ContainerConfig{}).NewScope()
+    sessionRuntime := runtime.NewRequest(context.Background(), sessionScope)
+    realManager := session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
+
+    storedSession, newErr := realManager.NewSession(sessionRuntime)
+    if nil != newErr {
+        t.Fatalf("new session: %v", newErr)
+    }
+
+    storedSession.Set("account", "a")
+    if saveErr := realManager.SaveSession(sessionRuntime, storedSession); nil != saveErr {
+        t.Fatalf("save session: %v", saveErr)
+    }
+
+    rotatedSession, rotateErr := realManager.RegenerateSession(sessionRuntime, storedSession)
+    if nil != rotateErr || false == session.HoldsReservedPlace(rotatedSession) {
+        t.Fatalf("expected a rotated session holding a reserved place, got %v", rotateErr)
+    }
+
+    sessionManager := &stubSessionManager{saveErr: errors.New("session id is invalid in save session"), storageTimeout: bound.Of(time.Minute)}
+    writeResponseRecorded(t, sessionManager, rotatedSession, httptest.NewRecorder())
+
+    if 1 != sessionManager.deleteCalled || sessionManager.saveContext != sessionManager.deleteContext {
+        t.Fatalf("expected the delete under the save's context, got %d deletes", sessionManager.deleteCalled)
+    }
+
+    if nil == sessionManager.saveContext.Err() {
+        t.Fatalf("expected the persistence context released once the response was written")
+    }
+}
+
 func TestWriteResponse_ASaveRefusedForAReasonThatIsNoOutageAnswers500WithoutRetryAfter(t *testing.T) {
     writer := httptest.NewRecorder()
     _, recordingLogger := writeResponseRecorded(t, &stubSessionManager{saveErr: errors.New("session id is invalid in save session")}, &stubSession{id: "session-1", isModified: true}, writer)
@@ -3682,6 +3739,53 @@ func TestWriteResponse_ARotationTheDiscardedResponseCannotAdvertiseFreesThePlace
     writer.WriteHeader(nethttp.StatusOK)
 
     writeResponse(sessionRuntime(), sessionRequest, writer, EmptyResponse(nethttp.StatusOK), manager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{Path: "/"}, 0, nil)
+
+    requireVisitorAdmitted(t, manager)
+}
+
+type saveFailingSessionStorage struct {
+    *session.InMemoryStorage
+    failSave bool
+}
+
+func (instance *saveFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+    if true == instance.failSave {
+        return errors.New("save refused")
+    }
+
+    return instance.InMemoryStorage.Save(runtimeInstance, sessionId, data, ttl)
+}
+
+func TestWriteResponse_ARotationWhoseSaveFailsFreesThePlaceReservedForIt(t *testing.T) {
+    storage := &saveFailingSessionStorage{InMemoryStorage: session.NewInMemoryStorage(session.InMemoryStorageConfig{MaxSessions: bound.Of(1)})}
+    manager := session.NewManager(storage, session.ManagerConfig{OwnsStorage: true})
+
+    stored, newErr := manager.NewSession(sessionRuntime())
+    if nil != newErr {
+        t.Fatalf("unexpected new session error: %v", newErr)
+    }
+
+    stored.Set("user", "signed-in")
+    if saveErr := manager.SaveSession(sessionRuntime(), stored); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    rotated, rotateErr := manager.RegenerateSession(sessionRuntime(), stored)
+    if nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    sessionRequest := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/login", nil), nil, RequestConfig{})
+    sessionRequest.Attributes().Set(requestAttributeSession, rotated)
+
+    storage.failSave = true
+    recorder := httptest.NewRecorder()
+    writeResponse(sessionRuntime(), sessionRequest, recorder, EmptyResponse(nethttp.StatusOK), manager, httpcontract.ForwardedHeadersPolicy{}, httpcontract.SessionCookiePolicy{Path: "/"}, 0, nil)
+    storage.failSave = false
+
+    if nethttp.StatusInternalServerError != recorder.Code {
+        t.Fatalf("expected the failed save answered 500, got %d", recorder.Code)
+    }
 
     requireVisitorAdmitted(t, manager)
 }

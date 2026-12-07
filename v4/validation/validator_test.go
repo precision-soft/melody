@@ -3615,3 +3615,62 @@ func TestValidatorVerifyType_AgreesWithValidate(t *testing.T) {
         })
     }
 }
+
+type zeroValueValidatorProbe struct {
+    Email string `validate:"email"`
+    Code  string `validate:"probeCode"`
+}
+
+type probeCodeConstraint struct{}
+
+func (instance *probeCodeConstraint) Validate(validationContext validationcontract.ValidationContext, value any) validationcontract.ValidationError {
+    if "ok" == value {
+        return nil
+    }
+
+    return NewValidationError(validationContext.Field, "code refused", "probeCode", nil)
+}
+
+func TestValidator_AZeroValueRegistersAndValidatesWithTheFrameworksConstraints(t *testing.T) {
+    var validator Validator
+
+    validator.RegisterConstraint("probeCode", &probeCodeConstraint{})
+
+    if validationErr := validator.Validate(testValidationRuntime(), zeroValueValidatorProbe{Email: "a@example.com", Code: "ok"}, ValidateOptions{}); nil != validationErr {
+        t.Fatalf("expected a valid value admitted, got %v", validationErr)
+    }
+
+    if validationErr := validator.Validate(testValidationRuntime(), zeroValueValidatorProbe{Email: "not an email", Code: "no"}, ValidateOptions{}); nil == validationErr {
+        t.Fatalf("expected the framework's email and the registered constraint enforced")
+    }
+}
+
+func TestValidator_AZeroValueRefusesAFrameworkNameAndStaysUsable(t *testing.T) {
+    var validator Validator
+
+    recoveredValue := func() (recoveredValue any) {
+        defer func() { recoveredValue = recover() }()
+
+        validator.RegisterConstraint(ConstraintEmail, &Email{})
+
+        return nil
+    }()
+
+    if recoveredErr, isError := recoveredValue.(error); false == isError || "constraint already registered" != recoveredErr.Error() {
+        t.Fatalf("expected the framework's email refused as already registered, got %v", recoveredValue)
+    }
+
+    validated := make(chan error, 1)
+    go func() {
+        validated <- validator.Validate(testValidationRuntime(), zeroValueValidatorProbe{Email: "a@example.com", Code: "ok"}, ValidateOptions{})
+    }()
+
+    select {
+    case validationErr := <-validated:
+        if nil == validationErr {
+            t.Fatalf("expected the unknown probeCode rule refused")
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatalf("expected the registry usable after the refusal, the validation is blocked")
+    }
+}

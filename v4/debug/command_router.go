@@ -5,7 +5,6 @@ import (
     "fmt"
     "sort"
     "strings"
-    "time"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
@@ -16,12 +15,15 @@ import (
 type RouterCommand struct {
 }
 
+/* RouterCommandName is the name the command registers under */
+const RouterCommandName = "debug:router"
+
 func (instance *RouterCommand) Name() string {
-    return "debug:router"
+    return RouterCommandName
 }
 
 func (instance *RouterCommand) Description() string {
-    return "List all registered HTTP routes"
+    return "list all registered HTTP routes"
 }
 
 func (instance *RouterCommand) Flags() []clicontract.Flag {
@@ -32,7 +34,8 @@ func (instance *RouterCommand) Run(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    startedAt := time.Now()
+    commandClock := clockOfRuntime(runtimeInstance)
+    startedAt := commandClock.Now()
 
     option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
     if nil != normalizeOptionErr {
@@ -121,7 +124,16 @@ func (instance *RouterCommand) Run(
     total := len(items)
     windowed, windowItemsErr := output.WindowItems(items, option.Limit, option.Offset)
     if nil != windowItemsErr {
-        return windowItemsErr
+        envelope.SetError(
+            "debug.optionRefused",
+            "the list window cannot be applied",
+            output.ErrorConfig{
+                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
+            },
+        )
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
+
+        return output.Render(commandContext.Writer, envelope, option)
     }
 
     items = windowed
@@ -190,7 +202,7 @@ func (instance *RouterCommand) Run(
         )
     }
 
-    envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+    envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
     return output.Render(commandContext.Writer, envelope, option)
 }

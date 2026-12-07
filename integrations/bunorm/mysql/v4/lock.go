@@ -22,6 +22,9 @@ import (
 type LockerConfig struct {
     /* ReleaseTimeout bounds the locker's own round trips, each on a context of its own: the release, the orphan release of a failed acquire, the refresh probe and the liveness ping. 5s by default, at least 1ms, unlimited refused, since a release that never ends holds the pinned connection and the lock with it. A release handed a runtime whose context carries an earlier deadline, still ahead, ends at that one, and a release that fails gives the session up, which frees the lock. */
     ReleaseTimeout bound.Duration
+
+    /* Namespace is put before every lock name the server is asked for, since a MySQL user-level lock is server-wide and two applications on one server, each on its own schema, would otherwise exclude each other under one name. Left empty, the schema the lock's connection is on, read at its first acquire; lockers that must exclude each other across schemas declare the same Namespace. */
+    Namespace string
 }
 
 var lockerReleaseTimeoutRule = bound.Rule[time.Duration]{
@@ -33,9 +36,9 @@ var lockerReleaseTimeoutRule = bound.Rule[time.Duration]{
 /* MySQL refuses a user-level lock name longer than 64 characters, so a longer name is folded by boundedLockName */
 const mysqlLockNameMaxLength = 64
 
-/* NewLocker returns a lockcontract.Locker backed by MySQL user-level locks; a session lock is no lease, so it does not answer SharedLeaseLocker; a nil database and a ReleaseTimeout outside its rule panic, the latter naming the field. */
+/* NewLocker returns a lockcontract.Locker backed by MySQL user-level locks, each asked for as <namespace>:<name>; a session lock is no lease, so it does not answer SharedLeaseLocker; a nil database and a ReleaseTimeout outside its rule panic, the latter naming the field. */
 func NewLocker(database *bun.DB, config LockerConfig) *Locker {
-    return newLocker(database, mustResolveLockerReleaseTimeout(config))
+    return newLocker(database, mustResolveLockerReleaseTimeout(config), config.Namespace)
 }
 
 func mustResolveLockerReleaseTimeout(config LockerConfig) time.Duration {
@@ -47,7 +50,7 @@ func mustResolveLockerReleaseTimeout(config LockerConfig) time.Duration {
     return releaseTimeout.Value
 }
 
-func newLocker(database *bun.DB, releaseTimeout time.Duration) *Locker {
+func newLocker(database *bun.DB, releaseTimeout time.Duration, namespace string) *Locker {
     if nil == database {
         exception.Panic(exception.NewError("mysql lock database is nil", nil, nil))
     }
@@ -55,32 +58,49 @@ func newLocker(database *bun.DB, releaseTimeout time.Duration) *Locker {
     return &Locker{
         source:         &databaseSource{database: database},
         releaseTimeout: releaseTimeout,
+        namespace:      namespace,
     }
 }
 
-func newLockerFromFactory(databaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error), releaseTimeout time.Duration) *Locker {
+func newLockerFromFactory(databaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error), releaseTimeout time.Duration, namespace string) *Locker {
     return &Locker{
         source:         &databaseSource{databaseFactory: databaseFactory},
         releaseTimeout: releaseTimeout,
+        namespace:      namespace,
     }
 }
 
 type Locker struct {
     source         *databaseSource
     releaseTimeout time.Duration
+    namespace      string
 }
 
 /* CreateLock answers a session lock, which holds until its connection drops and has no lease, so the options are ignored and every state of their ttl, unlimited included, is admitted: it answers no error. */
 func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &mysqlLock{
+    lock := &mysqlLock{
         source:         instance.source,
         name:           name,
-        lockName:       boundedLockName(name),
         releaseTimeout: instance.releaseTimeout,
-    }, nil
+    }
+
+    if "" != instance.namespace {
+        lock.lockName = namespacedLockName(instance.namespace, name)
+    }
+
+    return lock, nil
 }
 
-/* mysqlLock carries the name the caller gave and the folded form the server was asked for, and every error context names both. */
+/* namespacedLockName is the name the server is asked for, <namespace>:<name> folded by boundedLockName; a connection on no schema leaves the name alone */
+func namespacedLockName(namespace string, name string) string {
+    if "" == namespace {
+        return boundedLockName(name)
+    }
+
+    return boundedLockName(namespace + ":" + name)
+}
+
+/* mysqlLock carries the name the caller gave and the folded, namespaced form the server is asked for, read at the first acquire when the namespace is the connection's schema, and every error context names both. */
 type mysqlLock struct {
     source         *databaseSource
     name           string
@@ -114,6 +134,16 @@ func (instance *mysqlLock) Acquire(runtimeInstance containercontract.Runtime) (b
     connection, connectionErr := database.DB.Conn(runtimeInstance.Context())
     if nil != connectionErr {
         return false, exception.NewError("mysql lock connection failed", map[string]any{"name": instance.name, "lockName": instance.lockName}, connectionErr)
+    }
+
+    if "" == instance.lockName {
+        var schema sql.NullString
+        if schemaErr := connection.QueryRowContext(runtimeInstance.Context(), "SELECT DATABASE()").Scan(&schema); nil != schemaErr {
+            connection.Close()
+            return false, exception.NewError("mysql lock could not read the schema it is namespaced by", map[string]any{"name": instance.name}, schemaErr)
+        }
+
+        instance.lockName = namespacedLockName(schema.String, instance.name)
     }
 
     var acquired sql.NullInt64

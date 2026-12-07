@@ -8,6 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     "github.com/precision-soft/melody/v4/serializer"
 )
@@ -59,7 +60,10 @@ func NormalizeResultToResponse(
 
     bytesValue, ok := value.([]byte)
     if true == ok {
-        return NewResponse(nethttp.StatusOK, bytesValue), nil
+        response := NewResponse(nethttp.StatusOK, bytesValue)
+        response.headers.Set("Content-Type", ContentTypeOctetStream)
+
+        return response, nil
     }
 
     if nil != runtimeInstance {
@@ -87,7 +91,7 @@ func NormalizeResultToResponse(
                             err,
                             exception.LogContextOptions{
                                 Extra: exceptioncontract.Context{
-                                    "acceptHeader": acceptHeader,
+                                    "acceptHeader": internal.BoundDiagnosticText(acceptHeader),
                                 },
                             },
                         ),
@@ -102,9 +106,6 @@ func NormalizeResultToResponse(
                 }
 
                 response := NewResponse(nethttp.StatusOK, serializedBytes)
-                if nil == response.headers {
-                    response.headers = make(nethttp.Header)
-                }
                 response.headers.Set("Content-Type", serializerInstance.ContentType())
 
                 return response, nil
@@ -121,9 +122,6 @@ func NormalizeResultToResponse(
             }
 
             response := NewResponse(nethttp.StatusOK, serializedBytes)
-            if nil == response.headers {
-                response.headers = make(nethttp.Header)
-            }
             response.headers.Set("Content-Type", serializerInstance.ContentType())
 
             return response, nil

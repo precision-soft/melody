@@ -3,6 +3,7 @@ package encrypt
 import (
     "context"
     "database/sql"
+    "encoding/hex"
     "encoding/json"
     "fmt"
     "os"
@@ -183,6 +184,54 @@ func TestEncryptedString_ScanStillPassesGenuinePlaintextThrough(t *testing.T) {
     }
 }
 
+func TestEncryptedColumn_ScanReadsASealAPostgresTextColumnKeepsInItsByteaHexForm(t *testing.T) {
+    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}})))
+    installCipher(t, crmCipherReference{}.CipherName(), NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}})))
+
+    encryptedString := EncryptedString("personal data")
+    deterministicString := EncryptedDeterministicString("personal data")
+    encryptedStringFor := EncryptedStringFor[crmCipherReference]("personal data")
+    deterministicStringFor := EncryptedDeterministicStringFor[crmCipherReference]("personal data")
+
+    for name, column := range map[string]struct {
+        value func() (any, error)
+        scan  func(any) error
+        read  func() string
+    }{
+        "EncryptedString":                 {value: func() (any, error) { return encryptedString.Value() }, scan: encryptedString.Scan, read: func() string { return string(encryptedString) }},
+        "EncryptedDeterministicString":    {value: func() (any, error) { return deterministicString.Value() }, scan: deterministicString.Scan, read: func() string { return string(deterministicString) }},
+        "EncryptedStringFor":              {value: func() (any, error) { return encryptedStringFor.Value() }, scan: encryptedStringFor.Scan, read: func() string { return string(encryptedStringFor) }},
+        "EncryptedDeterministicStringFor": {value: func() (any, error) { return deterministicStringFor.Value() }, scan: deterministicStringFor.Scan, read: func() string { return string(deterministicStringFor) }},
+    } {
+        stored, valueErr := column.value()
+        if nil != valueErr {
+            t.Fatalf("%s: value: %v", name, valueErr)
+        }
+
+        textForm := `\x` + hex.EncodeToString(stored.([]byte))
+
+        for _, source := range []any{textForm, []byte(textForm), textForm + "    "} {
+            if scanErr := column.scan(source); nil != scanErr {
+                t.Fatalf("%s: scan of the bytea hex form %T: %v", name, source, scanErr)
+            }
+
+            if "personal data" != column.read() {
+                t.Fatalf("%s: expected the plaintext back from the bytea hex form, got %q", name, column.read())
+            }
+        }
+    }
+
+    var damaged EncryptedString
+    if scanErr := damaged.Scan(byteaHexSealPrefix + "zz"); nil == scanErr {
+        t.Fatalf("expected a bytea hex seal that does not decode to be refused, got %q", string(damaged))
+    }
+
+    var plaintext EncryptedString
+    if scanErr := plaintext.Scan(`\x41`); nil != scanErr || `\x41` != string(plaintext) {
+        t.Fatalf("expected a hex-looking plaintext without the marker to pass through, got %q, %v", string(plaintext), scanErr)
+    }
+}
+
 type secretRecord struct {
     bun.BaseModel `bun:"table:secret_record"`
 
@@ -235,6 +284,74 @@ func TestBunormEncryption_CiphertextAtRest(t *testing.T) {
     }
     if false == strings.HasPrefix(rawSecret, "<ENC>\x00gcm1\x00") {
         t.Fatalf("expected the encryption marker (with nul glue bytes intact) at rest, got %q", rawSecret)
+    }
+}
+
+type textColumnRecord struct {
+    bun.BaseModel `bun:"table:melody_encrypt_text_column_probe"`
+
+    Id                   int64                        `bun:"id,pk"`
+    RandomText           EncryptedString              `bun:"random_text,type:text"`
+    DeterministicVarchar EncryptedDeterministicString `bun:"deterministic_varchar,type:varchar(1024)"`
+    DeterministicText    EncryptedDeterministicString `bun:"deterministic_text,type:text"`
+}
+
+func TestBunormEncryption_OnMySql_RoundTripsThroughATextColumnAndLooksUpAVarcharAndATextOne(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping bunorm encryption integration test")
+    }
+
+    ctx := context.Background()
+
+    sqlDb, openErr := sql.Open("mysql", dsn)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer sqlDb.Close()
+
+    database := bun.NewDB(sqlDb, mysqldialect.New())
+
+    _, _ = database.ExecContext(ctx, "DROP TABLE IF EXISTS melody_encrypt_text_column_probe")
+    /* a defer, not a t.Cleanup: the cleanup would run after the deferred Close and drop nothing */
+    defer func() { _, _ = database.ExecContext(context.Background(), "DROP TABLE IF EXISTS melody_encrypt_text_column_probe") }()
+    if _, createErr := database.NewCreateTable().Model((*textColumnRecord)(nil)).Exec(ctx); nil != createErr {
+        t.Fatalf("create the probe table: %v", createErr)
+    }
+
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    installCipher(t, defaultCipherName, cipher)
+
+    for index, plaintext := range []string{"alice@example.com", "o'neil", "ünïcödé ✓", "alice@example.com"} {
+        record := &textColumnRecord{Id: int64(index + 1), RandomText: EncryptedString(plaintext), DeterministicVarchar: EncryptedDeterministicString(plaintext), DeterministicText: EncryptedDeterministicString(plaintext)}
+        if _, insertErr := database.NewInsert().Model(record).Exec(ctx); nil != insertErr {
+            t.Fatalf("insert %q: %v", plaintext, insertErr)
+        }
+
+        loaded := new(textColumnRecord)
+        if selectErr := database.NewSelect().Model(loaded).Where("id = ?", record.Id).Scan(ctx); nil != selectErr {
+            t.Fatalf("select %q: %v", plaintext, selectErr)
+        }
+
+        if plaintext != string(loaded.RandomText) || plaintext != string(loaded.DeterministicVarchar) || plaintext != string(loaded.DeterministicText) {
+            t.Fatalf("expected %q back from every column, got %q, %q, %q", plaintext, loaded.RandomText, loaded.DeterministicVarchar, loaded.DeterministicText)
+        }
+    }
+
+    candidates, candidatesErr := cipher.CiphertextCandidates("alice@example.com")
+    if nil != candidatesErr {
+        t.Fatalf("candidates: %v", candidatesErr)
+    }
+
+    for _, column := range []string{"deterministic_varchar", "deterministic_text"} {
+        var matches []textColumnRecord
+        if lookupErr := database.NewSelect().Model(&matches).Where("? IN (?)", bun.Ident(column), bun.In(candidates)).Order("id").Scan(ctx); nil != lookupErr {
+            t.Fatalf("%s: deterministic lookup: %v", column, lookupErr)
+        }
+
+        if 2 != len(matches) || 1 != matches[0].Id || 4 != matches[1].Id {
+            t.Fatalf("%s: expected the deterministic lookup to find rows 1 and 4, got %d rows", column, len(matches))
+        }
     }
 }
 

@@ -329,9 +329,9 @@ func (instance *deadLetterReplay) selected(delivery amqp091.Delivery) bool {
         return true
     }
 
-    messageType, isString := delivery.Headers[HeaderMessageType].(string)
+    messageType := messageTypeHeader(delivery.Headers)
 
-    return true == isString && true == slices.Contains(instance.options.MessageTypes, messageType)
+    return "" != messageType && true == slices.Contains(instance.options.MessageTypes, messageType)
 }
 
 func (instance *deadLetterReplay) hold(delivery amqp091.Delivery) {

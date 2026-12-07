@@ -53,8 +53,9 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewExactRule(metricsPath, melodyaccesscontrol.RuleConfig{
             Attributes: []string{instance.metricsAccessAttribute()},
         }),
+        /* the document lists every path, the internal and admin ones among them */
         melodyaccesscontrol.NewExactRule("/openapi.json", melodyaccesscontrol.RuleConfig{
-            Attributes: []string{melodysecuritycontract.AttributePublicAccess},
+            Attributes: []string{entity.RoleAdmin},
         }),
         /* not public: each call holds the distributed lock and spends the bucket's request budget */
         melodyaccesscontrol.NewRegexRule("^/platform/check", melodyaccesscontrol.RuleConfig{
@@ -107,8 +108,9 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewSegmentPrefixRule(route.CurrenciesPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
+        /* each reading carries the product count, which the catalogue shows from the editor up */
         melodyaccesscontrol.NewSegmentPrefixRule(route.ReportsPrefix, melodyaccesscontrol.RuleConfig{
-            Attributes: []string{entity.RoleUser},
+            Attributes: []string{entity.RoleEditor},
         }),
         melodyaccesscontrol.NewSegmentPrefixRule(route.UsersPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleAdmin},

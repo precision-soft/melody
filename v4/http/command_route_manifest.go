@@ -20,8 +20,11 @@ func NewRouteManifestCommand() *RouteManifestCommand {
 type RouteManifestCommand struct {
 }
 
+/* RouteManifestCommandName is the name the command registers under */
+const RouteManifestCommandName = "melody:routes:manifest"
+
 func (instance *RouteManifestCommand) Name() string {
-    return "melody:routes:manifest"
+    return RouteManifestCommandName
 }
 
 func (instance *RouteManifestCommand) Description() string {

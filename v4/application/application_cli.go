@@ -253,7 +253,13 @@ func (instance *Application) runCli() error {
         rootCli.Register(command, runtimeInstance)
     }
 
-    normalizedArguments := cli.NormalizeVerbosityArguments(os.Args)
+    /* the host's arguments are stripped here, os.Args already was in Run */
+    dispatchedArguments := os.Args
+    if nil != instance.applicationConfig.Arguments {
+        dispatchedArguments = stripRuntimeFlags(instance.applicationConfig.Arguments)
+    }
+
+    normalizedArguments := cli.NormalizeVerbosityArguments(dispatchedArguments)
 
     suggestCliCommandErr := suggestCliCommand(normalizedArguments, availableCommands, kernelInstance.Clock())
     if nil != suggestCliCommandErr {
@@ -262,6 +268,9 @@ func (instance *Application) runCli() error {
 
     return rootCli.Run(instance.ctx, normalizedArguments)
 }
+
+/* CliSuggestCommandName is the command the envelope of an unknown command's suggestions names */
+const CliSuggestCommandName = "cli:suggest"
 
 func suggestCliCommand(
     arguments []string,
@@ -301,7 +310,7 @@ func suggestCliCommand(
     }
 
     meta := output.NewMeta(
-        "cli:suggest",
+        CliSuggestCommandName,
         output.MetaConfig{
             Arguments: []string{commandName},
             Options:    option,

@@ -289,6 +289,72 @@ func TestResolve_DuringCloseContainsAPanickingCloseOfTheDiscardedValue(t *testin
     }
 }
 
+func TestResolve_DuringCloseBoundsTheStackOfAPanickingCloseOfTheDiscardedValue(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{CloseFailureStackBytes: bound.Of(64)})
+
+    providerStarted := make(chan struct{})
+    providerRelease := make(chan struct{})
+
+    MustRegister[*panickingCloser](
+        serviceContainer,
+        "panicking.close.bounded",
+        func(resolver containercontract.Resolver) (*panickingCloser, error) {
+            close(providerStarted)
+            <-providerRelease
+
+            return &panickingCloser{}, nil
+        },
+        RegisterOptions{},
+    )
+
+    resultChannel := make(chan error, 1)
+    go func() {
+        _, getErr := serviceContainer.Get(t.Context(), "panicking.close.bounded")
+        resultChannel <- getErr
+    }()
+
+    <-providerStarted
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    close(providerRelease)
+
+    panicStack, found := contextValueInCauseChain(<-resultChannel, "panicStack")
+    if false == found {
+        t.Fatalf("expected the refusal to carry the panicking close's stack")
+    }
+
+    if false == strings.Contains(panicStack.(string), "cut, 64 of") {
+        t.Fatalf("expected the stack bounded at CloseFailureStackBytes, got %d bytes", len(panicStack.(string)))
+    }
+}
+
+func contextValueInCauseChain(err error, key string) (any, bool) {
+    if nil == err {
+        return nil, false
+    }
+
+    if melodyErr, isMelodyErr := err.(*exception.Error); true == isMelodyErr {
+        if value, exists := melodyErr.Context()[key]; true == exists {
+            return value, true
+        }
+    }
+
+    if joined, isJoined := err.(interface{ Unwrap() []error }); true == isJoined {
+        for _, branch := range joined.Unwrap() {
+            if value, found := contextValueInCauseChain(branch, key); true == found {
+                return value, true
+            }
+        }
+
+        return nil, false
+    }
+
+    return contextValueInCauseChain(errors.Unwrap(err), key)
+}
+
 var errDiscardedValueClose = errors.New("the discarded value refused its close")
 
 type refusingDiscardedCloser struct{}

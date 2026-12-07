@@ -30,7 +30,7 @@ const UsersHtml = "users.html"
 const TwoFactorHtml = "two_factor.html"
 
 /* 'unsafe-inline' stays while the pages carry inline styles and scripts holding templated data */
-const ContentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; font-src 'self' https://cdnjs.cloudflare.com; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+const ContentSecurityPolicy = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/jquery@3.7.1/ https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/ https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/; font-src 'self' https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 
 var ErrPageNotFound = errors.New("page not found")
 

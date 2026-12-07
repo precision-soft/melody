@@ -228,7 +228,32 @@ type tickDedupRun struct {
     lockerErr error
     keyPrefix string
     /* askPending is set when the Run's ask failed, so the first tick that reaches the locker asks once more */
-    askPending atomic.Bool
+    askPending   atomic.Bool
+    resolveMutex sync.Mutex
+}
+
+/* tickLocker answers the run's locker; a registered locker whose resolution failed is resolved again at each tick until it succeeds, then asked once whether its leases are shared */
+func (instance *tickDedupRun) tickLocker(runtimeInstance containercontract.Runtime) (lockcontract.Locker, error) {
+    instance.resolveMutex.Lock()
+    defer instance.resolveMutex.Unlock()
+
+    if nil != instance.lockerErr {
+        instance.locker, instance.lockerErr = resolveRegisteredTickLocker(runtimeInstance)
+        if nil == instance.lockerErr {
+            instance.askPending.Store(true)
+        }
+    }
+
+    return instance.locker, instance.lockerErr
+}
+
+func resolveRegisteredTickLocker(runtimeInstance containercontract.Runtime) (lockcontract.Locker, error) {
+    locker, lockerErr := runtime.FromRuntime[lockcontract.Locker](runtimeInstance, lock.ServiceLocker)
+    if nil == lockerErr && true == exception.IsNil(locker) {
+        return nil, exception.NewError("the registered locker resolved to nil", exceptioncontract.Context{"serviceName": lock.ServiceLocker}, nil)
+    }
+
+    return locker, lockerErr
 }
 
 /* resolveTickDedupRun finds the locker once per Run: the configured one, else service.lock.locker when the run's scope has it, else none. */
@@ -245,10 +270,7 @@ func (instance *RunnerCommand) resolveTickDedupRun(runtimeInstance containercont
             return nil
         }
 
-        dedupRun.locker, dedupRun.lockerErr = runtime.FromRuntime[lockcontract.Locker](runtimeInstance, lock.ServiceLocker)
-        if nil == dedupRun.lockerErr && true == exception.IsNil(dedupRun.locker) {
-            dedupRun.lockerErr = exception.NewError("the registered locker resolved to nil", exceptioncontract.Context{"serviceName": lock.ServiceLocker}, nil)
-        }
+        dedupRun.locker, dedupRun.lockerErr = resolveRegisteredTickLocker(runtimeInstance)
     }
 
     dedupRun.keyPrefix = instance.tickDedup.keyPrefix
@@ -292,7 +314,7 @@ const tickDedupNoLockerWarningMessage = "cron runner has no tick dedup locker: o
 
 const tickDedupLockerNotSharedLeaseWarningMessage = "cron runner tick dedup locker is not a lease shared by the replicas: a session locker pins one connection per held tick for its window and loses the marker with its process, an in-process locker deduplicates inside this process alone; register a shared lease locker, the rueidis one, name one in RunnerConfig.TickDedup.Locker, or set RunnerConfig.TickDedup.Disabled"
 
-const tickDedupLockerAskFailedWarningMessage = "cron runner could not ask its tick dedup locker whether its leases are shared by the replicas: the first tick that reaches the locker asks it once more, and a registered locker that cannot be resolved fails its ticks"
+const tickDedupLockerAskFailedWarningMessage = "cron runner could not ask its tick dedup locker whether its leases are shared by the replicas: the first tick that reaches the locker asks it once more, and a registered locker that cannot be resolved fails its ticks until a tick resolves it"
 
 /* warnWithoutTickDedupLocker writes the one warning of a runner that deduplicates nothing because it has no locker. */
 func (instance *RunnerCommand) warnWithoutTickDedupLocker(runtimeInstance containercontract.Runtime, dedupRun *tickDedupRun) {
@@ -447,10 +469,6 @@ func (instance *RunnerCommand) claimTick(runtimeInstance containercontract.Runti
         return tickVerdictRun, nil
     }
 
-    if nil != dedupRun.lockerErr {
-        return tickVerdictFailed, dedupRun.lockerErr
-    }
-
     defer func() {
         if recovered := recover(); nil != recovered {
             verdict = tickVerdictFailed
@@ -462,7 +480,12 @@ func (instance *RunnerCommand) claimTick(runtimeInstance containercontract.Runti
         }
     }()
 
-    tickLock, createErr := lock.CreateLock(dedupRun.locker, claim.key, lockcontract.CreateLockOptions{Ttl: bound.Of(claim.hold)})
+    locker, lockerErr := dedupRun.tickLocker(runtimeInstance)
+    if nil != lockerErr {
+        return tickVerdictFailed, lockerErr
+    }
+
+    tickLock, createErr := lock.CreateLock(locker, claim.key, lockcontract.CreateLockOptions{Ttl: bound.Of(claim.hold)})
     if nil != createErr {
         return tickVerdictFailed, createErr
     }

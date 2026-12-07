@@ -22,7 +22,7 @@ const (
     RequeueDeadLimitFlagName = "limit"
 )
 
-/* RequeueDeadCommandConfig configures the melody:outbox:requeue-dead command; the zero value registers it. */
+/* RequeueDeadCommandConfig configures the melody:outbox:requeue-dead command; the zero value registers it. Disabled is the module's door, which then registers no command; NewRequeueDeadCommand builds the command whatever it says. */
 type RequeueDeadCommandConfig struct {
     Disabled bool
 }

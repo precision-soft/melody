@@ -859,7 +859,7 @@ func (instance *container) closeInternal(closeContext context.Context) error {
         }
 
         startedAt := time.Now()
-        closeErr := closeServiceValueWithin(closeContext, contextCloseable)
+        closeErr := closeServiceValueWithin(closeContext, contextCloseable, bound.Resolved[int]{Unlimited: true})
         finishedAt := time.Now()
 
         teardownBookMutex.Lock()
@@ -1184,10 +1184,10 @@ func closeOnlyValueRefused(value any, closer *declaredCloser) bool {
 }
 
 /* refuseCloseOnlyValue is the refusal of a built value closeOnlyValueRefused answers: its Close is called once, contained, so it does not leak, and the failure of that close travels with the refusal. */
-func refuseCloseOnlyValue(serviceName string, value any) error {
+func refuseCloseOnlyValue(serviceName string, value any, stackLimit bound.Resolved[int]) error {
     refusal := newCloseDoorRequiredError("the service's value carries Close without CloseWithContext", serviceName, reflect.TypeOf(value))
 
-    return refusalWithCloseFailure(refusal, containedClose(value.(plainCloser).Close))
+    return refusalWithCloseFailure(refusal, containedClose(value.(plainCloser).Close, stackLimit))
 }
 
 /* declaredCloser is a registration's declared Closer with the type it takes, nil where the registration named none */
@@ -1219,14 +1219,17 @@ func (instance registeredCloser) CloseWithContext(closeContext context.Context) 
 }
 
 /* closeServiceValueWithin closes a service through its context door under the teardown's deadline; the door is called even past the deadline, so the service can still report what it did not release. */
-func closeServiceValueWithin(closeContext context.Context, closeable containercontract.ContextCloser) error {
-    return containedClose(func() error {
-        return closeable.CloseWithContext(closeContext)
-    })
+func closeServiceValueWithin(closeContext context.Context, closeable containercontract.ContextCloser, stackLimit bound.Resolved[int]) error {
+    return containedClose(
+        func() error {
+            return closeable.CloseWithContext(closeContext)
+        },
+        stackLimit,
+    )
 }
 
-/* containedClose contains a panicking close as a recorded failure, so the teardown still closes the rest; it is the one containment for every close. An error-shaped panic value travels as the cause, and the stack is captured inside the recover. */
-func containedClose(closeFunction func() error) (closeErr error) {
+/* containedClose contains a panicking close as a recorded failure, so the teardown still closes the rest; it is the one containment for every close. An error-shaped panic value travels as the cause, and the stack is captured inside the recover, bounded at stackLimit; the teardown passes unlimited, since recordCloseFailureDetails bounds what it records. */
+func containedClose(closeFunction func() error, stackLimit bound.Resolved[int]) (closeErr error) {
     defer func() {
         recoveredValue := recover()
         if nil == recoveredValue {
@@ -1237,8 +1240,8 @@ func containedClose(closeFunction func() error) (closeErr error) {
             "service close panicked",
             exceptioncontract.Context{
                 "recoveredType":  fmt.Sprintf("%T", recoveredValue),
-                "recoveredValue": internal.DescribeRecoveredValue(recoveredValue),
-                "panicStack":     string(debug.Stack()),
+                "recoveredValue": boundedCloseFailureDetail(internal.DescribeRecoveredValue(recoveredValue), stackLimit),
+                "panicStack":     boundedCloseFailureDetail(string(debug.Stack()), stackLimit),
             },
             exception.PanicCause(recoveredValue),
         )
@@ -1777,7 +1780,7 @@ func stronglyConnectedRings(nodes map[string]struct{}, adjacency map[string]map[
     return rings
 }
 
-/* DeclareTeardownDependency declares, after the registration, that a registered service closes before the named container services: RegisterOptions.TeardownDependencyNames for a registration whose author is not the one who knows the edge, such as the framework joining a service the application registered to one of its own. The rules of the field hold: the declaring service is a container registration, an empty name and its own name are refused, a scoped name is refused at once and a name nothing registered by VerifyDeclaredTeardownDependencies and at Close; nil declares nothing. A closed container refuses it. */
+/* DeclareTeardownDependency declares, after the registration, that a registered service closes before the named container services: RegisterOptions.TeardownDependencyNames for a registration whose author is not the one who knows the edge, such as the framework joining a service the application registered to one of its own. The rules of the field hold: the declaring service is a container registration, an empty name and its own name are refused, under the waves a scoped name is refused at once and a name nothing registered by VerifyDeclaredTeardownDependencies and at Close; nil declares nothing. A closed container refuses it. */
 func (instance *container) DeclareTeardownDependency(serviceName string, dependencyNames []string) error {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()

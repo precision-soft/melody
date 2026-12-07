@@ -1,6 +1,9 @@
 package application
 
 import (
+    "slices"
+    "sync"
+
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
@@ -196,15 +199,47 @@ func (instance *Application) refuseUnknownBootWarningCodes() {
 var _ applicationcontract.BootWarningRegistrar = (*moduleBootWarningRegistrar)(nil)
 var _ applicationcontract.HttpRouteBootWarningRegistrar = (*httpRouteBootWarningRegistrar)(nil)
 
-/* the log transport writes every message, a reset link or a one-time code included, to the journal in clear: a staging deployment may mean it, so it is a warning, not a refusal */
+/* the log transport writes every message, a reset link or a one-time code included, to the journal in clear: a staging deployment may mean it, so it is a warning, not a refusal. Read where the warnings are written, after the services built at boot. */
 func (instance *Application) collectLogTransportOutsideDevelopment() {
     if 0 == internal.LogTransportsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
         return
     }
 
-    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+    instance.bootWarnings = append(instance.bootWarnings, instance.logTransportOutsideDevelopmentWarning())
+}
+
+func (instance *Application) logTransportOutsideDevelopmentWarning() internal.BootWarning {
+    return internal.BootWarning{
         Name:    internal.BootWarningNameMailerLogTransportOutsideDevelopment,
         Message: "a mailer log transport was built outside the development environment: every message it is handed, its recipients, subject and bodies, is written to the journal instead of being delivered; wire a delivering transport, or silence the code where the journal is meant to hold the mail",
         Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "transports": internal.LogTransportsBuilt()},
+    }
+}
+
+/* armLogTransportWarningAfterBoot writes the warning once for the first log transport a provider builds after the warnings were written, when the boot built none */
+func (instance *Application) armLogTransportWarningAfterBoot(logger loggingcontract.Logger, ignored []string) {
+    if 0 < internal.LogTransportsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() || true == slices.Contains(ignored, internal.BootWarningNameMailerLogTransportOutsideDevelopment) {
+        return
+    }
+
+    var writeOnce sync.Once
+
+    instance.disarmLogTransportWarning = internal.ArmLogTransportBuiltAfterBoot(func() {
+        writeOnce.Do(func() {
+            internal.WriteBootWarning(logger, instance.logTransportOutsideDevelopmentWarning())
+        })
+    })
+}
+
+/* a single replica may mean the in-process guard, so it is a warning, not a refusal */
+func (instance *Application) collectTotpInMemoryReplayGuardOutsideDevelopment() {
+    if 0 == internal.InMemoryTotpReplayGuardsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
+        return
+    }
+
+    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+        Name:    internal.BootWarningNameTotpInMemoryReplayGuard,
+        Message: "a totp second factor authenticator was built on its default in-process replay guard: a code accepted by one replica can be replayed on another within its validity window; set TotpSecondFactorAuthenticatorConfig.ReplayGuard to a shared guard, or silence the code where one replica serves",
+        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "authenticators": internal.InMemoryTotpReplayGuardsBuilt()},
     })
 }

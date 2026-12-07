@@ -22,8 +22,6 @@ func newStaticFileServerConfig(
 ) static.Config {
     _ = embeddedPublicFiles
 
-    refuseAnExplicitPublicDirectoryThatIsNotADirectory(configuration)
-
     staticConfig := static.Config{
         Mode:             static.ModeFilesystem,
         PublicDirectory:  configuration.Http().PublicDirectory(),
@@ -39,6 +37,15 @@ func newStaticFileServerConfig(
     }
 
     return staticConfig
+}
+
+/* refuseAnUnservablePublicDirectory refuses, in http mode only, a public directory the environment names that the file server cannot serve; a cli process serves no file */
+func refuseAnUnservablePublicDirectory(configuration configcontract.Configuration, mode string) {
+    if config.ModeHttp != mode {
+        return
+    }
+
+    refuseAnExplicitPublicDirectoryThatIsNotADirectory(configuration)
 }
 
 /* the default may be absent, an application with no assets; one the environment names is meant to be served */

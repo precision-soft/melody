@@ -17,7 +17,7 @@ import (
 )
 
 func TestRegisterCliCommands_HandsTheTotpCodeCommandTheStandardInput(t *testing.T) {
-    const secret = "JBSWY3DPEHPK3PXP"
+    const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
     readEnd, writeEnd, pipeErr := os.Pipe()
     if nil != pipeErr {

@@ -50,6 +50,9 @@ type StorageConfig struct {
     /* MultipartAbortTimeout bounds the detached abort of the multipart upload a failed Put started: 10s by default, at least 1ms, unlimited refused. The abort is one DELETE of that upload's id, so a bucket that is answering at all finishes it in milliseconds; the window only has to survive one slow round trip, and be short enough that an unresponsive bucket cannot hold the caller's goroutine after the request it belonged to is already gone. */
     MultipartAbortTimeout bound.Duration
 
+    /* OperationTimeout bounds each Stat, Delete and PresignedUrl and the module's bucket check: 30s by default, at least 1ms, unlimited admitted. Put and Get stream a body of any size and stay under the caller's context. */
+    OperationTimeout bound.Duration
+
     /* UnknownSizePartSize is the part size of a Put whose size is negative, unknown: the buffer one such put holds, and a tenth of a thousandth of the largest object it can write, s3 taking ten thousand parts. 16 MiB by default, 5 MiB, the smallest part s3 takes, to 5 GiB, the largest, unlimited refused. A body of a known size is parted at 16 MiB, raised in whole MiB so it fits ten thousand parts. */
     UnknownSizePartSize bound.Count
 }
@@ -73,10 +76,27 @@ var multipartAbortTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
+var operationTimeoutRule = bound.Rule[time.Duration]{
+    Name:              "StorageConfig.OperationTimeout",
+    Default:           30 * time.Second,
+    Minimum:           bound.TimeoutMinimum,
+    UnlimitedAdmitted: true,
+}
+
 type resolvedStorageConfig struct {
     putSpoolLimit         int64
     multipartAbortTimeout time.Duration
     unknownSizePartSize   uint64
+    operationTimeout      bound.Resolved[time.Duration]
+}
+
+/* boundedContext answers ctx under the timeout, or a cancel of its own when the timeout is unlimited */
+func boundedContext(ctx context.Context, timeout bound.Resolved[time.Duration]) (context.Context, context.CancelFunc) {
+    if true == timeout.Unlimited {
+        return context.WithCancel(ctx)
+    }
+
+    return context.WithTimeout(ctx, timeout.Value)
 }
 
 func resolveStorageConfig(config StorageConfig) (resolvedStorageConfig, error) {
@@ -95,10 +115,16 @@ func resolveStorageConfig(config StorageConfig) (resolvedStorageConfig, error) {
         return resolvedStorageConfig{}, unknownSizePartSizeErr
     }
 
+    operationTimeout, operationTimeoutErr := bound.Resolve(config.OperationTimeout, operationTimeoutRule)
+    if nil != operationTimeoutErr {
+        return resolvedStorageConfig{}, operationTimeoutErr
+    }
+
     return resolvedStorageConfig{
         putSpoolLimit:         int64(putSpoolLimit.Value),
         multipartAbortTimeout: multipartAbortTimeout.Value,
         unknownSizePartSize:   uint64(unknownSizePartSize.Value),
+        operationTimeout:      operationTimeout,
     }, nil
 }
 
@@ -617,9 +643,12 @@ func (instance *Storage) Stat(
         return storagecontract.ObjectInfo{}, keyErr
     }
 
-    minioInfo, statErr := instance.client.StatObject(runtimeInstance.Context(), instance.bucket, normalizedKey, minio.StatObjectOptions{})
+    operationContext, cancel := boundedContext(runtimeInstance.Context(), instance.config.operationTimeout)
+    defer cancel()
+
+    minioInfo, statErr := instance.client.StatObject(operationContext, instance.bucket, normalizedKey, minio.StatObjectOptions{})
     if nil != statErr {
-        return storagecontract.ObjectInfo{}, instance.statFailure(runtimeInstance.Context(), "object storage stat failed", key, statErr)
+        return storagecontract.ObjectInfo{}, instance.statFailure(operationContext, "object storage stat failed", key, statErr)
     }
 
     return objectInfoOf(key, minioInfo), nil
@@ -670,7 +699,10 @@ func (instance *Storage) Delete(
         return keyErr
     }
 
-    removeErr := instance.client.RemoveObject(runtimeInstance.Context(), instance.bucket, normalizedKey, minio.RemoveObjectOptions{})
+    operationContext, cancel := boundedContext(runtimeInstance.Context(), instance.config.operationTimeout)
+    defer cancel()
+
+    removeErr := instance.client.RemoveObject(operationContext, instance.bucket, normalizedKey, minio.RemoveObjectOptions{})
     if nil != removeErr {
         return exception.NewError("object storage delete failed", map[string]any{"key": key, "bucket": instance.bucket}, removeErr)
     }
@@ -704,12 +736,15 @@ func (instance *Storage) PresignedUrl(
         return "", expiryErr
     }
 
+    operationContext, cancel := boundedContext(runtimeInstance.Context(), instance.config.operationTimeout)
+    defer cancel()
+
     var presigned *url.URL
     var presignErr error
     if http.MethodPut == method {
-        presigned, presignErr = instance.client.PresignedPutObject(runtimeInstance.Context(), instance.bucket, normalizedKey, expiry)
+        presigned, presignErr = instance.client.PresignedPutObject(operationContext, instance.bucket, normalizedKey, expiry)
     } else {
-        presigned, presignErr = instance.client.PresignedGetObject(runtimeInstance.Context(), instance.bucket, normalizedKey, expiry, nil)
+        presigned, presignErr = instance.client.PresignedGetObject(operationContext, instance.bucket, normalizedKey, expiry, nil)
     }
     if nil != presignErr {
         return "", exception.NewError("object storage presign failed", map[string]any{"key": key, "bucket": instance.bucket, "method": method}, presignErr)

@@ -35,7 +35,7 @@ The quickest way into the development shell is the [`./dc`](./dc) wrapper, which
 ./dc up:all       # plus integration services (RabbitMQ, Redis, MySQL, LocalStack, PostgreSQL, Mailpit, Prometheus, the OTLP collector)
 ```
 
-Inside the shell, the convenience functions described under [Development shell aliases](#development-shell-aliases) run the verification matrix for the module you are in; the whole-repository gate is `melody_validate_all` (alias `mva`, staged-files variant `mvs`), which delegates to [`.dev/validate/all.sh`](./.dev/validate/all.sh).
+Inside the shell, the convenience functions described under [Development shell aliases](#development-shell-aliases) run the verification matrix for the module you are in. The whole-repository gate, [`.dev/validate/all.sh --all`](./.dev/validate/all.sh) (`--staged` for the staged files), runs on the host: it drives the containers itself through docker, which the development image does not carry.
 
 ### Overriding host ports
 
@@ -141,7 +141,6 @@ It defines convenience functions for the verification matrix:
 - `goa`: run `gv` then `gt`
 - `gaee`, `gase`, `gaes`: run `goa` with `melody_env_embedded`, `melody_static_embedded`, or both
 - `gall`: run the three embedded modes (env, static, both) — the default no-tag combination is `goa`, run separately
-- `melody_validate_all` / `mva` (staged-files variant `melody_validate_staged` / `mvs`): the whole-repository gate, delegating to `.dev/validate/all.sh`
 
 It also defines build helpers that produce executable binaries:
 

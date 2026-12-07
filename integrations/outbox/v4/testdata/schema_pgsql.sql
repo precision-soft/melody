@@ -1,2 +1,2 @@
 CREATE TABLE IF NOT EXISTS "melody_outbox" ("id" BIGSERIAL NOT NULL, "type_name" VARCHAR NOT NULL, "payload" BYTEA NOT NULL, "status" VARCHAR NOT NULL, "attempts" BIGINT NOT NULL, "delivery_attempts" BIGINT NOT NULL, "available_at" TIMESTAMPTZ NOT NULL, "created_at" TIMESTAMPTZ NOT NULL, "sent_at" TIMESTAMPTZ, "last_error" VARCHAR, "claim_token" VARCHAR, "headers" TEXT, "transport" VARCHAR(64), PRIMARY KEY ("id"));
-CREATE INDEX IF NOT EXISTS "melody_outbox_claim" ON "melody_outbox" ("transport", "status", "available_at");
+CREATE INDEX IF NOT EXISTS "melody_outbox_claim" ON "melody_outbox" ("transport", "status", "id", "available_at");

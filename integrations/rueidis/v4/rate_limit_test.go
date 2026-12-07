@@ -3,6 +3,7 @@ package rueidis
 import (
     "context"
     "errors"
+    "fmt"
     "os"
     "strings"
     "testing"
@@ -540,5 +541,16 @@ func TestRateLimiter_TheCallersOwnEndIsNotMarked(t *testing.T) {
     callTimeout := limiter.failure(context.Background(), context.Background(), "key", context.DeadlineExceeded, "cancelled", "deadline", "store")
     if false == exception.IsInfrastructureFailure(callTimeout) {
         t.Fatalf("expected the call timeout of a slow store marked, got %v", callTimeout)
+    }
+}
+
+func TestRateLimiter_AFailureNamesTheKeyByItsLengthAlone(t *testing.T) {
+    limiter := &RateLimiter{failureMode: FailureModeClosed}
+
+    failure := limiter.failure(context.Background(), context.Background(), "alice@example.com", context.DeadlineExceeded, "cancelled", "deadline", "store")
+
+    var refusal *exception.Error
+    if false == errors.As(failure, &refusal) || nil != refusal.Context()["key"] || len("alice@example.com") != refusal.Context()["keyLength"] || true == strings.Contains(fmt.Sprint(refusal.Context()), "alice") {
+        t.Fatalf("expected the key named by its length alone, got %v", failure)
     }
 }

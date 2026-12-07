@@ -216,9 +216,9 @@ func (instance *resolverContext) lateKind() containercontract.Kind {
     return containercontract.KindDetached
 }
 
-/* bootScopedRefusal refuses at boot a name or type the container's live plan holds as scoped, read from the live plan since the boot scope opens before the registrations, and before the container's own answer, so a scoped service replacing a container one is refused too. It reads the scope even while suspended: a singleton built at boot that depends on a scoped service is the likeliest way here. */
+/* bootScopedRefusal refuses at boot a name or type the container's live plan holds as scoped, read from the live plan since the boot scope opens before the registrations, and before the container's own answer, so a scoped service replacing a container one is refused too. It reads the scope even while suspended: a singleton built at boot that depends on a scoped service is the likeliest way here. Once the boot scope closed the boot is over, and the name answers as it does for a singleton built in a request. */
 func (instance *resolverContext) bootScopedRefusal(serviceName string, serviceType reflect.Type) error {
-    if nil == instance.scopeInstance || false == instance.scopeInstance.boot {
+    if nil == instance.scopeInstance || false == instance.scopeInstance.boot || nil == instance.scopeInstance.container.Load() {
         return nil
     }
 

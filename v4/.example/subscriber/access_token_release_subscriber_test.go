@@ -6,6 +6,7 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/event"
     "github.com/precision-soft/melody/v4/bound"
     melodyclock "github.com/precision-soft/melody/v4/clock"
@@ -118,5 +119,46 @@ func TestAccessTokenReleaseSubscriber_ACancelledRequestStillPublishesTheBoundary
 
     if _, found, _ := store.Lookup(releaseTestRuntime(), "token-held"); true == found {
         t.Fatalf("expected the held token released")
+    }
+}
+
+func TestAccessTokenReleaseSubscriber_APasswordChangeReleasesTheAccountsTokensAndAnotherUpdateNone(t *testing.T) {
+    store := melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})
+    store.Put(releaseTestRuntime(), "token-phone", melodysecuritycontract.Claims{UserIdentifier: "user-4", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
+
+    subscriberInstance := NewAccessTokenReleaseSubscriber(func(runtimeInstance melodycontainercontract.Runtime) melodysecuritycontract.EpochRevocableTokenStore {
+        return store
+    })
+
+    listeners := subscriberInstance.SubscribedEvents()[event.EventUserUpdated]
+    if 1 != len(listeners) {
+        t.Fatalf("expected one listener on %s, got %d", event.EventUserUpdated, len(listeners))
+    }
+
+    user := entity.NewUser("user-4", "grace", "grace@example.com", "hash", []string{entity.RoleUser})
+
+    renamed := melodyevent.NewEvent(event.EventUserUpdated, event.NewUserUpdatedEvent(user, "grace-old"), melodyclock.NewSystemClock().Now())
+    if listenErr := listeners[0].Listener()(releaseTestRuntime(), renamed); nil != listenErr {
+        t.Fatalf("expected nil, got %v", listenErr)
+    }
+
+    if _, found, _ := store.Lookup(releaseTestRuntime(), "token-phone"); false == found {
+        t.Fatalf("expected an update that keeps the password to leave the token")
+    }
+
+    passwordChange := event.NewUserUpdatedEvent(user, "grace")
+    passwordChange.MarkPasswordChanged()
+
+    changed := melodyevent.NewEvent(event.EventUserUpdated, passwordChange, melodyclock.NewSystemClock().Now())
+    if listenErr := listeners[0].Listener()(releaseTestRuntime(), changed); nil != listenErr {
+        t.Fatalf("expected nil, got %v", listenErr)
+    }
+
+    if _, found, _ := store.Lookup(releaseTestRuntime(), "token-phone"); true == found {
+        t.Fatalf("expected the password change to release the token")
+    }
+
+    if epoch, _ := store.RevocationEpoch(releaseTestRuntime(), "user-4", melodysecuritycontract.RevocationOptions{}); false == epoch.Equal(changed.Timestamp()) {
+        t.Fatalf("expected the account revoked up to the change, got %v", epoch)
     }
 }

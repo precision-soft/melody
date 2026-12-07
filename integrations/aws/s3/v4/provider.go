@@ -3,10 +3,12 @@ package awss3
 import (
     "errors"
     "fmt"
+    "time"
 
     "github.com/minio/minio-go/v7"
     "github.com/minio/minio-go/v7/pkg/credentials"
 
+    "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -75,9 +77,17 @@ func (instance Config) Format(state fmt.State, verb rune) {
     _, _ = state.Write([]byte(instance.String()))
 }
 
-/* EnsureBucketOptions declares how a bucket is created when it does not exist: Region, the client's when empty, us-east-1 when the client names none either. */
+var ensureBucketOperationTimeoutRule = bound.Rule[time.Duration]{
+    Name:              "EnsureBucketOptions.OperationTimeout",
+    Default:           operationTimeoutRule.Default,
+    Minimum:           operationTimeoutRule.Minimum,
+    UnlimitedAdmitted: true,
+}
+
+/* EnsureBucketOptions declares how a bucket is created when it does not exist: Region, the client's when empty, us-east-1 when the client names none either; OperationTimeout bounds the whole check, 30s by default, at least 1ms, unlimited admitted, the module handing StorageConfig.OperationTimeout. */
 type EnsureBucketOptions struct {
-    Region string
+    Region           string
+    OperationTimeout bound.Duration
 }
 
 /* EnsureBucket creates the bucket when it does not exist, its calls bounded by the runtime's context; one that exists, or that a concurrent replica created first, is answered as success. A nil runtime, a nil client and an empty bucket are refused naming the argument. */
@@ -94,7 +104,13 @@ func EnsureBucket(runtimeInstance containercontract.Runtime, client *minio.Clien
         return exception.NewError("object storage bucket is empty", exceptioncontract.Context{"argument": "bucket", "door": "awss3.EnsureBucket"}, nil)
     }
 
-    ctx := runtimeInstance.Context()
+    operationTimeout, operationTimeoutErr := bound.Resolve(options.OperationTimeout, ensureBucketOperationTimeoutRule)
+    if nil != operationTimeoutErr {
+        return operationTimeoutErr
+    }
+
+    ctx, cancel := boundedContext(runtimeInstance.Context(), operationTimeout)
+    defer cancel()
 
     exists, existsErr := client.BucketExists(ctx, bucket)
     if nil != existsErr {

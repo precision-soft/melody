@@ -260,9 +260,20 @@ func TestNewStaticFileServerConfig_RefusesAnExplicitPublicDirectoryThatIsNotADir
                 }
             }()
 
-            newStaticFileServerConfig(nil, configuration)
+            refuseAnUnservablePublicDirectory(configuration, config.ModeHttp)
         })
     }
+}
+
+func TestNewApplication_AMissingPublicDirectoryIsAdmittedInCliMode(t *testing.T) {
+    missingDirectory := config.PublicDirectoryKey + "=missing-assets\n"
+
+    cliApplication := bootServingTestApplicationWithEnvironment(t, config.EnvironmentDevelopment, missingDirectory, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeCli})}, nil)
+    if config.ModeCli != cliApplication.runtimeFlags.Mode() {
+        t.Fatalf("expected a cli application built over a missing public directory")
+    }
+
+    refuseAnUnservablePublicDirectory(cliApplication.configuration, config.ModeCli)
 }
 
 func TestNewStaticFileServerConfig_AdmitsTheDefaultPublicDirectoryAbsentAndAnExistingOne(t *testing.T) {
@@ -338,5 +349,5 @@ func TestNewStaticFileServerConfig_AnOverriddenMissingPublicDirectoryNamesTheOve
         }
     }()
 
-    newStaticFileServerConfig(nil, configuration)
+    refuseAnUnservablePublicDirectory(configuration, config.ModeHttp)
 }

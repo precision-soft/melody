@@ -40,16 +40,17 @@ func Generate(
     /* who holds each slot: the route the router would serve on that path, a mirror of an optional tail competing as the route it mirrors */
     slotOwners := make(map[string]slotOwner)
 
-    refuseDescriptionsOfNoRoute(routeDefinitions, registry)
+    if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
+        exception.Panic(refusal)
+    }
 
     for _, routeDefinition := range routeDefinitions {
-        descriptor := Descriptor{}
-        hasDescriptor := false
-        if nil != registry && "" != routeDefinition.Name() {
-            descriptor, hasDescriptor = registry.Get(routeDefinition.Name())
-        }
+        descriptor, hasDescriptor := describedRoute(routeDefinition, registry)
 
-        requestType := resolveRequestType(routeDefinition, descriptor)
+        requestType, refusal := resolveRequestType(routeDefinition, descriptor)
+        if nil != refusal {
+            exception.Panic(refusal)
+        }
 
         methods := routeDefinition.Methods()
         if 0 == len(methods) {
@@ -105,10 +106,34 @@ func Generate(
     return document
 }
 
-/* refuseDescriptionsOfNoRoute panics on a descriptor filed under an empty name or a name no route carries: either describes nothing, silently. */
-func refuseDescriptionsOfNoRoute(routeDefinitions []httpcontract.RouteDefinition, registry *Registry) {
+/* VerifyDescriptors answers the refusal Generate would panic with, so the application refuses a descriptor at boot instead of at the first read of the document. */
+func VerifyDescriptors(routeDefinitions []httpcontract.RouteDefinition, registry *Registry) error {
+    if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
+        return refusal
+    }
+
+    for _, routeDefinition := range routeDefinitions {
+        descriptor, _ := describedRoute(routeDefinition, registry)
+
+        if _, refusal := resolveRequestType(routeDefinition, descriptor); nil != refusal {
+            return refusal
+        }
+    }
+
+    return nil
+}
+
+func describedRoute(routeDefinition httpcontract.RouteDefinition, registry *Registry) (Descriptor, bool) {
+    if nil == registry || "" == routeDefinition.Name() {
+        return Descriptor{}, false
+    }
+
+    return registry.Get(routeDefinition.Name())
+}
+
+func refuseDescriptionsOfNoRoute(routeDefinitions []httpcontract.RouteDefinition, registry *Registry) *exception.Error {
     if nil == registry {
-        return
+        return nil
     }
 
     routeNames := make(map[string]struct{}, len(routeDefinitions))
@@ -128,53 +153,49 @@ func refuseDescriptionsOfNoRoute(routeDefinitions []httpcontract.RouteDefinition
             message = "an openapi descriptor is filed under an empty route name"
         }
 
-        exception.Panic(
-            exception.NewError(
-                message,
-                map[string]any{
-                    "routeName": routeName,
-                },
-                nil,
-            ),
+        return exception.NewError(
+            message,
+            map[string]any{
+                "routeName": routeName,
+            },
+            nil,
         )
     }
+
+    return nil
 }
 
-/* resolveRequestType reads the body type from the route when the descriptor names none, and refuses a descriptor naming another type than the route declares, or a request body beside a type, so the body has one source. */
-func resolveRequestType(routeDefinition httpcontract.RouteDefinition, descriptor Descriptor) reflect.Type {
+/* resolveRequestType refuses a second source for the body: another type than the route declares, or a request body beside a type. */
+func resolveRequestType(routeDefinition httpcontract.RouteDefinition, descriptor Descriptor) (reflect.Type, *exception.Error) {
     routeRequestType := routeDefinition.RequestType()
 
     if nil != descriptor.RequestBody && (nil != descriptor.RequestType || nil != routeRequestType) {
-        exception.Panic(
-            exception.NewError(
-                "the openapi descriptor describes a request body beside a request type",
-                map[string]any{
-                    "routeName": routeDefinition.Name(),
-                },
-                nil,
-            ),
+        return nil, exception.NewError(
+            "the openapi descriptor describes a request body beside a request type",
+            map[string]any{
+                "routeName": routeDefinition.Name(),
+            },
+            nil,
         )
     }
 
     if nil == descriptor.RequestType {
-        return routeRequestType
+        return routeRequestType, nil
     }
 
     if nil != routeRequestType && routeRequestType != descriptor.RequestType {
-        exception.Panic(
-            exception.NewError(
-                "the openapi descriptor names another request type than the route declares",
-                map[string]any{
-                    "routeName": routeDefinition.Name(),
-                    "described": descriptor.RequestType.String(),
-                    "declared":  routeRequestType.String(),
-                },
-                nil,
-            ),
+        return nil, exception.NewError(
+            "the openapi descriptor names another request type than the route declares",
+            map[string]any{
+                "routeName": routeDefinition.Name(),
+                "described": descriptor.RequestType.String(),
+                "declared":  routeRequestType.String(),
+            },
+            nil,
         )
     }
 
-    return descriptor.RequestType
+    return descriptor.RequestType, nil
 }
 
 /* slotOwner is what the generator remembers of the operation holding a slot */
@@ -336,7 +357,6 @@ func expandOptionalTailSegment(pattern string) []patternExpansion {
     return append(expansions, patternExpansion{pattern: pattern})
 }
 
-/* only the ":name?" spelling is expanded: the router matches a brace segment literally, so expanding one would describe a path no route answers */
 func optionalTailParameterName(segment string) (string, bool) {
     if false == strings.HasPrefix(segment, ":") {
         return "", false
@@ -362,14 +382,11 @@ func convertPattern(pattern string) (string, []Parameter) {
         if true == strings.HasPrefix(segment, ":") {
             placeholder = true
             name = strings.TrimSuffix(segment[1:], "?")
-        } else if true == strings.HasPrefix(segment, "{") && true == strings.HasSuffix(segment, "}") {
-            placeholder = true
-            name = strings.TrimSuffix(segment[1:len(segment)-1], "?")
         } else if true == strings.HasPrefix(segment, "*") {
             placeholder = true
             name = segment[1:]
 
-            /* the router discards every segment after a catch-all, so the converted path stops there too */
+            /* a catch-all ends the path the router matches, so the converted path stops there too */
             if true == strings.HasSuffix(name, "...") {
                 name = strings.TrimSuffix(name, "...")
                 catchAll = true

@@ -61,7 +61,7 @@ func resolveReadTarget(target any, key string) (reflect.Value, error) {
     if nil == target || reflect.Pointer != targetValue.Kind() || true == targetValue.IsNil() {
         return reflect.Value{}, exception.NewError(
             "cache read target is not a non-nil pointer",
-            exceptioncontract.Context{"key": key, "targetType": fmt.Sprintf("%T", target)},
+            exceptioncontract.Context{"key": renderedCacheKey(key), "targetType": fmt.Sprintf("%T", target)},
             nil,
         )
     }
@@ -344,7 +344,7 @@ func (instance *Manager) GetCounter(runtimeInstance containercontract.Runtime, k
         return 0, false, exception.NewError(
             "cache value is not a valid int64",
             exceptioncontract.Context{
-                "key":           key,
+                "key":           renderedCacheKey(key),
                 "payloadLength": len(payload),
             },
             parseErr,

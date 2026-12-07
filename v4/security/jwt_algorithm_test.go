@@ -5,8 +5,9 @@ import (
     "crypto/ecdsa"
     "crypto/elliptic"
     "crypto/rand"
-    "crypto/sha256"
     "crypto/rsa"
+    "crypto/sha256"
+    "encoding/asn1"
     "encoding/base64"
     "io"
     "math/big"
@@ -183,5 +184,26 @@ func TestJwtIssuer_APrivateKeyThatPanicsWhileSigningIsAnErrorNeverAPanic(t *test
     tokenString, issueErr := NewJwtIssuer(&staticJwtSigningKeySource{key: key}, JwtIssuerConfig{}).Issue(testRuntime(), JwtIssueOptions{Subject: "user-7"})
     if nil == issueErr || "" != tokenString {
         t.Fatalf("expected the panic answered as an error, got %q %v", tokenString, issueErr)
+    }
+}
+
+func TestEs256RawSignature_AnOverWideOrNonPositiveCoordinateIsRefusedNeverAPanic(t *testing.T) {
+    overWide := new(big.Int).Lsh(big.NewInt(1), 8*es256CoordinateLength)
+
+    for name, coordinates := range map[string][2]*big.Int{
+        "over-wide r": {overWide, big.NewInt(1)},
+        "over-wide s": {big.NewInt(1), overWide},
+        "zero r":      {big.NewInt(0), big.NewInt(1)},
+        "negative s":  {big.NewInt(1), big.NewInt(-1)},
+    } {
+        derSignature, marshalErr := asn1.Marshal(struct{ R, S *big.Int }{coordinates[0], coordinates[1]})
+        if nil != marshalErr {
+            t.Fatalf("%s: marshal: %v", name, marshalErr)
+        }
+
+        signature, rawErr := es256RawSignature(derSignature)
+        if nil == rawErr || nil != signature || "jwt es256 signature coordinate is out of range" != rawErr.Error() {
+            t.Fatalf("%s: expected the coordinate refused, got %v %v", name, signature, rawErr)
+        }
     }
 }

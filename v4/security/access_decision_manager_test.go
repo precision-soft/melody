@@ -648,3 +648,20 @@ func TestAccessDecisionManager_AManagerNotBuiltByTheConstructorIsRefused(t *test
         })
     }
 }
+
+func TestAccessDecisionManager_DecideAnyAnswersAnInvalidVoteResultNotForbidden(t *testing.T) {
+    token := &securityTestToken{roles: []string{"ROLE_ADMIN"}}
+    manager := NewAccessDecisionManager(
+        securitycontract.DecisionStrategyAffirmative,
+        []securitycontract.Voter{
+            &securityTestVoter{attribute: "ROLE_ADMIN", result: securitycontract.VoteDenied},
+            &securityTestVoter{attribute: "ROLE_AUDIT", result: securitycontract.VoteResult(42)},
+        },
+        AccessDecisionManagerConfig{},
+    )
+
+    err := manager.DecideAny(testRuntime(), token, []string{"ROLE_ADMIN", "ROLE_AUDIT"}, nil)
+    if nil == err || nil != exception.AsHttpException(err) || "security voter answered an invalid vote result" != err.Error() {
+        t.Fatalf("expected the voter's defect answered instead of 403, got %v", err)
+    }
+}

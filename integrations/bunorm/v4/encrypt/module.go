@@ -51,12 +51,15 @@ func NewModule(config ModuleConfig) *Module {
     return &Module{config: config}
 }
 
+/* ModuleName is the name the module registers under, the one a boot report and a module lookup carry */
+const ModuleName = "bunorm.encrypt"
+
 type Module struct {
     config ModuleConfig
 }
 
 func (instance *Module) Name() string {
-    return "bunorm.encrypt"
+    return ModuleName
 }
 
 func (instance *Module) Description() string {
@@ -129,7 +132,7 @@ func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel
                 contextConfig.DatabaseFactory,
                 contextConfig.Cipher,
                 contextConfig.Name,
-                "melody:encrypt:database:"+contextConfig.Name,
+                EncryptDatabaseCommandName+":"+contextConfig.Name,
                 instance.sealBindingsOf(contextConfig.Name),
             ),
         )

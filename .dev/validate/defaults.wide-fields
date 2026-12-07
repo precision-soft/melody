@@ -107,6 +107,7 @@ integrations/websocket/v4.StreamConfig.RouteName ~ names or places a thing the d
 integrations/websocket/v4.StreamHandlerConfig.ConnectionOptions ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
 integrations/websocket/v4.StreamHandlerConfig.OnMessage ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
 integrations/websocket/v4.StreamHandlerConfig.TopicResolver ~ the application's own code or writer, run where the framework would run its own; the framework's checks around it stay
+v4/application.ApplicationConfig.Arguments ~ the process arguments the host hands in, read as os.Args is; it loosens nothing
 v4/application.ApplicationConfig.EnvironmentFiles ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
 v4/application.ApplicationConfig.HttpPublicUrl ~ an address the deployment owns; it loosens nothing
 v4/application.ApplicationConfig.Namespace ~ names or places a thing the deployment owns; it loosens nothing

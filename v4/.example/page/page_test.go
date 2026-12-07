@@ -448,9 +448,11 @@ func TestPages_EveryExternalOriginIsInTheContentSecurityPolicy(t *testing.T) {
                 directive = "script-src"
             }
 
-            origin := assetUrl.Scheme + "://" + assetUrl.Host
-            if false == slices.Contains(sources[directive], origin) {
-                t.Fatalf("%s: %s is not admitted by %s %v", sourceName, origin, directive, sources[directive])
+            admitted := slices.ContainsFunc(sources[directive], func(source string) bool {
+                return true == strings.HasSuffix(source, "/") && true == strings.HasPrefix(assetUrl.String(), source)
+            })
+            if false == admitted {
+                t.Fatalf("%s: %s is not admitted by %s %v", sourceName, assetUrl.String(), directive, sources[directive])
             }
 
             checked++
@@ -464,6 +466,16 @@ func TestPages_EveryExternalOriginIsInTheContentSecurityPolicy(t *testing.T) {
     for _, directive := range []string{"default-src", "frame-ancestors", "object-src", "base-uri", "form-action"} {
         if 0 == len(sources[directive]) {
             t.Fatalf("expected the policy to declare %s", directive)
+        }
+    }
+}
+
+func TestContentSecurityPolicy_AdmitsACdnByThePackagePathItServesNotByItsHost(t *testing.T) {
+    for directive, sourceList := range contentSecurityPolicySources(t) {
+        for _, source := range sourceList {
+            if true == strings.HasPrefix(source, "https://") && false == strings.Contains(strings.TrimPrefix(source, "https://"), "/") {
+                t.Fatalf("%s admits the whole host %s", directive, source)
+            }
         }
     }
 }

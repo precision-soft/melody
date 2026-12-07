@@ -11,6 +11,7 @@ import (
 
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/persistence"
+    "github.com/precision-soft/melody/v4/.example/security"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
 )
 
@@ -85,6 +86,7 @@ func TestUserCreateCommand_RefusesAnEmptyPasswordAnUnknownRoleAndATakenName(t *t
         refusal  string
     }{
         {"", entity.RoleAdmin, "operator", "the password is required"},
+        {"seven77\n", entity.RoleAdmin, "operator", security.PasswordTooShortMessage},
         {"password\n", "ROLE_OWNER", "operator", "is not one this application knows"},
         {"password\n", entity.RoleUser, "admin", "already exists"},
     } {

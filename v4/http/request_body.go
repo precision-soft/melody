@@ -101,6 +101,9 @@ func bindJsonBody(instance httpcontract.Request, target any, mediaTypeUnchecked 
         return exception.NewHttpError(nethttp.StatusBadRequest, exception.HttpErrorConfig{Message: "bad request", Cause: err})
     }
 
+    _ = instance.HttpRequest().Body.Close()
+    restoreRequestBody(instance.HttpRequest(), bodyBytes, maxBytes)
+
     /* a literal null decodes into no value: a struct target keeps its zero value and a nilable one stays nil, so it is refused as the empty body is */
     if 0 == len(bodyBytes) || "null" == string(bytes.Trim(bodyBytes, jsonWhitespace)) {
         return exception.NewHttpException(400, "empty request body")

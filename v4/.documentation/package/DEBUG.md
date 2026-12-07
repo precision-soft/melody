@@ -70,6 +70,7 @@ Shared behaviours — the first, second and last applying to every command on th
     - [`ParameterCommandRevealFlagName`](../../debug/command_parameter.go): `reveal`, the flag that prints a secret parameter in clear, refused outside the development environment
 - [`VersionCommand`](../../debug/command_version.go)
 - [`MiddlewareCommand`](../../debug/command_middleware.go)
+- [`const ContainerCommandName`](../../debug/command_container.go) (`debug:container`), [`EventCommandName`](../../debug/command_event.go) (`debug:events`), [`MiddlewareCommandName`](../../debug/command_middleware.go) (`debug:middleware`), [`ParameterCommandName`](../../debug/command_parameter.go) (`debug:parameters`), [`RouterCommandName`](../../debug/command_router.go) (`debug:router`), [`VersionCommandName`](../../debug/command_version.go) (`debug:version`) — the names the commands register under
 
 ### Constructors and helpers
 

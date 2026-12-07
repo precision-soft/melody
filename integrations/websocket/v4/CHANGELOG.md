@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `handler.go`: `Options.CloseHandshakeGrace` bounds the closing handshake on the teardown path, 1s when left out as the constant was, at least 1ms, unlimited refused.
 - `module.go`: `DefaultStreamRouteName` exports the route name of a module declaring a single stream.
+- `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
+- `handler.go`: `DefaultTopic` (`default`), the hub topic a connection subscribes to when the handler has no `TopicResolver`, is an exported constant.
 
 ### Changed
 

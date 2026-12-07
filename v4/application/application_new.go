@@ -88,8 +88,11 @@ type ApplicationConfig struct {
     /* MessageBus is what the framework hands the melody:messagebus:consume command it registers. */
     MessageBus MessageBusConfig
 
-    /* RuntimeFlags is the mode and the role the process runs as, from NewRuntimeFlags or ParseRuntimeFlags, for a process whose arguments are not the application's, a test binary or a host; nil reads them from os.Args through ParseRuntimeFlags. A mode other than http or cli, or a role other than web, worker or all, refuses NewApplication naming the field. */
+    /* RuntimeFlags is the mode and the role the process runs as, from NewRuntimeFlags or ParseRuntimeFlags, for a process whose arguments are not the application's, a test binary or a host; nil reads them from Arguments, os.Args when Arguments is nil. A mode other than http or cli, or a role other than web, worker or all, refuses NewApplication naming the field. */
     RuntimeFlags *RuntimeFlags
+
+    /* Arguments are the process arguments, the program name first, that a cli run dispatches, for a host whose os.Args are not the application's; their --mode and --role are stripped as os.Args' are, os.Args is neither read nor rewritten, and with RuntimeFlags nil the flags are parsed from them. nil reads os.Args. */
+    Arguments []string
 
     /* ParameterOverrides rewrites, by parameter name, the template of a framework (kernel.*) parameter or of a parameter a module's key feeds: "%env(APP_Y)%", "%app.param%", a literal, or any mix. The override is the parameter's one source: the key that would feed it is not read, and a .env artifact that still sets that key refuses the boot naming the override, unless the override itself reads it. kernel.environment and kernel.project_directory are refused. An override of a kernel.* parameter is resolved when the application is built, so it reads keys, literals and other kernel.* parameters only; a name no framework or module key feeds refuses the boot. */
     ParameterOverrides map[string]string
@@ -251,6 +254,15 @@ func NewApplication(
 
     httpKernel := http.NewKernel(httpRouter, httpKernelConfig)
 
+    runtimeFlags := applicationConfig.RuntimeFlags
+    if nil == runtimeFlags {
+        runtimeFlags = parseRuntimeFlagsFromArguments(applicationArguments(applicationConfig), RuntimeFlagsConfig{Mode: configuration.Kernel().DefaultMode(), Role: configuration.Kernel().ProcessRole()})
+    } else if runtimeFlagsErr := validateRuntimeFlags(runtimeFlags, "ApplicationConfig.RuntimeFlags"); nil != runtimeFlagsErr {
+        exception.Panic(exception.FromError(runtimeFlagsErr))
+    }
+
+    refuseAnUnservablePublicDirectory(configuration, runtimeFlags.Mode())
+
     httpMiddleware := newHttpMiddlewareRegistry(
         newStaticFileServerConfig(embeddedPublicFiles, configuration),
     )
@@ -258,13 +270,6 @@ func NewApplication(
     securityHeaders := middleware.NewSecurityHeaders(applicationConfig.SecurityHeaders)
     if false == applicationConfig.SecurityHeaders.Disabled {
         httpMiddleware.securityHeaders = securityHeaders
-    }
-
-    runtimeFlags := applicationConfig.RuntimeFlags
-    if nil == runtimeFlags {
-        runtimeFlags = ParseRuntimeFlags(RuntimeFlagsConfig{Mode: configuration.Kernel().DefaultMode(), Role: configuration.Kernel().ProcessRole()})
-    } else if runtimeFlagsErr := validateRuntimeFlags(runtimeFlags, "ApplicationConfig.RuntimeFlags"); nil != runtimeFlagsErr {
-        exception.Panic(exception.FromError(runtimeFlagsErr))
     }
 
     /* built here, so a retry policy outside its rule refuses the application before anything boots */

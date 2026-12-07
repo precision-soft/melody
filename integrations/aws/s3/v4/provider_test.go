@@ -14,10 +14,12 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
 func TestNewClientRefusesAnEmptyAccessKey(t *testing.T) {
@@ -407,5 +409,57 @@ func TestEnsureBucket_RefusesANilClientAndAnEmptyBucketNamingTheArgument(t *test
         if ensureErr := ensure(); nil == ensureErr || argument != exception.LogContext(ensureErr, exception.LogContextOptions{})["argument"] {
             t.Fatalf("expected the %s refused by name, got %v", argument, ensureErr)
         }
+    }
+}
+
+func TestTheBucketCheckAndTheStorageCallsEndAtTheirOperationTimeoutOverAnEndpointThatNeverAnswers(t *testing.T) {
+    release := make(chan struct{})
+    server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        <-release
+    }))
+    defer server.Close()
+    defer close(release)
+
+    client, clientErr := NewClient(strings.TrimPrefix(server.URL, "http://"), Config{AccessKey: "access", SecretKey: "secret", Insecure: true, Region: "us-east-1"})
+    if nil != clientErr {
+        t.Fatalf("could not build the client: %v", clientErr)
+    }
+
+    timeout := bound.Of(50 * time.Millisecond)
+    storage := NewStorage(client, "silent-bucket", StorageConfig{OperationTimeout: timeout})
+
+    calls := map[string]func() error{
+        "ensure bucket": func() error {
+            return EnsureBucket(bucketTestRuntime(), client, "silent-bucket", EnsureBucketOptions{OperationTimeout: timeout})
+        },
+        "stat": func() error {
+            _, statErr := storage.Stat(bucketTestRuntime(), "key", storagecontract.StatOptions{})
+
+            return statErr
+        },
+        "delete": func() error {
+            return storage.Delete(bucketTestRuntime(), "key", storagecontract.DeleteOptions{})
+        },
+    }
+
+    for name, call := range calls {
+        startedAt := time.Now()
+        callErr := call()
+        if nil == callErr || 5*time.Second < time.Since(startedAt) {
+            t.Fatalf("%s: expected a failure at the operation timeout, got %v after %s", name, callErr, time.Since(startedAt))
+        }
+    }
+}
+
+func TestStorageConfigOperationTimeoutBelowItsMinimumIsRefusedNamingTheField(t *testing.T) {
+    _, resolveErr := resolveStorageConfig(StorageConfig{OperationTimeout: bound.Of(time.Microsecond)})
+
+    var refusal *exception.Error
+    if false == errors.As(resolveErr, &refusal) || "StorageConfig.OperationTimeout" != refusal.Context()["field"] {
+        t.Fatalf("expected the refusal naming StorageConfig.OperationTimeout, got %v", resolveErr)
+    }
+
+    if _, unlimitedErr := resolveStorageConfig(StorageConfig{OperationTimeout: bound.UnlimitedDuration()}); nil != unlimitedErr {
+        t.Fatalf("expected unlimited admitted, got %v", unlimitedErr)
     }
 }

@@ -120,7 +120,7 @@ func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testi
         }
     }
 
-    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "^/assets", "^/favicon", "/health", "/metrics", "/openapi.json"}
+    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "^/assets", "^/favicon", "/health", "/metrics"}
 
     if len(expected) != len(public) {
         t.Fatalf("expected %d public rules, got %d: %s", len(expected), len(public), strings.Join(public, ", "))
@@ -152,7 +152,7 @@ func TestRegisterSecurity_TheOnePathDoorsArePublicForTheirOwnSpellingOnly(t *tes
     expectations := map[string]string{
         "/health":       melodysecuritycontract.AttributePublicAccess,
         "/health/":      melodysecuritycontract.AttributePublicAccess,
-        "/openapi.json": melodysecuritycontract.AttributePublicAccess,
+        "/openapi.json": entity.RoleAdmin,
         "/login/":       melodysecuritycontract.AttributePublicAccess,
         "/healthz":      entity.RoleUser,
         "/health/extra": entity.RoleUser,
@@ -661,6 +661,17 @@ func TestBuildMetricsAuth_AMetricsTokenShorterThanTheApiKeyMinimumRefusesTheBoot
 
         if nil == refusal || environmentKeyMetricsToken != refusal["environmentKey"] || len(token) != refusal["tokenLength"] || strings.Contains(fmt.Sprint(refusal), token) {
             t.Fatalf("a %d byte token: expected the refusal naming the key and the length, never the token, got %v", len(token), refusal)
+        }
+    }
+}
+
+func TestRegisterSecurity_TheReadingArchiveRequiresTheEditorWhoSeesTheProductCount(t *testing.T) {
+    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+
+    for _, path := range []string{route.ReportsApiHistoryPattern, route.ReportsApiExportPattern} {
+        attributes, matched := control.Match(path)
+        if false == matched || 1 != len(attributes) || entity.RoleEditor != attributes[0] {
+            t.Fatalf("expected %s to require %s, got matched=%v attributes=%v", path, entity.RoleEditor, matched, attributes)
         }
     }
 }

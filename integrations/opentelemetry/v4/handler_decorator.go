@@ -122,7 +122,7 @@ func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (ap
                         attribute.Int("http.response.status_code", statusCode),
                     )
 
-                    requestDuration.Record(parentContext, time.Since(startedAt).Seconds(), attributes)
+                    requestDuration.Record(spanContext, time.Since(startedAt).Seconds(), attributes)
                 }
 
                 if nil != recoveredValue {

@@ -13,7 +13,7 @@ var ErrServiceIdAlreadyRegistered = errors.New("service already registered")
 /* ErrServiceTypeAlreadyRegistered is the cause of a strict type-registration refusal for a duplicate service type. */
 var ErrServiceTypeAlreadyRegistered = errors.New("service type already registered")
 
-/* ErrTeardownDependencyNameIsRequired is the cause of a Register refusal for a TeardownDependencyNames entry naming nothing. */
+/* ErrTeardownDependencyNameIsRequired is the cause of a Register or DeclareTeardownDependency refusal for a TeardownDependencyNames entry naming nothing. */
 var ErrTeardownDependencyNameIsRequired = errors.New("teardown dependency name is required")
 
 /* ErrTeardownDependencyTypeIsRequired is the cause of a Register refusal for a TeardownDependencyTypes entry carrying a nil type. */
@@ -28,7 +28,7 @@ var ErrTeardownDependencyIsScoped = errors.New("a declared teardown dependency n
 /* ErrTeardownDependencyTypeIsAmbiguous is the cause of a refusal, under the waves, at a Register declaring a type more than one service is registered under, at the second registration under a type a declaration names, and at VerifyDeclaredTeardownDependencies or Close. */
 var ErrTeardownDependencyTypeIsAmbiguous = errors.New("a declared teardown dependency names a type more than one service is registered under")
 
-/* ErrTeardownDependencyIsSelf is the cause of a Register refusal for a service declaring a teardown dependency on itself. */
+/* ErrTeardownDependencyIsSelf is the cause of a Register or DeclareTeardownDependency refusal for a service declaring a teardown dependency on itself. */
 var ErrTeardownDependencyIsSelf = errors.New("a service cannot declare a teardown dependency on itself")
 
 /* ErrScopedCloserUnsupported is the cause of a scoped registration's refusal for a Closer: a scope closes what it built through the doors the values carry. */

@@ -10,6 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/precision-soft/melody/v4/security/totp"
@@ -106,9 +107,17 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
         exception.Panic(exception.FromError(resolveErr))
     }
 
+    refuseTypedNilField(
+        "totp second factor replay guard is a typed nil",
+        "TotpSecondFactorAuthenticatorConfig.ReplayGuard",
+        "NewTotpSecondFactorAuthenticator",
+        config.ReplayGuard,
+    )
+
     var replayGuard securitycontract.NonceGuard = config.ReplayGuard
-    if true == exception.IsNil(replayGuard) {
+    if nil == replayGuard {
         replayGuard = NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: clockInstance})
+        internal.RecordInMemoryTotpReplayGuardBuilt()
     }
 
     maxFailedAttempts, maxFailedAttemptsErr := bound.Resolve(config.MaxFailedAttempts, totpMaxFailedAttemptsRule)

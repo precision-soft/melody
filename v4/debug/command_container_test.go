@@ -2294,3 +2294,57 @@ func TestContainerCommand_BuildSweepStillFailsAContainerServiceRefusedByTheRunKi
         t.Fatalf("expected a container service refused by the run kind to fail the sweep")
     }
 }
+
+func TestContainerCommand_OneScopedServiceNeedingARequestIsReportedNotBuiltAsTheSweepReportsIt(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegisterScoped(
+        "single.request.service",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            return nil, exception.NewError("the request context is asked of a run", nil, containercontract.ErrRuntimeKindRefused)
+        },
+        container.RegisterOptions{},
+    )
+
+    rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{"--format=json", "single.request.service"})
+    if nil != runErr || true == strings.Contains(rendered, "debug.buildFailed") {
+        t.Fatalf("expected a scoped service needing a request to fail no run, got %v with %q", runErr, rendered)
+    }
+
+    if false == strings.Contains(rendered, ContainerSweepNotBuiltNeedsRequest) {
+        t.Fatalf("expected the service reported not built, got %q", rendered)
+    }
+}
+
+func TestContainerCommand_BuildSweepCountsAnErrorWithAnEmptyMessageAsAFailure(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "sweep.silent.service",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            return nil, errors.New("")
+        },
+        container.RegisterOptions{},
+    )
+
+    rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{"--format=json", "--build"})
+    if nil == runErr || false == strings.Contains(rendered, "debug.buildFailed") {
+        t.Fatalf("expected an error with an empty message to fail the sweep, got %v with %q", runErr, rendered)
+    }
+}
+
+func TestContainerCommand_AProviderErrorQuotingADsnPasswordIsRedacted(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "sweep.dsn.service",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            return nil, exception.NewError("dial postgres://app:s3cret@db:5432/app failed", exceptioncontract.Context{"dsn": "app:s3cret@tcp(db:3306)/app"}, errors.New("open postgres://app:s3cret@db:5432/app: refused"))
+        },
+        container.RegisterOptions{},
+    )
+
+    for _, arguments := range [][]string{{"--format=json", "--build"}, {"--build", "-vvv"}, {"--format=json", "sweep.dsn.service"}} {
+        rendered, _ := runContainerCommand(newTestRuntime(serviceContainer), arguments)
+        if true == strings.Contains(rendered, "s3cret") || false == strings.Contains(rendered, "xxxxx@") {
+            t.Fatalf("%v: expected the password redacted, got %q", arguments, rendered)
+        }
+    }
+}

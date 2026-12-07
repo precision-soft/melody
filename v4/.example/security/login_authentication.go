@@ -38,16 +38,3 @@ func (instance *LoginAuthentication) Authenticate(runtimeInstance melodycontaine
 
     return token, nil
 }
-
-/* SecondFactorOutstanding reports a token whose password was accepted and whose second factor was never presented; a presented factor the authenticator refuses is a failed sign-in, not an outstanding one. */
-func SecondFactorOutstanding(token melodysecuritycontract.Token) bool {
-    if _, isPending := token.(melodysecuritycontract.TwoFactorPending); false == isPending {
-        return false
-    }
-
-    if rejection, isRejection := token.(melodysecuritycontract.TwoFactorRejection); true == isRejection && true == rejection.SecondFactorRejected() {
-        return false
-    }
-
-    return true
-}

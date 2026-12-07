@@ -163,8 +163,9 @@ func evaluatePlural(name string, style []rune, parameters map[string]any, locale
 
     number, hasNumber := toFloat(value)
     if false == hasNumber {
+        /* a value that is no number selects other and # writes its text, as a plain placeholder would, so a wrong parameter stays visible */
         if block, found := selectors["other"]; true == found {
-            return interpolate(block, parameters, locale, "", true, depth+1)
+            return interpolate(block, parameters, locale, stringifyParameter(value), true, depth+1)
         }
 
         return ""

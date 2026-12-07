@@ -1,7 +1,6 @@
 package debug
 
 import (
-    "time"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
@@ -11,12 +10,15 @@ import (
 /* VersionCommand answers three rows: the application's version, melody's and the Go runtime's. The application row reads ApplicationConfig.Version, declared on the root of the command tree. */
 type VersionCommand struct{}
 
+/* VersionCommandName is the name the command registers under */
+const VersionCommandName = "debug:version"
+
 func (instance *VersionCommand) Name() string {
-    return "debug:version"
+    return VersionCommandName
 }
 
 func (instance *VersionCommand) Description() string {
-    return "Display application, Melody, and Go runtime versions"
+    return "display application, Melody, and Go runtime versions"
 }
 
 func (instance *VersionCommand) Flags() []clicontract.Flag {
@@ -24,10 +26,11 @@ func (instance *VersionCommand) Flags() []clicontract.Flag {
 }
 
 func (instance *VersionCommand) Run(
-    _ containercontract.Runtime,
+    runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    startedAt := time.Now()
+    commandClock := clockOfRuntime(runtimeInstance)
+    startedAt := commandClock.Now()
 
     option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
     if nil != normalizeOptionErr {
@@ -73,7 +76,7 @@ func (instance *VersionCommand) Run(
         }
     }
 
-    envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+    envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
     return output.Render(commandContext.Writer, envelope, option)
 }

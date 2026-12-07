@@ -25,9 +25,6 @@ func StaticMiddleware(config static.Config) httpcontract.Middleware {
                     response.SetBodyReader(bodyReader)
                 }
 
-                /* the file server names the type; the empty response's preset text/plain must never stand in for it */
-                response.Headers().Del("Content-Type")
-
                 if nil != headers {
                     for key, values := range headers {
                         for index, value := range values {

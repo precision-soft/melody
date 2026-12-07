@@ -1207,7 +1207,7 @@ func TestServerSentEventBackplane_AnAbsentLoggerRecordsATerminalStopOnTheEmergen
     defer backplane.CloseWithContext(context.Background())
 
     written := captureStandardError(t, func() {
-        backplane.logTerminal("amqp backplane receive stopped for good", errors.New("channel gone"))
+        backplane.logError("amqp backplane receive stopped for good", errors.New("channel gone"))
         backplane.logError("amqp backplane publish failed", errors.New("broker away"))
     })
 

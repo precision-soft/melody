@@ -269,6 +269,10 @@ func (instance *UserService) Update(
     dropErr := instance.dropCachedAccount(detachedRuntime(runtimeInstance, runtimeInstance.Context()), after.Id, before.Username, after.Username)
 
     updatedEvent := event.NewUserUpdatedEvent(after, before.Username)
+    if before.Password != after.Password {
+        updatedEvent.MarkPasswordChanged()
+    }
+
     _, dispatchErr := instance.eventDispatcher.DispatchName(
         runtimeInstance,
         event.EventUserUpdated,
@@ -317,6 +321,26 @@ func (instance *UserService) FindByUsernameInDirectory(runtimeInstance melodycon
     }
 
     return instance.findByUsernameUncached(runtimeInstance, normalizedUsername)
+}
+
+/* PasswordMatchesById checks the password of the account a session names, read uncached so a change made elsewhere is seen at once */
+func (instance *UserService) PasswordMatchesById(runtimeInstance melodycontainercontract.Runtime, id string, password string) (bool, error) {
+    if "" == password || false == CacheSafeIdentifier(id) {
+        return false, nil
+    }
+
+    user, found, findErr := instance.userRepository.FindById(runtimeInstance, id)
+    if nil != findErr {
+        return false, findErr
+    }
+
+    if false == found || id != user.Id {
+        security.DummyPasswordMatch(password)
+
+        return false, nil
+    }
+
+    return security.PasswordMatches(user.Password, password), nil
 }
 
 func (instance *UserService) AuthenticateByUsernameAndPassword(

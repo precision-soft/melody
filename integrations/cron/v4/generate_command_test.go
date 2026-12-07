@@ -3624,6 +3624,31 @@ func (instance *noUserColumnTemplate) RendersUserColumn() bool {
     return false
 }
 
+func TestRunK8sTemplateCreatesNoLogsDirectory(t *testing.T) {
+    tempDir := t.TempDir()
+    logsDirectory := filepath.Join(tempDir, "logs")
+
+    if _, runErr := runGenerateCommand(
+        t,
+        []clicontract.Command{
+            newFakeCommandWithSchedule("outbox:dispatch", &testSchedule{Minute: "*/5"}),
+        },
+        []string{
+            "--out", filepath.Join(tempDir, "cron.yaml"),
+            "--logs-directory", logsDirectory,
+            "--binary", "/usr/local/bin/fakeapp",
+            "--template", "k8s",
+            "--image", "registry.example/app:1",
+        },
+    ); nil != runErr {
+        t.Fatalf("Run returned unexpected error: %v", runErr)
+    }
+
+    if _, statErr := os.Stat(logsDirectory); false == errors.Is(statErr, os.ErrNotExist) {
+        t.Fatalf("expected no logs directory for a template that writes no log file, got %v", statErr)
+    }
+}
+
 func TestRunPruneSweepsAK8sManifestDirectory(t *testing.T) {
     tempDir := t.TempDir()
     outputPath := filepath.Join(tempDir, "cronjobs.yaml")
@@ -4472,7 +4497,7 @@ func withLogDirectoryOwnership(t *testing.T, effectiveUserId int, lookup func(st
 
     logDirectoryEffectiveUserId = func() int { return effectiveUserId }
     logDirectoryLookupUser = lookup
-    logDirectoryChown = func(name string, userId int, groupId int) error {
+    logDirectoryChown = func(name string, descriptor int, userId int, groupId int) error {
         chowned = append(chowned, fmt.Sprintf("%s %d:%d", name, userId, groupId))
 
         return nil
@@ -4494,6 +4519,34 @@ func TestResolveEntryLogPath_TheSubdirectoriesCreatedForAnEntryAreHandedToItsUse
     expected := []string{filepath.Join(logsDirectory, "a") + " 1234:5678", filepath.Join(logsDirectory, "a", "b") + " 1234:5678"}
     if fmt.Sprint(expected) != fmt.Sprint(*chowned) {
         t.Fatalf("expected the created directories handed to the entry's user, got %v", *chowned)
+    }
+}
+
+func TestResolveEntryLogPath_ALinkPlantedInAnExistingParentIsNeverFollowed(t *testing.T) {
+    chowned := withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+    })
+
+    logsDirectory := t.TempDir()
+    target := t.TempDir()
+
+    if mkdirErr := os.Mkdir(filepath.Join(logsDirectory, "a"), 0o755); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+
+    if symlinkErr := os.Symlink(target, filepath.Join(logsDirectory, "a", "b")); nil != symlinkErr {
+        t.Fatalf("symlink: %v", symlinkErr)
+    }
+
+    for _, logFileName := range []string{"a/b/app.log", "a/b/c/app.log"} {
+        _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: logFileName}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode)
+        if false == errors.Is(resolveErr, ErrLogDirectoryReplaced) {
+            t.Fatalf("%s: expected the planted link refused, got %v", logFileName, resolveErr)
+        }
+    }
+
+    if entries, _ := os.ReadDir(target); 0 != len(entries) || 0 != len(*chowned) {
+        t.Fatalf("expected nothing created behind the link nor handed away, got %d entries and %v", len(entries), *chowned)
     }
 }
 

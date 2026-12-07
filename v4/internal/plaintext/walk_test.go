@@ -3,8 +3,10 @@ package plaintext
 import (
     "encoding/json"
     "errors"
+    "fmt"
     "math"
     "net"
+    "reflect"
     "strings"
     "testing"
     "time"
@@ -230,8 +232,8 @@ func TestRender_AValueThatWritesItsOwnJsonIsWrittenByThatJson(t *testing.T) {
 func TestRender_AMarshalerThatFailsPanicsWithItsError(t *testing.T) {
     defer func() {
         recoveredErr, isError := recover().(error)
-        if false == isError || false == strings.Contains(recoveredErr.Error(), "cannot marshal") {
-            t.Fatalf("expected a panic with the marshaler's error, got %v", recoveredErr)
+        if false == isError || false == strings.Contains(fmt.Sprintf("%v", errors.Unwrap(recoveredErr)), "cannot marshal") {
+            t.Fatalf("expected a panic carrying the marshaler's error, got %v", recoveredErr)
         }
     }()
 
@@ -383,5 +385,73 @@ func TestRender_AMapMemberAtTheDepthBoundIsAnEllipsisOnlyWhenItHoldsValues(t *te
     body := Render([]any{map[string]any{"list": []int{1}, "scalar": 2, "text": walkTestValueStringer{name: "named"}}}, options)
     if "-\n  list: ...\n  scalar: 2\n  text: named\n" != body {
         t.Fatalf("expected the map at the bound written like a list, got %q", body)
+    }
+}
+
+type walkTestRedactedScalar string
+
+func (instance walkTestRedactedScalar) MarshalJSON() ([]byte, error) {
+    return json.Marshal("redacted")
+}
+
+func (instance walkTestRedactedScalar) String() string {
+    return string(instance)
+}
+
+func TestRender_AValueWritingItsOwnJsonPastTheDepthBoundIsTheDepthMarkerNeverRaw(t *testing.T) {
+    options := DefaultOptions()
+    options.MaxDepth = 1
+
+    body := Render(map[string]any{"outer": map[string]any{"secret": walkTestRedactedScalar("s3cret")}, "list": []any{walkTestRedactedScalar("s3cret")}}, options)
+    if true == strings.Contains(body, "s3cret") {
+        t.Fatalf("expected the value past the bound never written raw, got %q", body)
+    }
+
+    if "list:\n  - ...\nouter:\n  secret: ...\n" != body {
+        t.Fatalf("expected the depth marker in its place, got %q", body)
+    }
+
+    if "secret: redacted\n" != Render(map[string]any{"secret": walkTestRedactedScalar("s3cret")}, DefaultOptions()) {
+        t.Fatalf("expected the value within the bound written through its json, got %q", Render(map[string]any{"secret": walkTestRedactedScalar("s3cret")}, DefaultOptions()))
+    }
+}
+
+type walkTestFailingTextMarshaler struct{}
+
+func (instance walkTestFailingTextMarshaler) MarshalText() ([]byte, error) {
+    return nil, errors.New("the text refused")
+}
+
+func TestRender_AFailingMarshalTextPanicsWithAFrameworkErrorCarryingTheCause(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || false == strings.Contains(recoveredErr.Error(), "MarshalText failed") || false == strings.Contains(fmt.Sprintf("%v", errors.Unwrap(recoveredErr)), "the text refused") {
+            t.Fatalf("expected a framework error naming the failed MarshalText, got %v", recoveredErr)
+        }
+    }()
+
+    Render(map[string]any{"value": walkTestFailingTextMarshaler{}}, DefaultOptions())
+}
+
+func TestRender_AMapLargerThanTheMemberBudgetWritesItsFirstKeysInOrder(t *testing.T) {
+    options := DefaultOptions()
+    options.MaxMembers = 3
+
+    value := map[string]int{}
+    for index := 0; index < 50; index++ {
+        value[fmt.Sprintf("key%02d", index)] = index
+    }
+
+    smallest := map[string]int{"key00": 0, "key01": 1, "key02": 2, "key03": 3}
+
+    written := func(walked map[string]int) string {
+        walk := NewWalk(options, nil)
+        walk.entries("", reflect.ValueOf(walked), 0)
+
+        return strings.Join(walk.Lines(), "\n")
+    }
+
+    if written(smallest) != written(value) || false == strings.HasPrefix(written(value), "key00: 0\nkey01: 1\n") {
+        t.Fatalf("expected the large map written as its first keys in order, got %q", written(value))
     }
 }

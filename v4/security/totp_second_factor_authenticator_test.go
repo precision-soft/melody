@@ -14,6 +14,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
@@ -203,6 +204,21 @@ func TestTotpSecondFactor_ReplayedCodeIsRejectedByDefaultGuard(t *testing.T) {
     second, _ := authenticator.Authenticate(withItsRuntime(totpRequest(code)))
     if true == second.IsAuthenticated() {
         t.Fatal("expected a replayed code to be rejected by the default in-process guard")
+    }
+}
+
+func TestTotpSecondFactor_OnlyTheDefaultGuardIsCountedForTheBootWarning(t *testing.T) {
+    secret, _ := totp.GenerateSecret()
+
+    before := internal.InMemoryTotpReplayGuardsBuilt()
+    totpAuthenticator(secret, true, NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    if before != internal.InMemoryTotpReplayGuardsBuilt() {
+        t.Fatalf("expected a guard of the application's own not counted")
+    }
+
+    totpAuthenticator(secret, true, nil)
+    if before+1 != internal.InMemoryTotpReplayGuardsBuilt() {
+        t.Fatalf("expected the default in-process guard counted once")
     }
 }
 
@@ -408,7 +424,7 @@ func (instance *failingRecoveryEnrollmentStore) FindTotpSecret(
     runtimeInstance containercontract.Runtime,
     userIdentifier string,
 ) (string, bool, error) {
-    return "JBSWY3DPEHPK3PXP", true, nil
+    return "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", true, nil
 }
 
 func (instance *failingRecoveryEnrollmentStore) RedeemRecoveryCode(
@@ -423,7 +439,7 @@ func TestTotpSecondFactor_MarksItsThreeStoreFailures(t *testing.T) {
     storeErr := errors.New("redis is down")
     primary := &fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}
 
-    validCode, codeErr := totp.GenerateCodeAt("JBSWY3DPEHPK3PXP", time.Now(), totp.Options{})
+    validCode, codeErr := totp.GenerateCodeAt("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", time.Now(), totp.Options{})
     if nil != codeErr {
         t.Fatalf("unexpected error: %v", codeErr)
     }
@@ -441,7 +457,7 @@ func TestTotpSecondFactor_MarksItsThreeStoreFailures(t *testing.T) {
             request:       totpRecoveryRequest("recovery-1"),
         },
         "the replay guard": {
-            authenticator: totpAuthenticator("JBSWY3DPEHPK3PXP", true, &failingNonceGuard{failure: storeErr}),
+            authenticator: totpAuthenticator("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", true, &failingNonceGuard{failure: storeErr}),
             request:       totpRequest(validCode),
         },
     } {
@@ -453,7 +469,7 @@ func TestTotpSecondFactor_MarksItsThreeStoreFailures(t *testing.T) {
         })
     }
 
-    wrongCode, wrongErr := totpAuthenticator("JBSWY3DPEHPK3PXP", true, &failingNonceGuard{failure: storeErr}).Authenticate(withItsRuntime(totpRequest("000000")))
+    wrongCode, wrongErr := totpAuthenticator("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", true, &failingNonceGuard{failure: storeErr}).Authenticate(withItsRuntime(totpRequest("000000")))
     if nil != wrongErr || true == wrongCode.IsAuthenticated() || false == secondFactorRejected(t, wrongCode) {
         t.Fatalf("expected a wrong code to stay a rejected token with no error, got %v, %v", wrongCode, wrongErr)
     }
@@ -481,7 +497,7 @@ func (instance *failingPrimaryAuthenticator) Authenticate(_ containercontract.Ru
 func TestTotpSecondFactor_ThePrimarysErrorPassesThroughUnmarked(t *testing.T) {
     primaryErr := errors.New("malformed credentials")
 
-    _, err := NewTotpSecondFactorAuthenticator(&failingPrimaryAuthenticator{err: primaryErr}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(withItsRuntime(totpRequest("")))
+    _, err := NewTotpSecondFactorAuthenticator(&failingPrimaryAuthenticator{err: primaryErr}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(withItsRuntime(totpRequest("")))
     if false == errors.Is(err, primaryErr) || true == exception.IsInfrastructureFailure(err) {
         t.Fatalf("expected the primary's error untouched, got %v", err)
     }
@@ -505,7 +521,7 @@ func TestTotpSecondFactor_AStoreFailureItsStoreFiledStaysFiled(t *testing.T) {
 func TestTotpSecondFactor_APrimaryThatCouldNotCheckTheCredentialIsPassedThrough(t *testing.T) {
     unavailable := &unavailableAuthenticatedToken{}
 
-    token, err := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: unavailable}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(withItsRuntime(totpRequest("")))
+    token, err := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: unavailable}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(withItsRuntime(totpRequest("")))
     if nil != err || securitycontract.Token(unavailable) != token {
         t.Fatalf("expected the unavailable token passed through, got %T, %v", token, err)
     }
@@ -531,7 +547,7 @@ func TestNewTotpSecondFactorAuthenticator_RefusesANilRequiredArgumentByName(t *t
     }
 }
 
-const throttleTestSecret = "JBSWY3DPEHPK3PXP"
+const throttleTestSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
 type countingRecoveryEnrollmentStore struct {
     recoveryEnrollmentStore
@@ -1046,6 +1062,14 @@ func TestNewTotpSecondFactorAuthenticator_TypedNilFailedAttemptStore_PanicsNamin
     })
 }
 
+func TestNewTotpSecondFactorAuthenticator_TypedNilReplayGuard_PanicsNamingField(t *testing.T) {
+    var typedNil *MemoryNonceGuard
+
+    expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.ReplayGuard", func() {
+        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{ReplayGuard: typedNil})
+    })
+}
+
 func TestNewTotpSecondFactorAuthenticator_LimitsAtTheirMinimum_Admitted(t *testing.T) {
     store := newRecordingFailedAttemptStore()
     authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store, MaxFailedAttempts: bound.Of(1), LockoutWindow: bound.Of(time.Second)})
@@ -1080,7 +1104,7 @@ func (instance *runtimeRecordingNonceGuard) Remember(runtimeInstance containerco
 }
 
 func TestTotpSecondFactorAuthenticator_ReadsItsStoresThroughTheRuntimeItWasHanded(t *testing.T) {
-    secret := "JBSWY3DPEHPK3PXP"
+    secret := "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
     code, codeErr := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
     if nil != codeErr {
         t.Fatalf("generate: %v", codeErr)
@@ -1114,7 +1138,7 @@ type runtimeRecordingRecoveryStore struct {
 }
 
 func (instance *runtimeRecordingRecoveryStore) FindTotpSecret(runtimeInstance containercontract.Runtime, userIdentifier string) (string, bool, error) {
-    return "JBSWY3DPEHPK3PXP", true, nil
+    return "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", true, nil
 }
 
 func (instance *runtimeRecordingRecoveryStore) RedeemRecoveryCode(runtimeInstance containercontract.Runtime, userIdentifier string, code string) (bool, error) {

@@ -946,18 +946,6 @@ func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern strin
     return nil
 }
 
-func (instance *Backend) deleteKeysInBatches(client rueidis.Client, roundTrip roundTripContext, keys []string) error {
-    deleter := instance.newBatchDeleter(client, roundTrip)
-
-    for _, key := range keys {
-        if addErr := deleter.add(key); nil != addErr {
-            return addErr
-        }
-    }
-
-    return deleter.flush()
-}
-
 /* unlinkKeys sends one UNLINK per hash slot on a cluster, which refuses a command whose keys span slots */
 func unlinkKeys(client rueidis.Client, ctx context.Context, keys []string) map[string]error {
     keyGroups := [][]string{keys}

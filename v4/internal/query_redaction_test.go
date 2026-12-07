@@ -153,3 +153,37 @@ func TestRedactUrlUserInfoForDiagnostics_APasswordHoldingARawDelimiterIsNeverQuo
         }
     }
 }
+
+func TestRedactUrlUserInfoInText_RedactsTheUserInformationOfEveryUrlAndDsnInAText(t *testing.T) {
+    for text, expected := range map[string]string{
+        "dial postgres://app:s3cret@db:5432/app failed":                    "dial postgres://xxxxx@db:5432/app failed",
+        "open app:s3cret@tcp(db:3306)/app?parseTime=true: refused":         "open xxxxx@tcp(db:3306)/app?parseTime=true: refused",
+        `dsn "root:p@ss@unix(/run/mysqld.sock)/app"`:                        `dsn "xxxxx@unix(/run/mysqld.sock)/app"`,
+        "two: amqp://a:b@one/ and redis://:token@two:6379/0":                "two: amqp://xxxxx@one/ and redis://xxxxx@two:6379/0",
+        "postgres://app:p@ss@db/app":                                        "postgres://xxxxx@db/app",
+        "https://example.com/path?mail=a@b.c stays":                         "https://example.com/path?mail=a@b.c stays",
+        "a user@example.com address and a 10:30 time stay":                  "a user@example.com address and a 10:30 time stay",
+    } {
+        if redacted := RedactUrlUserInfoInText(text); expected != redacted {
+            t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+}
+
+func TestRedactUrlUserInfoInText_RedactsARawDelimiterPasswordTheShortDsnFormsAndAPasswordPair(t *testing.T) {
+    for text, expected := range map[string]string{
+        `parse "postgres://app:s3/cr3t@db/app": invalid port`:                `parse "postgres://xxxxx@db/app": invalid port`,
+        "dial postgres://app:s3?cr3t@db/app failed":                          "dial postgres://xxxxx@db/app failed",
+        "dial amqp://app:s3#cr3t@rabbit/ failed":                             "dial amqp://xxxxx@rabbit/ failed",
+        "open root:s3cret@/app: refused":                                     "open xxxxx@/app: refused",
+        "open root:s3cret@(db:3306)/app: refused":                            "open xxxxx@(db:3306)/app: refused",
+        "connect host=db user=app password=s3cret dbname=app":                "connect host=db user=app password=xxxxx dbname=app",
+        "connect host=db Password = 's3 cr3t' dbname=app":                    "connect host=db Password = xxxxx dbname=app",
+        "open mysql://root:s3cret@/app: refused":                             "open mysql://xxxxx@/app: refused",
+        "https://example.com:8443/path?mail=a@b.c stays":                     "https://example.com:8443/path?mail=a@b.c stays",
+    } {
+        if redacted := RedactUrlUserInfoInText(text); expected != redacted {
+            t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+}

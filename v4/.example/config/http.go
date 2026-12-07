@@ -104,7 +104,7 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
     /* the enroll, confirm and verify doors share the sign-in's replay memory and budget, so a code is spent once across them */
     if true == instance.catalogueWired {
         router.Handle(route.TwoFactorPagePattern, handlertwofactor.PageHandler(), frontendRoute(route.TwoFactorPageName, "GET"))
-        router.Handle(route.TwoFactorEnrollPattern, handlertwofactor.EnrollHandler(twofactor.StoreFromRuntime, secondFactorReplayGuard, secondFactorBudget), frontendRoute(route.TwoFactorEnrollName, "POST"))
+        router.Handle(route.TwoFactorEnrollPattern, handlertwofactor.EnrollHandler(twofactor.StoreFromRuntime, secondFactorReplayGuard, secondFactorBudget, checkEnrollmentPassword), frontendRoute(route.TwoFactorEnrollName, "POST"))
         router.Handle(route.TwoFactorConfirmPattern, handlertwofactor.ConfirmHandler(twofactor.StoreFromRuntime, secondFactorReplayGuard, secondFactorBudget), frontendRoute(route.TwoFactorConfirmName, "POST"))
         router.Handle(route.TwoFactorStatusPattern, handlertwofactor.StatusHandler(twofactor.StoreFromRuntime), frontendRoute(route.TwoFactorStatusName, "GET"))
         router.Handle(route.TwoFactorVerifyPattern, handlertwofactor.VerifyHandler(twofactor.StoreFromRuntime, secondFactorReplayGuard, secondFactorBudget), melodyhttp.RouteOptions{Name: route.TwoFactorVerifyName, Methods: []string{"POST"}})

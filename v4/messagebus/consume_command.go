@@ -22,6 +22,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
@@ -39,7 +40,7 @@ type RetryPolicy struct {
     /* FailureRequeueDelay is the delay before an exhausted message the failure transport rejected is requeued; 5s when left out, at least 1ms, unlimited refused. */
     FailureRequeueDelay bound.Duration
 
-    /* MaxDeadLetterAttempts is the failed routing to the failure transport at which the message is nacked without requeue, so a transport-native dead letter (AMQP DLX) can claim it; 5 when left out, at least 1, unlimited to requeue until the failure transport recovers. */
+    /* MaxDeadLetterAttempts is the failed routing to the failure transport at which the message is nacked without requeue, so a transport-native dead letter (AMQP DLX) can claim it; 5 when left out, at least 1, unlimited to requeue until the failure transport recovers. A message requeued after a failed routing is routed again when received, its handlers not run again. */
     MaxDeadLetterAttempts bound.Count
 }
 
@@ -185,12 +186,12 @@ func (instance *ConsumeCommand) Flags() []clicontract.Flag {
         },
         &clicontract.IntFlag{
             Name:   ConsumeCommandFlagLimit,
-            Usage:  "stop after consuming this many messages; 0 means run until interrupted",
+            Usage:  "stop after consuming this many messages; 0 means run until interrupted, a negative count is refused",
             Config: output.DecimalIntegerConfig,
         },
         &clicontract.IntFlag{
             Name:   ConsumeCommandFlagConcurrency,
-            Usage:  "number of messages handled concurrently; 0 or 1 means sequential",
+            Usage:  "number of messages handled concurrently; 0 or 1 means sequential, a negative count is refused",
             Config: output.DecimalIntegerConfig,
         },
     }
@@ -222,12 +223,21 @@ func (instance *ConsumeCommand) Run(
 
     session.consumedTransportName = transportName
 
+    limit := commandContext.Int(ConsumeCommandFlagLimit)
+    if 0 > limit {
+        return exception.NewError("the message limit is negative", map[string]any{"flag": ConsumeCommandFlagLimit, "value": limit}, nil)
+    }
+
     concurrency := commandContext.Int(ConsumeCommandFlagConcurrency)
-    if 0 >= concurrency {
+    if 0 > concurrency {
+        return exception.NewError("the concurrency is negative", map[string]any{"flag": ConsumeCommandFlagConcurrency, "value": concurrency}, nil)
+    }
+
+    if 0 == concurrency {
         concurrency = 1
     }
 
-    return session.consumeFrom(runtimeInstance, transport, int64(commandContext.Int(ConsumeCommandFlagLimit)), concurrency)
+    return session.consumeFrom(runtimeInstance, transport, int64(limit), concurrency)
 }
 
 /* consumeSession is the run-local view of one Run's collaborators, so a second overlapping Run of the same command instance shares nothing mutable with the first. */
@@ -447,6 +457,20 @@ func (instance *consumeSession) consume(
 
     runtimeInstance = messageRuntime
 
+    /* a message carrying a dead-letter attempt is routed again, not dispatched: its handlers spent their retries already */
+    if deadLetterAttempts := DeadLetterAttemptCount(envelopeInstance); 0 < deadLetterAttempts {
+        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
+            logger.Warning(
+                "the message carries a dead-letter attempt stamp; it is routed to the failure transport without running its handlers",
+                loggingcontract.Context{"deadLetterAttempts": deadLetterAttempts},
+            )
+        }
+
+        instance.deadLetter(runtimeInstance, transport, envelopeInstance)
+
+        return
+    }
+
     dispatchErr := instance.dispatchSafely(runtimeInstance, envelopeInstance)
     if nil == dispatchErr {
         if ackErr := transport.Ack(runtimeInstance, envelopeInstance); nil != ackErr {
@@ -474,11 +498,20 @@ func (instance *consumeSession) consume(
 
     instance.logError(runtimeInstance, "message handling exhausted retries", dispatchErr)
 
-    /* a message exhausted on the failure transport itself is not sent back to it: it would be received exhausted again, without end */
+    instance.deadLetter(runtimeInstance, transport, envelopeInstance)
+}
+
+/* deadLetter routes an exhausted message to the failure transport, or nacks it without requeue where there is none to route it to; a refused routing requeues it with its dead-letter attempt counted, until MaxDeadLetterAttempts */
+func (instance *consumeSession) deadLetter(
+    runtimeInstance containercontract.Runtime,
+    transport messagebuscontract.Transport,
+    envelopeInstance messagebuscontract.Envelope,
+) {
+    /* a message dead-lettered on the failure transport itself is not sent back to it: it would be received and dead-lettered again, without end */
     if true == instance.consumesTheFailureTransport(transport) {
         if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
             logger.Warning(
-                "the message is exhausted on the failure transport itself; it is discarded unless the transport dead-letters it",
+                "the message is dead-lettered on the failure transport it was consumed from; it is discarded unless the transport dead-letters it",
                 nil,
             )
         }
@@ -491,8 +524,8 @@ func (instance *consumeSession) consume(
     }
 
     if false == exception.IsNil(instance.failureTransport) {
-        /* the replay from the failure transport starts a fresh retry budget, not the one this transport spent */
-        routed := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay)
+        /* the replay from the failure transport starts a fresh retry budget, not the one this transport spent, and is dispatched */
+        routed := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay, StampNameDeadLetterAttempt)
         if sendErr := instance.failureTransport.Send(runtimeInstance, routed); nil != sendErr {
             instance.logError(runtimeInstance, "could not route the exhausted message to the failure transport", sendErr)
 
@@ -527,7 +560,7 @@ func (instance *consumeSession) consume(
 
     if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
         logger.Warning(
-            "no failure transport configured; the exhausted message is discarded unless the transport dead-letters it",
+            "no failure transport configured; the dead-lettered message is discarded unless the transport dead-letters it",
             nil,
         )
     }

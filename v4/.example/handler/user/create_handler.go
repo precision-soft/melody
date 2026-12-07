@@ -44,6 +44,10 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
                 return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, security.PasswordTooLongMessage), nil
             }
 
+            if security.PasswordMinimumBytes > len(normalizedPassword) {
+                return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, security.PasswordTooShortMessage), nil
+            }
+
             if commaRole, hasCommaRole := roleContainingComma(dto.Roles); true == hasCommaRole {
                 return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "role "+commaRole+" must not contain commas"), nil
             }

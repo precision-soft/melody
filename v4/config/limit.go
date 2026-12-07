@@ -241,6 +241,8 @@ func (instance *Configuration) secretRefusal(refusal error, parameterNames ...st
     return redactedSecretValues(refusal, secretValues)
 }
 
+const secretCutMinimumBytes = 6
+
 func redactedSecretValues(refusal error, secretValues []string) error {
     if nil == refusal {
         return nil
@@ -265,10 +267,42 @@ func redactedSecretValues(refusal error, secretValues []string) error {
         return refusal
     }
 
+    /* a value cut out of a secret, the port of an address, is as much the secret as the whole; a cut under secretCutMinimumBytes, a scheme or a level, names too little of a secret to leak it */
+    redactsText := func(text string) bool {
+        if true == quotesSecret(text) {
+            return true
+        }
+
+        if secretCutMinimumBytes > len(text) {
+            return false
+        }
+
+        for _, secretValue := range secretValues {
+            if true == strings.Contains(secretValue, text) {
+                return true
+            }
+        }
+
+        return false
+    }
+
     context := refusalErr.Context()
     for key, value := range context {
-        if text, isText := value.(string); true == isText && true == quotesSecret(text) {
-            context[key] = internal.RedactedQueryValue
+        switch typedValue := value.(type) {
+        case string:
+            if true == redactsText(typedValue) {
+                context[key] = internal.RedactedQueryValue
+            }
+        case []string:
+            redactedList := make([]string, len(typedValue))
+            for index, text := range typedValue {
+                redactedList[index] = text
+                if true == redactsText(text) {
+                    redactedList[index] = internal.RedactedQueryValue
+                }
+            }
+
+            context[key] = redactedList
         }
     }
 

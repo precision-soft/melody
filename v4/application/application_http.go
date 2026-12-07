@@ -1,7 +1,6 @@
 package application
 
 import (
-    "github.com/precision-soft/melody/v4/cache"
     "context"
     "errors"
     "maps"
@@ -12,6 +11,7 @@ import (
     "time"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    "github.com/precision-soft/melody/v4/cache"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -568,7 +568,7 @@ func httpShutdownHookError(recoveredValue any) *exception.Error {
     default:
         return exception.NewError(
             "panic in http shutdown hook",
-            map[string]any{
+            exceptioncontract.Context{
                 "value": value,
             },
             nil,

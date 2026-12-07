@@ -1384,7 +1384,7 @@ func TestContainer_Close_APanickingCloseCarriesItsCauseAndItsStack(t *testing.T)
         errors.New("connection reset by peer"),
     )
 
-    closeErr := closeServiceValueWithin(t.Context(), &panickingCloseWithCauseService{cause: panicCause})
+    closeErr := closeServiceValueWithin(t.Context(), &panickingCloseWithCauseService{cause: panicCause}, bound.Resolved[int]{Unlimited: true})
 
     if nil == closeErr {
         t.Fatalf("expected the panic to be contained as a failure")
@@ -1674,7 +1674,7 @@ func (instance panickingUnwrapError) Error() string { return "the drain refused"
 func (instance panickingUnwrapError) Unwrap() error { panic("unwrap of a half-built error") }
 
 func TestContainer_Close_APanickingCloseWithoutAnErrorValueStillRecordsTheStack(t *testing.T) {
-    closeErr := closeServiceValueWithin(t.Context(), &panickingCloseWithTextService{})
+    closeErr := closeServiceValueWithin(t.Context(), &panickingCloseWithTextService{}, bound.Resolved[int]{Unlimited: true})
 
     typedError, isTyped := closeErr.(*exception.Error)
     if false == isTyped {
@@ -5746,5 +5746,157 @@ func TestContainer_Close_TheConfiguredStackBytesCutAContainerAndAScopeFailure(t 
 
     if contained := recoveredValueOfAnyFailure(t, serviceContainer.CloseWithContext(context.Background())); false == strings.HasPrefix(contained, strings.Repeat("H", 64)+"\n\t… cut, 64 of") {
         t.Fatalf("expected the container's failure cut at the configured 64 bytes, got %q", contained[:min(len(contained), 120)])
+    }
+}
+
+type waveOrderCloser struct {
+    closeFunction func()
+}
+
+func (instance *waveOrderCloser) CloseWithContext(closeContext context.Context) error {
+    instance.closeFunction()
+
+    return nil
+}
+
+func TestContainer_Close_WavesADependencyWaitsForEveryDependentOfTheWaveBeforeIt(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    var slowDependentClosed atomic.Bool
+    var dependencySawSlowDependentClosed atomic.Bool
+
+    closeFunctionOf := map[string]func(){
+        "wave.fast": func() {},
+        "wave.slow": func() {
+            time.Sleep(50 * time.Millisecond)
+            slowDependentClosed.Store(true)
+        },
+        "wave.dependency": func() {
+            dependencySawSlowDependentClosed.Store(slowDependentClosed.Load())
+        },
+    }
+
+    for _, serviceName := range []string{"wave.dependency", "wave.fast", "wave.slow"} {
+        options := RegisterOptions{TypeRegistrationDisabled: true}
+        if "wave.dependency" != serviceName {
+            options.TeardownDependencyNames = []string{"wave.dependency"}
+        }
+
+        closeFunction := closeFunctionOf[serviceName]
+        if registerErr := serviceContainer.Register(
+            serviceName,
+            func(_ containercontract.Resolver) (*waveOrderCloser, error) {
+                return &waveOrderCloser{closeFunction: closeFunction}, nil
+            },
+            options,
+        ); nil != registerErr {
+            t.Fatalf("unexpected register error: %v", registerErr)
+        }
+    }
+
+    verifyDeclaredTeardownDependencies(t, serviceContainer)
+
+    buildEveryRegisteredService(t, serviceContainer, "wave.dependency", "wave.fast", "wave.slow")
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if false == dependencySawSlowDependentClosed.Load() {
+        t.Fatalf("expected the dependency to close only after every dependent of the wave before it closed")
+    }
+}
+
+func TestUnorderedGroupsOf_JoinsPairsSharingAKeyIntoOneGroupIndexedInArrivalOrder(t *testing.T) {
+    groupOf := unorderedGroupsOf([][2]string{{"a", "b"}, {"c", "d"}, {"e", "f"}, {"b", "d"}})
+
+    for _, key := range []string{"a", "b", "c", "d"} {
+        if 1 != groupOf[key] {
+            t.Fatalf("expected %s in the first group, got %v", key, groupOf)
+        }
+    }
+
+    if 2 != groupOf["e"] || 2 != groupOf["f"] {
+        t.Fatalf("expected e and f in a second group of their own, got %v", groupOf)
+    }
+
+    if 6 != len(groupOf) {
+        t.Fatalf("expected six keys grouped, got %v", groupOf)
+    }
+
+    if nil != unorderedGroupsOf(nil) {
+        t.Fatalf("expected no pair to answer no group")
+    }
+}
+
+func TestCloneDeadlineRecord_ACopyDoesNotShareItsInnerMapOrList(t *testing.T) {
+    record := exceptioncontract.Context{
+        "spentBy":  map[string]string{"service.a": "1s"},
+        "starved":  []string{"service.b"},
+        "deadline": "2s",
+    }
+
+    copied := cloneDeadlineRecord(record)
+
+    record["spentBy"].(map[string]string)["service.a"] = "mutated"
+    record["spentBy"].(map[string]string)["service.c"] = "added"
+    record["starved"].([]string)[0] = "mutated"
+
+    copiedSpentBy := copied["spentBy"].(map[string]string)
+    if "1s" != copiedSpentBy["service.a"] || 1 != len(copiedSpentBy) {
+        t.Fatalf("expected the copied map untouched by the original's mutation, got %v", copiedSpentBy)
+    }
+
+    if "service.b" != copied["starved"].([]string)[0] {
+        t.Fatalf("expected the copied list untouched by the original's mutation, got %v", copied["starved"])
+    }
+
+    if "2s" != copied["deadline"] {
+        t.Fatalf("expected a scalar copied as it is, got %v", copied["deadline"])
+    }
+
+    if nil != cloneDeadlineRecord(nil) {
+        t.Fatalf("expected a nil record to copy as nil")
+    }
+}
+
+type foldedRingService struct {
+    label string
+}
+
+func (instance *foldedRingService) CloseWithContext(closeContext context.Context) error {
+    return nil
+}
+
+func TestContainer_Close_ARingClosedOnlyThroughTwoNamesAnsweringOneInstanceIsReportedAsACycle(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    shared := &foldedRingService{label: "shared"}
+
+    MustRegister[*foldedRingService](serviceContainer, "fold.a", func(_ containercontract.Resolver) (*foldedRingService, error) {
+        return shared, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+    MustRegister[*waveOrderCloser](serviceContainer, "fold.x", func(resolver containercontract.Resolver) (*waveOrderCloser, error) {
+        if _, resolveErr := resolver.Get(resolver.Runtime().Context(), "fold.a"); nil != resolveErr {
+            return nil, resolveErr
+        }
+
+        return &waveOrderCloser{closeFunction: func() {}}, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+    MustRegister[*foldedRingService](serviceContainer, "fold.b", func(resolver containercontract.Resolver) (*foldedRingService, error) {
+        if _, resolveErr := resolver.Get(resolver.Runtime().Context(), "fold.x"); nil != resolveErr {
+            return nil, resolveErr
+        }
+
+        return shared, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    if _, getErr := serviceContainer.Get(context.Background(), "fold.b"); nil != getErr {
+        t.Fatalf("unexpected resolution error: %v", getErr)
+    }
+
+    closeErr := serviceContainer.CloseWithContext(context.Background())
+    if nil == closeErr || false == strings.Contains(closeErr.Error(), "dependency cycle detected") {
+        t.Fatalf("expected the ring the fold closes to be reported as a cycle, got %v", closeErr)
     }
 }

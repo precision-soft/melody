@@ -14,6 +14,11 @@ const PasswordMaximumBytes = 72
 /* PasswordTooLongMessage is the refusal both admitting doors answer for a password over the ceiling, kept beside the number it quotes. */
 const PasswordTooLongMessage = "password must not exceed 72 bytes"
 
+/* PasswordMinimumBytes is the shortest password the admitting doors take; the seeded development accounts are hashed at load and never pass through them */
+const PasswordMinimumBytes = 8
+
+const PasswordTooShortMessage = "password must hold at least 8 bytes"
+
 /* HashPassword answers the bcrypt hash of the given plaintext password. Each call salts anew, so two hashes of the same password differ; equality is decided by PasswordMatches, never by comparing hashes. */
 func HashPassword(plaintextPassword string) (string, error) {
     passwordHash, hashErr := bcrypt.GenerateFromPassword([]byte(plaintextPassword), bcrypt.DefaultCost)

@@ -24,8 +24,11 @@ func NewGenerateCommand() *GenerateCommand {
 
 type GenerateCommand struct{}
 
+/* GenerateCommandName is the name the command registers under */
+const GenerateCommandName = "melody:openapi:generate"
+
 func (instance *GenerateCommand) Name() string {
-    return "melody:openapi:generate"
+    return GenerateCommandName
 }
 
 func (instance *GenerateCommand) Description() string {

@@ -5,8 +5,10 @@ import (
     "go/parser"
     "go/token"
     "reflect"
+    "strings"
     "testing"
 
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
@@ -78,6 +80,37 @@ func TestNewHandleMessageMiddleware_TakesAHandleMiddlewareConfig(t *testing.T) {
 
                 return true
             })
+        }
+    }
+}
+
+func TestHandle_TwoFunctionHandlersOfOneMessageTypeStampTwoNames(t *testing.T) {
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message taskCreated, envelope messagebuscontract.Envelope) error { return nil })
+    RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message taskCreated, envelope messagebuscontract.Envelope) error { return nil })
+
+    middleware := NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})
+    handled, handleErr := middleware(newTestRuntime(), NewEnvelope(taskCreated{TaskId: 1}, nil), func(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) (messagebuscontract.Envelope, error) {
+        return envelope, nil
+    })
+    if nil != handleErr {
+        t.Fatalf("handle: %v", handleErr)
+    }
+
+    names := map[string]bool{}
+    for _, stamp := range handled.Stamps() {
+        if handledStamp, isHandled := stamp.(HandledStamp); true == isHandled {
+            names[handledStamp.HandlerName] = true
+        }
+    }
+
+    if 2 != len(names) {
+        t.Fatalf("expected two distinct handler names, got %v", names)
+    }
+
+    for name := range names {
+        if false == strings.Contains(name, "TestHandle_TwoFunctionHandlersOfOneMessageTypeStampTwoNames") {
+            t.Fatalf("expected the function's own name, got %q", name)
         }
     }
 }

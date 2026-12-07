@@ -2497,3 +2497,23 @@ func TestRelay_TwoRelaysDrainingOpenOverTheStoreNeverSendARowTwiceOnEitherDialec
         })
     }
 }
+
+func TestRelay_ARunCancelledBetweenTwoRowsReleasesTheRowsNotReached(t *testing.T) {
+    runContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    repository := &fakeRepository{due: []Pending{
+        {Id: 1, TypeName: "string", Payload: []byte("a"), ClaimToken: "batch-token"},
+        {Id: 2, TypeName: "string", Payload: []byte("b"), ClaimToken: "batch-token"},
+        {Id: 3, TypeName: "string", Payload: []byte("c"), ClaimToken: "batch-token"},
+    }}
+
+    published, runErr := NewRelay(repository, &cancellingTransport{cancel: cancel}, &stringCodec{}, RelayConfig{}).RunOnce(runtime.NewRun(runContext, container.NewContainer(container.ContainerConfig{}).NewScope()))
+    if 1 != published || nil == runErr || false == errors.Is(runErr, context.Canceled) {
+        t.Fatalf("expected one row published and the cancellation answered, got %d and %v", published, runErr)
+    }
+
+    if 1 != len(repository.releases) || false == reflect.DeepEqual([]int64{2, 3}, repository.releases[0].ids) {
+        t.Fatalf("expected rows 2 and 3 released at once, got %+v", repository.releases)
+    }
+}

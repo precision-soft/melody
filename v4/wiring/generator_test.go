@@ -1276,6 +1276,10 @@ func TestGenerate_AdmitsAProcessConstructorUsingTheContextWithoutKeepingIt(t *te
 }
 
 var requestLifetimeArguments = []*TypeReference{
+    {Expression: "application.ProcessContext", ImportPath: "github.com/precision-soft/melody/v4/application", IsPointer: true},
+    {Expression: "applicationcontract.ProcessContext", ImportPath: "github.com/precision-soft/melody/v4/application/contract"},
+    {Expression: "http.RequestContext", ImportPath: "github.com/precision-soft/melody/v4/http", IsPointer: true},
+    {Expression: "security.SecurityContext", ImportPath: "github.com/precision-soft/melody/v4/security", IsPointer: true},
     {Expression: "containercontract.Scope", ImportPath: "github.com/precision-soft/melody/v4/container/contract"},
     {Expression: "httpcontract.Request", ImportPath: "github.com/precision-soft/melody/v4/http/contract"},
     {Expression: "httpcontract.RequestContext", ImportPath: "github.com/precision-soft/melody/v4/http/contract"},
@@ -1324,7 +1328,7 @@ func TestRequestLifetimeTypes_ListsEveryRequestValueOfTheFourthMajor(t *testing.
             }
 
             content, _ := os.ReadFile(filepath.Join(directory, entry.Name()))
-            if true == strings.Contains(string(content), "\ntype "+name+" interface") {
+            if true == strings.Contains(string(content), "\ntype "+name+" interface") || true == strings.Contains(string(content), "\ntype "+name+" struct") {
                 declared = true
             }
         }

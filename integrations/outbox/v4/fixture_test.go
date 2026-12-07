@@ -99,6 +99,7 @@ type recordingConnector struct {
     mutex             sync.Mutex
     statements        []string
     claimIndexMissing bool
+    claimIndexStale   bool
     /* createIndexFails fails every CREATE INDEX; concurrentCreation then has another instance's index in place */
     createIndexFails   bool
     concurrentCreation bool
@@ -153,6 +154,10 @@ func (instance *recordingConnection) ExecContext(_ context.Context, query string
         return nil, errors.New("the claim index already exists")
     }
 
+    if true == strings.Contains(query, "CREATE INDEX") {
+        instance.connector.claimIndexMissing = false
+    }
+
     return driver.RowsAffected(0), nil
 }
 
@@ -161,12 +166,14 @@ func (instance *recordingConnection) QueryContext(_ context.Context, query strin
     defer instance.connector.mutex.Unlock()
 
     if true == strings.Contains(query, "information_schema.STATISTICS") || true == strings.Contains(query, "pg_indexes") {
-        count := "1"
+        columns := claimIndexColumnList
         if true == instance.connector.claimIndexMissing {
-            count = "0"
+            columns = ""
+        } else if true == instance.connector.claimIndexStale {
+            columns = "transport, status, available_at"
         }
 
-        return &versionRows{value: count}, nil
+        return &versionRows{value: columns}, nil
     }
 
     return &versionRows{value: "8.0.36"}, nil

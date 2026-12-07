@@ -2276,3 +2276,15 @@ func TestBackend_AnswersItsKeyLimitAndWhetherItIsClosed(t *testing.T) {
         t.Fatalf("expected the closed backend to answer closed")
     }
 }
+
+func (instance *Backend) deleteKeysInBatches(client rueidis.Client, roundTrip roundTripContext, keys []string) error {
+    deleter := instance.newBatchDeleter(client, roundTrip)
+
+    for _, key := range keys {
+        if addErr := deleter.add(key); nil != addErr {
+            return addErr
+        }
+    }
+
+    return deleter.flush()
+}

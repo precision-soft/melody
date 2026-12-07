@@ -67,6 +67,19 @@ func TestNewSmtpTransport_RefusesRequireAuthenticationWithoutAUsername(t *testin
     NewSmtpTransport("smtp.example.com:587", SmtpConfig{RequireAuthentication: true})
 }
 
+func TestNewSmtpTransport_RefusesRequireAuthenticationWithoutAPassword(t *testing.T) {
+    func() {
+        defer func() {
+            refusal, isRefusal := recover().(*exception.Error)
+            if false == isRefusal || "SmtpConfig.RequireAuthentication" != refusal.Context()["field"] || "SmtpConfig.Password" != refusal.Context()["conflictsWith"] {
+                t.Fatalf("expected RequireAuthentication without a password refused at construction naming both fields, got %v", refusal)
+            }
+        }()
+
+        NewSmtpTransport("smtp.example.com:587", SmtpConfig{RequireAuthentication: true, Username: "user"})
+    }()
+}
+
 func serveAuthlessSmtp(listener net.Listener) {
     connection, acceptErr := listener.Accept()
     if nil != acceptErr {

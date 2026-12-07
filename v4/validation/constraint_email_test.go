@@ -61,3 +61,19 @@ func TestEmail_AnAbsentValueIsOptionalityRatherThanAMalformedAddress(t *testing.
         t.Fatalf("expected a valid address to pass, got %v", validationError)
     }
 }
+
+func TestEmail_RefusesAnEmptyOrHyphenEdgedDomainLabelAndAdmitsAPunycodeTopLevelLabel(t *testing.T) {
+    constraint := &Email{}
+
+    for _, refused := range []string{"a@-.co", "a@..co", "a@b..co", "a@-b.co", "a@b-.co", "a@.co"} {
+        if nil == constraint.Validate(validationcontract.ValidationContext{Field: "email"}, refused) {
+            t.Fatalf("expected %q refused", refused)
+        }
+    }
+
+    for _, admitted := range []string{"a@example.com", "first.last+tag@mail.example.co.uk", "a@b-c.d-e.org", "a@example.xn--p1ai", "a@1example.com"} {
+        if validationErr := constraint.Validate(validationcontract.ValidationContext{Field: "email"}, admitted); nil != validationErr {
+            t.Fatalf("expected %q admitted, got %v", admitted, validationErr)
+        }
+    }
+}

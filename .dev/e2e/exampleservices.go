@@ -123,6 +123,7 @@ func exampleProcessServiceInventoryOf(major exampleMajor) map[string]processServ
         inventory["service.example.cache.catalogue"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
         inventory["service.example.cache.currency"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
         inventory["service.outbox.transport"] = processServiceClassification{typeName: "*config.outboxRoutingTransport", category: processServiceConnection}
+        inventory[exampleServiceNameOf(major, "opentelemetry.otlp.tracer_provider")] = processServiceClassification{typeName: "*otlp.TracerProviderHandle", category: processServiceConnection}
 
         /* the fourth major's collaborators take the connection, which holds the client, so no client is registered */
         delete(inventory, "service.rueidis.client")

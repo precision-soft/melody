@@ -2418,3 +2418,23 @@ func TestSessionStorage_TheCleanWindowOpensOnlyAfterAWholeCleanPass(t *testing.T
         t.Fatal("expected the clean window open once a whole pass found every member held")
     }
 }
+
+func TestSessionStorage_ASaveReentersAnAccountIndexThatWentMissingSoTheAccountCapHolds(t *testing.T) {
+    client := liveSessionClient(t)
+    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
+
+    for _, sessionId := range []string{"first", "second"} {
+        mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
+        mustAdmitSession(t, storage, sessionId, "account", bound.Of(2))
+    }
+
+    client.Do(context.Background(), client.B().Del().Key(storage.accountKeyPrefix()+sessionKeyDigest("account")).Build())
+
+    for _, sessionId := range []string{"first", "second", "third"} {
+        mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
+    }
+
+    if evicted := mustAdmitSession(t, storage, "third", "account", bound.Of(2)); 1 != evicted {
+        t.Fatalf("expected the account's oldest session evicted past the cap, got %d evicted", evicted)
+    }
+}

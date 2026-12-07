@@ -1,10 +1,11 @@
 package otlp
 
 import (
-    "reflect"
     "context"
+    "fmt"
     nethttp "net/http"
     "net/http/httptest"
+    "reflect"
     "strings"
     "testing"
     "time"
@@ -80,13 +81,37 @@ func TestModule_RegisterBootWarningsDeclaresTheCodeAndAddsTheWarningForAnInsecur
         registrar := &spyBootWarningRegistrar{}
         NewModule(ModuleConfig{Endpoint: testCase.endpoint, Config: Config{Insecure: testCase.insecure}}).RegisterBootWarnings(registrar)
 
-        if 1 != len(registrar.declared) || InsecureCollectorBootWarningName != registrar.declared[0] {
+        if 2 != len(registrar.declared) || InsecureCollectorBootWarningName != registrar.declared[0] || IgnoredEnvironmentBootWarningName != registrar.declared[1] {
             t.Fatalf("%q: expected the code declared, got %v", testCase.endpoint, registrar.declared)
         }
 
         if testCase.expected != len(registrar.warnings) {
             t.Fatalf("%q insecure=%v: expected %d warnings, got %v", testCase.endpoint, testCase.insecure, testCase.expected, registrar.warnings)
         }
+    }
+}
+
+func TestModule_RegisterBootWarningsNamesTheIgnoredEnvironmentKeysWithoutTheirValues(t *testing.T) {
+    t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=secret")
+    t.Setenv("OTEL_EXPORTER_OTLP_TRACES_INSECURE", "true")
+
+    registrar := &spyBootWarningRegistrar{}
+    NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
+
+    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+        t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
+    }
+
+    rendered := fmt.Sprint(registrar.warnings[0].Context)
+    if false == strings.Contains(rendered, "OTEL_EXPORTER_OTLP_HEADERS") || false == strings.Contains(rendered, "OTEL_EXPORTER_OTLP_TRACES_INSECURE") || true == strings.Contains(rendered, "secret") {
+        t.Fatalf("expected the keys named without their values, got %s", rendered)
+    }
+}
+
+func TestTracerProviderHandle_AnswersTheProviderItWraps(t *testing.T) {
+    provider := sdktrace.NewTracerProvider()
+    if handle := (&TracerProviderHandle{provider: provider}); provider != handle.TracerProvider() {
+        t.Fatalf("expected the wrapped provider")
     }
 }
 
@@ -115,7 +140,7 @@ func TestModule_RegisterServicesDoesNotBuildTheExporter(t *testing.T) {
 func TestProviderHandle_ClosesTheTracerProviderItWraps(t *testing.T) {
     provider := sdktrace.NewTracerProvider()
 
-    handle := &providerHandle{provider: provider}
+    handle := &TracerProviderHandle{provider: provider}
 
     if closeErr := handle.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("unexpected close error: %v", closeErr)
@@ -151,7 +176,7 @@ func (instance *recordingSpanProcessor) ForceFlush(flushContext context.Context)
 
 func TestProviderHandle_ASpentDeadlineIsRefusedRatherThanLockingTheProviderShut(t *testing.T) {
     processor := &recordingSpanProcessor{}
-    handle := &providerHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))}
+    handle := &TracerProviderHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))}
 
     spentContext, cancelSpent := context.WithTimeout(context.Background(), time.Nanosecond)
     defer cancelSpent()
@@ -182,7 +207,7 @@ func TestProviderHandle_ASpentDeadlineIsRefusedRatherThanLockingTheProviderShut(
 
 func TestProviderHandle_ADeclaredDeadlineIsHandedOnUntouched(t *testing.T) {
     processor := &recordingSpanProcessor{}
-    handle := &providerHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))}
+    handle := &TracerProviderHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))}
 
     declaredContext, cancelDeclared := context.WithTimeout(context.Background(), 90*time.Millisecond)
     defer cancelDeclared()
@@ -232,8 +257,8 @@ func TestModule_RegisterHttpMiddlewaresInstallsTheTracingMiddleware(t *testing.T
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     serviceContainer.MustRegister(
         ServiceTracerProvider,
-        func(resolver containercontract.Resolver) (*providerHandle, error) {
-            return &providerHandle{provider: sdktrace.NewTracerProvider()}, nil
+        func(resolver containercontract.Resolver) (*TracerProviderHandle, error) {
+            return &TracerProviderHandle{provider: sdktrace.NewTracerProvider()}, nil
         },
         containercontract.RegisterOptions{},
     )
@@ -253,7 +278,7 @@ func TestModule_RegisterHttpMiddlewaresInstallsTheTracingMiddleware(t *testing.T
 
 func TestProviderHandle_ACloseWithoutADeadlineHandsShutdownNoDeadline(t *testing.T) {
     processor := &recordingSpanProcessor{}
-    handle := &providerHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))}
+    handle := &TracerProviderHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))}
 
     if closeErr := handle.CloseWithContext(context.Background()); nil != closeErr {
         t.Fatalf("unexpected close error: %v", closeErr)
@@ -277,10 +302,10 @@ func TestModule_RegisterHttpMiddlewaresBuildsTheProviderUnderTheBootRuntime(t *t
     seenKind := containercontract.KindUnspecified
     serviceContainer.MustRegister(
         ServiceTracerProvider,
-        func(resolver containercontract.Resolver) (*providerHandle, error) {
+        func(resolver containercontract.Resolver) (*TracerProviderHandle, error) {
             seenKind = resolver.Runtime().Kind()
 
-            return &providerHandle{provider: sdktrace.NewTracerProvider()}, nil
+            return &TracerProviderHandle{provider: sdktrace.NewTracerProvider()}, nil
         },
         containercontract.RegisterOptions{},
     )
@@ -327,8 +352,8 @@ func TestModule_TheTracingMiddlewareTakesTheInboundTraceContextDoor(t *testing.T
         serviceContainer := container.NewContainer(container.ContainerConfig{})
         serviceContainer.MustRegister(
             ServiceTracerProvider,
-            func(resolver containercontract.Resolver) (*providerHandle, error) {
-                return &providerHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.NeverSample())), sdktrace.WithSpanProcessor(recorder))}, nil
+            func(resolver containercontract.Resolver) (*TracerProviderHandle, error) {
+                return &TracerProviderHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.NeverSample())), sdktrace.WithSpanProcessor(recorder))}, nil
             },
             containercontract.RegisterOptions{},
         )
@@ -353,5 +378,11 @@ func TestModule_TheTracingMiddlewareTakesTheInboundTraceContextDoor(t *testing.T
         }
 
         _ = serviceContainer.CloseWithContext(context.Background())
+    }
+}
+
+func TestModule_NameIsTheExportedModuleName(t *testing.T) {
+    if "opentelemetry-otlp" != ModuleName || ModuleName != (&Module{}).Name() {
+        t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
     }
 }

@@ -46,7 +46,7 @@ services:
             - go-build-cache:/go/cache
             - ${RELATIVE_PATH_TO_ROOT}/.dev-data/bash/.bash_history:/home/.bash_history
         ports:
-            - "${DEV_HTTP_HOST_PORT:-8180}:8080"
+            - "127.0.0.1:${DEV_HTTP_HOST_PORT:-8180}:8080"
 
     # the v1, v2 and v4 example applications, supervised the same way the v3 one is. They are the same image
     # with a different example directory: the entrypoint takes MELODY_DEV_EXAMPLE_DIR, so nothing about it
@@ -145,7 +145,7 @@ services:
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}/${DOCKER_PATH}/load-balancer/vhost.conf:/etc/nginx/conf.d/default.conf:ro
         ports:
-            - "${LOAD_BALANCER_HTTP_HOST_PORT:-80}:80"
+            - "127.0.0.1:${LOAD_BALANCER_HTTP_HOST_PORT:-80}:80"
         # the vhost names resolve to 127.0.0.1 through the public *.localhost.precision-soft.com wildcard,
         # which is what a browser on the host needs and what a container must not get: inside a container
         # 127.0.0.1 is that container. The e2e harness works around it by dialing the service name and
@@ -165,8 +165,8 @@ services:
             RABBITMQ_DEFAULT_USER: guest
             RABBITMQ_DEFAULT_PASS: guest
         ports:
-            - "${RABBITMQ_HOST_PORT:-5673}:5672"
-            - "${RABBITMQ_MANAGEMENT_HOST_PORT:-15673}:15672"
+            - "127.0.0.1:${RABBITMQ_HOST_PORT:-5673}:5672"
+            - "127.0.0.1:${RABBITMQ_MANAGEMENT_HOST_PORT:-15673}:15672"
         healthcheck:
             test: [ 'CMD-SHELL', 'rabbitmq-diagnostics -q ping' ]
             interval: 5s
@@ -178,7 +178,7 @@ services:
         profiles: [ 'all' ]
         restart: 'no'
         ports:
-            - "${REDIS_HOST_PORT:-6380}:6379"
+            - "127.0.0.1:${REDIS_HOST_PORT:-6380}:6379"
         healthcheck:
             test: [ 'CMD-SHELL', 'redis-cli ping' ]
             interval: 5s
@@ -198,7 +198,7 @@ services:
             MYSQL_USER: melody
             MYSQL_PASSWORD: melody
         ports:
-            - "${MYSQL_HOST_PORT:-3307}:3306"
+            - "127.0.0.1:${MYSQL_HOST_PORT:-3307}:3306"
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}/${DOCKER_PATH}/mysql/init.sql:/docker-entrypoint-initdb.d/10-example-databases.sql:ro
         healthcheck:
@@ -221,7 +221,7 @@ services:
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}/.dev-data/localstack:/var/lib/localstack
         ports:
-            - "${LOCALSTACK_HOST_PORT:-4566}:4566"
+            - "127.0.0.1:${LOCALSTACK_HOST_PORT:-4566}:4566"
         healthcheck:
             test: [ 'CMD-SHELL', 'curl -sf http://localhost:4566/_localstack/health' ]
             interval: 5s
@@ -237,7 +237,7 @@ services:
             POSTGRES_PASSWORD: melody
             POSTGRES_DB: melody_test
         ports:
-            - "${POSTGRES_HOST_PORT:-5433}:5432"
+            - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}/${DOCKER_PATH}/postgres/init.sql:/docker-entrypoint-initdb.d/10-example-databases.sql:ro
         healthcheck:
@@ -247,12 +247,12 @@ services:
             retries: 20
 
     mailpit:
-        image: axllent/mailpit
+        image: axllent/mailpit:v1.33.0
         profiles: [ 'all' ]
         restart: 'no'
         ports:
-            - "${MAILPIT_SMTP_HOST_PORT:-1026}:1025"
-            - "${MAILPIT_UI_HOST_PORT:-8026}:8025"
+            - "127.0.0.1:${MAILPIT_SMTP_HOST_PORT:-1026}:1025"
+            - "127.0.0.1:${MAILPIT_UI_HOST_PORT:-8026}:8025"
         healthcheck:
             test: [ 'CMD', '/mailpit', 'readyz' ]
             interval: 5s
@@ -268,7 +268,7 @@ services:
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}/${DOCKER_PATH}/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
         ports:
-            - "${PROMETHEUS_HOST_PORT:-9091}:9090"
+            - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9091}:9090"
 
     otel-collector:
         image: otel/opentelemetry-collector:0.109.0
@@ -278,8 +278,8 @@ services:
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}/${DOCKER_PATH}/otel-collector/config.yaml:/etc/otel-collector-config.yaml:ro
         ports:
-            - "${OTEL_COLLECTOR_GRPC_HOST_PORT:-4317}:4317"
-            - "${OTEL_COLLECTOR_HTTP_HOST_PORT:-4318}:4318"
+            - "127.0.0.1:${OTEL_COLLECTOR_GRPC_HOST_PORT:-4317}:4317"
+            - "127.0.0.1:${OTEL_COLLECTOR_HTTP_HOST_PORT:-4318}:4318"
 
 volumes:
     go-mod-cache:

@@ -182,6 +182,21 @@ func TestApiCreateDoor_AcceptsA72BytePasswordAndRefuses73(t *testing.T) {
     }
 }
 
+func TestApiCreateDoor_RefusesAPasswordShorterThanTheMinimum(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"))
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiCreateHandler(), nethttp.MethodPost, "/users/api/create/", nil,
+        `{"username":"short-password","email":"short-password@example.test","password":"`+strings.Repeat("p", security.PasswordMinimumBytes-1)+`","roles":["`+entity.RoleUser+`"]}`)
+    if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, security.PasswordTooShortMessage) {
+        t.Fatalf("the short password answered %d: %s", statusCode, body)
+    }
+
+    if _, exists, _ := userRepository.FindByUsername(exampleTestRuntime(), "short-password"); true == exists {
+        t.Fatal("the refused account reached the directory anyway")
+    }
+}
+
 func TestApiCreateDoor_AcceptsA255ByteUsername(t *testing.T) {
     userRepository := newRecordingUserRepository(administrator("admin-1"))
     runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})

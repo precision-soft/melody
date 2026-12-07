@@ -738,3 +738,21 @@ func TestNewBuilder_ADefinitionWithAnEmptyNameIsRefused(t *testing.T) {
 
     NewBuilder([]HttpMiddlewareDefinition{{Name: "first"}, {Name: ""}})
 }
+
+func TestBuilder_DuplicatesOfOneNameWithAnotherPriority_Refused(t *testing.T) {
+    first := definitionNamed("audit", "first")
+    first.AllowDuplicates = true
+    first.Priority = 10
+    second := definitionNamed("audit", "second")
+    second.AllowDuplicates = true
+    second.Priority = 20
+
+    _, _, buildErr := NewBuilder([]HttpMiddlewareDefinition{first, second}).Build(&gatingTestKernel{environment: "prod"}, "http")
+    assertSelectionRefused(t, buildErr, "middleware definitions of one name disagree on Priority", map[string]any{"middlewareName": "audit", "earlierPriority": 10, "laterPriority": 20})
+
+    second.Priority = 10
+    functionNames := describedFunctionNames(t, "prod", first, second)
+    if 2 != len(functionNames) {
+        t.Fatalf("expected both duplicates of one priority admitted, got %v", functionNames)
+    }
+}

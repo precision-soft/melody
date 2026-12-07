@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `otlp/sampling.go`, `otlp/module.go`: `otlp.Sampling`, built by `SampleRatio` and `SampleNone`, its zero value sampling every trace, `SampleNone` sampling no trace that starts here for the first time, a sampled inbound parent still deciding for its trace; `ModuleConfig.ShutdownTimeout` bounds the provider's shutdown when its close carries no deadline, 5s when left out as the constant was, at least 1ms, unlimited refused, a refusal failing `RegisterServices`.
 - `module.go`, `metrics_middleware.go`, `handler_decorator.go`: `DefaultMetricsRouteName`, `RequestDurationMetricName` and `LifecycleDurationMetricName` export the default route name and the two histogram names.
+- `otlp/module.go`: `ServiceTracerProvider` resolves to the exported `*TracerProviderHandle`, whose `TracerProvider()` answers the provider for instrumentation outside the http middleware.
+- `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
 
 ### Changed
 
@@ -40,6 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `tracing_middleware.go`: a span already in the request's context, the lifecycle span of `NewHandlerDecorator`, stays the parent of the middleware's span, where a request carrying `traceparent` had the remote span extracted over it and the two spans became siblings.
 - metrics: a handler's error whose `Unwrap` chain reaches itself no longer holds the request in the status classification, and a writer's flush or hijack failure of that shape no longer holds the response writer.
+- `otlp/tracer_provider.go`: an endpoint with a scheme (`http://collector:4318`) is refused at construction, where it was accepted and every export failed on a doubled scheme, and so is an endpoint the url parse refuses (`collector:43a7`), where the exporter kept the endpoint and the insecure flag the environment set.
+- `handler_decorator.go`: the lifecycle histogram records under the decorator's span, so its exemplars name that span, where they named the inbound parent or none.
 
 ### Security
 
@@ -47,6 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `go.mod`: `google.golang.org/grpc` v1.83.2, past the version the advisory names, which concerns the xDS server this module does not run.
 - `go.mod`: every `go.opentelemetry.io/otel` module is raised in lockstep to v1.47.0, the exporters' `otlptrace` family included, the first with no reachable advisory when the module is built alone (GO-2026-6974, fixed in v1.47.0, reached through `otel/sdk` and `otel/trace`); `otel/exporters/prometheus` stays at v0.66.0 and `prometheus/client_golang` at v1.23.2, the lowest that build and test beside it with no reachable advisory.
 - `go.mod`: `golang.org/x/net` is raised from `v0.60.0` to `v0.62.0`, the version that fixes GO-2026-6860 and GO-2026-6866, with `golang.org/x/sys` `v0.49.0` and `golang.org/x/text` `v0.43.0`, which it requires.
+- **Behavioural change** — `otlp/tracer_provider.go`, `otlp/ignored_environment.go`, `otlp/module.go`: the exporter takes its transport from `Config.Insecure` and its headers from `Config.Headers` alone, through an explicit endpoint url and, insecure over grpc, explicit plain-text credentials, where the vendor's `OTEL_EXPORTER_OTLP_INSECURE` or an `http://` endpoint in the environment turned a secure export to plain text, sending `Config.Headers` in clear past the insecure warning, and `OTEL_EXPORTER_OTLP_HEADERS` was sent silently; a process setting any of the overridden `OTEL_EXPORTER_OTLP_*` endpoint, insecure or headers keys gets the boot warning `opentelemetry.otlp.ignoredEnvironment` (`IgnoredEnvironmentBootWarningName`), naming the keys, never their values.
 
 ### Documentation
 

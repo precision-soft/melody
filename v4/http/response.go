@@ -19,12 +19,14 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
-    ContentTypeTextPlain = "text/plain; charset=utf-8"
-    ContentTypeTextHtml  = "text/html; charset=utf-8"
-    ContentTypeJson      = "application/json; charset=utf-8"
+    ContentTypeTextPlain   = "text/plain; charset=utf-8"
+    ContentTypeTextHtml    = "text/html; charset=utf-8"
+    ContentTypeJson        = "application/json; charset=utf-8"
+    ContentTypeOctetStream = "application/octet-stream"
 )
 
 type Response struct {
@@ -166,12 +168,9 @@ func NewResponse(statusCode int, body []byte) *Response {
 }
 
 func EmptyResponse(statusCode int) *Response {
-    headers := make(nethttp.Header)
-    headers.Set("Content-Type", ContentTypeTextPlain)
-
     return &Response{
         statusCode: statusCode,
-        headers:    headers,
+        headers:    make(nethttp.Header),
         bodyReader: nil,
     }
 }
@@ -350,7 +349,7 @@ func confineFileToRoot(rootDirectory string, name string) (string, error) {
             exception.NewError(
                 "the file name may not be absolute",
                 map[string]any{
-                    "name": name,
+                    "name": internal.BoundDiagnosticText(name),
                 },
                 nil,
             ),
@@ -364,7 +363,7 @@ func confineFileToRoot(rootDirectory string, name string) (string, error) {
             exception.NewError(
                 "the file name may not climb out of the root directory",
                 map[string]any{
-                    "name": name,
+                    "name": internal.BoundDiagnosticText(name),
                 },
                 nil,
             ),
@@ -391,7 +390,7 @@ func confineFileToRoot(rootDirectory string, name string) (string, error) {
             exception.NewError(
                 "the file resolves outside the root directory",
                 map[string]any{
-                    "name": name,
+                    "name": internal.BoundDiagnosticText(name),
                 },
                 nil,
             ),
@@ -408,7 +407,7 @@ func confineFileToRoot(rootDirectory string, name string) (string, error) {
             exception.NewError(
                 "the confined file is not a regular file",
                 map[string]any{
-                    "name": name,
+                    "name": internal.BoundDiagnosticText(name),
                     "mode": pathInfo.Mode().String(),
                 },
                 nil,
@@ -495,7 +494,7 @@ func RedirectResponse(location string, statusCode int) *Response {
             exception.NewError(
                 "the redirect location must be relative; an external target goes through RedirectExternalResponse",
                 map[string]any{
-                    "location": location,
+                    "location": internal.BoundDiagnosticText(internal.RedactRefererForDiagnostics(location)),
                 },
                 nil,
             ),
@@ -521,12 +520,12 @@ func RedirectExternalResponse(location string, statusCode int) *Response {
     }
 }
 
-/* isExternalRedirectLocation reads the location as a browser will: a scheme or a leading "//" leaves the origin, and so does a backslash, which several browsers fold to "/". It reads the location with the spaces and tabs net/textproto trims when it writes the field. */
 /* IsExternalRedirectLocation reports a location RedirectResponse refuses, for a declaration to refuse it at boot rather than the response panicking at request time. */
 func IsExternalRedirectLocation(location string) bool {
     return isExternalRedirectLocation(location)
 }
 
+/* isExternalRedirectLocation reads the location as a browser will, trimmed as net/textproto writes it: a backslash leaves the origin, since several browsers fold it to "/" */
 func isExternalRedirectLocation(location string) bool {
     emittedLocation := textproto.TrimString(location)
 

@@ -1,6 +1,11 @@
 package bunorm
 
 import (
+    "bytes"
+    "encoding/json"
+    "fmt"
+    "log/slog"
+    "strings"
     "testing"
 )
 
@@ -48,5 +53,36 @@ func TestConnectionParametersSafeContextOmitsPassword(t *testing.T) {
         if "melody_password" == value {
             t.Fatalf("expected no safe context value to leak the password, found it under %q", key)
         }
+    }
+}
+
+func TestConnectionParameters_FormatLogValueAndMarshalJsonRedactThePassword(t *testing.T) {
+    parameters := ConnectionParameters{Host: "db.internal", Port: "3306", Database: "melody", User: "melody_user", Password: "s3cret-password"}
+
+    var logged bytes.Buffer
+    slog.New(slog.NewJSONHandler(&logged, nil)).Info("open", "parameters", parameters)
+
+    encoded, marshalErr := json.Marshal(parameters)
+    if nil != marshalErr {
+        t.Fatalf("marshal: %v", marshalErr)
+    }
+
+    renderings := []string{logged.String(), string(encoded)}
+    for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q"} {
+        renderings = append(renderings, fmt.Sprintf(verb, parameters), fmt.Sprintf(verb, &parameters))
+    }
+
+    for _, rendering := range renderings {
+        if true == strings.Contains(rendering, "s3cret-password") {
+            t.Fatalf("expected the password redacted, got %s", rendering)
+        }
+
+        if false == strings.Contains(rendering, "db.internal") || false == strings.Contains(rendering, "redacted") {
+            t.Fatalf("expected the host and the redaction marker, got %s", rendering)
+        }
+    }
+
+    if "" != (ConnectionParameters{}).redactedPassword() {
+        t.Fatal("expected an empty password left empty")
     }
 }

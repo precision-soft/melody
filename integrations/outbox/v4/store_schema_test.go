@@ -3,6 +3,7 @@ package outbox
 import (
     "context"
     "database/sql"
+    "errors"
     "os"
     "reflect"
     "strings"
@@ -147,7 +148,7 @@ func liveSchemaDialects() []liveSchemaDialect {
             },
             columnsQuery:  "SELECT column_name, data_type, is_nullable, COALESCE(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position",
             indexQuery:    "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ', ') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?",
-            expectedIndex: "transport, status, available_at",
+            expectedIndex: "transport, status, id, available_at",
             dropStatement: "DROP TABLE IF EXISTS `%s`",
         },
         {
@@ -167,7 +168,7 @@ func liveSchemaDialects() []liveSchemaDialect {
             },
             columnsQuery:  "SELECT column_name, data_type, is_nullable, COALESCE(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
             indexQuery:    "SELECT substring(indexdef from '\\((.*)\\)') FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 AND indexname = $2",
-            expectedIndex: "transport, status, available_at",
+            expectedIndex: "transport, status, id, available_at",
             dropStatement: "DROP TABLE IF EXISTS \"%s\"",
         },
     }
@@ -280,6 +281,39 @@ func TestStore_EnsureSchema_GivesAnExistingTableTheClaimIndexOnceOnEitherDialect
     }
 }
 
+
+func TestStore_EnsureSchema_RefusesAClaimIndexOnTheEarlierColumnsOnEitherDialect(t *testing.T) {
+    for _, live := range liveSchemaDialects() {
+        t.Run(live.name, func(t *testing.T) {
+            database := live.database(t)
+            ctx := context.Background()
+
+            const tableName = "melody_outbox_schema_stale"
+
+            dropTable := func() {
+                if _, dropErr := database.DB.ExecContext(ctx, strings.Replace(live.dropStatement, "%s", tableName, 1)); nil != dropErr {
+                    t.Fatalf("drop %s: %v", tableName, dropErr)
+                }
+            }
+
+            dropTable()
+            t.Cleanup(dropTable)
+
+            if _, createErr := database.NewCreateTable().Model((*Message)(nil)).ModelTableExpr(bareTableExpression, bun.Ident(tableName)).Exec(ctx); nil != createErr {
+                t.Fatalf("create the table without its index: %v", createErr)
+            }
+
+            if _, indexErr := database.NewCreateIndex().TableExpr(bareTableExpression, bun.Ident(tableName)).Index(claimIndexName(tableName)).Column("transport", "status", "available_at").Exec(ctx); nil != indexErr {
+                t.Fatalf("create the earlier claim index: %v", indexErr)
+            }
+
+            schemaErr := NewStore(database, &stringCodec{}, StoreConfig{TableName: tableName}).EnsureSchema(outboxTestRuntime(ctx))
+            if false == errors.Is(schemaErr, ErrClaimIndexStale) {
+                t.Fatalf("expected the claim index on the earlier columns refused, got %v", schemaErr)
+            }
+        })
+    }
+}
 
 func TestStore_EnsureSchema_ConcurrentCallsOnATableLackingTheClaimIndexAllSucceedOnEitherDialect(t *testing.T) {
     for _, live := range liveSchemaDialects() {

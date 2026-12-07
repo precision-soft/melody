@@ -323,7 +323,12 @@ func assertExampleExcludedStaticPaths(major exampleMajor, application *exampleAp
 func assertExampleOnePathDoorsArePublicForTheirOwnSpelling(major exampleMajor) {
     client := newExampleClient(major)
 
-    for _, path := range []string{exampleHealthRoute, "/openapi.json"} {
+    publicPaths := []string{exampleHealthRoute, "/openapi.json"}
+    if 4 <= major.number {
+        publicPaths = []string{exampleHealthRoute}
+    }
+
+    for _, path := range publicPaths {
         control := client.call("GET", path, "application/json", "", "")
         if http.StatusOK != control.statusCode {
             fail("[%s] %s answered %d to an anonymous caller, wanted its public 200 as the control", major.label, path, control.statusCode)
@@ -336,7 +341,7 @@ func assertExampleOnePathDoorsArePublicForTheirOwnSpelling(major exampleMajor) {
             fail("[%s] %s answered %d to an anonymous caller, wanted the catch-all's 401: a prefix rule opened it", major.label, path, refused.statusCode)
         }
     }
-    pass("[%s] /health and /openapi.json are public, and /healthz, /health/extra and /openapiXjson are refused 401 by the catch-all", major.label)
+    pass("[%s] %v are public, and /healthz, /health/extra and /openapiXjson are refused 401 by the catch-all", major.label, publicPaths)
 }
 
 /* the example trusts the forwarded scheme from the private ranges and loopback, the harness's own peer: a sign-in that arrives with X-Forwarded-Proto: https, as a proxy that terminates tls forwards it, is answered with a Secure session cookie, and the same sign-in without the header is not, which is the control that the header, read from a trusted peer, decides it */

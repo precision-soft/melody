@@ -49,7 +49,8 @@ url, presignErr := documents.PresignedUrl("labels/awb-123.pdf", storagecontract.
 The zero `Config` dials **https**. `Config.Insecure` selects plain http: credentials and objects cross the network in clear, and every presigned url is `http://`, so set it only for `localhost` or a loopback address. A plain http endpoint anywhere else — a private address and a single-label host such as a compose service name included — is named once per process, at WARNING, with `bootWarning=aws.s3.plaintextEndpoint` and the endpoint's host in the record, never a credential. The module declares the code as a [boot warning](../../../../v4/.documentation/package/SECURITY.md#boot-warnings): over its `Client` it adds the warning at boot, written with the framework's own, and a storage built with `NewStorage` names it at the first use of one of its doors. An http or a cli process leaves it out under `MELODY_BOOT_WARNINGS_IGNORED=aws.s3.plaintextEndpoint`, on both paths; the code is accepted in that list only while the module is registered. Two storages over one host, or the module and a
 storage over the same host, name it once. The endpoint is read from the client itself, so a client built without `NewClient` is judged too.
 
-`EnsureBucket` runs its calls under the runtime's context and refuses a nil runtime, a nil client and an empty bucket, naming the argument. The module checks the bucket itself with `ModuleConfig{BucketCheck: awss3.BucketCheckConfig{Enabled: true, Region: region}}`: the storage's provider ensures the bucket under the runtime of whoever resolves the storage before answering it, and the storage is built at boot by an http process; a command checks the bucket at its first use of the storage unless the mode is `container.BootFailureFailsBoot`. `BucketCheckConfig.BootFailure` is the mode of that build: the default, `container.BootFailureWarns`, boots with a warning when the bucket cannot be ensured and has the first use of the storage check it again; `container.BootFailureFailsBoot` stops the boot. An application calling `EnsureBucket` from a provider of its own puts that provider on the resolution path of what uses the bucket, so it heals. `EnsureBucketOptions.Region` is the region a
+`EnsureBucket` runs its calls under the runtime's context, bounded by `EnsureBucketOptions.OperationTimeout` (`30s` by default, unlimited admitted; the module hands `StorageConfig.OperationTimeout`), and refuses a nil runtime, a nil client and an empty bucket, naming the argument. The module checks the bucket itself with `ModuleConfig{BucketCheck: awss3.BucketCheckConfig{Enabled: true, Region: region}}`: the storage's provider ensures the bucket under the runtime of whoever resolves the storage before answering it, and the storage is built at boot by an http process; a command checks the bucket at its first use of the storage unless the mode is `container.BootFailureFailsBoot`. `BucketCheckConfig.BootFailure` is the mode of that build: the default, `container.BootFailureWarns`, boots with a warning when the bucket cannot be ensured and has the first use of the storage check it again; `container.BootFailureFailsBoot` stops the boot. An application calling `EnsureBucket` from a provider
+of its own puts that provider on the resolution path of what uses the bucket, so it heals. `EnsureBucketOptions.Region` is the region a
 missing bucket is created in; left empty, minio creates it in the client's region, and in `us-east-1` when the client names none either.
 
 ### Plug-and-play registration
@@ -60,13 +61,14 @@ The module registers the S3 backend under the core `storage.ServiceStorage` serv
 app.RegisterModule(awss3.NewModule(awss3.ModuleConfig{Client: client, Bucket: "documents"}))
 ```
 
-`StorageConfig` declares the storage's two bounds, each its default when left out and refused at `NewStorage` and through the module, naming the field, when below its minimum or unlimited:
+`StorageConfig` declares the storage's bounds, each its default when left out and refused at `NewStorage` and through the module, naming the field, when below its minimum or, `OperationTimeout` aside, unlimited:
 
 | Field                   | Meaning                                                                                                        | Default  |
 |-------------------------|----------------------------------------------------------------------------------------------------------------|----------|
 | `PutSpoolLimit`         | what a `Put` may hold in memory: a non-seekable body declared at or below it is buffered, a larger one streams | `16 MiB` |
 | `MultipartAbortTimeout` | the bound of the detached abort of the multipart upload a failed `Put` started                                | `10s`    |
 | `UnknownSizePartSize`   | the part size of a `Put` whose size is negative, unknown: the buffer it holds; 5 MiB to 5 GiB, unlimited refused | `16 MiB` |
+| `OperationTimeout`      | the bound of each `Stat`, `Delete` and `PresignedUrl` and of the module's bucket check; unlimited admitted, `Put` and `Get` streaming under the caller's context alone | `30s`    |
 
 ## Footguns & caveats
 

@@ -365,6 +365,32 @@ func TestHandlerDecorator_TheLifecycleSeamRecordsOneHistogramInSecondsOutsideThe
     }
 }
 
+func TestHandlerDecorator_TheHistogramExemplarCarriesTheDecoratorsSpan(t *testing.T) {
+    reader := sdkmetric.NewManualReader()
+    meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("lifecycle")
+    tracer, recorder := newDecoratorTestTracer(t)
+
+    decorator, decoratorErr := NewHandlerDecorator(tracer, HandlerDecoratorConfig{Meter: meter})
+    if nil != decoratorErr {
+        t.Fatalf("decorator: %v", decoratorErr)
+    }
+
+    decorator(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        writer.WriteHeader(nethttp.StatusNoContent)
+    })).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/x", nil))
+
+    _, point := collectHistogram(t, reader, "melody.http.server.lifecycle.duration")
+    ended := recorder.Ended()
+    if 1 != len(ended) || 1 != len(point.Exemplars) {
+        t.Fatalf("expected one span and one exemplar, got %d and %v", len(ended), point.Exemplars)
+    }
+
+    spanId := ended[0].SpanContext().SpanID()
+    if false == reflect.DeepEqual(spanId[:], point.Exemplars[0].SpanID) {
+        t.Fatalf("expected the exemplar on the decorator's span %s, got %x", spanId, point.Exemplars[0].SpanID)
+    }
+}
+
 func TestNewHandlerDecorator_DurationBoundariesWithoutAMeterAreRefused(t *testing.T) {
     _, decoratorErr := NewHandlerDecorator(tracenoop.NewTracerProvider().Tracer("boundaries"), HandlerDecoratorConfig{DurationBoundaries: []float64{1, 2}})
     if nil == decoratorErr || false == strings.Contains(decoratorErr.Error(), "HandlerDecoratorConfig.DurationBoundaries is set without HandlerDecoratorConfig.Meter") {

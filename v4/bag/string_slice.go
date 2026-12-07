@@ -43,10 +43,17 @@ func StringSlice(parameterBag bagcontract.ParameterBag, name string) ([]string, 
     }
 }
 
+/* StringAt reads one value of a string or a string slice; a value of another type is refused as such, not as an index out of range */
 func StringAt(parameterBag bagcontract.ParameterBag, name string, index int) (string, bool, error) {
     values, exists := StringSlice(parameterBag, name)
     if false == exists {
         return "", false, nil
+    }
+
+    if nil == values {
+        value, _ := parameterBag.Get(name)
+
+        return "", true, appendStringTypeError(name, value)
     }
 
     if 0 > index {

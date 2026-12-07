@@ -565,3 +565,52 @@ func TestUserService_TheTransactionalWritesHandTheRepositoryTheCallersActor(t *t
         t.Fatalf("expected the three writes under the caller's actor, got %v", recording.actorList)
     }
 }
+
+func TestUserService_UpdateMarksThePasswordChangedOnlyWhenTheHashMoved(t *testing.T) {
+    userRepository, repositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
+    if nil != repositoryErr {
+        t.Fatalf("unexpected repository error: %v", repositoryErr)
+    }
+
+    dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
+    var marks []bool
+    dispatcher.AddListener(
+        event.EventUserUpdated,
+        func(runtimeInstance melodycontainercontract.Runtime, eventValue melodyeventcontract.Event) error {
+            marks = append(marks, eventValue.Payload().(*event.UserUpdatedEvent).PasswordChanged())
+
+            return nil
+        },
+        melodyeventcontract.ListenerConfig{},
+    )
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodylogging.ServiceLogger,
+        func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+            return melodylogging.NewNopLogger(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+
+    userService := NewUserService(userRepository, newTtlRecordingCache(), dispatcher)
+
+    target, found, findErr := userRepository.FindByUsername(exampleTestRuntime(), "editor")
+    if nil != findErr || false == found {
+        t.Fatalf("expected the seeded editor, got found=%v err=%v", found, findErr)
+    }
+
+    newHash := "a-new-hash"
+    for _, change := range []repository.UserChange{{Roles: []string{"ROLE_USER", "ROLE_EDITOR"}}, {PasswordHash: &newHash}} {
+        if _, updated, updateErr := userService.Update(runtimeInstance, target.Id, change, nil); nil != updateErr || false == updated {
+            t.Fatalf("expected the update to land, got updated=%v err=%v", updated, updateErr)
+        }
+    }
+
+    if 2 != len(marks) || true == marks[0] || false == marks[1] {
+        t.Fatalf("expected the role change unmarked and the password change marked, got %v", marks)
+    }
+}

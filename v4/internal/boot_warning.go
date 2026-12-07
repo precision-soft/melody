@@ -22,6 +22,7 @@ const (
     BootWarningNameCacheInMemoryBackend                       = "cache.inMemoryBackend"
     BootWarningNameAttributeOutsideRolePrefix                 = "security.attributeOutsideRolePrefix"
     BootWarningNameMailerLogTransportOutsideDevelopment       = "mailer.logTransportOutsideDevelopment"
+    BootWarningNameTotpInMemoryReplayGuard                    = "security.totp.inMemoryReplayGuard"
 )
 
 /* BootWarningRegistry holds the codes one application writes: the framework's own rows, then the ones its modules declare at boot, so two applications in one process never see each other's declarations */
@@ -46,6 +47,7 @@ func NewBootWarningRegistry() *BootWarningRegistry {
             BootWarningNameCacheInMemoryBackend,
             BootWarningNameAttributeOutsideRolePrefix,
             BootWarningNameMailerLogTransportOutsideDevelopment,
+            BootWarningNameTotpInMemoryReplayGuard,
         },
     }
 }

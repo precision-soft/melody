@@ -1,7 +1,6 @@
 package http
 
 import (
-    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "context"
     "io"
     nethttp "net/http"
@@ -15,8 +14,10 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/serializer"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
@@ -31,6 +32,19 @@ func TestNormalizeResultToResponse_TypedNilResponseBecomesNilInterface(t *testin
 
     if nil != response {
         t.Fatalf("a typed-nil *Response must normalize to a nil httpcontract.Response interface so the kernel takes the no-content path; a non-nil interface wrapping a nil *Response panics on Headers()")
+    }
+}
+
+func TestNormalizeResultToResponse_AByteSliceIsServedAsAnOctetStream(t *testing.T) {
+    response, err := NormalizeResultToResponse(nil, nil, []byte{0x00, 0x01})
+    if nil != err || ContentTypeOctetStream != response.Headers().Get("Content-Type") {
+        t.Fatalf("expected application/octet-stream, got %v (%v)", response, err)
+    }
+}
+
+func TestEmptyResponse_CarriesNoContentType(t *testing.T) {
+    if contentType := EmptyResponse(nethttp.StatusNoContent).Headers().Get("Content-Type"); "" != contentType {
+        t.Fatalf("expected no content type on an empty response, got %q", contentType)
     }
 }
 
@@ -290,7 +304,7 @@ func TestNormalizeResultToResponse_AFailedResolutionIsRecordedBeforeTheFallback(
     runtimeInstance := runtime.NewRequest(context.Background(), scope)
 
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/value", nil)
-    httpRequest.Header.Set("Accept", ",,,")
+    httpRequest.Header.Set("Accept", "application/"+strings.Repeat("a", 4*internal.DiagnosticTextMaxLength))
 
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
@@ -305,6 +319,10 @@ func TestNormalizeResultToResponse_AFailedResolutionIsRecordedBeforeTheFallback(
 
     if 1 != capture.warningCalls {
         t.Fatalf("expected the refused resolution to be recorded at warning, got %d", capture.warningCalls)
+    }
+
+    if acceptHeader, _ := capture.lastWarningContext["acceptHeader"].(string); false == strings.Contains(acceptHeader, "...(truncated ") || internal.DiagnosticTextMaxLength+64 < len(acceptHeader) {
+        t.Fatalf("expected the journaled Accept bounded, got %d bytes", len(acceptHeader))
     }
 }
 

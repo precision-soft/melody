@@ -12,6 +12,7 @@ import (
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/config"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
@@ -629,9 +630,120 @@ func TestBoot_WarnsOfAMailerLogTransportOutsideDevelopmentInEveryMode(t *testing
             }
 
             applicationInstance := bootServingTestApplication(t, testCase.environment, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: testCase.mode})}, nil)
+            applicationInstance.writeBootWarnings(&warningRecordingLogger{})
+            t.Cleanup(func() { _ = applicationInstance.CloseWithContext(context.Background()) })
 
             if testCase.expected != countLogTransportWarnings(applicationInstance) {
                 t.Fatalf("expected %d log transport warnings, got %d", testCase.expected, countLogTransportWarnings(applicationInstance))
+            }
+        })
+    }
+}
+
+type logTransportBuiltAtBootProbe struct{}
+
+func TestWriteBootWarnings_WarnsOfAMailerLogTransportAProviderBuiltAtBootOrAfter(t *testing.T) {
+    for _, testCase := range []struct {
+        name        string
+        environment string
+        expected    int
+    }{
+        {"production", config.EnvironmentProduction, 1},
+        {"development", config.EnvironmentDevelopment, 0},
+    } {
+        t.Run(testCase.name+", built at boot", func(t *testing.T) {
+            applicationInstance := bootServingTestApplication(t, testCase.environment, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})}, func(applicationInstance *Application) {
+                applicationInstance.RegisterService("test.logTransportAtBoot", func(resolver containercontract.Resolver) (*logTransportBuiltAtBootProbe, error) {
+                    internal.RecordLogTransportBuilt()
+                    t.Cleanup(internal.ForgetLogTransportBuilt)
+
+                    return &logTransportBuiltAtBootProbe{}, nil
+                }, containercontract.RegisterOptions{BuiltAtBoot: true})
+            })
+            t.Cleanup(func() { _ = applicationInstance.CloseWithContext(context.Background()) })
+
+            logger := &warningRecordingLogger{}
+            applicationInstance.writeBootWarnings(logger)
+
+            if warnings := logger.warningsContaining("a mailer log transport was built outside the development environment"); testCase.expected != len(warnings) {
+                t.Fatalf("expected %d warnings, got %v", testCase.expected, warnings)
+            }
+        })
+
+        t.Run(testCase.name+", built after the application closed", func(t *testing.T) {
+            applicationInstance := bootServingTestApplication(t, testCase.environment, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})}, nil)
+
+            logger := &warningRecordingLogger{}
+            applicationInstance.writeBootWarnings(logger)
+            _ = applicationInstance.CloseWithContext(context.Background())
+
+            internal.RecordLogTransportBuilt()
+            t.Cleanup(internal.ForgetLogTransportBuilt)
+
+            if warnings := logger.warningsContaining("a mailer log transport was built outside the development environment"); 0 != len(warnings) {
+                t.Fatalf("expected a closed application to write nothing, got %v", warnings)
+            }
+        })
+
+        t.Run(testCase.name+", built after the warnings were written", func(t *testing.T) {
+            applicationInstance := bootServingTestApplication(t, testCase.environment, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})}, nil)
+
+            logger := &warningRecordingLogger{}
+            applicationInstance.writeBootWarnings(logger)
+
+            internal.RecordLogTransportBuilt()
+            internal.RecordLogTransportBuilt()
+            t.Cleanup(internal.ForgetLogTransportBuilt)
+            t.Cleanup(internal.ForgetLogTransportBuilt)
+
+            if warnings := logger.warningsContaining("a mailer log transport was built outside the development environment"); testCase.expected != len(warnings) {
+                t.Fatalf("expected %d warnings, got %v", testCase.expected, warnings)
+            }
+
+            _ = applicationInstance.CloseWithContext(context.Background())
+
+            internal.RecordLogTransportBuilt()
+            t.Cleanup(internal.ForgetLogTransportBuilt)
+
+            if warnings := logger.warningsContaining("a mailer log transport was built outside the development environment"); testCase.expected != len(warnings) {
+                t.Fatalf("expected the closed application to write nothing more, got %v", warnings)
+            }
+        })
+    }
+}
+
+func TestBoot_WarnsOfATotpAuthenticatorOnItsInMemoryReplayGuardOutsideDevelopment(t *testing.T) {
+    countReplayGuardWarnings := func(applicationInstance *Application) int {
+        count := 0
+        for _, bootWarning := range applicationInstance.bootWarnings {
+            if internal.BootWarningNameTotpInMemoryReplayGuard == bootWarning.Name {
+                count++
+            }
+        }
+
+        return count
+    }
+
+    for _, testCase := range []struct {
+        name        string
+        environment string
+        built       bool
+        expected    int
+    }{
+        {"none built in production", config.EnvironmentProduction, false, 0},
+        {"one built in production", config.EnvironmentProduction, true, 1},
+        {"one built in development", config.EnvironmentDevelopment, true, 0},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            if true == testCase.built {
+                internal.RecordInMemoryTotpReplayGuardBuilt()
+                t.Cleanup(internal.ForgetInMemoryTotpReplayGuardBuilt)
+            }
+
+            applicationInstance := bootServingTestApplication(t, testCase.environment, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})}, nil)
+
+            if testCase.expected != countReplayGuardWarnings(applicationInstance) {
+                t.Fatalf("expected %d replay guard warnings, got %d", testCase.expected, countReplayGuardWarnings(applicationInstance))
             }
         })
     }

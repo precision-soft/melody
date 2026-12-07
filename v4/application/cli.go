@@ -68,8 +68,10 @@ func validateRuntimeFlags(runtimeFlags *RuntimeFlags, field string) error {
 
 /* ParseRuntimeFlags resolves the runtime mode and process role from os.Args. An explicit --mode wins, any other non-runtime argument implies cli, otherwise the configured default applies; an explicit --role wins over the configured default, which is how containers built from one image are told apart, since melody reads configuration only from .env artifacts. Both flags are runtime-only, never imply cli mode and are stripped before the cli framework parses the arguments. A foreign value-taking flag placed before the command must use its --flag=value form, since the first bare token is read as the command, while --mode and --role themselves take the next token (see subcommandBoundaryIndex). */
 func ParseRuntimeFlags(defaults RuntimeFlagsConfig) *RuntimeFlags {
-    arguments := os.Args
+    return parseRuntimeFlagsFromArguments(os.Args, defaults)
+}
 
+func parseRuntimeFlagsFromArguments(arguments []string, defaults RuntimeFlagsConfig) *RuntimeFlags {
     parsedMode, modeFlagPresent := parseRuntimeFlagFromArguments(arguments, "mode")
     parsedRole, roleFlagPresent := parseRuntimeFlagFromArguments(arguments, "role")
 
@@ -270,10 +272,21 @@ func hasNonRuntimeFlagArguments(arguments []string) bool {
     return false
 }
 
+func applicationArguments(applicationConfig ApplicationConfig) []string {
+    if nil != applicationConfig.Arguments {
+        return applicationConfig.Arguments
+    }
+
+    return os.Args
+}
+
 func stripRuntimeFlagsFromOsArgs() {
-    originalArguments := os.Args
+    os.Args = stripRuntimeFlags(os.Args)
+}
+
+func stripRuntimeFlags(originalArguments []string) []string {
     if 0 == len(originalArguments) {
-        return
+        return originalArguments
     }
 
     boundary := subcommandBoundaryIndex(originalArguments)
@@ -306,5 +319,5 @@ func stripRuntimeFlagsFromOsArgs() {
     /* everything from the subcommand boundary on is kept verbatim for the cli framework */
     cleanedArguments = append(cleanedArguments, originalArguments[boundary:]...)
 
-    os.Args = cleanedArguments
+    return cleanedArguments
 }

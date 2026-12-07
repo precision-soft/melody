@@ -12,7 +12,8 @@ const (
 )
 
 var (
-    emailRegexInstance = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
+    /* each domain label starts and ends with a letter or a digit, so -.co and ..co are refused; the top-level label is letters or an xn-- punycode label */
+    emailRegexInstance = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{2,63}|xn--[a-zA-Z0-9\-]{1,59})$`)
 )
 
 type Email struct{}

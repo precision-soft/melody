@@ -19,10 +19,10 @@ func registerLockerService(registrar serviceRegistrar, database *bun.DB, databas
         melodylock.ServiceLocker,
         func(resolver containercontract.Resolver) (lockcontract.Locker, error) {
             if nil != databaseFactory {
-                return newLockerFromFactory(databaseFactory, releaseTimeout), nil
+                return newLockerFromFactory(databaseFactory, releaseTimeout, config.Namespace), nil
             }
 
-            return newLocker(database, releaseTimeout), nil
+            return newLocker(database, releaseTimeout, config.Namespace), nil
         },
         containercontract.RegisterOptions{},
     )

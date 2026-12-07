@@ -193,7 +193,7 @@ var runtimeHeldResolverCallAllowed = map[string]runtimeHeldResolverAllowance{
     "v4/.example/cli/product_list_command.go:MustGetCurrencyService":                 {count: 1, decision: exampleOwnAccessor},
     "v4/.example/cli/product_list_command.go:MustGetProductService":                  {count: 1, decision: exampleOwnAccessor},
     "v4/.example/config/device_token_enricher.go:MustGetUserRepository":              {count: 1, decision: exampleOwnAccessor},
-    "v4/.example/config/two_factor.go:MustGetUserService":                            {count: 1, decision: exampleOwnAccessor},
+    "v4/.example/config/two_factor.go:MustGetUserService":                            {count: 2, decision: exampleOwnAccessor},
     "v4/.example/handler/accesstoken/access_token_handler.go:MustGetUserRepository":  {count: 1, decision: exampleOwnAccessor},
     "v4/.example/handler/category/create_handler.go:MustGetCategoryService":          {count: 1, decision: exampleOwnAccessor},
     "v4/.example/handler/category/delete_handler.go:MustGetCategoryService":          {count: 1, decision: exampleOwnAccessor},

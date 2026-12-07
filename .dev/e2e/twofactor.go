@@ -3,6 +3,7 @@ package main
 import (
     "bytes"
     "context"
+    "encoding/json"
     "fmt"
     "net/http"
     "strings"
@@ -175,7 +176,7 @@ func assertTwoFactorAnonymousEnrollmentRefused(baseUrl string) {
 
 /* assertTwoFactorReEnrollmentReplacesTheSecret proves the door an account needs when its authenticator is lost, and its guard. Enrolling again REPLACES the factor, so it asks for a current one: a session alone is answered 401 with the challenge, since a stolen session must not become the thief's second factor; with a code the stored secret produces, it answers a NEW secret for the SAME identifier. A plain insert once answered an opaque 500 here and left the account bound to its first secret for good. */
 func assertTwoFactorReEnrollmentReplacesTheSecret(target supervisedExample, client *liveExampleClient, previous twoFactorEnrollPayload) twoFactorEnrollPayload {
-    refused := client.call(twoFactorLabel, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
+    refused := client.call(twoFactorLabel, twoFactorEnrollRequest(client.password, nil))
     if http.StatusUnauthorized != refused.statusCode || false == strings.Contains(string(refused.body), `"factor":"totp"`) {
         fail(
             "%s: enrolling again on the session alone answered %d, wanted 401 with the totp challenge — a replacement must ask for a current factor: %s",
@@ -190,11 +191,7 @@ func assertTwoFactorReEnrollmentReplacesTheSecret(target supervisedExample, clie
     output, elapsed := mintSupervisedTotpCode(target, twoFactorLabel, previous.Secret)
     code := exampleMintedTotpCode(twoFactorLabel, output)
 
-    response := client.call(twoFactorLabel, liveExampleRequest{
-        method:     "POST",
-        path:       twoFactorEnrollRoute,
-        headerList: map[string]string{twoFactorCodeHeader: code},
-    })
+    response := client.call(twoFactorLabel, twoFactorEnrollRequest(client.password, map[string]string{twoFactorCodeHeader: code}))
     if http.StatusOK != response.statusCode {
         fail(
             "%s: enrolling again with a code of the stored secret answered %d, wanted 200%s: %s",
@@ -412,7 +409,17 @@ func cleanUpTwoFactorEnrollment(target supervisedExample, user string) {
 
 /* enrollSupervisedTwoFactor enrolls the signed-in account and, on a target whose enrollment stays pending until a code computed from its secret confirms it, confirms it, so the enrollment answered is the account's factor either way */
 func enrollSupervisedTwoFactor(target supervisedExample, label string, client *liveExampleClient) twoFactorEnrollPayload {
-    response := client.call(label, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
+    if 4 <= target.major {
+        for _, password := range []string{"", client.password + "-wrong"} {
+            refused := client.call(label, twoFactorEnrollRequest(password, nil))
+            if http.StatusUnauthorized != refused.statusCode || false == strings.Contains(string(refused.body), `"factor":"password"`) {
+                fail("%s: an enrollment without the right current password answered %d, wanted 401 with the password challenge: %s", label, refused.statusCode, exampleTruncate(refused.bodyText()))
+            }
+        }
+        pass("an enrollment without the current password, or with a wrong one, is refused with the password challenge (401)")
+    }
+
+    response := client.call(label, twoFactorEnrollRequest(client.password, nil))
     requireLiveExampleStatus(label, twoFactorEnrollRoute, response, http.StatusOK)
 
     enrollment := twoFactorEnrollPayload{}
@@ -449,4 +456,10 @@ func mintSupervisedTotpCode(target supervisedExample, label string, secret strin
     output := runExampleMintCommandWithInput(target, label, secret, "totp:code")
 
     return output, time.Since(startedAt)
+}
+
+func twoFactorEnrollRequest(password string, headerList map[string]string) liveExampleRequest {
+    body, _ := json.Marshal(map[string]string{"currentPassword": password})
+
+    return liveExampleRequest{method: "POST", path: twoFactorEnrollRoute, contentType: "application/json", headerList: headerList, body: body}
 }

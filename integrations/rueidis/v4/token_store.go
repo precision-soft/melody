@@ -445,7 +445,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
     client, clientErr := instance.connection.clientWithContext(dialContext)
     dialCancel()
     if nil != clientErr {
-        return 0, storeFailure("redis token store delete by user scan failed", map[string]any{"user": userIdentifier}, parentContext, dialContext, clientErr)
+        return 0, storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, dialContext, clientErr)
     }
 
     removed := 0
@@ -453,7 +453,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
 
     for {
         if nil != parentContext.Err() {
-            return removed, storeFailure("redis token store delete by user scan failed", map[string]any{"user": userIdentifier}, parentContext, nil, nil)
+            return removed, storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
         }
 
         scanContext, scanCancel := instance.runtimeCallContext(parentContext)
@@ -463,7 +463,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
         ).AsScanEntry()
         scanCancel()
         if nil != scanErr {
-            return removed, storeFailure("redis token store delete by user scan failed", map[string]any{"user": userIdentifier}, parentContext, scanContext, scanErr)
+            return removed, storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, scanContext, scanErr)
         }
 
         for offset := 0; offset < len(scan.Elements); offset += instance.scanCount {
@@ -490,7 +490,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
 
 func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, userIdentifier string, members []string) (int, error) {
     if nil != parentContext.Err() {
-        return 0, storeFailure("redis token store delete by user failed", map[string]any{"user": userIdentifier}, parentContext, nil, nil)
+        return 0, storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
     }
 
     keys := make([]string, 0, len(members)+1)
@@ -504,7 +504,7 @@ func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context,
 
     removed, resultErr := result.AsInt64()
     if nil != resultErr {
-        return 0, storeFailure("redis token store delete by user failed", map[string]any{"user": userIdentifier}, parentContext, callContext, resultErr)
+        return 0, storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
     }
 
     return int(removed), nil
@@ -728,14 +728,14 @@ func (instance *RedisTokenStore) RevokeBefore(
     if true == instant.IsZero() || true == instant.Before(revocationEpochLowerBound) || true == instant.After(revocationEpochUpperBound) {
         return exception.NewError(
             "redis token store revocation instant is not representable",
-            map[string]any{"user": userIdentifier, "instant": instant.String()},
+            map[string]any{"userLength": len(userIdentifier), "instant": instant.String()},
             nil,
         )
     }
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return storeFailure("redis token store revoke failed", map[string]any{"user": userIdentifier}, parentContext, nil, nil)
+        return storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -743,7 +743,7 @@ func (instance *RedisTokenStore) RevokeBefore(
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return storeFailure("redis token store revoke failed", map[string]any{"user": userIdentifier}, parentContext, callContext, clientErr)
+        return storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, clientErr)
     }
 
     result := tokenRevokeEpochScript.Exec(
@@ -757,7 +757,7 @@ func (instance *RedisTokenStore) RevokeBefore(
         },
     )
     if resultErr := result.Error(); nil != resultErr {
-        return storeFailure("redis token store revoke failed", map[string]any{"user": userIdentifier}, parentContext, callContext, resultErr)
+        return storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
     }
 
     return nil
@@ -779,7 +779,7 @@ func (instance *RedisTokenStore) RevocationEpoch(
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return time.Time{}, storeFailure("redis token store revocation epoch read failed", map[string]any{"user": userIdentifier}, parentContext, nil, nil)
+        return time.Time{}, storeFailure("redis token store revocation epoch read failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -787,7 +787,7 @@ func (instance *RedisTokenStore) RevocationEpoch(
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return time.Time{}, storeFailure("redis token store revocation epoch read failed", map[string]any{"user": userIdentifier}, parentContext, callContext, clientErr)
+        return time.Time{}, storeFailure("redis token store revocation epoch read failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, clientErr)
     }
 
     values, readErr := client.Do(
@@ -802,7 +802,7 @@ func (instance *RedisTokenStore) RevocationEpoch(
 
         return time.Time{}, storeFailure(
             "redis token store revocation epoch read failed",
-            map[string]any{"user": userIdentifier},
+            map[string]any{"userLength": len(userIdentifier)},
             parentContext,
             callContext,
             readErr,
@@ -962,7 +962,7 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
 
     payload, marshalErr := securitycontract.EncodeClaims(claims)
     if nil != marshalErr {
-        return exception.NewError("redis token store could not encode claims", map[string]any{"user": claims.UserIdentifier}, marshalErr)
+        return exception.NewError("redis token store could not encode claims", map[string]any{"userLength": len(claims.UserIdentifier)}, marshalErr)
     }
 
     pttl := "0"
@@ -976,7 +976,7 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return storeFailure("redis token store put failed", map[string]any{"user": claims.UserIdentifier}, parentContext, nil, nil)
+        return storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -984,7 +984,7 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return storeFailure("redis token store put failed", map[string]any{"user": claims.UserIdentifier}, parentContext, callContext, clientErr)
+        return storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, callContext, clientErr)
     }
 
     result := tokenPutScript.Exec(
@@ -994,7 +994,7 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
         []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl},
     )
     if resultErr := result.Error(); nil != resultErr {
-        return storeFailure("redis token store put failed", map[string]any{"user": claims.UserIdentifier}, parentContext, callContext, resultErr)
+        return storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, callContext, resultErr)
     }
 
     return nil

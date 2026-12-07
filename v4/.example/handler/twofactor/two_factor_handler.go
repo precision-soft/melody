@@ -65,8 +65,16 @@ func pendingIdentifierOf(secret string) string {
     return hex.EncodeToString(sum[:8])
 }
 
-/* EnrollHandler starts the caller's TOTP second factor: it generates a secret and single-use recovery codes, persists them encrypted as a PENDING enrollment, and answers the secret, the otpauth URI and the recovery codes once, to the account they belong to. The pending enrollment is no factor until ConfirmHandler accepts a code computed from its secret; an active one keeps verifying until then. A first enrollment needs the session alone. Enrolling while a factor is active prepares its REPLACEMENT, so it asks for a factor of the enrollment it replaces — a TOTP code on X-2FA-Code or a recovery code on X-2FA-Recovery-Code, checked and spent as the verification door spends them — and answers 401 with the challenge without one: a session alone, stolen or left open, must not become a second factor of the thief's. An account whose authenticator and codes are both lost is reset from the console (example:twofactor:reset). A nil guard is one of this door's own. */
-func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget) melodyhttpcontract.Handler {
+/* the password travels in the body, never in a header a proxy may journal */
+type enrollRequest struct {
+    CurrentPassword string `json:"currentPassword"`
+}
+
+/* PasswordCheck answers whether password is the current one of the account userIdentifier names */
+type PasswordCheck func(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, password string) (bool, error)
+
+/* EnrollHandler starts the caller's TOTP second factor: it generates a secret and single-use recovery codes, persists them encrypted as a PENDING enrollment, and answers the secret, the otpauth URI and the recovery codes once, to the account they belong to. The pending enrollment is no factor until ConfirmHandler accepts a code computed from its secret; an active one keeps verifying until then. Every enrollment asks for the account's password in its json body, {"currentPassword": ...}, checked through passwordCheck and spending the factor budget, and answers 401 with {"factor": "password"} without the right one, so a session alone cannot bind the thief's authenticator and lock the owner out; a nil passwordCheck refuses every enrollment. Enrolling while a factor is active prepares its REPLACEMENT, so it asks for a factor of the enrollment it replaces — a TOTP code on X-2FA-Code or a recovery code on X-2FA-Recovery-Code, checked and spent as the verification door spends them — and answers 401 with the challenge without one. An account whose authenticator and codes are both lost is reset from the console (example:twofactor:reset). A nil guard is one of this door's own. */
+func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget, passwordCheck PasswordCheck) melodyhttpcontract.Handler {
     if nil == replayGuard {
         replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
     }
@@ -75,6 +83,10 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
         user, authenticated := enrolledIdentifier(runtimeInstance)
         if false == authenticated {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "unauthorized"), nil
+        }
+
+        if refusal := refuseWithoutCurrentPassword(runtimeInstance, request, user, budget, passwordCheck); nil != refusal {
+            return refusal, nil
         }
 
         store, storeErr := storeSource(runtimeInstance)
@@ -110,6 +122,40 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
             PendingId:      pendingIdentifierOf(secret),
         }), nil
     }
+}
+
+func refuseWithoutCurrentPassword(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget, passwordCheck PasswordCheck) melodyhttpcontract.Response {
+    passwordRequired := func() melodyhttpcontract.Response {
+        return presenter.ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, map[string]any{"factor": "password"}, "the current password is required")
+    }
+
+    binder, isBinder := request.(interface{ BindJson(target any) error })
+    if false == isBinder || nil == passwordCheck {
+        return passwordRequired()
+    }
+
+    body := enrollRequest{}
+    if bindErr := binder.BindJson(&body); nil != bindErr || "" == body.CurrentPassword {
+        return passwordRequired()
+    }
+
+    password := body.CurrentPassword
+
+    if refusal := refuseOverBudget(runtimeInstance, request, user, budget); nil != refusal {
+        return refusal
+    }
+
+    matches, checkErr := passwordCheck(runtimeInstance, user, password)
+    if nil != checkErr {
+        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not check the password", checkErr)
+    }
+
+    if false == matches {
+        return passwordRequired()
+    }
+
+    /* the budget is not given back here: a matched password releasing it would reopen unlimited guesses at the current factor behind it */
+    return nil
 }
 
 /* ConfirmHandler makes the caller's pending enrollment their factor: a TOTP code on X-2FA-Code computed from the pending secret proves the authenticator holds it, and the pending secret and recovery codes replace an active enrollment, only when the set-up presented that factor (see Store.ConfirmEnrollment). X-2FA-Pending, the pendingId the enrollment answered, names the set-up confirmed; a later one in its place answers 409. The code is burned in the replay guard the sign-in reads and spends the account's factor budget like the other two doors; 200 on success, 400 without a code, 401 on a wrong or replayed one, the pending enrollment kept, 409 when nothing is pending. A nil guard is one of this door's own. */

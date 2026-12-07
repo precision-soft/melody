@@ -1482,6 +1482,71 @@ func TestApplicationBoot_DescriptorUnderAnEmptyName_ReachesNoUnnamedRoute(t *tes
     }
 }
 
+func openApiDescriptorRefusal(t *testing.T, applicationInstance *Application) (refusal *exception.Error) {
+    t.Helper()
+
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            refusal, _ = recovered.(*exception.Error)
+            if nil == refusal {
+                t.Fatalf("expected an *exception.Error, got %v", recovered)
+            }
+        }
+    }()
+
+    applicationInstance.verifyOpenApiDescriptors(applicationInstance.kernel.BootRuntime())
+
+    return nil
+}
+
+func TestApplicationBoot_OpenApiDescriptorTheGeneratorRefuses_RefusedAtBoot(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        routeName  string
+        descriptor openapi.Descriptor
+        message    string
+    }{
+        "unknown route":            {routeName: "absent", descriptor: openapi.Descriptor{}, message: "an openapi descriptor names a route the router does not carry"},
+        "body beside a route type": {routeName: "items", descriptor: openapi.Descriptor{RequestBody: &openapi.RequestBody{}}, message: "the openapi descriptor describes a request body beside a request type"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            applicationInstance := newRequestTypeBootApplication(t)
+            registry := openapi.NewRegistry()
+            registry.Describe(testCase.routeName, testCase.descriptor)
+            applicationInstance.RegisterService(
+                openapi.ServiceOpenApiRegistry,
+                func(resolver containercontract.Resolver) (*openapi.Registry, error) {
+                    return registry, nil
+                },
+                container.RegisterOptions{},
+            )
+            applicationInstance.kernel.HttpRouter().Handle("/items", requestTypeTestHandler, httpcontract.RouteOptions{Name: "items", RequestType: reflect.TypeFor[requestTypeSoundBody]()})
+
+            refusal := openApiDescriptorRefusal(t, applicationInstance)
+            if nil == refusal || testCase.message != refusal.Message() {
+                t.Fatalf("expected the boot refused with %q, got %v", testCase.message, refusal)
+            }
+        })
+    }
+}
+
+func TestApplicationBoot_OpenApiDescriptorOfARoute_Passes(t *testing.T) {
+    applicationInstance := newRequestTypeBootApplication(t)
+    registry := openapi.NewRegistry()
+    registry.Describe("items", openapi.Descriptor{Summary: "items"})
+    applicationInstance.RegisterService(
+        openapi.ServiceOpenApiRegistry,
+        func(resolver containercontract.Resolver) (*openapi.Registry, error) {
+            return registry, nil
+        },
+        container.RegisterOptions{},
+    )
+    applicationInstance.kernel.HttpRouter().Handle("/items", requestTypeTestHandler, httpcontract.RouteOptions{Name: "items"})
+
+    if refusal := openApiDescriptorRefusal(t, applicationInstance); nil != refusal {
+        t.Fatalf("expected a descriptor of a carried route to pass, got %v", refusal)
+    }
+}
+
 func TestApplicationBoot_EveryRefusedRequestTypeReportedAtOnce(t *testing.T) {
     applicationInstance := newRequestTypeBootApplication(t)
     applicationInstance.kernel.HttpRouter().Handle("/first", requestTypeTestHandler, httpcontract.RouteOptions{Name: "first", RequestType: reflect.TypeFor[requestTypeUnknownRuleBody]()})

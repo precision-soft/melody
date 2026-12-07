@@ -83,7 +83,11 @@ func (instance *sessionLoginHandler) Login(
         return nil, ttlErr
     }
 
-    redirectUrl, _ := melodyhttp.UrlGeneratorMustFromRuntime(runtimeInstance).GeneratePath(LandingPageName(user.Roles), melodyhttpcontract.PathOptions{})
+    /* a landing page the router does not name is a wiring defect, answered as the failure it is rather than an empty redirect */
+    redirectUrl, generateErr := melodyhttp.UrlGeneratorMustFromRuntime(runtimeInstance).GeneratePath(LandingPageName(user.Roles), melodyhttpcontract.PathOptions{})
+    if nil != generateErr {
+        return nil, generateErr
+    }
 
     response := presenter.ApiSuccess(
         runtimeInstance,

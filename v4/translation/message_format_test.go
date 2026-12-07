@@ -340,8 +340,8 @@ func TestInterpolate_TheQuoteEdgeCases(t *testing.T) {
         }
     }
 
-    if result := formatMessage("{n, plural, other {'#'#}}", map[string]any{"n": "x"}, "en"); "#" != result {
-        t.Fatalf("expected the quoted # kept beside the empty # of a non-numeric plural, got %q", result)
+    if result := formatMessage("{n, plural, other {'#'#}}", map[string]any{"n": "x"}, "en"); "#x" != result {
+        t.Fatalf("expected the quoted # kept beside the # a non-numeric plural writes as its value, got %q", result)
     }
 }
 
@@ -350,5 +350,12 @@ func TestValidatePattern_NamesTheOffsetOfANestedQuote(t *testing.T) {
     exceptionError, isExceptionError := err.(*exception.Error)
     if false == isExceptionError || 39 != exceptionError.Context()["offset"] {
         t.Fatalf("expected the nested quote named at offset 39, got %v", err)
+    }
+}
+
+func TestFormatMessage_APluralOverAValueThatIsNoNumberWritesItsTextForThePound(t *testing.T) {
+    formatted := formatMessage("{count, plural, one {# item} other {# items}}", map[string]any{"count": "many"}, "en")
+    if "many items" != formatted {
+        t.Fatalf("expected the value's text in place of the pound, got %q", formatted)
     }
 }

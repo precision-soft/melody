@@ -491,6 +491,44 @@ func TestParameterOverride_ASecretValueRefusedByTheKernelOrHttpSectionIsNeverQuo
     }
 }
 
+func TestParameterOverride_APortOrAnExcludedPathCutFromASecretIsNeverQuoted(t *testing.T) {
+    tokenKey := applicationKey("APP_TOKEN", "app.token", "")
+    tokenKey.Secret = true
+
+    for _, testCase := range []struct {
+        override map[string]string
+        value    string
+        secret   string
+    }{
+        {map[string]string{KernelHttpAddress: "%env(APP_TOKEN)%"}, "10.0.0.1:9x9Zq7", "9x9Zq7"},
+        {map[string]string{KernelStaticExcludedPaths: "/assets,%env(APP_TOKEN)%"}, "S3cr3tPath", "S3cr3tPath"},
+    } {
+        _, overrideErr := newOverriddenConfiguration(
+            map[string]string{"APP_TOKEN": testCase.value},
+            []configcontract.EnvironmentKey{tokenKey},
+            testCase.override,
+        )
+        if nil == overrideErr {
+            t.Fatalf("expected %v refused", testCase.override)
+        }
+
+        for current := error(overrideErr); nil != current; current = errors.Unwrap(current) {
+            if true == strings.Contains(current.Error(), testCase.secret) || true == strings.Contains(fmt.Sprintf("%v", exception.FromError(current).Context()), testCase.secret) {
+                t.Fatalf("expected %v refused without quoting the secret, got %v %v", testCase.override, current, exception.FromError(current).Context())
+            }
+        }
+    }
+}
+
+func TestRedactedSecretValues_AShortTextInsideASecretIsKept(t *testing.T) {
+    refusal := exception.NewError("refused", map[string]any{"scheme": "http", "port": "9x9Zq7"}, nil)
+
+    context := exception.FromError(redactedSecretValues(refusal, []string{"http://user:pass@host:9x9Zq7"})).Context()
+    if "http" != context["scheme"] || "xxxxx" != context["port"] {
+        t.Fatalf("expected the short scheme kept and the port cut from the secret redacted, got %v", context)
+    }
+}
+
 func TestNewConfiguration_ABadPublicUrlFieldIsRefusedWhileTheKeyIsSet(t *testing.T) {
     environment, environmentErr := NewEnvironment(context.Background(), &testEnvironmentSource{values: map[string]string{HttpPublicUrlKey: "https://key.example.com"}})
     if nil != environmentErr {

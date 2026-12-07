@@ -11,7 +11,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* SpecificationHandler serves the document of the running router, resolving the Registry and the Info from the first request's scope as the generate command does: a container with no registry panics on the resolution as the command does, and one with no info service serves an empty info block. The router and the registry are frozen once the application serves, so the document is built on the first request that succeeds and every later request is served those bytes. */
+/* SpecificationHandler builds the document on the first request that succeeds and serves those bytes after, since the router and the registry are frozen once the application serves */
 func SpecificationHandler() httpcontract.Handler {
     var mutex sync.Mutex
     var payload []byte

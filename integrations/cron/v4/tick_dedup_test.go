@@ -494,6 +494,44 @@ func TestTickDedup_TheRegisteredLockerIsFoundThroughTheRunsScope(t *testing.T) {
     }
 }
 
+func TestTickDedup_ARegisteredLockerThatFailedAtRunIsResolvedAgainAtEachTickUntilItSucceeds(t *testing.T) {
+    job := &countingCommand{commandName: "job:every-minute"}
+    locker := newSharedInMemoryLocker(clock.NewFrozenClock(tickDedupMinute))
+    resolutions := 0
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        lock.ServiceLocker,
+        func(resolver containercontract.Resolver) (lockcontract.Locker, error) {
+            resolutions++
+            if 3 > resolutions {
+                return nil, errors.New("lock store not reachable")
+            }
+
+            return locker, nil
+        },
+        container.RegisterOptions{},
+    )
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    runner := newTickDedupRunner(job, EntryConfig{}, RunnerConfig{})
+    runner.tickDedupRun.Store(runner.resolveTickDedupRun(runtimeInstance))
+
+    if _, runErr := dispatchMinute(t, runner, runtimeInstance, tickDedupMinute); false == errors.Is(runErr, ErrTickDedupUnavailable) || 0 != job.runCount.Load() {
+        t.Fatalf("expected the tick refused while the locker cannot be resolved, got %v and %d runs", runErr, job.runCount.Load())
+    }
+
+    for _, minute := range []time.Time{tickDedupMinute.Add(time.Minute), tickDedupMinute.Add(2 * time.Minute)} {
+        if _, runErr := dispatchMinute(t, runner, runtimeInstance, minute); nil != runErr {
+            t.Fatalf("expected the tick run once the locker resolves, got %v", runErr)
+        }
+    }
+
+    if 2 != job.runCount.Load() || 3 != resolutions {
+        t.Fatalf("expected two ticks run over the locker resolved at the second tick, got %d runs and %d resolutions", job.runCount.Load(), resolutions)
+    }
+}
+
 func TestTickDedup_ACreateLockErrorIsALockerFailure(t *testing.T) {
     createErr := errors.New("the locker refused the lock")
 

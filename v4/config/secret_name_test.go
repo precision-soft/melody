@@ -309,8 +309,8 @@ func TestDefaultSecretNamePatterns_AnswersACopyOfTheCallersOwn(t *testing.T) {
     patterns := DefaultSecretNamePatterns()
     patterns[0] = "changed"
 
-    if "*SECRET*" != DefaultSecretNamePatterns()[0] || 15 != len(DefaultSecretNamePatterns()) {
-        t.Fatalf("expected the fifteen defaults untouched, got %v", DefaultSecretNamePatterns())
+    if "*SECRET*" != DefaultSecretNamePatterns()[0] || 18 != len(DefaultSecretNamePatterns()) {
+        t.Fatalf("expected the eighteen defaults untouched, got %v", DefaultSecretNamePatterns())
     }
 }
 
@@ -562,6 +562,35 @@ func TestConfiguration_MarkPublic_RebuildKeepsEverySeed(t *testing.T) {
     for _, key := range []string{"BILLING_API_TOKEN", "MELODY_UNDECLARED_THING", "APP_WEBHOOK_TOKEN"} {
         if false == configuration.secretEnvironmentKeys[key] {
             t.Errorf("expected the key %s still marked after a rebuild", key)
+        }
+    }
+}
+
+func TestDefaultSecretNamePatterns_MarkTheShortPasswordAndPrivateKeySpellings(t *testing.T) {
+    compiled, compileErr := compileSecretNamePatterns(nil, "field")
+    if nil != compileErr {
+        t.Fatalf("unexpected refusal: %v", compileErr)
+    }
+
+    patterns := func(name string) bool {
+        for _, pattern := range compiled {
+            if true == pattern.matches(name) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    for _, name := range []string{"DB_PASS", "SMTP_PWD", "MYSQL_PASSWD", "APP_PRIVATEKEY", "app.mail.pass"} {
+        if false == patterns(name) {
+            t.Fatalf("expected %s marked secret by the default patterns", name)
+        }
+    }
+
+    for _, name := range []string{"APP_BYPASS_CACHE", "APP_PASSAGE", "WORKING_DIRECTORY"} {
+        if true == patterns(name) {
+            t.Fatalf("expected %s left unmarked", name)
         }
     }
 }

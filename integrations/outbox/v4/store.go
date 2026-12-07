@@ -9,6 +9,7 @@ import (
     "errors"
     "fmt"
     "regexp"
+    "slices"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -142,7 +143,7 @@ func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) e
         if _, execErr := instance.database.ExecContext(ctx, statement); nil != execErr {
             /* CREATE INDEX IF NOT EXISTS is not safe against a concurrent creation on PostgreSQL: the loser reads the winner's index back */
             if dialect.PG == instance.database.Dialect().Name() && len(statements)-1 == position {
-                if present, _ := instance.claimIndexPresent(ctx, indexName); true == present {
+                if columns, _ := instance.claimIndexColumns(ctx, indexName); "" != columns {
                     continue
                 }
             }
@@ -151,44 +152,65 @@ func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) e
         }
     }
 
-    if dialect.MySQL != instance.database.Dialect().Name() {
-        return nil
+    if dialect.MySQL == instance.database.Dialect().Name() {
+        if indexErr := instance.ensureMysqlClaimIndex(ctx, indexName); nil != indexErr {
+            return indexErr
+        }
     }
 
-    return instance.ensureMysqlClaimIndex(ctx, indexName)
+    return instance.refuseStaleClaimIndex(ctx, indexName)
 }
 
 /* MySQL has no CREATE INDEX IF NOT EXISTS; a concurrent creation that wins is read back and accepted */
 func (instance *Store) ensureMysqlClaimIndex(ctx context.Context, indexName string) error {
-    present, presentErr := instance.claimIndexPresent(ctx, indexName)
-    if nil != presentErr || true == present {
-        return presentErr
+    columns, columnsErr := instance.claimIndexColumns(ctx, indexName)
+    if nil != columnsErr || "" != columns {
+        return columnsErr
     }
 
-    _, createErr := instance.database.ExecContext(ctx, fmt.Sprintf("CREATE INDEX `%s` ON `%s` (`transport`, `status`, `available_at`)", indexName, instance.tableName))
+    _, createErr := instance.database.ExecContext(ctx, fmt.Sprintf("CREATE INDEX `%s` ON `%s` (`transport`, `status`, `id`, `available_at`)", indexName, instance.tableName))
     if nil == createErr {
         return nil
     }
 
-    if present, _ = instance.claimIndexPresent(ctx, indexName); true == present {
+    if columns, _ = instance.claimIndexColumns(ctx, indexName); "" != columns {
         return nil
     }
 
     return exception.NewError("could not create the outbox claim index", exceptioncontract.Context{"table": instance.tableName, "index": indexName}, createErr)
 }
 
-func (instance *Store) claimIndexPresent(ctx context.Context, indexName string) (bool, error) {
-    query := "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?"
+/* ErrClaimIndexStale heads the refusal of an index under the claim index's name on other columns, the (transport, status, available_at) an earlier build of this major created */
+var ErrClaimIndexStale = errors.New("the outbox claim index is on other columns")
+
+const claimIndexColumnList = "transport, status, id, available_at"
+
+/* an index under the claim index's name is never created again, so one on other columns is refused at boot rather than left to slow every claim */
+func (instance *Store) refuseStaleClaimIndex(ctx context.Context, indexName string) error {
+    columns, columnsErr := instance.claimIndexColumns(ctx, indexName)
+    if nil != columnsErr || claimIndexColumnList == columns {
+        return columnsErr
+    }
+
+    return exception.NewError(
+        "the outbox claim index is on other columns; drop it, or build it on the claim's columns in a migration, and run EnsureSchema again",
+        exceptioncontract.Context{"table": instance.tableName, "index": indexName, "columns": columns, "expectedColumns": claimIndexColumnList},
+        ErrClaimIndexStale,
+    )
+}
+
+func (instance *Store) claimIndexColumns(ctx context.Context, indexName string) (string, error) {
+    query := "SELECT COALESCE(GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ', '), '') FROM information_schema.STATISTICS WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?"
     if dialect.PG == instance.database.Dialect().Name() {
-        query = "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ? AND indexname = ?"
+        query = "SELECT COALESCE((SELECT substring(indexdef from '\\((.*)\\)') FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ? AND indexname = ?), '')"
     }
 
-    count := 0
-    if scanErr := instance.database.QueryRowContext(ctx, query, instance.tableName, indexName).Scan(&count); nil != scanErr {
-        return false, exception.NewError("could not read the outbox claim index", exceptioncontract.Context{"table": instance.tableName, "index": indexName}, scanErr)
+    columns := ""
+    if scanErr := instance.database.QueryRowContext(ctx, query, instance.tableName, indexName).Scan(&columns); nil != scanErr {
+        return "", exception.NewError("could not read the outbox claim index", exceptioncontract.Context{"table": instance.tableName, "index": indexName}, scanErr)
     }
 
-    return 0 < count, nil
+    return columns, nil
 }
 
 /* Enqueue inserts through executor, the caller's bun.Tx, so the row commits with the business write; it takes a context since it runs inside that transaction. */
@@ -237,6 +259,38 @@ func (instance *Store) Enqueue(ctx context.Context, executor bun.IDB, message an
     return nil
 }
 
+/* one select per status, since an IN over both would walk the primary key through the sent history */
+func (instance *Store) claimCandidateIds(ctx context.Context, tx bun.Tx, now time.Time, transport string, afterId int64, limit int) ([]int64, error) {
+    candidateIds := make([]int64, 0)
+    for _, status := range []string{StatusPending, StatusInFlight} {
+        statusIds := make([]int64, 0)
+
+        candidates := tx.NewSelect().
+            TableExpr("?", instance.table).
+            Column("id").
+            Where("status = ?", status).
+            Where("id > ?", afterId).
+            Where("available_at <= ?", now).
+            Order("id ASC").
+            Limit(limit)
+        if "" == transport {
+            candidates = candidates.Where("transport IS NULL")
+        } else {
+            candidates = candidates.Where("transport = ?", transport)
+        }
+
+        if selectErr := candidates.Scan(ctx, &statusIds); nil != selectErr {
+            return nil, selectErr
+        }
+
+        candidateIds = append(candidateIds, statusIds...)
+    }
+
+    slices.Sort(candidateIds)
+
+    return candidateIds[:min(limit, len(candidateIds))], nil
+}
+
 /* ClaimDueMessages claims due rows FOR UPDATE SKIP LOCKED (PostgreSQL, MySQL 8+), hiding them for the visibility timeout; it charges no delivery attempt. */
 func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.ClaimDueMessages"); nil != refuseErr {
@@ -265,22 +319,46 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
     claimErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
         now := time.Now()
 
-        claimed := tx.NewSelect().
-            Model(&rows).
-            ModelTableExpr(aliasedTableExpression, instance.table).
-            Where("status IN (?)", bun.In([]string{StatusPending, StatusInFlight})).
-            Where("available_at <= ?", now).
-            Order("id ASC").
-            Limit(limit).
-            For("UPDATE SKIP LOCKED")
-        if "" == options.Transport {
-            claimed = claimed.Where("transport IS NULL")
-        } else {
-            claimed = claimed.Where("transport = ?", options.Transport)
-        }
+        /* a candidate another claim holds is skipped, so one more read past the candidates finds the rows behind them, and a second relay does not answer none while rows wait */
+        afterId := int64(0)
+        for pass := 0; pass < 2 && len(rows) < limit; pass++ {
+            candidateIds, candidatesErr := instance.claimCandidateIds(ctx, tx, now, options.Transport, afterId, limit-len(rows))
+            if nil != candidatesErr {
+                return candidatesErr
+            }
 
-        if selectErr := claimed.Scan(ctx); nil != selectErr {
-            return selectErr
+            if 0 == len(candidateIds) {
+                break
+            }
+
+            /* the rows are locked by primary key alone, since a locking walk of the claim index holds gaps the status update writes into, which deadlocks two claims on mysql; each row is judged again as the lock reads it */
+            lockedRows := make([]Message, 0, len(candidateIds))
+            lockErr := tx.NewSelect().
+                Model(&lockedRows).
+                ModelTableExpr(aliasedTableExpression, instance.table).
+                Where("id IN (?)", bun.In(candidateIds)).
+                Order("id ASC").
+                For("UPDATE SKIP LOCKED").
+                Scan(ctx)
+            if nil != lockErr {
+                return lockErr
+            }
+
+            claimedInPass := 0
+            for _, row := range lockedRows {
+                if (StatusPending != row.Status && StatusInFlight != row.Status) || true == row.AvailableAt.After(now) {
+                    continue
+                }
+
+                rows = append(rows, row)
+                claimedInPass++
+            }
+
+            if claimedInPass == len(candidateIds) {
+                break
+            }
+
+            afterId = candidateIds[len(candidateIds)-1]
         }
 
         if 0 == len(rows) {

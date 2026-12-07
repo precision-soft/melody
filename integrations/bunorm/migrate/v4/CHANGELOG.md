@@ -8,12 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `output.go`: `OutputWarningCode`, `migrate.warning`, and `OutputFailedCode`, `migrate.failed`, the codes a command's json envelope carries its warnings and a failed run's error under.
 - `command_create.go`, `option.go`: `db:create --template <file>` (`CreateTemplateFlagName`) renders the migration from a `text/template` against `CreateTemplateData`, refused before any write when it does not parse, render, or render a whole Go source file, and a failed final write leaving no file; `CommandConfig.CreateTemplatePath` is the flag's default.
 - **Behavioural change** — `command_migrate.go`, `option.go`: a `db:migrate` whose last migration ran but was not recorded writes a marker row, `ranNotRecorded:<migrations table>:<name>`, in the locks table, and while a marker stands the next `db:migrate` is refused before any `Up`, naming the migrations and the flag; `--force` (`MigrateForceFlagName`) deletes the markers and migrates. The marker is written detached from the command's context, under `CommandConfig.UnlockTimeout`, so a stop cancelling the run between the `Up` and the mark still leaves it; a marker that cannot be written is said in a warning.
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `option.go`: `CommandConfig.UnlockTimeout`, the budget of the migration lock's release after a run and of a ran-but-not-recorded marker's write, 5s when left out as the constant was, at least 1ms, unlimited refused, a value outside the rule panicking at registration naming the field; a migration context inherits the base config's value unless its own `Command` sets one.
 - `option.go`: `DefaultManagerRegistryServiceId`, `DefaultManagerFlagName` and `DefaultCommandPrefix`, the defaults a `CommandConfig` field takes when left out.
 - `parameter.go`, `module.go`: the keys `MELODY_BUNORM_MIGRATE_MIGRATIONS_TABLE` and `MELODY_BUNORM_MIGRATE_LOCKS_TABLE` name the two tables bun keeps, `bun_migrations` and `bun_migration_locks` when unset, one pair for every command of the process; the module declares them, `ModuleConfig.KeyDefaults` their defaults, `EnvironmentKeys(defaults)` for a host that builds the commands without it; a value that is not a plain identifier of at most 64 bytes fails the boot, the error's context naming the key, two keys naming one table are refused at the run before the database is opened, and every message that names a table names the configured one.
+- `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
 
 ### Changed
 
@@ -40,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `migrate.go`: a migration statement the server refuses is reported by `RunQueries`, `Up` and `Down` with its error number and SQLSTATE and without the server's message, `the server's message is withheld: it may quote the statement` in its place, on the output, in the returned error and so in the journal and the json output, a PostgreSQL error read through its `SQLState()` or its fields, a MySQL one through the `Error <number> (<SQLSTATE>):` its text opens with, where the server's message, which may quote the statement and a credential in it, was printed and returned; any other failure is reported as it is.
 - `command_migrate.go`: a refused migration lock reads as held only from bun's row for its own migrations table, where a marker or another set's lock row named the unlock command; a locks table that cannot be read names `db:init`.
 - `output.go`: the name column of a migrations listing follows the longest name, counted in runes, bounded by `Options.TableMaxWidth`, a longer name wrapping onto continuation rows, where every name was cut at 46 characters and two names sharing their first 46 printed alike.
 - `output.go`: the DETAILS and DATABASE blocks follow the same rule, the value column fitting the longest value, bounded by `Options.TableMaxWidth`, a longer value wrapping onto rows under an empty key, where a migration name was cut at 46 characters and a host, a user or a version at 15.

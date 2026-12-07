@@ -80,8 +80,8 @@ func NewInMemoryStorage(config InMemoryStorageConfig) *InMemoryStorage {
 
 /* InMemoryStorage holds the sessions of this process; every door honours its context on entry, under the lock. */
 type InMemoryStorage struct {
-    maxSessions    bound.Resolved[int]
-    earliestExpiry time.Time
+    maxSessions     bound.Resolved[int]
+    earliestExpiry  time.Time
     mutex           sync.RWMutex
     sessions        map[string]inMemorySessionEntry
     accountIndex    *accountIndex
@@ -349,6 +349,10 @@ func (instance *InMemoryStorage) Shorten(runtimeInstance containercontract.Runti
 
     entry.expiresAt = &expiration
     instance.sessions[sessionId] = entry
+
+    if true == instance.earliestExpiry.IsZero() || true == expiration.Before(instance.earliestExpiry) {
+        instance.earliestExpiry = expiration
+    }
 
     return true, nil
 }

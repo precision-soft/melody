@@ -20,9 +20,9 @@ type lazyHandleRecord struct {
     caller      string
 }
 
-/* a resolver of another implementation carries no such door and records nothing */
+/* a resolver of another implementation carries no such door and records nothing; the record is built only once the recorder keeps it, since its site walks the stack */
 type lazyHandleRecorder interface {
-    recordLazyHandle(record lazyHandleRecord)
+    recordLazyHandle(buildRecord func() lazyHandleRecord)
 }
 
 func recordLazyHandleOf(resolver any, serviceName string, serviceType reflect.Type, handleType reflect.Type) {
@@ -35,21 +35,23 @@ func recordLazyHandleOf(resolver any, serviceName string, serviceType reflect.Ty
         return
     }
 
-    site, caller := lazyHandleSite()
-
     recorder.recordLazyHandle(
-        lazyHandleRecord{
-            serviceName: serviceName,
-            serviceType: serviceType,
-            handleType:  handleType,
-            site:        site,
-            caller:      caller,
+        func() lazyHandleRecord {
+            site, caller := lazyHandleSite()
+
+            return lazyHandleRecord{
+                serviceName: serviceName,
+                serviceType: serviceType,
+                handleType:  handleType,
+                site:        site,
+                caller:      caller,
+            }
         },
     )
 }
 
 /* a lock of its own: a handle is built inside providers, where the container's lock may be held */
-func (instance *container) recordLazyHandle(record lazyHandleRecord) {
+func (instance *container) recordLazyHandle(buildRecord func() lazyHandleRecord) {
     instance.lazyHandleMutex.Lock()
     defer instance.lazyHandleMutex.Unlock()
 
@@ -61,16 +63,16 @@ func (instance *container) recordLazyHandle(record lazyHandleRecord) {
         instance.lazyHandles = make(map[lazyHandleRecord]struct{})
     }
 
-    instance.lazyHandles[record] = struct{}{}
+    instance.lazyHandles[buildRecord()] = struct{}{}
 }
 
 /* a view that sees a scope resolves per request, so its handles are not verified */
-func (instance *resolverContext) recordLazyHandle(record lazyHandleRecord) {
+func (instance *resolverContext) recordLazyHandle(buildRecord func() lazyHandleRecord) {
     if false == instance.readsContainer() {
         return
     }
 
-    instance.containerInstance.recordLazyHandle(record)
+    instance.containerInstance.recordLazyHandle(buildRecord)
 }
 
 /* VerifyLazyNames refuses the first Lazy or LazyByType handle built over the container, or over a provider's view reading it, whose service no registration answers: a name nothing registered, a scoped name, a type nothing registered, a type more than one service is registered under, or a service whose built value or declared concrete type is not the handle's type. A registration never built is admitted. The first call ends the recording, so a handle built afterwards, at request time or inside a provider, is never verified; a handle over a scope or over a resolver of another implementation is never recorded. It runs under either teardown mode; a closed container refuses it. */

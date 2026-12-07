@@ -4,6 +4,7 @@ import (
     "context"
     "database/sql/driver"
     "errors"
+    "fmt"
     "io"
     "net"
     "sync"
@@ -13,7 +14,9 @@ import (
     "github.com/uptrace/bun"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
 )
 
@@ -49,7 +52,7 @@ var splitterProbeTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* NewReadWriteSplitter routes writes to the primary and reads round-robin over the replicas; a nil registry, an empty primary name, an empty replica name and a ReplicaRetryInterval or a ProbeTimeout outside its rule panic, the last two naming the field. It watches each replica's queries from its next open on, a replica already open being covered by the health probe alone and named by a warning, and starts the health probe, which runs until the registry is closed: one splitter per registry and primary is the shape, since each one probes on its own. */
+/* NewReadWriteSplitter routes writes to the primary and reads round-robin over the replicas; a nil registry, an empty primary name, an empty replica name, a primary or replica name the registry holds no definition under, ErrProviderDefinitionNotFound in the chain, and a ReplicaRetryInterval or a ProbeTimeout outside its rule panic, the last two naming the field. It watches each replica's queries from its next open on, a replica already open being covered by the health probe alone and named by a warning, and starts the health probe, which runs until the registry is closed: one splitter per registry and primary is the shape, since each one probes on its own. */
 func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config SplitterConfig) *ReadWriteSplitter {
     if nil == registry {
         exception.Panic(exception.NewError("read/write splitter registry is nil", nil, nil))
@@ -59,10 +62,18 @@ func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config 
         exception.Panic(exception.NewError("read/write splitter primary name is empty", nil, nil))
     }
 
-    /* an empty replica name would fail every resolution it is picked for, and the fallback below would route that share of the reads to the primary forever with no signal; it is a wiring error and is refused where it is written */
+    if false == registry.HasProviderDefinition(primaryName) {
+        exception.Panic(exception.NewError("read/write splitter primary names no provider definition of the registry", map[string]any{"primary": primaryName, "field": "primaryName"}, ErrProviderDefinitionNotFound))
+    }
+
+    /* an empty or misspelt replica name would fail every resolution it is picked for; it is a wiring error and is refused where it is written */
     for index, replicaName := range config.ReplicaNames {
         if "" == replicaName {
             exception.Panic(exception.NewError("read/write splitter replica name is empty", map[string]any{"index": index}, nil))
+        }
+
+        if false == registry.HasProviderDefinition(replicaName) {
+            exception.Panic(exception.NewError("read/write splitter replica names no provider definition of the registry", map[string]any{"replica": replicaName, "index": index, "field": "SplitterConfig.ReplicaNames"}, ErrProviderDefinitionNotFound))
         }
     }
 
@@ -86,6 +97,7 @@ func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config 
         now:                     time.Now,
         unreachableReplicas:     map[string]unreachableReplica{},
         verifyingReplicas:       map[string]bool{},
+        dialsInFlight:           map[string]*replicaDial{},
         healthProbeDisabled:     config.HealthProbeDisabled,
     }
 
@@ -121,12 +133,16 @@ type ReadWriteSplitter struct {
     unreachableReplicas map[string]unreachableReplica
     /* the replicas a ping is judging, under unreachableMutex, so concurrent failed queries ask for one ping */
     verifyingReplicas map[string]bool
+    /* the background open of each replica in flight, under unreachableMutex, so the readers of an unopened replica start one dial */
+    dialsInFlight map[string]*replicaDial
 }
 
+/* unreachableReplica is a replica's last failure: refused marks a failure that is not unreachable, whose reads are refused with it instead of served by the primary */
 type unreachableReplica struct {
     failedAt time.Time
     err      error
     probing  bool
+    refused  bool
 }
 
 /* distinctReplicaNames answers each replica once, the primary excluded, since a name listed twice rotates twice but is one pool to watch and probe */
@@ -164,84 +180,149 @@ func (instance *ReadWriteSplitter) Writer(runtimeInstance containercontract.Runt
     return instance.registry.Database(runtimeInstance, instance.WriterName())
 }
 
-/* Reader answers the round-robin replica, and falls back to the primary only when the replica is unreachable: an open failure filed under ErrDatabaseUnreachable, or a ping that failed after a query on the replica failed on its connection or during the health probe. Every other failure, a wiring error or a teardown in progress, is refused, so a dead replica configuration is never served silently from the primary. An unreachable replica is remembered for the retry interval, so its reads go to the primary without reaching it, and the change is journaled once each way: a warning when reads move to the primary, an info when the replica takes them back. Once the interval lapsed, one reader judges it alone: a replica whose pool is open is pinged in the background under ProbeTimeout while that reader is served by the primary, and one never opened is dialled under the reader's runtime. Under SplitterConfig.PrimaryFallbackDisabled the unreachable replica's read is refused with its failure as the cause and the primary is not opened. When the primary fails too, the answer carries its failure as the cause and names the replica failure beside it. A replica open that the caller's own context ended is answered as that refusal: the caller left, so the replica is not remembered unreachable and the primary is not opened in its place. A query already handed a replica's pool is not rerouted when the replica dies under it. */
+/* Reader answers the round-robin replica when its pool is open, and the primary in its place while it is not: a replica not yet open is dialled in the background, one dial at a time, under a runtime that keeps the caller's values but not its deadline or cancellation, bounded by the provider's own open budget and the registry's close, so neither an unopened nor a blackholed replica holds or fails a read. A dial that fails unreachable, an open failure filed under ErrDatabaseUnreachable, remembers the replica for the retry interval, its reads going to the primary without dialling it, and so does a ping that failed after a query on the replica failed on its connection or during the health probe; the change is journaled once each way, a warning when reads move to the primary, an info when the replica takes them back. A dial that fails otherwise, a provider refusing its parameters or panicking, is remembered the same way but its reads are refused with that failure, so a dead replica configuration is never served silently from the primary. Once the interval lapsed, one reader judges the replica alone: an open pool is pinged in the background under ProbeTimeout, one not open is dialled in the background, and that reader is served by the primary, or refused with the failure of a refused replica. Under SplitterConfig.PrimaryFallbackDisabled an unreachable replica's read is refused with its failure as the cause and the primary is not opened, and a reader of a replica not yet open waits for its dial until the reader's own context ends, the dial going on. When the primary fails too, the answer carries its failure as the cause and names the replica failure beside it. A query already handed a replica's pool is not rerouted when the replica dies under it. */
 func (instance *ReadWriteSplitter) Reader(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+    if runtimeErr := refuseOpenRuntime(runtimeInstance, "bunorm.ReadWriteSplitter.Reader"); nil != runtimeErr {
+        return nil, runtimeErr
+    }
+
     readerName := instance.ReaderName()
-
-    var probe probeReservation
-    if readerName != instance.primaryName {
-        reservation, rememberedErr := instance.rememberedUnreachable(readerName)
-        if nil != rememberedErr {
-            return instance.primaryInPlaceOf(runtimeInstance, readerName, rememberedErr)
-        }
-
-        if true == reservation.reserved {
-            /* an open pool proves nothing by answering again, so it is pinged, in the background and under the probe's own bound, and this reader keeps the primary */
-            if openDatabase, isOpen := instance.registry.openedDatabase(readerName); true == isOpen {
-                instance.clearProbe(readerName)
-                instance.verifyReplica(readerName, openDatabase)
-
-                return instance.primaryInPlaceOf(runtimeInstance, readerName, reservation.err)
-            }
-        }
-
-        probe = reservation
-    }
-
-    if true == probe.reserved {
-        /* a provider that panics during the reserved dial must not leave the replica reserved for good */
-        defer func() {
-            if recovered := recover(); nil != recovered {
-                instance.clearProbe(readerName)
-                panic(recovered)
-            }
-        }()
-    }
-
-    database, databaseErr := instance.registry.Database(runtimeInstance, readerName)
-    if nil == databaseErr {
-        /* only the reader that dialled the replica alone proved it reachable; a memoized pool answering proves nothing */
-        if true == probe.reserved {
-            instance.forgetUnreachable(readerName)
-        }
-
-        return database, nil
-    }
-
-    if true == endedByCallerContext(runtimeInstance, databaseErr) {
-        /* a probe its own caller cut proved nothing about the replica, so the next reader probes it */
-        instance.releaseProbe(readerName, probe)
-
-        return nil, databaseErr
-    }
-
-    if false == exception.ChainIs(databaseErr, ErrDatabaseUnreachable) {
-        instance.endProbe(readerName, probe)
-
-        return nil, databaseErr
-    }
-
     if readerName == instance.primaryName {
-        return nil, databaseErr
+        return instance.registry.Database(runtimeInstance, readerName)
     }
 
-    instance.rememberUnreachable(readerName, databaseErr, true)
+    reservation, refused, rememberedErr := instance.rememberedUnreachable(readerName)
+    if nil != rememberedErr {
+        if true == refused {
+            return nil, rememberedErr
+        }
 
-    return instance.primaryInPlaceOf(runtimeInstance, readerName, databaseErr)
-}
+        return instance.primaryInPlaceOf(runtimeInstance, readerName, rememberedErr)
+    }
 
-/* endedByCallerContext answers whether a failure is the caller's own departure: its context is done and the failure carries that context's error or cause */
-func endedByCallerContext(runtimeInstance containercontract.Runtime, failure error) bool {
-    if true == exception.IsNil(runtimeInstance) || true == exception.IsNil(runtimeInstance.Context()) {
-        return false
+    if openDatabase, isOpen := instance.registry.openedDatabase(readerName); true == isOpen {
+        if false == reservation.reserved {
+            return openDatabase, nil
+        }
+
+        /* an open pool proves nothing by answering again, so it is pinged, in the background and under the probe's own bound, and this reader keeps the primary */
+        instance.clearProbe(readerName)
+        instance.verifyReplica(readerName, openDatabase)
+
+        return instance.primaryInPlaceOf(runtimeInstance, readerName, reservation.err)
+    }
+
+    dial := instance.dialReplica(runtimeInstance, readerName, reservation)
+
+    if false == instance.primaryFallbackDisabled {
+        /* the reader judging a refused replica is refused as the readers beside it are, never served by the primary */
+        if true == reservation.refused {
+            return nil, reservation.err
+        }
+
+        replicaErr := reservation.err
+        if nil == replicaErr {
+            replicaErr = errReplicaNotOpenYet(readerName)
+        }
+
+        return instance.primaryInPlaceOf(runtimeInstance, readerName, replicaErr)
     }
 
     callerContext := runtimeInstance.Context()
-    if nil == callerContext.Err() {
-        return false
+
+    select {
+    case <-dial.done:
+    case <-callerContext.Done():
+        return nil, openWaitCancelledByCallerContext(readerName, callerContext)
     }
 
-    return true == exception.ChainIs(failure, callerContext.Err()) || true == exception.ChainIs(failure, context.Cause(callerContext))
+    if nil == dial.err {
+        return dial.database, nil
+    }
+
+    if false == exception.ChainIs(dial.err, ErrDatabaseUnreachable) {
+        return nil, dial.err
+    }
+
+    return instance.primaryInPlaceOf(runtimeInstance, readerName, dial.err)
+}
+
+/* replicaDial is one background open of a replica, settled when done is closed */
+type replicaDial struct {
+    done     chan struct{}
+    database *bun.DB
+    err      error
+}
+
+func errReplicaNotOpenYet(replicaName string) error {
+    return exception.NewError("read replica is not open yet, its dial runs in the background", map[string]any{"replica": replicaName}, nil)
+}
+
+/* dialReplica answers the background open of a replica in flight, or starts one: its runtime keeps the caller's values over a context neither its deadline nor its cancellation ends, the registry's close still ending the open */
+func (instance *ReadWriteSplitter) dialReplica(runtimeInstance containercontract.Runtime, replicaName string, reservation probeReservation) *replicaDial {
+    instance.unreachableMutex.Lock()
+    if inFlight, isInFlight := instance.dialsInFlight[replicaName]; true == isInFlight {
+        instance.unreachableMutex.Unlock()
+
+        return inFlight
+    }
+
+    dial := &replicaDial{done: make(chan struct{})}
+    instance.dialsInFlight[replicaName] = dial
+    instance.unreachableMutex.Unlock()
+
+    dialRuntime, closeDialScope := backgroundDialRuntime(runtimeInstance)
+
+    go instance.runReplicaDial(dialRuntime, closeDialScope, replicaName, reservation, dial)
+
+    return dial
+}
+
+/* the dial outlives the reader's scope, keeping its values without its deadline or cancellation */
+func backgroundDialRuntime(runtimeInstance containercontract.Runtime) (containercontract.Runtime, func()) {
+    dialContext := context.WithoutCancel(runtimeInstance.Context())
+
+    childRuntime, childErr := runtime.NewChildRun(runtimeInstance, dialContext)
+    if nil != childErr {
+        return runtime.WithContext(runtimeInstance, dialContext), func() {}
+    }
+
+    return childRuntime, func() {
+        _ = childRuntime.Scope().CloseWithContext(context.Background())
+    }
+}
+
+func (instance *ReadWriteSplitter) runReplicaDial(dialRuntime containercontract.Runtime, closeDialScope func(), replicaName string, reservation probeReservation, dial *replicaDial) {
+    defer closeDialScope()
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            dial.err = exception.NewError("read replica dial panicked", map[string]any{"replica": replicaName, "panic": fmt.Sprintf("%v", recovered)}, exception.PanicCause(recovered))
+            instance.rememberRefused(replicaName, dial.err)
+        }
+
+        instance.unreachableMutex.Lock()
+        delete(instance.dialsInFlight, replicaName)
+        instance.unreachableMutex.Unlock()
+
+        close(dial.done)
+    }()
+
+    dial.database, dial.err = instance.registry.Database(dialRuntime, replicaName)
+
+    switch {
+    case nil == dial.err:
+        /* only a reader that reserved the lapsed replica proves it reachable again; a first open proves nothing about a mark filed meanwhile */
+        if true == reservation.reserved {
+            instance.forgetUnreachable(replicaName)
+        }
+    case nil != instance.registry.closeSignal.Err(), true == exception.ChainIs(dial.err, container.ErrScopeClosed):
+        /* a closed scope says nothing of the replica, so it is not remembered as refused */
+        instance.clearProbe(replicaName)
+    case true == exception.ChainIs(dial.err, ErrDatabaseUnreachable):
+        instance.rememberUnreachable(replicaName, dial.err, true)
+    default:
+        instance.rememberRefused(replicaName, dial.err)
+    }
 }
 
 func (instance *ReadWriteSplitter) primaryInPlaceOf(runtimeInstance containercontract.Runtime, readerName string, replicaErr error) (*bun.DB, error) {
@@ -273,87 +354,49 @@ func (instance *ReadWriteSplitter) primaryInPlaceOf(runtimeInstance containercon
     return primary, nil
 }
 
-/* probeReservation is the lapsed failure instant a lone probe re-dated and the instant it dated it to; the zero value reserves nothing */
+/* probeReservation is the lone judgement of a replica whose interval lapsed, carrying the failure it re-dated; the zero value reserves nothing */
 type probeReservation struct {
-    reserved   bool
-    failedAt   time.Time
-    reservedAt time.Time
-    err        error
+    reserved bool
+    refused  bool
+    err      error
 }
 
-/* rememberedUnreachable answers the failure of a replica still inside its retry interval, and nil for a replica to dial, once per lapsed interval, with the reservation of the reader that dials it alone */
-func (instance *ReadWriteSplitter) rememberedUnreachable(replicaName string) (probeReservation, error) {
+/* rememberedUnreachable answers the failure of a replica still inside its retry interval and whether it is a refusal, and nil for a replica to read or dial, once per lapsed interval with the reservation of the reader that judges it alone */
+func (instance *ReadWriteSplitter) rememberedUnreachable(replicaName string) (probeReservation, bool, error) {
     instance.unreachableMutex.Lock()
     defer instance.unreachableMutex.Unlock()
 
     remembered, isRemembered := instance.unreachableReplicas[replicaName]
     if false == isRemembered {
-        return probeReservation{}, nil
+        return probeReservation{}, false, nil
     }
 
-    /* a probe still dialling holds the replica whatever the clock says, so a dial outlasting the interval is not joined by every reader of the next one */
+    /* a probe still running holds the replica whatever the clock says, so a dial outlasting the interval is not joined by every reader of the next one */
     if true == remembered.probing {
-        return probeReservation{}, remembered.err
+        return probeReservation{}, remembered.refused, remembered.err
     }
 
     now := instance.now()
     if instance.replicaRetryInterval <= now.Sub(remembered.failedAt) {
-        /* the reader that finds the interval lapsed dials alone: the failure is dated again, so the readers beside it keep the primary instead of waiting on its open */
-        reservation := probeReservation{reserved: true, failedAt: remembered.failedAt, reservedAt: now, err: remembered.err}
+        /* the reader that finds the interval lapsed judges alone: the failure is dated again, so the readers beside it keep the primary */
+        reservation := probeReservation{reserved: true, refused: remembered.refused, err: remembered.err}
         remembered.failedAt = now
         remembered.probing = true
         instance.unreachableReplicas[replicaName] = remembered
 
-        return reservation, nil
+        return reservation, false, nil
     }
 
-    return probeReservation{}, remembered.err
+    return probeReservation{}, remembered.refused, remembered.err
 }
 
-/* releaseProbe puts back the lapsed failure instant a probe re-dated, unless another reader recorded or forgot the replica since */
-func (instance *ReadWriteSplitter) releaseProbe(replicaName string, reservation probeReservation) {
-    if false == reservation.reserved {
-        return
-    }
-
-    instance.unreachableMutex.Lock()
-    defer instance.unreachableMutex.Unlock()
-
-    remembered, isRemembered := instance.unreachableReplicas[replicaName]
-    if false == isRemembered || false == remembered.failedAt.Equal(reservation.reservedAt) {
-        return
-    }
-
-    remembered.failedAt = reservation.failedAt
-    remembered.probing = false
-    instance.unreachableReplicas[replicaName] = remembered
-}
-
-/* clearProbe ends a reservation whatever the replica's date says, for a reader that hands its judgement to a ping or a dial that panicked: a failure filed beside it re-dated the entry, which endProbe would read as another reader's */
+/* clearProbe ends a reservation whatever the replica's date says, for a reader that hands its judgement to a ping and for a dial the registry's close ended */
 func (instance *ReadWriteSplitter) clearProbe(replicaName string) {
     instance.unreachableMutex.Lock()
     defer instance.unreachableMutex.Unlock()
 
     remembered, isRemembered := instance.unreachableReplicas[replicaName]
     if false == isRemembered {
-        return
-    }
-
-    remembered.probing = false
-    instance.unreachableReplicas[replicaName] = remembered
-}
-
-/* endProbe lets the next lapsed interval probe again after a probe that failed otherwise than unreachable, keeping the date it was dialled at */
-func (instance *ReadWriteSplitter) endProbe(replicaName string, reservation probeReservation) {
-    if false == reservation.reserved {
-        return
-    }
-
-    instance.unreachableMutex.Lock()
-    defer instance.unreachableMutex.Unlock()
-
-    remembered, isRemembered := instance.unreachableReplicas[replicaName]
-    if false == isRemembered || false == remembered.failedAt.Equal(reservation.reservedAt) {
         return
     }
 
@@ -379,6 +422,28 @@ func (instance *ReadWriteSplitter) rememberUnreachable(replicaName string, repli
 
     instance.registry.logger.Warning(
         message,
+        map[string]any{
+            "replica":    replicaName,
+            "primary":    instance.primaryName,
+            "retryAfter": instance.replicaRetryInterval.String(),
+            "error":      replicaErr.Error(),
+        },
+    )
+}
+
+/* rememberRefused records a replica whose dial failed otherwise than unreachable, so its reads are refused with that failure until the interval lapses, and journals the refusal when it was not already remembered */
+func (instance *ReadWriteSplitter) rememberRefused(replicaName string, replicaErr error) {
+    instance.unreachableMutex.Lock()
+    _, wasRemembered := instance.unreachableReplicas[replicaName]
+    instance.unreachableReplicas[replicaName] = unreachableReplica{failedAt: instance.now(), err: replicaErr, refused: true}
+    instance.unreachableMutex.Unlock()
+
+    if true == wasRemembered {
+        return
+    }
+
+    instance.registry.logger.Error(
+        "read replica open refused, its reads refused",
         map[string]any{
             "replica":    replicaName,
             "primary":    instance.primaryName,

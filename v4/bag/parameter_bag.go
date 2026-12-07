@@ -37,10 +37,7 @@ func NewParameterBagFromValues(values url.Values) *ParameterBag {
             continue
         }
 
-        copiedValues := make([]string, len(sliceValue))
-        copy(copiedValues, sliceValue)
-
-        parameterBag.Set(key, copiedValues)
+        parameterBag.Set(key, sliceValue)
     }
 
     return parameterBag
@@ -55,7 +52,8 @@ func (instance *ParameterBag) Set(name string, value any) {
         instance.parameters = make(map[string]any)
     }
 
-    instance.parameters[name] = value
+    /* stored as a copy at the depth Get copies at, so the caller's later writes to its slice or map do not race the readers */
+    instance.parameters[name] = copyStoredParameterValue(value)
 }
 
 /* Get hands back a copy at the depth All copies at: a stored []string or map[string]string is copied, scalars are returned as stored. */

@@ -333,8 +333,8 @@ func (instance *Application) bootContainer() {
             func(resolver containercontract.Resolver) (*serializer.SerializerManager, error) {
                 return serializer.NewSerializerManager(
                     map[string]serializercontract.Serializer{
-                        "application/json": serializer.NewJsonSerializer(),
-                        "text/plain":       serializer.NewPlainTextSerializer(serializer.PlainTextSerializerConfig{}),
+                        serializer.MimeApplicationJson: serializer.NewJsonSerializer(),
+                        serializer.MimeTextPlain:       serializer.NewPlainTextSerializer(serializer.PlainTextSerializerConfig{}),
                     },
                     serializer.SerializerManagerConfig{},
                 )
@@ -687,7 +687,9 @@ func (instance *Application) buildMessageBusTransportsCloser() {
     }
 
     bootRuntime := instance.kernel.BootRuntime()
-    _, closerErr := runtime.FromRuntime[*messagebus.TransportsCloser](bootRuntime, messagebus.ServiceTransportsCloser,
+    _, closerErr := runtime.FromRuntime[*messagebus.TransportsCloser](
+        bootRuntime,
+        messagebus.ServiceTransportsCloser,
     )
     if nil != closerErr {
         exception.Panic(
@@ -761,6 +763,22 @@ func (instance *Application) verifyRequestTypes(bootRuntime containercontract.Ru
             errors.Join(refusals...),
         ),
     )
+}
+
+/* a descriptor the document generator would refuse refuses the boot in every mode; a registry that cannot be built is left to its first consumer */
+func (instance *Application) verifyOpenApiDescriptors(bootRuntime containercontract.Runtime) {
+    if false == instance.kernel.ServiceContainer().Has(openapi.ServiceOpenApiRegistry) {
+        return
+    }
+
+    registry, registryErr := runtime.FromRuntime[*openapi.Registry](bootRuntime, openapi.ServiceOpenApiRegistry)
+    if nil != registryErr {
+        return
+    }
+
+    if refusal := openapi.VerifyDescriptors(instance.kernel.HttpRouter().RouteDefinitions(), registry); nil != refusal {
+        exception.Panic(exception.FromError(refusal))
+    }
 }
 
 /* a registry that cannot be built is left to its first consumer, as markOpenApiRegistryServing leaves it */

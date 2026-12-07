@@ -36,11 +36,38 @@ func TestRefuseForgedRequest_SafeMethod_Passes(t *testing.T) {
     }
 }
 
-func TestRefuseForgedRequest_NoSessionCookie_Passes(t *testing.T) {
-    fixture := newCsrfFixture(t, nil)
+func TestRefuseForgedRequest_NoSessionCookie_SameOriginOrUnstated_Passes(t *testing.T) {
+    for name, headers := range map[string]map[string]string{
+        "unstated":    {},
+        "same-origin": {"Sec-Fetch-Site": "same-origin"},
+        "own origin":  {"Origin": "http://example.com"},
+    } {
+        fixture := newCsrfFixture(t, nil)
 
-    recorder := fixture.serve(t, csrfProbe{headers: map[string]string{"Sec-Fetch-Site": "cross-site"}})
-    expectCsrfStatus(t, recorder, nethttp.StatusOK, "no cookie")
+        recorder := fixture.serve(t, csrfProbe{headers: headers})
+        expectCsrfStatus(t, recorder, nethttp.StatusOK, name)
+    }
+}
+
+func TestRefuseForgedRequest_NoSessionCookie_StatedCrossSite_Refused403(t *testing.T) {
+    for name, headers := range map[string]map[string]string{
+        "cross-site":     {"Sec-Fetch-Site": "cross-site"},
+        "foreign origin": {"Origin": "http://evil.example"},
+    } {
+        fixture := newCsrfFixture(t, nil)
+        refusals := fixture.refusals()
+
+        recorder := fixture.serve(t, csrfProbe{headers: headers})
+        expectCsrfStatus(t, recorder, nethttp.StatusForbidden, name)
+
+        if 0 != *fixture.served || 1 != len(*refusals) {
+            t.Fatalf("%s: expected one refusal before the handler, got %d served and %v", name, *fixture.served, *refusals)
+        }
+
+        if false == errors.Is((*refusals)[0], ErrCsrfRefused) || CsrfReasonCrossSite != exception.FromError((*refusals)[0]).Context()["reason"] {
+            t.Fatalf("%s: expected the cross-site reason, got %v", name, (*refusals)[0])
+        }
+    }
 }
 
 func TestRefuseForgedRequest_StatelessSource_WithASessionCookieAndAForeignOrigin_Passes(t *testing.T) {

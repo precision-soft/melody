@@ -232,7 +232,7 @@ func (instance *Application) collectModuleHttpHandlerDecorators() {
                 if nil == decorator {
                     exception.Panic(exception.NewError(
                         "a module answered a nil http handler decorator",
-                        map[string]any{"module": moduleInstance.Name(), "index": index},
+                        exceptioncontract.Context{"module": moduleInstance.Name(), "index": index},
                         nil,
                     ))
                 }

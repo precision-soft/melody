@@ -215,7 +215,7 @@ func unboxRememberedValue[T any](value any, valueErr error, key string) (T, erro
 func newRememberFlightTypeError[T any](key string) error {
     return exception.NewError(
         "cache remember flight answered another type",
-        exceptioncontract.Context{"key": key, "expectedType": reflect.TypeFor[T]().String()},
+        exceptioncontract.Context{"key": renderedCacheKey(key), "expectedType": reflect.TypeFor[T]().String()},
         nil,
     )
 }
@@ -397,7 +397,7 @@ func executeRememberInFlightLeader(
             exception.NewError(
                 "cache remember cache access panicked",
                 map[string]any{
-                    "key":        key,
+                    "key":        renderedCacheKey(key),
                     "panic":      internal.DescribeRecoveredValue(recoveredValue),
                     "panicStack": string(debug.Stack()),
                 },
@@ -533,7 +533,7 @@ func roundTripRememberedValue[T any](cacheInstance cachecontract.Cache, key stri
         /* the refusal names the key and the store's own message, so a value the cache cannot carry through the store reads as one class whichever half of the round trip failed; the cause says which */
         return zero, exception.NewError(
             "cache value serialization failed",
-            map[string]any{"key": key},
+            map[string]any{"key": renderedCacheKey(key)},
             roundTripErr,
         )
     }
@@ -605,7 +605,7 @@ func executeRememberCallbackSafely(
         callbackErr = exception.NewError(
             "cache remember callback panicked",
             map[string]any{
-                "key":        key,
+                "key":        renderedCacheKey(key),
                 "panic":      internal.DescribeRecoveredValue(recoveredValue),
                 "panicStack": string(debug.Stack()),
             },
@@ -616,11 +616,11 @@ func executeRememberCallbackSafely(
         storeChoice = rememberStoreChoice{}
     }()
 
-    /* a typed-nil error from the callback is the success it means; boxed, it would be memoized as the flight's failure and panic the first waiter that renders it */
     /* an item of its own per computation, read once here, so what a callback tells a kept item later changes no store */
     item := &RememberItem{}
 
     value, computeErr := callback(runtimeInstance, item)
+    /* a typed-nil error from the callback is the success it means; boxed, it would be memoized as the flight's failure and panic the first waiter that renders it */
     computeErr = normalizeThirdPartyError(computeErr)
     if nil != computeErr {
         return nil, rememberStoreChoice{}, computeErr

@@ -2,9 +2,11 @@ package migrate
 
 import (
     "context"
+    "errors"
     "fmt"
     "io"
     "os"
+    "regexp"
 
     "github.com/precision-soft/melody/v4/cli"
     "github.com/precision-soft/melody/v4/exception"
@@ -90,12 +92,13 @@ func RunQueries(ctx context.Context, database *bun.DB, direction string, migrati
         printer.printExecuting(prefix, query.Name)
 
         if _, execErr := database.ExecContext(ctx, query.Sql); nil != execErr {
-            printer.printFailed(prefix, query.Name, execErr)
+            failure := withheldServerMessage(execErr)
+            printer.printFailed(prefix, query.Name, failure)
 
             return exception.NewError(
                 fmt.Sprintf("migration %s failed at step %d/%d (%s)", migrationName, step, total, query.Name),
                 map[string]any{"migration": migrationName, "direction": direction, "step": step, "total": total, "query": query.Name},
-                execErr,
+                failure,
             )
         }
 
@@ -105,6 +108,47 @@ func RunQueries(ctx context.Context, database *bun.DB, direction string, migrati
     printer.printSuccess(direction, migrationName, total)
 
     return nil
+}
+
+/* serverMessageWithheld stands where a server refusal of a migration statement carried its own message, which may quote the statement and a credential in it */
+const serverMessageWithheld = "the server's message is withheld: it may quote the statement"
+
+const pgSqlSqlStateField = 'C'
+
+var mySqlServerErrorPattern = regexp.MustCompile(`^Error (\d+)(?: \(([0-9A-Z]{5})\))?: `)
+
+/* withheldServerMessage answers a server refusal with its error code and SQLSTATE and without its message: a PostgreSQL error read through its SQLState or its fields, a MySQL one through the number and SQLSTATE its text opens with; any other failure, which quotes no statement, is answered as it is */
+func withheldServerMessage(execErr error) error {
+    var stateErr interface{ SQLState() string }
+    if true == errors.As(execErr, &stateErr) {
+        return withheldRefusal(map[string]any{"sqlState": stateErr.SQLState()})
+    }
+
+    var fieldedErr interface{ Field(field byte) string }
+    if true == errors.As(execErr, &fieldedErr) {
+        return withheldRefusal(map[string]any{"sqlState": fieldedErr.Field(pgSqlSqlStateField)})
+    }
+
+    for link := execErr; nil != link; link = errors.Unwrap(link) {
+        if match := mySqlServerErrorPattern.FindStringSubmatch(link.Error()); nil != match {
+            return withheldRefusal(map[string]any{"mysqlErrorNumber": match[1], "sqlState": match[2]})
+        }
+    }
+
+    return execErr
+}
+
+func withheldRefusal(codes map[string]any) error {
+    message := "the server refused the statement"
+    if number, _ := codes["mysqlErrorNumber"].(string); "" != number {
+        message += ", error " + number
+    }
+
+    if sqlState, _ := codes["sqlState"].(string); "" != sqlState {
+        message += ", SQLSTATE " + sqlState
+    }
+
+    return exception.NewError(message+"; "+serverMessageWithheld, codes, nil)
 }
 
 /* Up is RunQueries in the up direction, on the context of the bun migration function that calls it. */
@@ -146,7 +190,7 @@ func (instance *migrationPrinter) printCompleted(prefix string, queryName string
     _, _ = fmt.Fprintf(instance.writer, "%s%s%s completed: %s%s%s\n", cli.AnsiCyan, prefix, cli.AnsiReset, cli.AnsiGreen, escapedQueryName, cli.AnsiReset)
 }
 
-/* printFailed names the step and the error, never the statement, which may carry a secret into a CI or deploy log; the error text came off the wire and is escaped before the terminal sees it */
+/* printFailed names the step and the error, never the statement, which may carry a secret into a CI or deploy log, a server refusal arriving with its message withheld; the error text came off the wire and is escaped before the terminal sees it */
 func (instance *migrationPrinter) printFailed(prefix string, queryName string, failure error) {
     escapedQueryName := escapeControlCharacters(queryName, false)
     escapedErrorMessage := escapeControlCharacters(failure.Error(), false)

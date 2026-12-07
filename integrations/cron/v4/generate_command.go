@@ -127,7 +127,7 @@ func (instance *GenerateCommand) Name() string {
 }
 
 func (instance *GenerateCommand) Description() string {
-    return "Generate the crontab file from the cron Configuration registry"
+    return "generate the crontab file from the cron configuration registry"
 }
 
 func (instance *GenerateCommand) Flags() []clicontract.Flag {
@@ -1134,9 +1134,15 @@ func resolveEntryLogPath(
     cleanedLogsDirectory := filepath.Clean(logsDirectory)
 
     /* a LogFileName with a subdirectory stays within the logs directory but nothing else creates that subdirectory, and under system cron the shell aborts the command when the >> redirection cannot create its file */
-    missingDirectories := missingDirectoriesBelow(filepath.Dir(joined), cleanedLogsDirectory)
+    handOff := &logDirectoryHandOff{commandName: commandName, owner: logDirectoryOwner}
 
-    if mkdirErr := os.MkdirAll(filepath.Dir(joined), directoryMode); nil != mkdirErr {
+    if mkdirErr := makeDirectoriesBelow(cleanedLogsDirectory, filepath.Dir(joined), directoryMode, handOff.hand); nil != mkdirErr {
+        /* a refusal of the hand-off names the entry's user already */
+        var handOffErr *exception.Error
+        if true == errors.As(mkdirErr, &handOffErr) {
+            return "", "", mkdirErr
+        }
+
         return "", "", exception.NewError(
             "cron: could not create the log file directory",
             exceptioncontract.Context{
@@ -1147,12 +1153,7 @@ func resolveEntryLogPath(
         )
     }
 
-    unownedDirectory, chownErr := chownCreatedLogDirectories(commandName, missingDirectories, logDirectoryOwner)
-    if nil != chownErr {
-        return "", "", chownErr
-    }
-
-    return joined, unownedDirectory, nil
+    return joined, handOff.unownedDirectory, nil
 }
 
 /* entryLogPath answers the log file an entry instance writes, creating nothing; "" for an entry that writes none */
@@ -1235,68 +1236,72 @@ func (instance unownedLogDirectory) warningMessage() string {
     return fmt.Sprintf("cron: the log directory %s created for %q stays owned by root: its user %q is not known on this host, so under system cron the entry may not be able to create its log file there; create the directory for that user on the host that runs it", instance.directory, instance.command, instance.user)
 }
 
-/* missingDirectoriesBelow answers the directories from directory up to, not including, root that do not exist yet, the shallowest first */
-func missingDirectoriesBelow(directory string, root string) []string {
-    missing := make([]string, 0)
-
-    for current := filepath.Clean(directory); current != root && true == isWithinDirectory(current, root); current = filepath.Dir(current) {
-        if _, statErr := os.Stat(current); nil == statErr {
-            break
-        }
-
-        missing = append([]string{current}, missing...)
-    }
-
-    return missing
-}
-
-/* the doors chownCreatedLogDirectories reads the process and the system through, so a pin drives it without running as root */
+/* doors so a pin drives the hand-off without running as root */
 var (
     logDirectoryEffectiveUserId = os.Geteuid
     logDirectoryLookupUser      = user.Lookup
-    logDirectoryChown           = os.Chown
 )
 
-/* chownCreatedLogDirectories hands the log directories a run created for an entry to the user the entry runs as: a generator running as root creates them as root, and the entry's shell, running as its user, could not create its log file in them, which under system cron aborts the command. Nothing is done when the generator is not root, which cannot give a directory away, or when the entry renders no user. A user the generating host does not know, the ordinary case of a build host generating for the hosts that run the entries, leaves the directories root's and answers the shallowest of them, which the run reports as a warning; a chown that fails is refused. */
-func chownCreatedLogDirectories(commandName string, directories []string, owner string) (unownedDirectory string, err error) {
-    if 0 == len(directories) || "" == owner || 0 != logDirectoryEffectiveUserId() {
-        return "", nil
+/* a user the generating host does not know is the ordinary build-host case: the directories stay root's and the run warns */
+type logDirectoryHandOff struct {
+    commandName      string
+    owner            string
+    resolved         bool
+    hands            bool
+    userId           int
+    groupId          int
+    unownedDirectory string
+}
+
+func (instance *logDirectoryHandOff) hand(directory string, descriptor int) error {
+    if false == instance.resolved {
+        instance.resolved = true
+
+        if "" == instance.owner || 0 != logDirectoryEffectiveUserId() {
+            return nil
+        }
+
+        ownerAccount, lookupErr := logDirectoryLookupUser(instance.owner)
+        if nil != lookupErr {
+            instance.unownedDirectory = directory
+
+            return nil
+        }
+
+        userId, userIdErr := strconv.Atoi(ownerAccount.Uid)
+        groupId, groupIdErr := strconv.Atoi(ownerAccount.Gid)
+        if nil != userIdErr || nil != groupIdErr {
+            return exception.NewError(
+                "cron: the log directory created for the entry cannot be handed to its user, whose ids are not numeric",
+                exceptioncontract.Context{
+                    "command":   instance.commandName,
+                    "directory": directory,
+                    "user":      instance.owner,
+                },
+                errors.Join(userIdErr, groupIdErr),
+            )
+        }
+
+        instance.hands, instance.userId, instance.groupId = true, userId, groupId
     }
 
-    ownerAccount, lookupErr := logDirectoryLookupUser(owner)
-    if nil != lookupErr {
-        return directories[0], nil
+    if false == instance.hands {
+        return nil
     }
 
-    userId, userIdErr := strconv.Atoi(ownerAccount.Uid)
-    groupId, groupIdErr := strconv.Atoi(ownerAccount.Gid)
-    if nil != userIdErr || nil != groupIdErr {
-        return "", exception.NewError(
-            "cron: the log directory created for the entry cannot be handed to its user, whose ids are not numeric",
+    if chownErr := logDirectoryChown(directory, descriptor, instance.userId, instance.groupId); nil != chownErr {
+        return exception.NewError(
+            "cron: could not hand the log directory created for the entry to its user",
             exceptioncontract.Context{
-                "command":   commandName,
-                "directory": directories[0],
-                "user":      owner,
+                "command":   instance.commandName,
+                "directory": directory,
+                "user":      instance.owner,
             },
-            errors.Join(userIdErr, groupIdErr),
+            chownErr,
         )
     }
 
-    for _, directory := range directories {
-        if chownErr := logDirectoryChown(directory, userId, groupId); nil != chownErr {
-            return "", exception.NewError(
-                "cron: could not hand the log directory created for the entry to its user",
-                exceptioncontract.Context{
-                    "command":   commandName,
-                    "directory": directory,
-                    "user":      owner,
-                },
-                chownErr,
-            )
-        }
-    }
-
-    return "", nil
+    return nil
 }
 
 /* configurationFromRuntime resolves through the run's scope with the container as the fallback, so a scope-level substitution of the configuration is honoured. */
@@ -1445,7 +1450,7 @@ func errorCauseOf(runErr error) *output.ErrorCause {
 /* createTheLogsRoot creates the logs directory before anything is rendered, since under system cron a shell whose redirection cannot create its file aborts the command, once the entries are known: a generator running as root refuses, before creating anything, a root its entries' users could not use, since the root it would create is root's and nothing hands it over. Only a template that runs every entry as a user is judged, and GeneratorConfig.LogsDirectoryCheckDisabled skips the judgement. */
 func createTheLogsRoot(scheduledCommands []*ScheduledCommand, options *runOptions, requiresLogPath bool) error {
     root := options.logsDirectory
-    if "" == root {
+    if "" == root || false == requiresLogPath {
         return nil
     }
 

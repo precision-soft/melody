@@ -119,7 +119,7 @@ func (instance *RelayCommand) Run(
 
     limit := commandContext.Int(RelayLimitFlagName)
 
-    /* a cancelled batch leaves its claimed rows to re-surface after the VisibilityTimeout */
+    /* a cancelled batch hands back the rows it had not reached; a row cut mid-send comes back due at once */
     runContext, stop := signal.NotifyContext(runtimeInstance.Context(), os.Interrupt, syscall.SIGTERM)
     defer stop()
 

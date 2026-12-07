@@ -280,3 +280,13 @@ func TestAppendStringSlice_KeepsEveryValueInOrder(t *testing.T) {
         t.Fatalf("expected every value in order, got %#v", values)
     }
 }
+
+func TestStringAt_AValueOfAnotherTypeIsRefusedAsSuchNotAsAnIndexOutOfRange(t *testing.T) {
+    parameterBag := NewParameterBag()
+    parameterBag.Set("number", 7)
+
+    _, exists, readErr := StringAt(parameterBag, "number", 0)
+    if false == exists || nil == readErr || "parameter is not a string or string slice" != readErr.Error() {
+        t.Fatalf("expected the type refused, got %v", readErr)
+    }
+}

@@ -1527,7 +1527,7 @@ func applyEmptyValueSpace(schema *Schema) {
     }
 }
 
-/* tagHasInvalidSyntax reports whether a validate tag is malformed the way parseValidationTag refuses before any value is examined. It reuses the validator's split helpers, so a valid tag never trips it. */
+/* tagHasInvalidSyntax mirrors the validator's own split of a tag into rules, kept in step by hand, so a valid tag never trips it */
 func tagHasInvalidSyntax(validateTag string) bool {
     parts := splitRules(validateTag)
 

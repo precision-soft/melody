@@ -99,7 +99,7 @@ func (instance *AccessDecisionManager) DecideAll(runtimeInstance containercontra
     return nil
 }
 
-/* DecideAny grants on the first attribute granted; with none granted, the first error exception.AnswersUnavailable reads as unavailable is answered before the refusal, since its missing vote might have been the grant, and any other error is the 403 */
+/* DecideAny grants on the first attribute granted; with none granted, an outage is answered before the refusal, since its missing vote might have been the grant */
 func (instance *AccessDecisionManager) DecideAny(runtimeInstance containercontract.Runtime, token securitycontract.Token, attributes []string, subject any) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "security.AccessDecisionManager.DecideAny"); nil != refuseErr {
         return refuseErr
@@ -110,6 +110,7 @@ func (instance *AccessDecisionManager) DecideAny(runtimeInstance containercontra
     }
 
     var unavailableErr error
+    var defectErr error
 
     for _, attribute := range attributes {
         err := instance.decideSingleAttribute(runtimeInstance, token, attribute, subject)
@@ -119,11 +120,18 @@ func (instance *AccessDecisionManager) DecideAny(runtimeInstance containercontra
 
         if nil == unavailableErr && true == exception.AnswersUnavailable(err) {
             unavailableErr = err
+        } else if nil == defectErr && nil == exception.AsHttpException(err) {
+            defectErr = err
         }
     }
 
     if nil != unavailableErr {
         return unavailableErr
+    }
+
+    /* an error answering no status is a voter's defect, an invalid vote result, which a 403 would hide */
+    if nil != defectErr {
+        return defectErr
     }
 
     return exception.Forbidden("forbidden")

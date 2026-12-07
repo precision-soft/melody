@@ -320,7 +320,7 @@ func (instance *RunnerCommand) Name() string {
 }
 
 func (instance *RunnerCommand) Description() string {
-    return "Run the cron Configuration in-process, invoking each scheduled command when it is due"
+    return "run the cron configuration in-process, invoking each scheduled command when it is due"
 }
 
 /* the standard flags join the runner's own because the framework rewrites -v/-vv into --verbosity for every command, and they are honoured: every dispatched minute renders the envelope every other melody command renders, so --format=json yields a document */
@@ -592,13 +592,6 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
 /* isIdleMinute answers whether a minute ran nothing; a minute whose entries were all skipped is idle, so the replicas that lost every tick write nothing by default. */
 func isIdleMinute(report dueReport) bool {
     return 0 == len(report.Ran)
-}
-
-/* runDue invokes every entry whose schedule matches the given minute and waits for all of them, aggregating command failures so one bad job neither aborts the others nor is silently dropped. It answers the failure alone; the caller that also wants the document dispatches directly. */
-func (instance *RunnerCommand) runDue(runtimeInstance containercontract.Runtime, at time.Time) error {
-    _, runErr := instance.dispatchDue(runtimeInstance, at, true, true)()
-
-    return runErr
 }
 
 /* dueRun is one dispatched command inside a minute's document: what ran, under which schedule and argv, its run id, how long it took and whether it failed. The error text and the argument list are empty rather than absent, so both keep their json type across rows. */

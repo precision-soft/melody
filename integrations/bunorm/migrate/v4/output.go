@@ -18,6 +18,14 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
+const (
+    /* OutputWarningCode is the code of every warning a command's json envelope carries. */
+    OutputWarningCode = "migrate.warning"
+
+    /* OutputFailedCode is the code of a failed run's error in a command's json envelope. */
+    OutputFailedCode = "migrate.failed"
+)
+
 type commandOutput struct {
     writer    *errorTrackingWriter
     arguments []string
@@ -200,12 +208,12 @@ func (instance *commandOutput) finish(command string, startedAt time.Time, runEr
     envelope.Data = data
 
     for _, warning := range instance.warnings {
-        envelope.Warnings = append(envelope.Warnings, output.NewWarning("migrate.warning", warning, nil))
+        envelope.Warnings = append(envelope.Warnings, output.NewWarning(OutputWarningCode, warning, nil))
     }
 
     if nil != runErr {
         envelope.Error = output.NewError(
-            "migrate.failed",
+            OutputFailedCode,
             runErr.Error(),
             output.ErrorConfig{
                 Details: errorDetailsOf(runErr),

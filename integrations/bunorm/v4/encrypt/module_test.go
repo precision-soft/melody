@@ -1050,3 +1050,9 @@ func TestModule_RefusesADecoratedFakeCipherOutsideDevelopment(t *testing.T) {
 
     NewModule(ModuleConfig{Cipher: &unwrappingCipher{inner: NewFakeCipher()}}).refuseFakeCipherOutsideDevelopment(nil)
 }
+
+func TestModule_NameIsTheExportedModuleName(t *testing.T) {
+    if "bunorm.encrypt" != ModuleName || ModuleName != (&Module{}).Name() {
+        t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}

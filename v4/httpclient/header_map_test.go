@@ -31,3 +31,25 @@ func TestCanonicalizeHeaderMap_AnswersTheCollisionAsAnErrorAndNoMap(t *testing.T
         t.Fatalf("expected no map beside the refusal, got %#v", canonical)
     }
 }
+
+func TestCanonicalizeHeaderMap_RefusesAHeaderTheTransportWrites(t *testing.T) {
+    for _, key := range []string{"host", "Content-Length", "transfer-encoding", "Trailer"} {
+        canonical, err := canonicalizeHeaderMap(map[string]string{key: "value"})
+
+        if nil == err || "the header is written by the transport, which drops the value given" != err.Message() || nil != canonical {
+            t.Fatalf("expected %q refused, got %#v (%v)", key, canonical, err)
+        }
+    }
+}
+
+func TestTransportOwnedHeaderNames_HoldEveryHeaderTheTransportWrites(t *testing.T) {
+    for name := range transportWrittenHeaderNames {
+        if false == transportOwnedHeaderNames[name] {
+            t.Fatalf("expected %s, written by the transport, refused as a signed header too", name)
+        }
+    }
+
+    if len(transportWrittenHeaderNames)+6 != len(transportOwnedHeaderNames) {
+        t.Fatalf("expected the hop headers added to the written ones, got %d names", len(transportOwnedHeaderNames))
+    }
+}

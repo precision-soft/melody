@@ -171,10 +171,10 @@ func topLevelMembers(payload []byte) ([]objectMember, error) {
     }
 }
 
-/* exactWalker copies a valid json document member by member, leaving out the struct members whose key is no field's exact name; it never reparses what it copied, so its cost is the document's length */
 /* maximumFollowedIndirections bounds the pointers and interfaces one value is followed through, a target's own cycle ending as a value copied whole */
 const maximumFollowedIndirections = 64
 
+/* exactWalker copies a valid json document member by member, leaving out the struct members whose key is no field's exact name; it never reparses what it copied, so its cost is the document's length */
 type exactWalker struct {
     input    []byte
     position int

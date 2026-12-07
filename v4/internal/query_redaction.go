@@ -2,6 +2,7 @@ package internal
 
 import (
     "net/url"
+    "regexp"
     "strings"
 )
 
@@ -66,6 +67,15 @@ func RedactRefererForDiagnostics(referer string) string {
 
 /* RedactUrlUserInfoForDiagnostics drops the user information of an url-shaped text whether it parses or not: what lies between the authority's start and its last "@" is removed, so a value refused because it does not parse never quotes a password either. A value that does not parse loses everything up to its last "@", since a raw "/", "?" or "#" in its password would otherwise end the authority early. */
 func RedactUrlUserInfoForDiagnostics(value string) string {
+    authorityStart, userInfoEnd := urlUserInfoBounds(value)
+    if 0 > userInfoEnd {
+        return value
+    }
+
+    return value[:authorityStart] + value[userInfoEnd+1:]
+}
+
+func urlUserInfoBounds(value string) (int, int) {
     authorityStart := 0
     if schemeIndex := strings.Index(value, "://"); 0 <= schemeIndex {
         authorityStart = schemeIndex + len("://")
@@ -83,10 +93,36 @@ func RedactUrlUserInfoForDiagnostics(value string) string {
 
     atIndex := strings.LastIndex(value[authorityStart:authorityEnd], "@")
     if 0 > atIndex {
-        return value
+        return authorityStart, -1
     }
 
-    return value[:authorityStart] + value[authorityStart+atIndex+1:]
+    return authorityStart, authorityStart + atIndex
 }
 
 const RedactedQueryValue = "xxxxx"
+
+var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://[^\s"'<>]+`)
+
+/* sqlDriverDsnUserInfoInText matches the user:password of a go sql driver dsn ahead of its "@/", "@(" or "@protocol(", a password starting with "//" left to urlInText */
+var sqlDriverDsnUserInfoInText = regexp.MustCompile(`(^|[\s"'=(\[,])[^\s"'=(\[,:/@]+:(?:(?:[^\s/]|/[^\s/])[^\s]*?)?@((?:[A-Za-z0-9]*\(|/))`)
+
+var passwordKeyValueInText = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(password\s*=\s*)('[^']*'|"[^"]*"|[^\s;&'"]+)`)
+
+/* RedactUrlUserInfoInText replaces with RedactedQueryValue the user information of every url, of every go sql driver dsn and the value of every password= pair an error message or another free text carries, so a password a provider's error quotes is not shown; a url's user information is read as RedactUrlUserInfoForDiagnostics reads it */
+func RedactUrlUserInfoInText(text string) string {
+    redacted := urlInText.ReplaceAllStringFunc(
+        text,
+        func(urlText string) string {
+            authorityStart, userInfoEnd := urlUserInfoBounds(urlText)
+            if 0 > userInfoEnd {
+                return urlText
+            }
+
+            return urlText[:authorityStart] + RedactedQueryValue + urlText[userInfoEnd:]
+        },
+    )
+
+    redacted = sqlDriverDsnUserInfoInText.ReplaceAllString(redacted, "${1}"+RedactedQueryValue+"@${2}")
+
+    return passwordKeyValueInText.ReplaceAllString(redacted, "${1}${2}"+RedactedQueryValue)
+}

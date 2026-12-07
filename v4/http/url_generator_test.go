@@ -379,6 +379,17 @@ func TestNewUrlGenerator_RefusesAPublicUrlThatIsNoCleanBase(t *testing.T) {
     }
 }
 
+func TestNewUrlGenerator_RefusedPublicUrl_ContextCarriesNoUserInfo(t *testing.T) {
+    defer func() {
+        refusal, _ := recover().(*exception.Error)
+        if nil == refusal || "https://x" != refusal.Context()["value"] {
+            t.Fatalf("expected the refused value without its user info, got %v", refusal)
+        }
+    }()
+
+    NewUrlGenerator(NewRouteRegistry(), UrlGeneratorConfig{PublicUrl: "https://user:secret@x"})
+}
+
 func TestGenerateUrl_NeverReadsTheRequestsHost(t *testing.T) {
     requestType := reflect.TypeOf((*httpcontract.Request)(nil)).Elem()
 
@@ -458,42 +469,6 @@ func TestGeneratePath_CatchAllRequirementMatchesEmittedRemainder(t *testing.T) {
 
     if "/files/a/b" != pathValue {
         t.Fatalf("expected the emitted url to collapse the empty segment, got: %s", pathValue)
-    }
-}
-
-func TestGeneratePath_NonTerminalCatchAllDropsTrailingLiterals(t *testing.T) {
-    routeRegistry := NewRouteRegistry()
-    router := NewRouterWithRouteRegistry(routeRegistry)
-    urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
-
-    router.Handle(
-        "/m/*p.../view",
-        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-            return EmptyResponse(200), nil
-        },
-        RouteOptions{
-            Name:         "mid",
-            Methods:      []string{nethttp.MethodGet},
-            Requirements: map[string]string{"p": "\\d+/\\d+"},
-        },
-    )
-
-    pathValue, err := urlGenerator.GeneratePath("mid", httpcontract.PathOptions{Parameters: map[string]string{"p": "1/2"}})
-    if nil != err {
-        t.Fatalf("unexpected error: %v", err)
-    }
-
-    if "/m/1/2" != pathValue {
-        t.Fatalf("expected the trailing literal to be dropped as registration drops it, got: %s", pathValue)
-    }
-
-    routes := routeRegistry.routesInternal()
-    if 0 == len(routes) {
-        t.Fatalf("expected the route to be registered")
-    }
-
-    if _, matched := matchPath(routes[0], splitPath(pathValue)); false == matched {
-        t.Fatalf("the generated catch-all url must be servable by its own router, %q did not match", pathValue)
     }
 }
 

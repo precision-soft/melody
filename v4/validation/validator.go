@@ -369,29 +369,41 @@ func NewValidator(config ValidatorConfig) *Validator {
     }
 
     validator := &Validator{
-        constraints: make(map[string]validationcontract.Constraint),
-        limits:      resolved,
+        limits: resolved,
     }
 
-    validator.RegisterConstraint(ConstraintNotBlank, &NotBlank{})
-    validator.RegisterConstraint(ConstraintEmail, &Email{})
-    validator.RegisterConstraint(ConstraintMinLength, &MinLength{})
-    validator.RegisterConstraint(ConstraintMaxLength, &MaxLength{})
-    validator.RegisterConstraint(ConstraintRegex, &Regex{})
-    validator.RegisterConstraint(ConstraintNumeric, &Numeric{})
-    validator.RegisterConstraint(ConstraintAlpha, &Alpha{})
-    validator.RegisterConstraint(ConstraintAlphanumeric, &Alphanumeric{})
-    validator.RegisterConstraint(ConstraintGreaterThan, &GreaterThan{})
-    validator.RegisterConstraint(ConstraintLessThan, &LessThan{})
-    validator.RegisterConstraint(ConstraintNotEmpty, NewNotEmpty())
+    validator.initializeConstraints()
 
     return validator
 }
 
+/* initializeConstraints fills the registry with the framework's constraints once, from NewValidator or the first use of a Validator built as a zero value */
+func (instance *Validator) initializeConstraints() {
+    instance.constraintsOnce.Do(func() {
+        instance.mutex.Lock()
+        defer instance.mutex.Unlock()
+
+        instance.constraints = map[string]validationcontract.Constraint{
+            ConstraintNotBlank:     &NotBlank{},
+            ConstraintEmail:        &Email{},
+            ConstraintMinLength:    &MinLength{},
+            ConstraintMaxLength:    &MaxLength{},
+            ConstraintRegex:        &Regex{},
+            ConstraintNumeric:      &Numeric{},
+            ConstraintAlpha:        &Alpha{},
+            ConstraintAlphanumeric: &Alphanumeric{},
+            ConstraintGreaterThan:  &GreaterThan{},
+            ConstraintLessThan:     &LessThan{},
+            ConstraintNotEmpty:     NewNotEmpty(),
+        }
+    })
+}
+
 /* Validator holds the registry of named constraints and the constraints a parameterized rule built. The registry is read and written under mutex, so a constraint registered while values are validated is safe; the built constraints are kept in a sync.Map whose entries never go stale, since a registered name never changes constraint. */
 type Validator struct {
-    mutex       sync.RWMutex
-    constraints map[string]validationcontract.Constraint
+    mutex           sync.RWMutex
+    constraintsOnce sync.Once
+    constraints     map[string]validationcontract.Constraint
 
     /* the constraint a parameterized rule resolves to, keyed by rule name and parameters, so a regex is not recompiled per value; a registered name never changes constraint, so an entry never goes stale */
     constructedConstraints sync.Map
@@ -435,12 +447,13 @@ func (instance *Validator) RegisterConstraint(name string, constraint validation
         )
     }
 
+    instance.initializeConstraints()
+
     instance.mutex.Lock()
+    defer instance.mutex.Unlock()
 
     _, exists := instance.constraints[name]
     if true == exists {
-        instance.mutex.Unlock()
-
         exception.Panic(
             exception.NewError(
                 "constraint already registered",
@@ -453,8 +466,6 @@ func (instance *Validator) RegisterConstraint(name string, constraint validation
     }
 
     instance.constraints[name] = constraint
-
-    instance.mutex.Unlock()
 }
 
 /* validationOwnerOf answers the struct as a value a constraint is handed as its owner, nil for one reached through an unexported field, whose value cannot be handed on. */
@@ -1400,6 +1411,8 @@ type ruleRefusal struct {
 
 /* ruleConstraint answers the constraint a rule resolves to, or the refusal of its declaration: an unknown name or a parameter set the constraint refuses. Validate and VerifyType both ask it, so a value and a type are refused alike. */
 func (instance *Validator) ruleConstraint(rule validationRule) (validationcontract.Constraint, *ruleRefusal) {
+    instance.initializeConstraints()
+
     instance.mutex.RLock()
     _, exists := instance.constraints[rule.name]
     instance.mutex.RUnlock()
@@ -1489,6 +1502,8 @@ func constraintCacheKey(name string, parameters map[string]string) string {
 }
 
 func (instance *Validator) createConstraintWithParameters(name string, parameters map[string]string) (validationcontract.Constraint, bool, string) {
+    instance.initializeConstraints()
+
     instance.mutex.RLock()
     constraint := instance.constraints[name]
     instance.mutex.RUnlock()

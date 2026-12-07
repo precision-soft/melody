@@ -58,6 +58,10 @@ func (instance *Application) close(closeContext context.Context) error {
         _ = instance.finishBoot()
     }
 
+    if nil != instance.disarmLogTransportWarning {
+        instance.disarmLogTransportWarning()
+    }
+
     performed := false
     var performErr error
 

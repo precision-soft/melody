@@ -272,3 +272,9 @@ func TestModule_TheSessionRoleCarriesMaxSessions(t *testing.T) {
         NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: &SessionStorageConfig{MaxSessions: bound.Of(0)}}).RegisterServices(&spyServiceRegistrar{})
     })
 }
+
+func TestModule_NameIsTheExportedModuleName(t *testing.T) {
+    if "rueidis" != ModuleName || ModuleName != (&Module{}).Name() {
+        t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}

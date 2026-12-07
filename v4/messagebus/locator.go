@@ -2,6 +2,7 @@ package messagebus
 
 import (
     "reflect"
+    goruntime "runtime"
     "sync"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -58,11 +59,26 @@ func RegisterHandler[T any](
     }
 
     messageType := reflect.TypeOf((*T)(nil)).Elem()
-    locator.Register(messageType, &functionHandler[T]{handle: handle})
+    locator.Register(messageType, &functionHandler[T]{handle: handle, name: functionName(handle)})
 }
 
 type functionHandler[T any] struct {
     handle func(runtimeInstance containercontract.Runtime, message T, envelope messagebuscontract.Envelope) error
+    name   string
+}
+
+/* handlerName is the function's own name, so the HandledStamp of two function handlers of one message type tells them apart */
+func (instance *functionHandler[T]) handlerName() string {
+    return instance.name
+}
+
+/* functionName answers the name the runtime gives a function, a closure numbered within the function that declares it */
+func functionName(function any) string {
+    if resolved := goruntime.FuncForPC(reflect.ValueOf(function).Pointer()); nil != resolved {
+        return resolved.Name()
+    }
+
+    return reflect.TypeOf(function).String()
 }
 
 func (instance *functionHandler[T]) Handle(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) error {

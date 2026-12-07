@@ -4,6 +4,7 @@ import (
     "bytes"
     "encoding/json"
     "maps"
+    "slices"
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -74,15 +75,20 @@ func renameActor(decoded any) any {
 
 /* translateSessionSnapshot moves the third major's snapshot, the sessions by id at the top level, under the sessions key this major writes them under; an entry that is not the third major's session, its data and its expiry, refuses the snapshot, so an object of another shape is never read as sessions */
 func translateSessionSnapshot(object map[string]json.RawMessage) (map[string]json.RawMessage, error) {
-    for sessionId, entry := range object {
-        keys, keysErr := exactjson.TopLevelKeys(entry)
+    /* read in id order, and a refusal names the entry by its position, never by its id or a key it carries, either of which may be a live session id */
+    sessionIds := slices.Sorted(maps.Keys(object))
+
+    for entryIndex, sessionId := range sessionIds {
+        refusalContext := exceptioncontract.Context{"entry": entryIndex, "entries": len(sessionIds)}
+
+        keys, keysErr := exactjson.TopLevelKeys(object[sessionId])
         if nil != keysErr {
-            return nil, exception.NewError("a third-major session entry is not an object", exceptioncontract.Context{"sessionId": sessionId}, keysErr)
+            return nil, exception.NewError("a third-major session entry is not an object", refusalContext, keysErr)
         }
 
         for _, key := range keys {
             if "data" != key && "expiresAt" != key {
-                return nil, exception.NewError("a third-major session entry carries a key the third major never wrote", exceptioncontract.Context{"sessionId": sessionId, "key": key}, nil)
+                return nil, exception.NewError("a third-major session entry carries a key the third major never wrote", refusalContext, nil)
             }
         }
     }

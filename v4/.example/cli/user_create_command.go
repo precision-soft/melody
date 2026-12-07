@@ -154,6 +154,10 @@ func (instance *UserCreateCommand) readPassword(ctx context.Context) (string, er
         return "", errors.New("the password is required, as the first line of standard input")
     }
 
+    if security.PasswordMinimumBytes > len(password) {
+        return "", errors.New(security.PasswordTooShortMessage)
+    }
+
     return password, nil
 }
 

@@ -14,11 +14,11 @@ func TestInMemoryTransport_KeepsWhatItWasSentInOrder(t *testing.T) {
         t.Fatalf("expected a fresh transport to have sent nothing, got %v", transport.Sent())
     }
 
-    if _, sendErr := transport.Send(nil, mailercontract.Message{Subject: "first"}); nil != sendErr {
+    if _, sendErr := transport.Send(testRuntime(), mailercontract.Message{Subject: "first"}); nil != sendErr {
         t.Fatalf("unexpected send error: %v", sendErr)
     }
 
-    if _, sendErr := transport.Send(nil, mailercontract.Message{Subject: "second"}); nil != sendErr {
+    if _, sendErr := transport.Send(testRuntime(), mailercontract.Message{Subject: "second"}); nil != sendErr {
         t.Fatalf("unexpected send error: %v", sendErr)
     }
 
@@ -30,7 +30,7 @@ func TestInMemoryTransport_KeepsWhatItWasSentInOrder(t *testing.T) {
 
 func TestInMemoryTransport_SentHandsOutACopy(t *testing.T) {
     transport := NewInMemoryTransport()
-    _, _ = transport.Send(nil, mailercontract.Message{Subject: "first"})
+    _, _ = transport.Send(testRuntime(), mailercontract.Message{Subject: "first"})
 
     read := transport.Sent()
     read[0].Subject = "rewritten"
@@ -39,7 +39,7 @@ func TestInMemoryTransport_SentHandsOutACopy(t *testing.T) {
         t.Fatalf("expected the transport to keep its own copy, got %q", transport.Sent()[0].Subject)
     }
 
-    _, _ = transport.Send(nil, mailercontract.Message{Subject: "second"})
+    _, _ = transport.Send(testRuntime(), mailercontract.Message{Subject: "second"})
 
     if 1 != len(read) {
         t.Fatalf("expected the earlier read to stay the length it was, got %v", read)
@@ -56,7 +56,7 @@ func TestInMemoryTransport_IsSafeUnderConcurrentSendAndRead(t *testing.T) {
         go func() {
             defer waitGroup.Done()
 
-            _, _ = transport.Send(nil, mailercontract.Message{Subject: "concurrent"})
+            _, _ = transport.Send(testRuntime(), mailercontract.Message{Subject: "concurrent"})
         }()
 
         go func() {
@@ -70,5 +70,36 @@ func TestInMemoryTransport_IsSafeUnderConcurrentSendAndRead(t *testing.T) {
 
     if 8 != len(transport.Sent()) {
         t.Fatalf("expected every concurrent send to be recorded, got %d", len(transport.Sent()))
+    }
+}
+
+func TestInMemoryTransport_RefusesANilRuntimeAndSharesNoSliceMapOrContentWithTheSenderOrTheReader(t *testing.T) {
+    transport := NewInMemoryTransport()
+
+    if _, sendErr := transport.Send(nil, mailercontract.Message{Subject: "refused"}); nil == sendErr || 0 != len(transport.Sent()) {
+        t.Fatalf("expected a nil runtime refused and nothing recorded, got %v", sendErr)
+    }
+
+    message := mailercontract.Message{
+        To:          []mailercontract.Address{{Email: "ada@example.com"}},
+        Headers:     map[string]string{"X-Campaign": "welcome"},
+        Attachments: []mailercontract.Attachment{{Filename: "a.txt", Content: []byte("content")}},
+    }
+    if _, sendErr := transport.Send(testRuntime(), message); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    message.To[0].Email = "sender@rewrote.it"
+    message.Headers["X-Campaign"] = "sender"
+    message.Attachments[0].Content[0] = 'S'
+
+    read := transport.Sent()
+    read[0].To[0].Email = "reader@rewrote.it"
+    read[0].Headers["X-Campaign"] = "reader"
+    read[0].Attachments[0].Content[1] = 'R'
+
+    kept := transport.Sent()[0]
+    if "ada@example.com" != kept.To[0].Email || "welcome" != kept.Headers["X-Campaign"] || "content" != string(kept.Attachments[0].Content) {
+        t.Fatalf("expected the recorded message untouched by the sender and the reader, got %+v", kept)
     }
 }

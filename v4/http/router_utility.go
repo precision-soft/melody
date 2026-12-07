@@ -402,11 +402,18 @@ func writeResponse(
         releasePersistenceRuntime := func() {}
         defer func() { releasePersistenceRuntime() }()
 
-        openPersistenceRuntime := func() (containercontract.Runtime, error) {
-            persistenceRuntime, release, persistenceRuntimeErr := sessionPersistenceRuntime(runtimeInstance, sessionManager, "http.writeResponse")
-            releasePersistenceRuntime = release
+        /* opened once, so a delete after a failed save runs under the budget that remains and one cancel releases it */
+        var openedPersistenceRuntime containercontract.Runtime
+        var openedPersistenceRuntimeErr error
+        persistenceRuntimeOpened := false
 
-            return persistenceRuntime, persistenceRuntimeErr
+        openPersistenceRuntime := func() (containercontract.Runtime, error) {
+            if false == persistenceRuntimeOpened {
+                persistenceRuntimeOpened = true
+                openedPersistenceRuntime, releasePersistenceRuntime, openedPersistenceRuntimeErr = sessionPersistenceRuntime(runtimeInstance, sessionManager, "http.writeResponse")
+            }
+
+            return openedPersistenceRuntime, openedPersistenceRuntimeErr
         }
 
         /* a rotation's session that will not be saved gives back the place a capped storage reserved for it */
@@ -517,6 +524,11 @@ func writeResponse(
                     persistErr = err
 
                     logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelError, "failed to save session", err, sessionInstance.Id(), request)
+
+                    /* the failure answer carries no cookie, so nothing names the rotated id the place was reserved for */
+                    if true == session.HoldsReservedPlace(sessionInstance) {
+                        releaseReservedPlace()
+                    }
 
                     closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
 
@@ -1066,7 +1078,10 @@ func detectSchemeWithForwardedHeadersPolicy(request *nethttp.Request, policy htt
             forwardedProto = forwardedProto[:commaIndex]
         }
 
-        return strings.ToLower(strings.TrimSpace(forwardedProto))
+        /* a scheme other than the two this server answers is a proxy's mistake, read as the plain one */
+        if "https" == strings.ToLower(strings.TrimSpace(forwardedProto)) {
+            return "https"
+        }
     }
 
     return "http"

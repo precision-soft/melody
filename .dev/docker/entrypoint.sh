@@ -29,7 +29,7 @@ done
 # reason the icons are synced for all three majors: the end-to-end harness builds the examples out of the tree.
 bash "${WORKDIR}.dev/generate.sh" \
     && echo "[melody-dev] generated files written" \
-    || echo "[melody-dev] generating the uncommitted files FAILED; the v3 example does not compile without generated/wiring_gen.go"
+    || echo "[melody-dev] generating the uncommitted files FAILED; the v3 and v4 examples do not compile without their generated wiring"
 
 REFLEX_ENABLED="${MELODY_DEV_REFLEX_ENABLED:-1}"
 EXAMPLE_DIR="${MELODY_DEV_EXAMPLE_DIR:-${WORKDIR}v3/.example}"

@@ -4,8 +4,10 @@ import (
     "crypto/rand"
     "encoding/base64"
     "encoding/hex"
+    "maps"
     "mime"
     "mime/quotedprintable"
+    "slices"
     "strconv"
     "strings"
     "time"
@@ -44,6 +46,7 @@ var structuredIdentifierHeaders = map[string]struct{}{
     "content-id":  {},
 }
 
+/* RenderMessage renders the message as the transports write it: an address that is not a bare addr-spec, a custom header set under two spellings and one of the headers the message's own fields write are refused, and the custom headers are written in the order of their names. */
 func RenderMessage(message mailercontract.Message) ([]byte, error) {
     return renderMessage(message, messageIdOf(message))
 }
@@ -64,6 +67,10 @@ func messageIdOf(message mailercontract.Message) string {
 func renderMessage(message mailercontract.Message, messageId string) ([]byte, error) {
     if "" == message.From.Email {
         return nil, exception.NewError("mailer message has no sender", nil, nil)
+    }
+
+    if validationErr := validateAddresses(message); nil != validationErr {
+        return nil, validationErr
     }
 
     var builder strings.Builder
@@ -95,7 +102,11 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
         writeHeader(&builder, "Message-ID", messageId)
     }
 
-    for rawKey, value := range message.Headers {
+    /* the custom headers are written in the order of their names, so one message renders to the same bytes every time */
+    spellingByName := make(map[string]string, len(message.Headers))
+    for _, rawKey := range slices.Sorted(maps.Keys(message.Headers)) {
+        value := message.Headers[rawKey]
+
         /* the key is emitted as it is judged, trimmed, and refused when no parser reads it as a field name: " X-C " would read as a continuation of the previous header and "" as a line with no name */
         key := strings.TrimSpace(rawKey)
         if nameErr := validateHeaderName(key); nil != nameErr {
@@ -103,8 +114,13 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
         }
 
         normalizedKey := strings.ToLower(key)
+        if otherSpelling, isRepeated := spellingByName[normalizedKey]; true == isRepeated {
+            return nil, exception.NewError("mailer message header is set under two spellings", map[string]any{"header": key, "otherSpelling": otherSpelling}, nil)
+        }
+        spellingByName[normalizedKey] = key
+
         if _, reserved := reservedHeaders[normalizedKey]; true == reserved {
-            continue
+            return nil, exception.NewError("mailer message header is written from the message's own fields and cannot be set in Headers", map[string]any{"header": key}, nil)
         }
         /* a blank Message-ID is the caller's absent one, the minted id written above in its place */
         if "message-id" == normalizedKey && "" == strings.TrimSpace(value) {

@@ -60,3 +60,16 @@ func TestRouteType_RefusesATypedNilTransportAtRegistration(t *testing.T) {
         RouteType[taskCreated](NewRouting(), "async", typedNil)
     }, "messagebus route transport is nil")
 }
+
+func TestRouteType_RefusesANilRoutingByNameAndAdmitsAZeroOne(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4)})
+
+    testhelper.AssertPanicsWithError(t, func() {
+        RouteType[taskCreated](nil, "async", transport)
+    }, "messagebus routing is nil")
+
+    routing := RouteType[taskCreated](&Routing{}, "async", transport)
+    if 1 != len(routing.build()) {
+        t.Fatalf("expected the zero routing to take the route, got %v", routing.build())
+    }
+}

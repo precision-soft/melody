@@ -105,22 +105,9 @@ if [ -n "${BASH_VERSION:-}" ]; then
     alias npmw="snpm run watch"
     # end npm
 
-    # melody
-    melody_validate_all() {
-        bash /app/.dev/validate/all.sh --all "$@"
-    }
-
-    melody_validate_staged() {
-        bash /app/.dev/validate/all.sh --staged "$@"
-    }
-
-    alias mva="melody_validate_all"
-    alias mvs="melody_validate_staged"
-    # end melody
-
     # git
     sgit() {
-        if [[ $(command -v git &>/dev/null) ]]; then
+        if command -v git > /dev/null 2>&1; then
             print_command "git $*"
             git "$@"
         else

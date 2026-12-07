@@ -791,6 +791,10 @@ func (instance *FileStorage) moveExpiryLocked(sessionId string, entry fileSessio
     entry.ExpiresAt = expiresAt
     instance.sessionById[sessionId] = entry
 
+    if 0 != expiresAt && expiresAt < instance.earliestExpiry {
+        instance.earliestExpiry = expiresAt
+    }
+
     if nil != instance.journal {
         appendErr := instance.appendJournalRecordLocked(sessionJournalRecord{
             Operation: sessionJournalOperationTouch,
@@ -989,8 +993,11 @@ func (instance *FileStorage) CloseWithContext(closeContext context.Context) erro
     if nil != instance.journal {
         journal := instance.journal
 
+        /* a close past its deadline skips the routine compaction, the journal replaying at the next open; a torn journal is still compacted */
+        closeContextDone := nil != closeContext && nil != closeContext.Err()
+
         var compactErr error
-        if instance.journalHeaderSize < instance.journalSize || true == instance.journalNeedsCompaction {
+        if (instance.journalHeaderSize < instance.journalSize && false == closeContextDone) || true == instance.journalNeedsCompaction {
             compactErr = instance.compactLocked()
         }
         instance.journal = nil

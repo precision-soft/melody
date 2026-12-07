@@ -221,6 +221,11 @@ func es256RawSignature(derSignature []byte) ([]byte, error) {
         return nil, exception.NewError("jwt es256 signature is not an ecdsa signature", nil, parseErr)
     }
 
+    /* a coordinate wider than its slot would panic in FillBytes, and no valid P-256 signature carries one */
+    if 1 != parsed.R.Sign() || 1 != parsed.S.Sign() || 8*es256CoordinateLength < parsed.R.BitLen() || 8*es256CoordinateLength < parsed.S.BitLen() {
+        return nil, exception.NewError("jwt es256 signature coordinate is out of range", nil, nil)
+    }
+
     raw := make([]byte, 2*es256CoordinateLength)
     parsed.R.FillBytes(raw[:es256CoordinateLength])
     parsed.S.FillBytes(raw[es256CoordinateLength:])

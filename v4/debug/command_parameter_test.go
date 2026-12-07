@@ -31,7 +31,7 @@ func TestRedactedParameterValue_HidesASecretButStillReportsWhetherItIsSet(t *tes
 
     for _, testCase := range cases {
         t.Run(testCase.name, func(t *testing.T) {
-            redacted := redactedParameterValue(testCase.value, testCase.isSecret)
+            redacted := redactedParameterValue(testCase.value, testCase.isSecret, false)
 
             if testCase.expected != redacted {
                 t.Fatalf("expected %q, got %q", testCase.expected, redacted)
@@ -43,7 +43,7 @@ func TestRedactedParameterValue_HidesASecretButStillReportsWhetherItIsSet(t *tes
 func TestRedactedParameterValue_DoesNotLeakTheSecretOrItsLength(t *testing.T) {
     secretValue := "P4ssPhrase"
 
-    redacted := redactedParameterValue(secretValue, true)
+    redacted := redactedParameterValue(secretValue, true, false)
 
     if true == strings.Contains(redacted, secretValue) {
         t.Fatalf("the redacted value leaked the credential")
@@ -53,7 +53,7 @@ func TestRedactedParameterValue_DoesNotLeakTheSecretOrItsLength(t *testing.T) {
         t.Fatalf("the redacted value leaked the credential length")
     }
 
-    if redacted != redactedParameterValue("a", true) {
+    if redacted != redactedParameterValue("a", true, false) {
         t.Fatalf("the redacted value varies with the credential length")
     }
 }
@@ -373,16 +373,16 @@ func TestParameterCommand_KeepsRedactingASecretInsideTheWindow(t *testing.T) {
 }
 
 func TestRedactedParameterValue_ReportsANilSecretAsEmpty(t *testing.T) {
-    if redactedEmptyPlaceholder != redactedParameterValue(nil, true) {
+    if redactedEmptyPlaceholder != redactedParameterValue(nil, true, false) {
         t.Fatalf("expected the empty placeholder for a nil secret")
     }
 
     typedNil := (*string)(nil)
-    if redactedEmptyPlaceholder != redactedParameterValue(typedNil, true) {
+    if redactedEmptyPlaceholder != redactedParameterValue(typedNil, true, false) {
         t.Fatalf("expected the empty placeholder for a typed-nil secret")
     }
 
-    if redactedValuePlaceholder != redactedParameterValue("credential", true) {
+    if redactedValuePlaceholder != redactedParameterValue("credential", true, false) {
         t.Fatalf("expected the mask for a present secret")
     }
 }
@@ -603,6 +603,10 @@ func TestParameterCommand_RevealIsRefusedOutsideDevelopment(t *testing.T) {
         t.Fatalf("expected the refusal to name the flag, got %v", runErr)
     }
 
+    if false == strings.Contains(rendered, "debug.optionRefused") {
+        t.Fatalf("expected the refusal written as a json envelope, got %q", rendered)
+    }
+
     errorContext := exceptionContextOf(t, runErr)
     if ParameterCommandRevealFlagName != errorContext["flag"] || config.EnvironmentProduction != errorContext["environment"] {
         t.Fatalf("expected the refusal context to name the flag and the environment, got %v", errorContext)
@@ -622,5 +626,17 @@ func TestParameterCommand_WithoutRevealASecretStaysMaskedInProduction(t *testing
     row := parameterItemsByName(t, rendered)["zz.window.secret"]
     if nil == row || redactedValuePlaceholder != row["value"] {
         t.Fatalf("expected the secret masked, got %v", row)
+    }
+}
+
+func TestRedactedParameterValue_AnUnmarkedUrlKeepsItsUserInformationOutUnlessRevealed(t *testing.T) {
+    value := "amqp://app:s3cret@broker:5672/"
+
+    if "amqp://xxxxx@broker:5672/" != redactedParameterValue(value, false, false) {
+        t.Fatalf("expected the user information redacted, got %q", redactedParameterValue(value, false, false))
+    }
+
+    if value != redactedParameterValue(value, false, true) {
+        t.Fatalf("expected --reveal to show the value whole, got %q", redactedParameterValue(value, false, true))
     }
 }

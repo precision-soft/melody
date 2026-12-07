@@ -1,6 +1,7 @@
 package bag
 
 import (
+    "net/url"
     "testing"
     "time"
 )
@@ -39,5 +40,14 @@ func TestBagDuration_ConversionsAndErrors(t *testing.T) {
     }
     if nil == err {
         t.Fatalf("expected error")
+    }
+}
+
+func TestDuration_ARepeatedKeyReadsItsFirstValueAsTheOtherScalarsDo(t *testing.T) {
+    parameterBag := NewParameterBagFromValues(url.Values{"timeout": {"5s", "9s"}})
+
+    duration, exists, readErr := Duration(parameterBag, "timeout")
+    if nil != readErr || false == exists || 5*time.Second != duration {
+        t.Fatalf("expected the first value read, got %v %v %v", duration, exists, readErr)
     }
 }

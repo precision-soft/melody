@@ -2,13 +2,13 @@ package debug
 
 import (
     "fmt"
-    "time"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 const (
@@ -22,12 +22,15 @@ const ParameterCommandRevealFlagName = "reveal"
 type ParameterCommand struct {
 }
 
+/* ParameterCommandName is the name the command registers under */
+const ParameterCommandName = "debug:parameters"
+
 func (instance *ParameterCommand) Name() string {
-    return "debug:parameters"
+    return ParameterCommandName
 }
 
 func (instance *ParameterCommand) Description() string {
-    return "List all kernel parameters (raw + resolved)"
+    return "list all kernel parameters (raw + resolved)"
 }
 
 func (instance *ParameterCommand) Flags() []clicontract.Flag {
@@ -45,7 +48,8 @@ func (instance *ParameterCommand) Run(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    startedAt := time.Now()
+    commandClock := clockOfRuntime(runtimeInstance)
+    startedAt := commandClock.Now()
 
     option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
     if nil != normalizeOptionErr {
@@ -67,15 +71,20 @@ func (instance *ParameterCommand) Run(
 
     reveal := commandContext.Bool(ParameterCommandRevealFlagName)
     if true == reveal && config.EnvironmentDevelopment != applicationConfiguration.Kernel().Environment() {
-        return exception.NewError(
+        envelope.SetError(
+            "debug.optionRefused",
             "debug:parameters --reveal is refused outside the development environment",
-            map[string]any{
-                "flag":                ParameterCommandRevealFlagName,
-                "environment":         applicationConfiguration.Kernel().Environment(),
-                "requiredEnvironment": config.EnvironmentDevelopment,
+            output.ErrorConfig{
+                Details: map[string]any{
+                    "flag":                ParameterCommandRevealFlagName,
+                    "environment":         applicationConfiguration.Kernel().Environment(),
+                    "requiredEnvironment": config.EnvironmentDevelopment,
+                },
             },
-            nil,
         )
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
+
+        return output.Render(commandContext.Writer, envelope, option)
     }
 
     names := applicationConfiguration.Names()
@@ -94,7 +103,7 @@ func (instance *ParameterCommand) Run(
             )
         }
 
-        envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
         return output.Render(commandContext.Writer, envelope, option)
     }
@@ -115,8 +124,8 @@ func (instance *ParameterCommand) Run(
             parameterListItem{
                 Name:             name,
                 EnvironmentKey:   parameter.EnvironmentKey(),
-                Template:         redactedParameterValue(parameter.Template(), masked),
-                ValueString:      redactedParameterValue(parameter.Value(), masked),
+                Template:         redactedParameterValue(parameter.Template(), masked, reveal),
+                ValueString:      redactedParameterValue(parameter.Value(), masked, reveal),
                 IsDefault:        parameter.IsDefault(),
                 IsOverridden:     parameter.IsOverridden(),
                 IsSecret:         isSecret,
@@ -129,7 +138,16 @@ func (instance *ParameterCommand) Run(
     total := len(items)
     windowed, windowItemsErr := output.WindowItems(items, option.Limit, option.Offset)
     if nil != windowItemsErr {
-        return windowItemsErr
+        envelope.SetError(
+            "debug.optionRefused",
+            "the list window cannot be applied",
+            output.ErrorConfig{
+                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
+            },
+        )
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
+
+        return output.Render(commandContext.Writer, envelope, option)
     }
 
     items = windowed
@@ -181,17 +199,22 @@ func (instance *ParameterCommand) Run(
         )
     }
 
-    envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+    envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
     return output.Render(commandContext.Writer, envelope, option)
 }
 
 /* redactedParameterValue keeps a secret parameter's value, and its length, out of the output while reporting whether it carries one. */
-func redactedParameterValue(value any, isSecret bool) string {
+func redactedParameterValue(value any, isSecret bool, reveal bool) string {
     formattedValue := fmt.Sprintf("%v", value)
 
+    /* a url's password shows in clear under a name no pattern marks, so a value carrying one keeps its user information out unless revealed */
     if false == isSecret {
-        return formattedValue
+        if true == reveal {
+            return formattedValue
+        }
+
+        return internal.RedactUrlUserInfoInText(formattedValue)
     }
 
     /* a nil value carries nothing, though fmt would render a placeholder */

@@ -144,6 +144,15 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
     }
 
     for index := 0; index < len(due); index++ {
+        /* the first claimed row is still handled under a cancelled run, so its lease and its attempt are settled; the check stops the batch between rows */
+        if cancelErr := runtimeInstance.Context().Err(); 0 < index && nil != cancelErr {
+            return published, endBatch(index-1, exception.NewError(
+                "outbox relay batch stopped by the run's cancellation - the rows not reached are released",
+                nil,
+                cancelErr,
+            ))
+        }
+
         pending := due[index]
         keepLease()
 

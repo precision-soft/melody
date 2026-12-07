@@ -665,3 +665,64 @@ func TestBoot_AMessageBusConfigTheApplicationsOwnConsumeCommandShadowsIsNamedInA
         t.Fatalf("expected no warning for a message bus configuration left out, got %+v", warnings)
     }
 }
+
+type recordingArgumentsProbeCommand struct {
+    ran bool
+}
+
+func (instance *recordingArgumentsProbeCommand) Name() string {
+    return "probe:arguments"
+}
+
+func (instance *recordingArgumentsProbeCommand) Description() string {
+    return "records that it ran"
+}
+
+func (instance *recordingArgumentsProbeCommand) Flags() []clicontract.Flag {
+    return []clicontract.Flag{}
+}
+
+func (instance *recordingArgumentsProbeCommand) Run(
+    runtimeInstance containercontract.Runtime,
+    commandContext *clicontract.CommandContext,
+) error {
+    instance.ran = true
+
+    return nil
+}
+
+func TestRunCli_DispatchesTheArgumentsTheHostHandedInNeverOsArgs(t *testing.T) {
+    originalArguments := os.Args
+    os.Args = []string{"host", "host:command"}
+    defer func() { os.Args = originalArguments }()
+
+    applicationInstance := NewApplication(
+        context.Background(),
+        ApplicationConfig{
+            EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(),
+            PublicFiles:      testhelper.NewEmbeddedStaticFs(),
+            Arguments:        []string{"probe", "--mode", "cli", "--role=worker", "probe:arguments"},
+        },
+    )
+
+    if config.ModeCli != applicationInstance.runtimeFlags.Mode() || config.RoleWorker != applicationInstance.ProcessRole() {
+        t.Fatalf("expected the flags parsed from the arguments, got mode %q role %q", applicationInstance.runtimeFlags.Mode(), applicationInstance.ProcessRole())
+    }
+
+    command := &recordingArgumentsProbeCommand{}
+    applicationInstance.RegisterCliCommand(command)
+
+    applicationInstance.Boot()
+
+    if runErr := applicationInstance.runCli(); nil != runErr {
+        t.Fatalf("unexpected run error: %v", runErr)
+    }
+
+    if false == command.ran {
+        t.Fatalf("expected the command the arguments name to run")
+    }
+
+    if "host:command" != os.Args[1] || 2 != len(os.Args) {
+        t.Fatalf("expected os.Args untouched, got %v", os.Args)
+    }
+}

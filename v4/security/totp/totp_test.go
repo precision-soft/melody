@@ -143,8 +143,8 @@ func TestResolve_TheZeroValueIsTheInteroperableDefault(t *testing.T) {
         t.Fatalf("resolve: %v", resolveErr)
     }
 
-    if 30*time.Second != resolved.Period || 6 != resolved.Digits || 1 != resolved.Skew || nil == resolved.Clock {
-        t.Fatalf("expected 30s / 6 / 1 / the system clock, got %+v", resolved)
+    if 30*time.Second != resolved.Period || 6 != resolved.Digits || 1 != resolved.Skew || 16 != resolved.MinimumSecretBytes || nil == resolved.Clock {
+        t.Fatalf("expected 30s / 6 / 1 / 16 / the system clock, got %+v", resolved)
     }
 }
 
@@ -161,18 +161,20 @@ func TestResolve_AValueInsideItsRangeIsKept(t *testing.T) {
 
 func TestResolve_AValueOutsideItsRangeIsRefusedNamingTheField(t *testing.T) {
     for field, config := range map[string]Options{
-        "totp.Options.Period": {Period: bound.Of(25 * time.Hour)},
-        "totp.Options.Digits": {Digits: bound.Of(9)},
-        "totp.Options.Skew":   {Skew: bound.Of(11)},
+        "totp.Options.Period":             {Period: bound.Of(25 * time.Hour)},
+        "totp.Options.Digits":             {Digits: bound.Of(9)},
+        "totp.Options.Skew":               {Skew: bound.Of(11)},
+        "totp.Options.MinimumSecretBytes": {MinimumSecretBytes: bound.Of(65)},
     } {
         _, resolveErr := config.Resolve()
         expectRefusalNamingField(t, resolveErr, field)
     }
 
     for field, config := range map[string]Options{
-        "totp.Options.Period": {Period: bound.Of(time.Duration(0))},
-        "totp.Options.Digits": {Digits: bound.Of(5)},
-        "totp.Options.Skew":   {Skew: bound.Of(-1)},
+        "totp.Options.Period":             {Period: bound.Of(time.Duration(0))},
+        "totp.Options.Digits":             {Digits: bound.Of(5)},
+        "totp.Options.Skew":               {Skew: bound.Of(-1)},
+        "totp.Options.MinimumSecretBytes": {MinimumSecretBytes: bound.Of(0)},
     } {
         _, resolveErr := config.Resolve()
         expectRefusalNamingField(t, resolveErr, field)
@@ -181,9 +183,10 @@ func TestResolve_AValueOutsideItsRangeIsRefusedNamingTheField(t *testing.T) {
 
 func TestResolve_UnlimitedIsRefusedOnEveryField(t *testing.T) {
     for field, config := range map[string]Options{
-        "totp.Options.Period": {Period: bound.UnlimitedDuration()},
-        "totp.Options.Digits": {Digits: bound.UnlimitedCount()},
-        "totp.Options.Skew":   {Skew: bound.UnlimitedCount()},
+        "totp.Options.Period":             {Period: bound.UnlimitedDuration()},
+        "totp.Options.Digits":             {Digits: bound.UnlimitedCount()},
+        "totp.Options.Skew":               {Skew: bound.UnlimitedCount()},
+        "totp.Options.MinimumSecretBytes": {MinimumSecretBytes: bound.UnlimitedCount()},
     } {
         _, resolveErr := config.Resolve()
         expectRefusalNamingField(t, resolveErr, field)
@@ -357,5 +360,28 @@ func TestOtpauthUri_WritesASpaceInTheIssuerAsPercentTwenty(t *testing.T) {
 func TestOtpauthUri_RefusesAnIssuerHoldingAColon(t *testing.T) {
     if _, uriErr := OtpauthUri("Acme:Corp", "alice@example.com", rfc6238Secret, Options{}); nil == uriErr {
         t.Fatal("expected an issuer holding a colon refused, since the label splits issuer and account at it")
+    }
+}
+
+func TestVerifyAndGenerateCodeAt_ASecretShorterThanTheMinimumIsRefusedAndTheDoorAdmitsIt(t *testing.T) {
+    const eightyBitSecret = "JBSWY3DPEHPK3PXP"
+    instant := time.Unix(1_700_000_000, 0)
+
+    if _, generateErr := GenerateCodeAt(eightyBitSecret, instant, Options{}); nil == generateErr || "totp secret is shorter than the minimum" != generateErr.Error() {
+        t.Fatalf("expected the short secret refused by GenerateCodeAt, got %v", generateErr)
+    }
+
+    if _, verifyErr := Verify(eightyBitSecret, "000000", Options{Clock: clock.NewFrozenClock(instant)}); nil == verifyErr || "totp secret is shorter than the minimum" != verifyErr.Error() {
+        t.Fatalf("expected the short secret refused by Verify, got %v", verifyErr)
+    }
+
+    door := Options{MinimumSecretBytes: bound.Of(10), Clock: clock.NewFrozenClock(instant)}
+    code, generateErr := GenerateCodeAt(eightyBitSecret, instant, door)
+    if nil != generateErr {
+        t.Fatalf("expected the door to admit the short secret, got %v", generateErr)
+    }
+
+    if verified, verifyErr := Verify(eightyBitSecret, code, door); nil != verifyErr || false == verified {
+        t.Fatalf("expected the code verified through the door, got %t %v", verified, verifyErr)
     }
 }

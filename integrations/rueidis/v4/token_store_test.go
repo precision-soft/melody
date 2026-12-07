@@ -1971,3 +1971,19 @@ func TestStoreFailure_ACancelledCallerIsNamedOnce(t *testing.T) {
         t.Fatalf("expected the caller's cancellation in the chain of a failed round trip, got %v", wrapped)
     }
 }
+
+func TestRedisTokenStore_AFailureNamesTheUserByItsLengthAlone(t *testing.T) {
+    client := newTokenStoreClient(t)
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:userlength"})
+
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+    cancelledRuntime := runtime.NewRun(cancelledContext, container.NewContainer(container.ContainerConfig{}).NewScope())
+
+    revokeErr := store.RevokeBefore(cancelledRuntime, "alice@example.com", time.Now(), securitycontract.RevocationOptions{})
+
+    var refusal *exception.Error
+    if false == errors.As(revokeErr, &refusal) || nil != refusal.Context()["user"] || len("alice@example.com") != refusal.Context()["userLength"] {
+        t.Fatalf("expected the user named by its length alone, got %v", revokeErr)
+    }
+}

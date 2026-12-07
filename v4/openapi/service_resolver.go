@@ -1,11 +1,11 @@
 package openapi
 
 import (
-    "github.com/precision-soft/melody/v4/exception"
     "context"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 const ServiceOpenApiRegistry = "service.openapi.registry"

@@ -3,6 +3,8 @@ package otlp
 import (
     "context"
     "fmt"
+    "net/url"
+    "strings"
     "time"
 
     "go.opentelemetry.io/otel/attribute"
@@ -12,6 +14,7 @@ import (
     "go.opentelemetry.io/otel/sdk/resource"
     sdktrace "go.opentelemetry.io/otel/sdk/trace"
     "google.golang.org/grpc"
+    "google.golang.org/grpc/credentials/insecure"
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -25,13 +28,15 @@ const (
     ProtocolHttp = "http"
 )
 
+const defaultHttpTracesPath = "/v1/traces"
+
 var batchTimeoutRule = bound.Rule[time.Duration]{
     Name:    "Config.BatchTimeout",
     Default: 5 * time.Second,
     Minimum: bound.TimeoutMinimum,
 }
 
-/* Config describes how to export spans to an OTLP collector; the collector's endpoint is NewTracerProvider's argument. Protocol is grpc when empty; ServiceName is melody when empty; Sampling samples every trace when left out; Headers are the exporter's extra headers; Insecure skips transport security. BatchTimeout is the batch span processor's flush interval: 5s by default, at least 1ms, unlimited refused, since an unflushed batch is never exported. */
+/* Config describes how to export spans to an OTLP collector; the collector's endpoint is NewTracerProvider's argument. Protocol is grpc when empty; ServiceName is melody when empty; Sampling samples every trace when left out; Headers are the only headers the exporter sends and Insecure alone chooses plain text over tls, the exporter's OTEL_EXPORTER_OTLP_* endpoint, insecure and headers keys ignored under IgnoredEnvironmentBootWarningName. BatchTimeout is the batch span processor's flush interval: 5s by default, at least 1ms, unlimited refused, since an unflushed batch is never exported. */
 type Config struct {
     Protocol       string
     ServiceName    string
@@ -60,13 +65,19 @@ func (instance Config) Format(state fmt.State, verb rune) {
     _, _ = state.Write([]byte(instance.String()))
 }
 
-/* NewTracerProvider builds a batching TracerProvider wired to an OTLP exporter of endpoint, host:port without a scheme, for example "otel-collector:4317", under the runtime's context; a nil runtime, a runtime whose context is already done, an empty endpoint, a sampling or a batch timeout outside its rule is answered as the error, naming the field. The caller owns its lifecycle and runs Shutdown on exit to flush pending spans; the Module in this package does so by registering it as a container-managed service. An Insecure export to a collector off this machine is written in the runtime's journal under InsecureCollectorBootWarningName, the Module writing it as a boot warning instead. */
+/* NewTracerProvider builds a batching TracerProvider wired to an OTLP exporter of endpoint, host:port without a scheme, for example "otel-collector:4317", under the runtime's context; a nil runtime, a runtime whose context is already done, an empty endpoint, a sampling or a batch timeout outside its rule is answered as the error, naming the field. The caller owns its lifecycle and runs Shutdown on exit to flush pending spans; the Module in this package does so by registering it as a container-managed service. An Insecure export to a collector off this machine is written in the runtime's journal under InsecureCollectorBootWarningName, an OTEL_EXPORTER_OTLP_* key it ignores under IgnoredEnvironmentBootWarningName, the Module writing them as boot warnings instead. */
 func NewTracerProvider(runtimeInstance containercontract.Runtime, endpoint string, config Config) (*sdktrace.TracerProvider, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "otlp.NewTracerProvider"); nil != runtimeErr {
         return nil, runtimeErr
     }
 
-    journalInsecureCollector(runtimeInstance, endpoint, config)
+    if warning, warns := insecureCollectorWarningOf(endpoint, config); true == warns {
+        journalBootWarning(runtimeInstance, warning)
+    }
+
+    if warning, warns := ignoredEnvironmentWarningOf(); true == warns {
+        journalBootWarning(runtimeInstance, warning)
+    }
 
     return newTracerProvider(runtimeInstance, endpoint, config)
 }
@@ -77,6 +88,15 @@ func newTracerProvider(runtimeInstance containercontract.Runtime, endpoint strin
 
     if "" == endpoint {
         return nil, exception.NewError("otlp tracer provider endpoint is required", exceptioncontract.Context{"argument": "endpoint"}, nil)
+    }
+
+    if true == strings.Contains(endpoint, "://") {
+        return nil, exception.NewError("otlp tracer provider endpoint is host:port without a scheme, Config.Insecure choosing the transport", exceptioncontract.Context{"argument": "endpoint", "endpoint": endpoint}, nil)
+    }
+
+    /* an endpoint the exporter's url parse refuses leaves its configuration as the environment set it, so it is refused before any option is built */
+    if _, parseErr := url.Parse("http://" + endpoint); nil != parseErr {
+        return nil, exception.NewError("otlp tracer provider endpoint does not parse as a url authority", exceptioncontract.Context{"argument": "endpoint", "endpoint": endpoint}, parseErr)
     }
 
     sampler, samplerErr := resolveSampler(config.Sampling)
@@ -118,34 +138,37 @@ func newTracerProvider(runtimeInstance containercontract.Runtime, endpoint strin
     return tracerProvider, nil
 }
 
+/* newExporter sets the transport and the headers from Config alone, so an OTEL_EXPORTER_OTLP_* insecure flag, scheme or header the exporter reads first never decides them */
 func newExporter(ctx context.Context, endpoint string, config Config) (*otlptrace.Exporter, error) {
     protocol := config.Protocol
     if "" == protocol {
         protocol = ProtocolGrpc
     }
 
+    scheme := "https://"
+    if true == config.Insecure {
+        scheme = "http://"
+    }
+
     switch protocol {
     case ProtocolGrpc:
-        options := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
-        if true == config.Insecure {
-            options = append(options, otlptracegrpc.WithInsecure())
+        options := []otlptracegrpc.Option{
+            otlptracegrpc.WithEndpointURL(scheme + endpoint),
+            otlptracegrpc.WithHeaders(config.Headers),
         }
-        if 0 < len(config.Headers) {
-            options = append(options, otlptracegrpc.WithHeaders(config.Headers))
+        if true == config.Insecure {
+            options = append(options, otlptracegrpc.WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
         }
 
-        /* the channel is dialled with the service config lookup disabled: grpc's dns resolver otherwise asks for a TXT record (_grpc_config.<host>) beside the address records, which melody never publishes. The channel opens on the first export, and on a resolver that never answers the TXT record, docker's embedded dns for a container name being one, that export, possibly the shutdown flush, would wait the resolver's whole timeout */
+        /* without the service config lookup grpc asks no TXT record (_grpc_config.<host>), which a resolver such as docker's may never answer, holding the first export */
         options = append(options, otlptracegrpc.WithDialOption(grpc.WithDisableServiceConfig()))
 
         return otlptracegrpc.New(ctx, options...)
 
     case ProtocolHttp:
-        options := []otlptracehttp.Option{otlptracehttp.WithEndpoint(endpoint)}
-        if true == config.Insecure {
-            options = append(options, otlptracehttp.WithInsecure())
-        }
-        if 0 < len(config.Headers) {
-            options = append(options, otlptracehttp.WithHeaders(config.Headers))
+        options := []otlptracehttp.Option{
+            otlptracehttp.WithEndpointURL(scheme + endpoint + defaultHttpTracesPath),
+            otlptracehttp.WithHeaders(config.Headers),
         }
 
         return otlptracehttp.New(ctx, options...)

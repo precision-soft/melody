@@ -38,6 +38,7 @@ func renderErrorResponse(
             "<p>Status: " + fmt.Sprintf("%d", statusCode) + "</p>" +
             "<p>Message: " + html.EscapeString(message) + "</p>" +
             "<p>Request-Id: " + html.EscapeString(requestId) + "</p>" +
+            htmlErrorDetails(payloadExtras) +
             "</body></html>"
 
         response = HtmlResponse(statusCode, htmlBody)
@@ -72,6 +73,35 @@ func renderErrorResponse(
     }
 
     return response
+}
+
+/* htmlErrorDetails lists the entries the json and plain bodies carry, escaped, so an html client loses no validation error or client-facing code; a value whose String or Error panics leaves the list out */
+func htmlErrorDetails(payloadExtras map[string]any) (details string) {
+    if 0 == len(payloadExtras) {
+        return ""
+    }
+
+    defer func() {
+        if nil != recover() {
+            details = ""
+        }
+    }()
+
+    options := plaintext.DefaultOptions()
+    options.LabelKeys = true
+    walk := plaintext.NewWalk(options, nil)
+
+    keys := make([]string, 0, len(payloadExtras))
+    for key := range payloadExtras {
+        keys = append(keys, key)
+    }
+    sort.Strings(keys)
+
+    for _, key := range keys {
+        walk.Entry(key, payloadExtras[key])
+    }
+
+    return "<pre>" + html.EscapeString(strings.Join(walk.Lines(), "\n")) + "</pre>"
 }
 
 func isErrorObjectKey(key string) bool {
@@ -120,9 +150,6 @@ func renderNegotiatedErrorPayload(
     }
 
     response := NewResponse(statusCode, serializedBytes)
-    if nil == response.headers {
-        response.headers = make(nethttp.Header)
-    }
     response.headers.Set("Content-Type", serializerInstance.ContentType())
 
     return response
@@ -240,9 +267,6 @@ func plainTextErrorResponse(statusCode int, message string, payload map[string]a
     }
 
     response := NewResponse(statusCode, []byte(strings.Join(walk.Lines(), "\n")+"\n"))
-    if nil == response.headers {
-        response.headers = make(nethttp.Header)
-    }
     response.headers.Set("Content-Type", contentType)
 
     return response

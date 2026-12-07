@@ -714,6 +714,23 @@ func TestLoginDoor_ARefusedSignInEndsTheSessionTheHandlerRotated(t *testing.T) {
     }
 }
 
+func TestLoginDoor_ARefusedSignInEndsTheSessionTheHandlerWroteWithoutRotating(t *testing.T) {
+    fixture := newDoorFixture(t, nil)
+    fixture.kernel.eventDispatcher.AddListener(securitycontract.EventSecurityLoginSuccess, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        return errors.New("audit unavailable")
+    }, eventcontract.ListenerConfig{Priority: 100})
+
+    recorder := fixture.serve(t, nethttp.MethodPost, doorLoginPath, nil)
+
+    if nethttp.StatusInternalServerError != recorder.Code || 1 != fixture.login.calls || "" == fixture.login.sessionWrittenTo {
+        t.Fatalf("expected the refusal after the handler wrote the session, got %d, %d calls, written to %q", recorder.Code, fixture.login.calls, fixture.login.sessionWrittenTo)
+    }
+
+    if cookie := doorSessionCookie(recorder); nil != cookie && "" != cookie.Value && 0 <= cookie.MaxAge {
+        t.Fatalf("expected no usable session cookie, got %+v", cookie)
+    }
+}
+
 func TestLogoutDoor_AHandlerErrorKeepsTheSession(t *testing.T) {
     fixture := newDoorFixture(t, nil)
     fixture.logout.err = exception.Conflict("cannot")

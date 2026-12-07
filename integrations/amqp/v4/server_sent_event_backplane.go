@@ -413,7 +413,7 @@ func (instance *ServerSentEventBackplane) listen() {
         if nil != subscribeErr {
             /* the connection is gone and no dialer is configured, so re-subscribing can never recover and the loop stops; a transient channel loss on a live static connection does not reach here, because liveConnection still hands back the live connection */
             if true == exception.ChainIs(subscribeErr, errServerSentEventBackplaneConnectionGone) {
-                instance.logTerminal("amqp sse backplane connection lost and no dialer is configured, stopping: this node permanently stops receiving remote server-sent events", subscribeErr)
+                instance.logError("amqp sse backplane connection lost and no dialer is configured, stopping: this node permanently stops receiving remote server-sent events", subscribeErr)
 
                 return
             }
@@ -737,12 +737,8 @@ func (instance *ServerSentEventBackplane) sleep(backoff time.Duration) bool {
     }
 }
 
+/* logError writes on the logger resolved at construction, the emergency one without one, so a terminal stop of the receive half never goes unsignalled */
 func (instance *ServerSentEventBackplane) logError(message string, err error) {
-    instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
-}
-
-/* logTerminal reports a permanent capability loss: an absent logger was resolved to the emergency one at construction, so the receive half never dies with no signal. */
-func (instance *ServerSentEventBackplane) logTerminal(message string, err error) {
     instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
 

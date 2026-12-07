@@ -47,3 +47,9 @@ func newStaticFileServerConfig(
 
     return staticConfig
 }
+
+/* the embedded build serves its embedded filesystem, so no public directory is read */
+func refuseAnUnservablePublicDirectory(configuration configcontract.Configuration, mode string) {
+    _ = configuration
+    _ = mode
+}

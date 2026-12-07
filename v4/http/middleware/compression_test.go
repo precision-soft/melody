@@ -1819,3 +1819,21 @@ func TestCompressionMiddleware_WeakensAStrongEntityTagOfACompressedResponse(t *t
         _, _ = io.Copy(io.Discard, resultResponse.BodyReader())
     }
 }
+
+func TestCompressionSettings_ExcludesAContentTypeWhateverItsCase(t *testing.T) {
+    configured := resolveCompressionConfig(CompressionConfig{ExcludedContentTypes: []string{"Application/Vnd.Archive"}})
+
+    for _, contentType := range []string{"application/vnd.archive; charset=binary", "APPLICATION/VND.ARCHIVE"} {
+        if false == configured.excludesContentType(contentType) {
+            t.Fatalf("expected %q excluded", contentType)
+        }
+    }
+
+    if false == resolveCompressionConfig(CompressionConfig{}).excludesContentType("IMAGE/PNG") {
+        t.Fatal("expected the default family to exclude IMAGE/PNG")
+    }
+
+    if true == configured.excludesContentType("text/html") {
+        t.Fatal("expected text/html compressed")
+    }
+}

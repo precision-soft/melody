@@ -146,7 +146,7 @@ func newRememberWaitTimedOutError(key string, waitTimeout time.Duration) error {
     return exception.NewError(
         "cache remember wait timed out",
         map[string]any{
-            "key":     key,
+            "key":     renderedCacheKey(key),
             "timeout": waitTimeout.String(),
         },
         nil,
@@ -158,7 +158,7 @@ func newRememberWaitCanceledError(callerContext context.Context, key string) err
     return exception.NewError(
         "cache remember wait canceled by the caller context",
         map[string]any{
-            "key": key,
+            "key": renderedCacheKey(key),
         },
         callerContext.Err(),
     )

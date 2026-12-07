@@ -333,6 +333,28 @@ func TestFileStorage_Journal_TheCloseCompactsSoTheSnapshotAloneHoldsEveryWrite(t
     }
 }
 
+func TestFileStorage_Journal_ACloseWhoseContextEndedSkipsTheCompactionAndTheJournalReplays(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    storage := newJournalStorage(t, path, FileStorageConfig{})
+    mustSave(t, storage, "a", map[string]any{"k": "a"})
+
+    if closeErr := storage.CloseWithContext(cancelledContext()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if 1 != journalRecordCount(t, path) {
+        t.Fatalf("expected the journal left as written past the close deadline")
+    }
+
+    reopened := newJournalStorage(t, path, FileStorageConfig{})
+    defer reopened.CloseWithContext(context.Background())
+
+    if data, exists, _ := reopened.Load(sessionRuntime(), "a"); false == exists || "a" != data["k"] {
+        t.Fatalf("expected the journaled session replayed, got %v %v", exists, data)
+    }
+}
+
 func TestFileStorage_Journal_PastTheThresholdAWriteCompacts(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
 

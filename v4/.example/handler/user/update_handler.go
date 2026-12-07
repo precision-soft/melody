@@ -63,6 +63,10 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                         return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, security.PasswordTooLongMessage), nil
                     }
 
+                    if security.PasswordMinimumBytes > len(normalizedPassword) {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, security.PasswordTooShortMessage), nil
+                    }
+
                     /* hashed before the write door is entered, so the row's lock is never held across bcrypt */
                     passwordHash, hashErr := security.HashPassword(normalizedPassword)
                     if nil != hashErr {

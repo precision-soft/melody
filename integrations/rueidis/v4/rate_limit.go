@@ -254,7 +254,7 @@ func (instance *RateLimiter) failure(
     deadlineMessage string,
     storeMessage string,
 ) error {
-    errorContext := map[string]any{"key": key, "limiter": instance.name, "failureMode": string(instance.failureMode)}
+    errorContext := map[string]any{"keyLength": len(key), "limiter": instance.name, "failureMode": string(instance.failureMode)}
 
     if true == exception.ChainIs(resultErr, context.Canceled) {
         return exception.NewError(cancelledMessage, errorContext, resultErr)

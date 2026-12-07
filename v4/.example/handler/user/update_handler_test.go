@@ -308,6 +308,22 @@ func TestApiUpdateDoor_AcceptsA72BytePasswordAndRefuses73(t *testing.T) {
     }
 }
 
+func TestApiUpdateDoor_RefusesAPasswordShorterThanTheMinimum(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"), editor("editor-1"))
+    runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})
+    before := userRepository.stored(t, "editor-1").Password
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"},
+        `{"password":"`+strings.Repeat("p", security.PasswordMinimumBytes-1)+`"}`)
+    if nethttp.StatusBadRequest != statusCode || false == strings.Contains(body, security.PasswordTooShortMessage) {
+        t.Fatalf("the short password answered %d: %s", statusCode, body)
+    }
+
+    if before != userRepository.stored(t, "editor-1").Password {
+        t.Fatal("the refused password was written anyway")
+    }
+}
+
 func TestApiUpdateDoor_AcceptsA255ByteUsernameAndRefuses256(t *testing.T) {
     userRepository := newRecordingUserRepository(administrator("admin-1"), editor("editor-1"))
     runtimeInstance := adminRuntime(t, userRepository, "admin-1", []string{entity.RoleAdmin})

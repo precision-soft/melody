@@ -111,6 +111,17 @@ func resolveCompressionConfig(config CompressionConfig) compressionSettings {
     }
 }
 
+/* excludesContentType compares without case, since a media type's type and subtype are case-insensitive */
+func (instance compressionSettings) excludesContentType(contentType string) bool {
+    for _, excludedContentType := range instance.excludedContentTypes {
+        if "" != excludedContentType && true == strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), strings.ToLower(excludedContentType)) {
+            return true
+        }
+    }
+
+    return false
+}
+
 func requestCarriesCredentials(request httpcontract.Request, httpRequest *nethttp.Request) bool {
     if "" != httpRequest.Header.Get("Authorization") {
         return true
@@ -179,10 +190,8 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             }
 
             contentType := response.Headers().Get("Content-Type")
-            for _, excludedContentType := range settings.excludedContentTypes {
-                if "" != excludedContentType && true == strings.HasPrefix(contentType, excludedContentType) {
-                    return response, nil
-                }
+            if true == settings.excludesContentType(contentType) {
+                return response, nil
             }
 
             /* every line of a repeated Accept-Encoding field is joined before parsing, as the Accept readers do */
@@ -265,11 +274,9 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
                 contentType = nethttp.DetectContentType(peekBuffer[:peeked])
                 response.Headers().Set("Content-Type", contentType)
 
-                for _, excludedContentType := range settings.excludedContentTypes {
-                    if "" != excludedContentType && true == strings.HasPrefix(contentType, excludedContentType) {
-                        response.SetBodyReader(&peekedBodyReader{reader: source, original: originalReader})
-                        return response, nil
-                    }
+                if true == settings.excludesContentType(contentType) {
+                    response.SetBodyReader(&peekedBodyReader{reader: source, original: originalReader})
+                    return response, nil
                 }
             }
 

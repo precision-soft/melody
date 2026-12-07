@@ -38,7 +38,7 @@ func (instance *Store) SchemaStatements() ([]string, error) {
                     "`headers` TEXT, "+
                     "`transport` VARCHAR(64), "+
                     "PRIMARY KEY (`id`), "+
-                    "INDEX `%s` (`transport`, `status`, `available_at`))",
+                    "INDEX `%s` (`transport`, `status`, `id`, `available_at`))",
                 instance.tableName,
                 indexName,
             ),
@@ -64,7 +64,7 @@ func (instance *Store) SchemaStatements() ([]string, error) {
                 instance.tableName,
             ),
             fmt.Sprintf(
-                "CREATE INDEX IF NOT EXISTS \"%s\" ON \"%s\" (\"transport\", \"status\", \"available_at\")",
+                "CREATE INDEX IF NOT EXISTS \"%s\" ON \"%s\" (\"transport\", \"status\", \"id\", \"available_at\")",
                 indexName,
                 instance.tableName,
             ),

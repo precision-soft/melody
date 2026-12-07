@@ -9,6 +9,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    "github.com/precision-soft/melody/v4/.example/route"
     "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -237,8 +238,19 @@ func TestSessionLoginHandlerRefusesAnAccountThatIsNotAvailable(t *testing.T) {
 func registerLandingUrlGenerator(t *testing.T, containerInstance melodycontainercontract.Container) {
     t.Helper()
 
+    router := melodyhttp.NewRouter()
+    for name, pattern := range map[string]string{route.CataloguePageName: route.CataloguePagePattern, route.ProductsListPageName: route.ProductsListPagePattern} {
+        router.Handle(pattern, func(melodycontainercontract.Runtime, nethttp.ResponseWriter, melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
+            return nil, nil
+        }, melodyhttp.RouteOptions{Name: name, Methods: []string{"GET"}})
+    }
+
+    registerUrlGeneratorOver(containerInstance, router)
+}
+
+func registerUrlGeneratorOver(containerInstance melodycontainercontract.Container, router *melodyhttp.Router) {
     melodycontainer.MustRegister[melodyhttpcontract.UrlGenerator](containerInstance, melodyhttp.ServiceUrlGenerator, func(resolver melodycontainercontract.Resolver) (melodyhttpcontract.UrlGenerator, error) {
-        return melodyhttp.NewUrlGenerator(melodyhttp.NewRouter().RouteRegistry(), melodyhttp.UrlGeneratorConfig{}), nil
+        return melodyhttp.NewUrlGenerator(router.RouteRegistry(), melodyhttp.UrlGeneratorConfig{}), nil
     }, melodycontainer.RegisterOptions{})
 }
 
@@ -347,5 +359,45 @@ func TestSessionLoginHandlerARememberedSignInTakesTheMaximumAndAPlainOneOverItTh
 
     if false == browserSession.(*melodysession.Session).Ttl().IsAbsent() {
         t.Fatalf("expected a plain sign-in over a remembered session back on the manager's ttl, got %s", browserSession.(*melodysession.Session).Ttl())
+    }
+}
+
+func TestSessionLoginHandlerFailsWhenTheLandingPageCannotBeGenerated(t *testing.T) {
+    managerStorage := melodysession.NewInMemoryStorage(melodysession.InMemoryStorageConfig{})
+    manager := melodysession.NewManager(managerStorage, melodysession.ManagerConfig{Ttl: bound.Of(time.Hour)})
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    melodycontainer.MustRegister[melodysessioncontract.Storage](containerInstance, melodysession.ServiceSessionStorage, func(resolver melodycontainercontract.Resolver) (melodysessioncontract.Storage, error) {
+        return managerStorage, nil
+    }, melodycontainer.RegisterOptions{})
+
+    registerErr := melodycontainer.Register[melodysessioncontract.Manager](
+        containerInstance,
+        melodysession.ServiceSessionManager,
+        func(resolver melodycontainercontract.Resolver) (melodysessioncontract.Manager, error) {
+            return manager, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("register session manager: %v", registerErr)
+    }
+
+    registerAdmissionClock(t, containerInstance)
+    registerUrlGeneratorOver(containerInstance, melodyhttp.NewRouter())
+
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+
+    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodPost, "/login", nil), runtimeInstance, melodyhttp.RequestConfig{})
+
+    _ = melodyhttp.SetRequestSession(request, mustSession(manager.NewSession(exampleTestRuntime())))
+
+    result, loginErr := NewSessionLoginHandler(currentAccountLookup).Login(
+        runtimeInstance,
+        request,
+        melodysecuritycontract.LoginInput{Token: melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)},
+    )
+    if nil == loginErr || nil != result {
+        t.Fatalf("expected the sign-in to fail without a landing route, got %+v, %v", result, loginErr)
     }
 }

@@ -816,18 +816,10 @@ func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtim
 }
 
 /* transportOwnedHeaderNames are the headers net/http writes itself or a hop consumes, so a signature under one never reaches the callee */
-var transportOwnedHeaderNames = map[string]bool{
-    "Host":                true,
-    "Content-Length":      true,
-    "Transfer-Encoding":   true,
-    "Connection":          true,
-    "Keep-Alive":          true,
-    "Proxy-Connection":    true,
-    "Proxy-Authorization": true,
-    "Te":                  true,
-    "Trailer":             true,
-    "Upgrade":             true,
-}
+var transportOwnedHeaderNames = withHeaderNames(
+    transportWrittenHeaderNames,
+    []string{"Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "Te", "Upgrade"},
+)
 
 /* headerSourceOf names the option a header already on the request came from */
 func (instance *HttpClient) headerSourceOf(headerName string, requestOptions resolvedRequestOptions) string {

@@ -14,7 +14,7 @@ import (
     "github.com/precision-soft/melody/v4/security/totp"
 )
 
-const totpCodeCommandTestSecret = "JBSWY3DPEHPK3PXP"
+const totpCodeCommandTestSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 
 func TestTotpCodeCommand_ReadsTheSecretFromItsInput(t *testing.T) {
     instant := time.Date(2026, time.November, 16, 12, 0, 0, 0, time.UTC)

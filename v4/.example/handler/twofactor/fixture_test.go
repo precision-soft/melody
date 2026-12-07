@@ -1,11 +1,11 @@
 package twofactor
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "bytes"
     "context"
     "database/sql"
     "database/sql/driver"
+    "encoding/json"
     "errors"
     "io"
     nethttp "net/http"
@@ -17,11 +17,14 @@ import (
 
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
     store2fa "github.com/precision-soft/melody/v4/.example/twofactor"
+    "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
@@ -262,6 +265,7 @@ func authenticatedTwoFactorRequest(t *testing.T, target string, userIdentifier s
     t.Helper()
 
     request, runtimeInstance := twoFactorRequest(t, target)
+    withCurrentPassword(request, fixturePassword)
     for name, value := range headers {
         request.HttpRequest().Header.Set(name, value)
     }
@@ -281,6 +285,12 @@ func authenticatedTwoFactorRequest(t *testing.T, target string, userIdentifier s
     return request, runtimeInstance
 }
 
+func withCurrentPassword(request *melodyhttp.Request, password string) {
+    encoded, _ := json.Marshal(enrollRequest{CurrentPassword: password})
+    request.HttpRequest().Header.Set("Content-Type", "application/json")
+    request.HttpRequest().Body = io.NopCloser(bytes.NewReader(encoded))
+}
+
 func twoFactorRequest(t *testing.T, target string) (*melodyhttp.Request, melodycontainercontract.Runtime) {
     t.Helper()
 
@@ -292,6 +302,7 @@ func twoFactorRequest(t *testing.T, target string) (*melodyhttp.Request, melodyc
         runtimeInstance,
         melodyhttp.RequestConfig{
             RequestContext: melodyhttp.NewRequestContext("two-factor-test", time.Now()),
+            MaxBodyBytes:   bound.Of(1 << 20),
         },
     )
 
@@ -329,4 +340,10 @@ func deadlineTestRuntime(t *testing.T) melodycontainercontract.Runtime {
     t.Cleanup(cancel)
 
     return melodyruntime.NewRun(ctx, melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+const fixturePassword = "fixture-password"
+
+func fixturePasswordCheck(_ melodycontainercontract.Runtime, _ string, password string) (bool, error) {
+    return fixturePassword == password, nil
 }

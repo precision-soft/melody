@@ -250,7 +250,7 @@ defer pickingLock.Release(runtime.WithContext(runtimeInstance, context.WithoutCa
 
 ### Exclusive execution (`lock`)
 
-- [`RunExclusive(runtimeInstance containercontract.Runtime, locker lockcontract.Locker, name string, config ExclusiveOptions, callback func(containercontract.Runtime) error) (bool, error)`](../../lock/run_exclusive.go)
+- [`RunExclusive(runtimeInstance containercontract.Runtime, locker lockcontract.Locker, name string, options ExclusiveOptions, callback func(containercontract.Runtime) error) (bool, error)`](../../lock/run_exclusive.go)
 - [`ExclusiveOptions`](../../lock/run_exclusive.go) — `Ttl`, `StopRenewalLimit`, `ProbeInterval`
 - [`ExclusiveCommand`](../../lock/exclusive_command.go) — implements `cli/contract.Command`
     - [`NewExclusiveCommand(command clicontract.Command, locker lockcontract.Locker, config ExclusiveCommandConfig) *ExclusiveCommand`](../../lock/exclusive_command.go)

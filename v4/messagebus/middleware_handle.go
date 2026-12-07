@@ -45,11 +45,25 @@ func NewHandleMessageMiddleware(
                 return envelopeInstance, handleErr
             }
 
-            envelopeInstance = envelopeInstance.WithStamps([]messagebuscontract.Stamp{HandledStamp{HandlerName: reflect.TypeOf(handler).String()}})
+            envelopeInstance = envelopeInstance.WithStamps([]messagebuscontract.Stamp{HandledStamp{HandlerName: handlerNameOf(handler)}})
         }
 
         return next(runtimeInstance, envelopeInstance)
     }
+}
+
+/* namedHandler is a handler that names itself, as a function handler does by its function */
+type namedHandler interface {
+    handlerName() string
+}
+
+/* handlerNameOf answers the name a HandledStamp carries: a function handler's function, else the handler's type */
+func handlerNameOf(handler messagebuscontract.MessageHandler) string {
+    if named, isNamed := handler.(namedHandler); true == isNamed {
+        return named.handlerName()
+    }
+
+    return reflect.TypeOf(handler).String()
 }
 
 func noHandler(

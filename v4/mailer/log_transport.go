@@ -16,7 +16,7 @@ type LogTransportConfig struct {
     Logger loggingcontract.Logger
 }
 
-/* NewLogTransport answers a transport that writes the recipients (To, Cc, Bcc), the subject, both bodies and each attachment's metadata to a logger instead of delivering the message, so a development app never sends real mail. A reset link or a one-time code lands in the journal in clear, so an application booting outside MELODY_ENV=dev after building one writes the boot warning mailer.logTransportOutsideDevelopment. The count behind it is process-wide: a transport built after the boot, in a provider resolved later, is not seen, and one another application in the process or a dropped probe built is. */
+/* NewLogTransport answers a transport that writes the recipients (To, Cc, Bcc), the subject, both bodies and each attachment's metadata to a logger instead of delivering the message, so a development app never sends real mail. A reset link or a one-time code lands in the journal in clear, so an application running outside MELODY_ENV=dev writes the boot warning mailer.logTransportOutsideDevelopment for one built before its run, and once for the first a provider resolved later builds. The count behind it is process-wide: one another application in the process or a dropped probe built counts too. */
 func NewLogTransport(config LogTransportConfig) *LogTransport {
     if nil != config.Logger {
         if _, loggerErr := logging.ResolveOptionalLogger(config.Logger, "mailer log transport", "LogTransportConfig.Logger"); nil != loggerErr {

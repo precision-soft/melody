@@ -93,6 +93,8 @@ type Application struct {
     bootWarnings              []internal.BootWarning
     /* the run writes the boot warnings when it starts and an exit handler when the process dies before that, so the two never write them twice */
     bootWarningsWritten       bool
+    /* disarmLogTransportWarning takes back the hook armLogTransportWarningAfterBoot installed, at the close */
+    disarmLogTransportWarning func()
     bootWarningRegistry       *internal.BootWarningRegistry
     /* the module that declared each code, so a second declaration names both owners */
     bootWarningOwners         map[string]string
@@ -214,7 +216,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
 
     instance.checkDefaultSessionStorageBound()
     instance.collectDefaultInMemoryBackendWarnings()
-    instance.collectLogTransportOutsideDevelopment()
+    instance.collectTotpInMemoryReplayGuardOutsideDevelopment()
 
     instance.bootWarnings = append(instance.bootWarnings, ignoredProcessEnvironmentBootWarnings(configuration, os.Environ())...)
 
@@ -248,6 +250,8 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     }
 
     instance.verifyRequestTypes(bootRuntime)
+
+    instance.verifyOpenApiDescriptors(bootRuntime)
 
     /* after the services built at boot, so a lazy handle a factory or a boot-built service created is verified too */
     instance.verifyLazyHandles()
@@ -547,7 +551,9 @@ func (instance *Application) Run() {
     }()
 
     if config.ModeCli == instance.runtimeFlags.Mode() {
-        stripRuntimeFlagsFromOsArgs()
+        if nil == instance.applicationConfig.Arguments {
+            stripRuntimeFlagsFromOsArgs()
+        }
 
         runCliErr := instance.runCli()
         if nil != runCliErr {
@@ -802,6 +808,9 @@ func (instance *Application) writeBootWarnings(logger loggingcontract.Logger) {
 
     if nil != instance.configuration && false == exception.IsNil(instance.configuration.Kernel()) {
         ignored = instance.configuration.Kernel().BootWarningsIgnored()
+
+        instance.collectLogTransportOutsideDevelopment()
+        defer instance.armLogTransportWarningAfterBoot(logger, ignored)
     }
 
     for _, bootWarning := range instance.bootWarnings {

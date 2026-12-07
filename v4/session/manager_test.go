@@ -5520,3 +5520,51 @@ func TestManager_RegenerateSession_OfASessionNeverStoredReservesNoPlace(t *testi
 
     requireVisitorRefusedAsFull(t, manager, false)
 }
+
+type saveFailingStorage struct {
+    *InMemoryStorage
+    failSave bool
+}
+
+func (instance *saveFailingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+    if true == instance.failSave {
+        return errors.New("save refused")
+    }
+
+    return instance.InMemoryStorage.Save(runtimeInstance, sessionId, data, ttl)
+}
+
+func TestManager_SaveSession_AFailedSaveOfARotationKeepsThePlaceToFree(t *testing.T) {
+    storage := &saveFailingStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{MaxSessions: bound.Of(1)})}
+    manager := NewManager(storage, ManagerConfig{OwnsStorage: true})
+    stored := savedCappedSession(t, manager)
+
+    rotated := mustSession(manager.RegenerateSession(sessionRuntime(), stored))
+    storage.failSave = true
+    if saveErr := manager.SaveSession(sessionRuntime(), rotated); nil == saveErr {
+        t.Fatalf("expected the save refused")
+    }
+    storage.failSave = false
+
+    if false == HoldsReservedPlace(rotated) {
+        t.Fatalf("expected the rotated session to still hold the place reserved for it after a failed save")
+    }
+
+    if deleteErr := manager.DeleteSession(sessionRuntime(), rotated.Id()); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    requireVisitorRefusedAsFull(t, manager, false)
+}
+
+func TestManager_AdmitSession_OfAClearedSessionIsRefusedAsDeleted(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{})
+
+    signedIn := signIn(t, manager, "u-1")
+    loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
+    loaded.Clear()
+
+    if admitErr := manager.AdmitSession(sessionRuntime(), loaded, "u-1"); false == errors.Is(admitErr, ErrSessionDeleted) {
+        t.Fatalf("expected the admission of a cleared session refused as deleted, got %v", admitErr)
+    }
+}

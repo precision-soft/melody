@@ -368,3 +368,9 @@ func TestModule_DeclaresTheTickDedupWarningCodes(t *testing.T) {
         t.Fatalf("expected no warning added at the boot, got %d", registrar.added)
     }
 }
+
+func TestModule_NameIsTheExportedModuleName(t *testing.T) {
+    if "cron" != ModuleName || ModuleName != (&Module{}).Name() {
+        t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}

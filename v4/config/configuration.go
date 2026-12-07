@@ -982,7 +982,7 @@ func (instance *Configuration) buildHttpConfiguration() error {
         return exception.NewError(
             "could not initialize the http configuration",
             nil,
-            instance.secretRefusal(newHttpConfigurationErr, KernelHttpAddress, KernelHttpPublicUrl, KernelDefaultLocale, KernelPublicDirectory, KernelStaticIndexFile),
+            instance.secretRefusal(newHttpConfigurationErr, KernelHttpAddress, KernelHttpPublicUrl, KernelDefaultLocale, KernelPublicDirectory, KernelStaticIndexFile, KernelStaticExcludedPaths),
         )
     }
 

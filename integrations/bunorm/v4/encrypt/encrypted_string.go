@@ -3,10 +3,12 @@ package encrypt
 import (
     "bytes"
     "database/sql/driver"
+    "encoding/hex"
     "encoding/json"
     "fmt"
     "log/slog"
     "reflect"
+    "strings"
 
     "github.com/precision-soft/melody/v4/exception"
 )
@@ -92,12 +94,32 @@ func scanRaw(source any) (string, bool, error) {
 
     switch typed := source.(type) {
     case string:
-        return typed, false, nil
+        return sealOfByteaHexText(typed)
     case []byte:
-        return string(typed), false, nil
+        return sealOfByteaHexText(string(typed))
     default:
         return "", false, exception.NewError("encrypted string scan received an unsupported type", nil, nil)
     }
+}
+
+const byteaHexPrefix = `\x`
+
+/* byteaHexSealPrefix is the start of a seal as bun's postgres dialect writes the []byte a column type's Value answers: a bytea literal in hex. A text or varchar column cannot hold the seal's NUL glue and keeps that literal as its characters, and a lookup's candidates, formatted the same way, compare equal to them */
+var byteaHexSealPrefix = byteaHexPrefix + hex.EncodeToString([]byte(markerFamily))
+
+/* sealOfByteaHexText answers the seal a postgres text column holds in its bytea hex form, and any other value as read; a hex form that does not decode is damage, never plaintext, as a marked body that does not parse is */
+func sealOfByteaHexText(raw string) (string, bool, error) {
+    if false == strings.HasPrefix(raw, byteaHexSealPrefix) {
+        return raw, false, nil
+    }
+
+    /* a character(n) column answers the hex blank-padded to its width */
+    decoded, decodeErr := hex.DecodeString(strings.TrimRight(raw[len(byteaHexPrefix):], " "))
+    if nil != decodeErr {
+        return "", false, exception.NewError("encrypted column holds a seal in bytea hex form that does not decode", nil, decodeErr)
+    }
+
+    return string(decoded), false, nil
 }
 
 func unmarshalEncryptedJson[T ~string](instance *T, data []byte) error {

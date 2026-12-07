@@ -28,7 +28,7 @@ import (
 func TestEnrollHandlerRefusesACallerWithoutAToken(t *testing.T) {
     request, runtimeInstance := twoFactorRequest(t, "/twofactor/enroll?user=admin")
 
-    response, handlerErr := EnrollHandler(nil, nil, nil)(runtimeInstance, httptest.NewRecorder(), request)
+    response, handlerErr := EnrollHandler(nil, nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
     assertTwoFactorUnauthorized(t, "the enrollment door", response, handlerErr)
 }
 
@@ -59,7 +59,7 @@ func TestEnrollHandlerWritesTheTokensRowWhateverTheRequestNames(t *testing.T) {
     store, connector := enrolledStore(t, "", "")
     request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll?user=admin", "alice", nil)
 
-    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil)(runtimeInstance, httptest.NewRecorder(), request)
+    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
     if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected the enrollment to answer 200, got %v, %v", response, handlerErr)
     }
@@ -127,7 +127,7 @@ func TestVerifyHandlerChecksTheTokensEnrollmentWhateverTheRequestNames(t *testin
 }
 
 func TestVerifyHandlerRedeemsAgainstTheTokensEnrollmentWhateverTheRequestNames(t *testing.T) {
-    store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXP")
+    store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
     request, runtimeInstance := authenticatedTwoFactorRequest(
         t,
         "/twofactor/verify?user=admin",
@@ -165,7 +165,7 @@ func healingStore(store *store2fa.Store, refusal error) (store2fa.StoreSource, *
 func TestEnrollHandlerAnswersAStoreRefusalWith503AndEnrollsOnceItHeals(t *testing.T) {
     store, connector := enrolledStore(t, "", "")
     storeSource, calls := healingStore(store, errors.New("the catalogue database refused the migration"))
-    handler := EnrollHandler(storeSource, nil, nil)
+    handler := EnrollHandler(storeSource, nil, nil, fixturePasswordCheck)
 
     request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", nil)
     response, handlerErr := handler(runtimeInstance, httptest.NewRecorder(), request)
@@ -262,7 +262,7 @@ func TestEnrollHandlerRefusesToReplaceAnEnrollmentWithoutACurrentFactor(t *testi
         store, connector := enrolledStore(t, "alice", secret)
         request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", headers)
 
-        response, handlerErr := EnrollHandler(fixedStore(store), nil, nil)(runtimeInstance, httptest.NewRecorder(), request)
+        response, handlerErr := EnrollHandler(fixedStore(store), nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
         if nil != handlerErr || nil == response || nethttp.StatusUnauthorized != response.StatusCode() {
             t.Fatalf("%v: expected a replacement without a current factor refused with 401, got %v, %v", headers, response, handlerErr)
         }
@@ -296,7 +296,7 @@ func TestEnrollHandlerReplacesWithACurrentCodeAndBurnsItAcrossTheDoors(t *testin
 
     store, connector := enrolledStore(t, "alice", secret)
     request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", headers)
-    response, handlerErr := EnrollHandler(fixedStore(store), sharedGuard, nil)(runtimeInstance, httptest.NewRecorder(), request)
+    response, handlerErr := EnrollHandler(fixedStore(store), sharedGuard, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
     if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected a current code to replace the enrollment with 200, got %v, %v", response, handlerErr)
     }
@@ -313,10 +313,10 @@ func TestEnrollHandlerReplacesWithACurrentCodeAndBurnsItAcrossTheDoors(t *testin
 }
 
 func TestEnrollHandlerReplacesWithARecoveryCodeRedeemedFirst(t *testing.T) {
-    store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXP")
+    store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
     request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", map[string]string{melodysecurity.DefaultTotpRecoveryHeaderName: "recovery-one"})
 
-    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil)(runtimeInstance, httptest.NewRecorder(), request)
+    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
     if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected a recovery code to replace the enrollment with 200, got %v, %v, statements %q", response, handlerErr, connector.recorded())
     }
@@ -413,13 +413,21 @@ func TestTheSecondFactorDoorsSpendTheAccountsBudgetOnEveryPresentedFactor(t *tes
         t.Fatalf("generating the fixture secret failed: %v", secretErr)
     }
 
-    for name, door := range map[string]func(store2fa.StoreSource, melodysecuritycontract.NonceGuard, FactorBudget) melodyhttpcontract.Handler{
-        "verify": VerifyHandler,
-        "enroll": EnrollHandler,
+    enroll := func(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget) melodyhttpcontract.Handler {
+        return EnrollHandler(storeSource, replayGuard, budget, fixturePasswordCheck)
+    }
+
+    /* an enrollment spends the budget on its password and again on the current factor, so its allowance is twice the verification's */
+    for name, door := range map[string]struct {
+        build     func(store2fa.StoreSource, melodysecuritycontract.NonceGuard, FactorBudget) melodyhttpcontract.Handler
+        allowance int
+    }{
+        "verify": {build: VerifyHandler, allowance: 2},
+        "enroll": {build: enroll, allowance: 4},
     } {
         store, _ := enrolledStore(t, "alice", secret)
-        budget := &countingFactorBudget{allowance: 2}
-        handler := door(fixedStore(store), nil, budget)
+        budget := &countingFactorBudget{allowance: door.allowance}
+        handler := door.build(fixedStore(store), nil, budget)
 
         statuses := make([]int, 0, 3)
         for range 3 {
@@ -473,7 +481,7 @@ func TestEnrollHandlerWritesThePendingEnrollmentOnly(t *testing.T) {
     store, connector := enrolledStore(t, "", "")
 
     request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", nil)
-    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil)(runtimeInstance, httptest.NewRecorder(), request)
+    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
     if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("enroll: %v, %v", response, handlerErr)
     }
@@ -737,7 +745,7 @@ func TestEnrollHandlerRecordsTheReplacementGrant(t *testing.T) {
     store, connector := enrolledStore(t, "", "")
 
     request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", nil)
-    if _, handlerErr := EnrollHandler(fixedStore(store), nil, nil)(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+    if _, handlerErr := EnrollHandler(fixedStore(store), nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
         t.Fatalf("enroll: %v", handlerErr)
     }
 
@@ -873,5 +881,34 @@ func TestEnrollDeletesEverySetUpPastItsLifetimeAndStampsTheStoresClock(t *testin
 
     if false == purged || false == stamped {
         t.Fatalf("expected every expired set-up deleted and the new one stamped on the store's clock, purged %v stamped %v in %q", purged, stamped, connector.recorded())
+    }
+}
+
+func TestEnrollHandler_RefusesWithoutTheCurrentPasswordAndWritesNothing(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        password      string
+        headerOnly    bool
+        passwordCheck PasswordCheck
+    }{
+        "absent":         {password: "", passwordCheck: fixturePasswordCheck},
+        "wrong":          {password: "not-the-password", passwordCheck: fixturePasswordCheck},
+        "no check wired": {password: fixturePassword, passwordCheck: nil},
+        "in a header":    {password: "", headerOnly: true, passwordCheck: fixturePasswordCheck},
+    } {
+        store, connector := enrolledStore(t, "", "")
+        request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", nil)
+        withCurrentPassword(request, testCase.password)
+        if true == testCase.headerOnly {
+            request.HttpRequest().Header.Set("X-Current-Password", fixturePassword)
+        }
+
+        response, handlerErr := EnrollHandler(fixedStore(store), nil, nil, testCase.passwordCheck)(runtimeInstance, httptest.NewRecorder(), request)
+        if nil != handlerErr || nil == response || nethttp.StatusUnauthorized != response.StatusCode() {
+            t.Fatalf("%s: expected 401, got %v, %v", name, response, handlerErr)
+        }
+
+        if insertList := insertStatements(connector.recorded()); 0 != len(insertList) {
+            t.Fatalf("%s: expected no enrollment written, got %q", name, insertList)
+        }
     }
 }

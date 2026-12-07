@@ -9,6 +9,7 @@ import (
     "strings"
     "testing"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -104,6 +105,45 @@ func TestRequest_BindJsonMaxIntBodyLimitStillBinds(t *testing.T) {
 
     if "melody" != target["name"] {
         t.Fatalf("expected the body to be bound, got %v", target)
+    }
+}
+
+func TestRequest_BindJsonTwice_TheSecondReadBindsTheRestoredBody(t *testing.T) {
+    var firstErr, secondErr, getBodyErr error
+    var first, second map[string]any
+    var replayed []byte
+
+    router := NewRouter()
+    router.Handle(
+        "/bind",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            concreteRequest := request.(*Request)
+
+            firstErr = concreteRequest.BindJson(&first)
+            secondErr = concreteRequest.BindJson(&second)
+
+            if nil != concreteRequest.HttpRequest().GetBody {
+                var replayBody io.ReadCloser
+                replayBody, getBodyErr = concreteRequest.HttpRequest().GetBody()
+                if nil == getBodyErr {
+                    replayed, getBodyErr = io.ReadAll(replayBody)
+                }
+            }
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodPost}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainerWithSessionStorageAndEnvironmentValues(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), nil))
+    handler.ServeHTTP(httptest.NewRecorder(), newJsonPostRequest("/bind", strings.NewReader(`{"name":"melody"}`)))
+
+    if nil != firstErr || nil != secondErr || "melody" != first["name"] || "melody" != second["name"] {
+        t.Fatalf("expected both binds to read the body, got %v and %v with %v and %v", firstErr, secondErr, first, second)
+    }
+
+    if nil != getBodyErr || `{"name":"melody"}` != string(replayed) {
+        t.Fatalf("expected GetBody to replay the body, got %q and %v", string(replayed), getBodyErr)
     }
 }
 
@@ -723,5 +763,42 @@ func TestRequest_BindJsonBoundsTheStatedContentTypeInItsRefusal(t *testing.T) {
     stated, isString := httpException.Context()["contentType"].(string)
     if false == isString || internal.BoundDiagnosticText(contentType) != stated || len(contentType) <= len(stated) {
         t.Fatalf("expected the bounded Content-Type in the context, got %d bytes", len(stated))
+    }
+}
+
+func TestRequest_ABodyReadPastTheCapIsNeverHandedOnCut(t *testing.T) {
+    for name, newHttpRequest := range map[string]func() *nethttp.Request{
+        "json": func() *nethttp.Request {
+            return newJsonPostRequest("/bind", strings.NewReader(`{"a":"`+strings.Repeat("a", 64)+`"}`))
+        },
+        "form": func() *nethttp.Request {
+            httpRequest := httptest.NewRequest(nethttp.MethodPost, "/form", strings.NewReader("a="+strings.Repeat("a", 64)))
+            httpRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+            return httpRequest
+        },
+    } {
+        httpRequest := newHttpRequest()
+        request := NewRequest(httpRequest, nil, RequestConfig{MaxBodyBytes: bound.Of(16)})
+
+        var readErr error
+        if "json" == name {
+            var target map[string]any
+            readErr = request.BindJson(&target)
+        } else {
+            _, readErr = request.Input("a")
+        }
+
+        if false == errors.Is(readErr, ErrRequestBodyTooLarge) {
+            t.Fatalf("%s: expected the read refused as too large, got %v", name, readErr)
+        }
+
+        if laterBytes, laterErr := io.ReadAll(httpRequest.Body); false == errors.Is(laterErr, ErrRequestBodyTooLarge) || 0 != len(laterBytes) {
+            t.Fatalf("%s: expected a later read refused, got %d bytes and %v", name, len(laterBytes), laterErr)
+        }
+
+        if _, getBodyErr := httpRequest.GetBody(); false == errors.Is(getBodyErr, ErrRequestBodyTooLarge) {
+            t.Fatalf("%s: expected GetBody refused, got %v", name, getBodyErr)
+        }
     }
 }

@@ -2420,3 +2420,26 @@ func TestFileStorage_AValueThatDoesNotEncodeFailsAlikeUnderEveryBound(t *testing
         }
     }
 }
+
+func TestFileStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Unix(1_000_000, 0))
+    storage, storageErr := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{MaxSessions: bound.Of(1), Clock: frozenClock})
+    if nil != storageErr {
+        t.Fatalf("unexpected storage error: %v", storageErr)
+    }
+    defer storage.CloseWithContext(context.Background())
+
+    if saveErr := storage.Save(sessionRuntime(), "shortened", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if shortened, shortenErr := storage.Shorten(sessionRuntime(), "shortened", bound.Of(time.Minute)); nil != shortenErr || false == shortened {
+        t.Fatalf("expected the entry shortened, got %t %v", shortened, shortenErr)
+    }
+
+    frozenClock.Advance(2 * time.Minute)
+
+    if saveErr := storage.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("expected the lapsed shortened entry swept for the visitor, got %v", saveErr)
+    }
+}

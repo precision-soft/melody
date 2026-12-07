@@ -24,6 +24,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/legacyv3"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -1541,5 +1542,83 @@ func TestHmacTokenSource_ASignedBodyOverTheCapAnswers413(t *testing.T) {
 
     if false == exception.ChainIs(resolveErr, melodyhttp.ErrRequestBodyTooLarge) {
         t.Fatalf("expected the refusal to carry melodyhttp.ErrRequestBodyTooLarge, got %v", resolveErr)
+    }
+}
+
+func TestNewHmacTokenSource_TypedNilNonceGuard_PanicsNamingField(t *testing.T) {
+    var typedNil *MemoryNonceGuard
+
+    expectPanicNamingField(t, "HmacTokenSourceConfig.NonceGuard", func() {
+        NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{NonceGuard: typedNil})
+    })
+}
+
+func TestHmacTokenSource_APathMismatchFilesBothPathsBounded(t *testing.T) {
+    signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
+    headerValue, signErr := signer.Sign(newTestRuntime(), "GET", "/internal/"+strings.Repeat("s", 4096), nil, SignOptions{})
+    if nil != signErr {
+        t.Fatalf("sign: %v", signErr)
+    }
+
+    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    runtimeInstance, logger := runtimeWithRecordingLogger()
+
+    _, _ = source.Resolve(runtimeInstance, hmacRequest("GET", "/internal/"+strings.Repeat("r", 4096), nil, signer.HeaderName(), headerValue))
+
+    infoRecords := logger.recordsAtLevel(loggingcontract.LevelInfo)
+    if 1 != len(infoRecords) {
+        t.Fatalf("expected the rejection filed once, got %d records", len(infoRecords))
+    }
+
+    for _, key := range []string{"signed", "request"} {
+        value, _ := infoRecords[0].context[key].(string)
+        if false == strings.Contains(value, "...(truncated ") || internal.DiagnosticTextMaxLength+64 < len(value) {
+            t.Fatalf("expected the %s path bounded, got %d bytes", key, len(value))
+        }
+    }
+}
+
+func TestHmacTokenSource_EveryMismatchFilesItsValuesBounded(t *testing.T) {
+    long := strings.Repeat("s", 4096)
+
+    for name, testCase := range map[string]struct {
+        signerConfig  HmacEnvelopeSignerConfig
+        signedMethod  string
+        signedPath    string
+        requestMethod string
+        requestPath   string
+        keys          []string
+    }{
+        "audience":          {signerConfig: HmacEnvelopeSignerConfig{Audience: long}, signedMethod: "GET", signedPath: "/internal/a", requestMethod: "GET", requestPath: "/internal/a", keys: []string{"signed"}},
+        "method":            {signerConfig: HmacEnvelopeSignerConfig{Audience: "orders-service"}, signedMethod: "G" + long, signedPath: "/internal/a", requestMethod: "P" + long, requestPath: "/internal/a", keys: []string{"signed", "request"}},
+        "encoded separator": {signerConfig: HmacEnvelopeSignerConfig{Audience: "orders-service"}, signedMethod: "GET", signedPath: "/internal/a", requestMethod: "GET", requestPath: "/internal/%252F" + long, keys: []string{"request"}},
+        "path":              {signerConfig: HmacEnvelopeSignerConfig{Audience: "orders-service"}, signedMethod: "GET", signedPath: "/internal/a" + long, requestMethod: "GET", requestPath: "/internal/b" + long, keys: []string{"signed", "request"}},
+        "query":             {signerConfig: HmacEnvelopeSignerConfig{Audience: "orders-service"}, signedMethod: "GET", signedPath: "/internal/a?" + strings.Repeat("q=1&", 1024), requestMethod: "GET", requestPath: "/internal/a?" + strings.Repeat("r=1&", 1024), keys: []string{"signed", "request"}},
+    } {
+        signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", testCase.signerConfig)
+        headerValue, signErr := signer.Sign(newTestRuntime(), testCase.signedMethod, testCase.signedPath, nil, SignOptions{})
+        if nil != signErr {
+            t.Fatalf("%s: sign: %v", name, signErr)
+        }
+
+        source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
+            NonceGuard:      NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+            ServiceIdentity: "orders-service",
+        })
+        runtimeInstance, logger := runtimeWithRecordingLogger()
+
+        _, _ = source.Resolve(runtimeInstance, hmacRequest(testCase.requestMethod, testCase.requestPath, nil, signer.HeaderName(), headerValue))
+
+        infoRecords := logger.recordsAtLevel(loggingcontract.LevelInfo)
+        if 1 != len(infoRecords) {
+            t.Fatalf("%s: expected the rejection filed once, got %d records", name, len(infoRecords))
+        }
+
+        for _, key := range testCase.keys {
+            value, _ := infoRecords[0].context[key].(string)
+            if false == strings.Contains(value, "...(truncated ") || internal.DiagnosticTextMaxLength+64 < len(value) {
+                t.Fatalf("%s: expected the %s value bounded, got %d bytes", name, key, len(value))
+            }
+        }
     }
 }

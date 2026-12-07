@@ -140,13 +140,9 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
 
     requirements := make(map[string]*regexp.Regexp)
     requirementSources := map[string]string{}
+    parameterNames := routeParameterNames(parts)
     for key, value := range options.Requirements {
-        if "" == key {
-            continue
-        }
-        if "" == value {
-            continue
-        }
+        rejectUnusableRequirement(key, value, parameterNames, normalizedPattern)
 
         /* the requirement must match the whole value, so it is wrapped in a non-capturing group before it is anchored: alternation binds looser than the anchors */
         patternValue := "^(?:" + value + ")$"
@@ -180,6 +176,8 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
     }
 
     rejectNonTrailingOptionalParameter(parts, normalizedPattern, defaults)
+    rejectNonTrailingCatchAll(parts, normalizedPattern)
+    rejectMalformedMethodsAndSchemes(options.Methods, options.Schemes, normalizedPattern)
     rejectDuplicateParameterName(parts, normalizedPattern)
     rejectForeignParameterSyntax(parts, normalizedPattern)
     rejectIncoherentLocaleDeclaration(parts, normalizedPattern, options.Locales, defaults)
@@ -348,26 +346,7 @@ func rejectIncoherentLocaleDeclaration(
     locales []string,
     defaults map[string]string,
 ) {
-    patternCarriesLocale := false
-
-    for _, part := range parts {
-        parameterName := ""
-
-        if true == strings.HasPrefix(part, ":") {
-            parameterName = strings.TrimSuffix(strings.TrimPrefix(part, ":"), "?")
-        } else if true == strings.HasPrefix(part, "*") {
-            parameterName = strings.TrimSuffix(strings.TrimPrefix(part, "*"), "...")
-        } else {
-            continue
-        }
-
-        if RouteAttributeLocale == parameterName {
-            patternCarriesLocale = true
-
-            break
-        }
-    }
-
+    _, patternCarriesLocale := routeParameterNames(parts)[RouteAttributeLocale]
     _, defaultCarriesLocale := defaults[RouteAttributeLocale]
 
     if 0 < len(locales) && false == patternCarriesLocale && false == defaultCarriesLocale {
@@ -646,6 +625,126 @@ func rejectNonTrailingOptionalParameter(parts []string, normalizedPattern string
             ),
         )
     }
+}
+
+/* rejectNonTrailingCatchAll refuses a catch-all before the last segment: it swallows the rest, so the segments after it never match */
+func rejectNonTrailingCatchAll(parts []string, normalizedPattern string) {
+    for index, part := range parts {
+        if index == len(parts)-1 || false == strings.HasPrefix(part, "*") || false == strings.HasSuffix(part, "...") {
+            continue
+        }
+
+        exception.Panic(
+            exception.NewError(
+                "catch-all route parameter must be the last pattern segment",
+                map[string]any{
+                    "pattern": normalizedPattern,
+                    "segment": part,
+                },
+                nil,
+            ),
+        )
+    }
+}
+
+func routeParameterNames(parts []string) map[string]struct{} {
+    parameterNames := map[string]struct{}{}
+
+    for _, part := range parts {
+        if true == strings.HasPrefix(part, ":") {
+            parameterNames[strings.TrimSuffix(strings.TrimPrefix(part, ":"), "?")] = struct{}{}
+        } else if true == strings.HasPrefix(part, "*") {
+            parameterNames[strings.TrimSuffix(strings.TrimPrefix(part, "*"), "...")] = struct{}{}
+        }
+    }
+
+    delete(parameterNames, "")
+
+    return parameterNames
+}
+
+/* rejectUnusableRequirement refuses what NewRequirements refuses, and a requirement on a parameter the pattern does not carry, which would constrain nothing */
+func rejectUnusableRequirement(parameterName string, requirementPattern string, parameterNames map[string]struct{}, normalizedPattern string) {
+    message := ""
+    if "" == parameterName {
+        message = "route requirement parameter name may not be empty"
+    } else if "" == requirementPattern {
+        message = "route requirement pattern may not be empty"
+    } else if _, carried := parameterNames[parameterName]; false == carried {
+        message = "route requirement names a parameter the pattern does not carry"
+    }
+
+    if "" == message {
+        return
+    }
+
+    exception.Panic(
+        exception.NewError(
+            message,
+            map[string]any{
+                "pattern":       normalizedPattern,
+                "parameterName": parameterName,
+            },
+            nil,
+        ),
+    )
+}
+
+/* rejectMalformedMethodsAndSchemes refuses a method that is not one token and a scheme the server never answers, either of which leaves the route unreachable */
+func rejectMalformedMethodsAndSchemes(declaredMethods []string, declaredSchemes []string, normalizedPattern string) {
+    for _, declaredMethod := range declaredMethods {
+        if true == isMethodToken(strings.TrimSpace(declaredMethod)) {
+            continue
+        }
+
+        exception.Panic(
+            exception.NewError(
+                "route method must be one http method token",
+                map[string]any{
+                    "pattern": normalizedPattern,
+                    "method":  internal.BoundDiagnosticText(declaredMethod),
+                },
+                nil,
+            ),
+        )
+    }
+
+    for _, declaredScheme := range declaredSchemes {
+        normalizedScheme := strings.ToLower(strings.TrimSpace(declaredScheme))
+        if "http" == normalizedScheme || "https" == normalizedScheme {
+            continue
+        }
+
+        exception.Panic(
+            exception.NewError(
+                "route scheme must be http or https",
+                map[string]any{
+                    "pattern": normalizedPattern,
+                    "scheme":  internal.BoundDiagnosticText(declaredScheme),
+                },
+                nil,
+            ),
+        )
+    }
+}
+
+func isMethodToken(method string) bool {
+    if "" == method {
+        return false
+    }
+
+    for index := 0; index < len(method); index++ {
+        character := method[index]
+        if ('a' <= character && 'z' >= character) || ('A' <= character && 'Z' >= character) || ('0' <= character && '9' >= character) {
+            continue
+        }
+
+        if false == strings.ContainsRune("!#$%&'*+-.^_`|~", rune(character)) {
+            return false
+        }
+    }
+
+    return true
 }
 
 func (instance *Router) registerRouteInTree(root *routeTreeNode, patternSegments []string, routeIndex int) {

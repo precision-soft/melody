@@ -4,12 +4,14 @@ import (
     "bytes"
     "context"
     "errors"
+    "fmt"
     "io"
     "os"
     "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/cli"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func TestUp_ExecutesAllQueriesInOrder(t *testing.T) {
@@ -113,6 +115,72 @@ func TestRunQueries_StopsOnFailureAndReportsQuery(t *testing.T) {
 
     if true == strings.Contains(rendered, "QUERY") || true == strings.Contains(rendered, "CREATE INDEX") {
         t.Fatalf("expected the failing statement left out of the output, since it may carry a secret, got %q", rendered)
+    }
+}
+
+type sqlStateRefusal struct{}
+
+func (instance sqlStateRefusal) Error() string {
+    return "ERROR: syntax error at or near \"IDENTIFIED BY 's3cret'\" (SQLSTATE 42601)"
+}
+
+func (instance sqlStateRefusal) SQLState() string {
+    return "42601"
+}
+
+type fieldedRefusal struct{}
+
+func (instance fieldedRefusal) Error() string {
+    return "ERROR #42601 syntax error at or near \"IDENTIFIED BY 's3cret'\""
+}
+
+func (instance fieldedRefusal) Field(field byte) string {
+    if 'C' == field {
+        return "42601"
+    }
+
+    return "syntax error at or near \"IDENTIFIED BY 's3cret'\""
+}
+
+func TestRunQueries_AServerRefusalKeepsItsCodesAndWithholdsItsMessageEverywhere(t *testing.T) {
+    for name, refusal := range map[string]struct {
+        err   error
+        codes []string
+    }{
+        "mysql":           {err: errors.New("Error 1064 (42000): You have an error in your SQL syntax near 'IDENTIFIED BY 's3cret''"), codes: []string{"error 1064", "SQLSTATE 42000"}},
+        "mysql wrapped":   {err: fmt.Errorf("exec: %w", errors.New("Error 1064: near 'IDENTIFIED BY 's3cret''")), codes: []string{"error 1064"}},
+        "pgx":             {err: sqlStateRefusal{}, codes: []string{"SQLSTATE 42601"}},
+        "pgdriver fields": {err: fieldedRefusal{}, codes: []string{"SQLSTATE 42601"}},
+    } {
+        t.Run(name, func(t *testing.T) {
+            database, recorder := newFakeBunDatabase()
+            recorder.execHook = func(query string) error { return refusal.err }
+
+            buffer := &bytes.Buffer{}
+            runErr := RunQueries(context.Background(), database, "up", "add_user", []Query{{Name: "create user", Sql: "CREATE USER app IDENTIFIED BY 's3cret'"}}, RunnerOptions{Writer: buffer, NoColor: true})
+            if nil == runErr {
+                t.Fatal("expected the refusal")
+            }
+
+            rendered := buffer.String() + exception.FromError(runErr).Error()
+            for _, link := range []error{runErr, errors.Unwrap(runErr)} {
+                rendered += fmt.Sprintf("%+v", link)
+            }
+
+            if true == strings.Contains(rendered, "s3cret") {
+                t.Fatalf("expected the server's message withheld, got %q", rendered)
+            }
+
+            for _, code := range refusal.codes {
+                if false == strings.Contains(buffer.String(), code) {
+                    t.Fatalf("expected the output to keep %q, got %q", code, buffer.String())
+                }
+            }
+
+            if false == strings.Contains(buffer.String(), serverMessageWithheld) {
+                t.Fatalf("expected the output to say the message is withheld, got %q", buffer.String())
+            }
+        })
     }
 }
 

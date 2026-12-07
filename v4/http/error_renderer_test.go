@@ -152,6 +152,34 @@ func TestRenderErrorResponse_HtmlPageCarriesStatusAndEscapedMessage(t *testing.T
     }
 }
 
+func TestRenderErrorResponse_HtmlPageCarriesTheClientFacingEntriesEscaped(t *testing.T) {
+    request := testhelper.NewHttpTestRequestWithAccept(nethttp.MethodGet, "http://example.com/fail", "text/html")
+
+    response := renderErrorResponse(
+        nil,
+        request,
+        nethttp.StatusBadRequest,
+        "invalid",
+        map[string]any{
+            "code":             "order.invalid",
+            "key":              "error.order.invalid",
+            "parameters":       map[string]any{"id": 7},
+            "validationErrors": map[string]any{"name": "<b>required</b>"},
+        },
+    )
+
+    body := readResponseBody(t, response)
+    for _, expected := range []string{"code: order.invalid", "key: error.order.invalid", "id: 7", "&lt;b&gt;required&lt;/b&gt;"} {
+        if false == strings.Contains(body, expected) {
+            t.Fatalf("expected the html page to carry %q, got %q", expected, body)
+        }
+    }
+
+    if true == strings.Contains(body, "<b>") {
+        t.Fatalf("expected the entries escaped, got %q", body)
+    }
+}
+
 func TestRenderErrorResponse_BaseKeysWinACollisionWithTheExtras(t *testing.T) {
     response := renderErrorResponse(
         nil,

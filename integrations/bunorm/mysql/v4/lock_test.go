@@ -37,7 +37,7 @@ func awaitKilledSessionRelease(t *testing.T, sqldb *sql.DB, name string) {
     deadline := time.Now().Add(10 * time.Second)
     for {
         var free sql.NullInt64
-        if freeErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_FREE_LOCK(?)", name).Scan(&free); nil != freeErr {
+        if freeErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_FREE_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&free); nil != freeErr {
             t.Fatalf("read lock availability: %v", freeErr)
         }
         if true == free.Valid && 1 == free.Int64 {
@@ -164,7 +164,7 @@ func TestMysqlLock_ReacquiresAfterRefreshDetectsLostLock(t *testing.T) {
     }
 
     var ownerId sql.NullInt64
-    if ownerErr := sqldb.QueryRowContext(runtimeInstance.Context(), "SELECT IS_USED_LOCK(?)", name).Scan(&ownerId); nil != ownerErr {
+    if ownerErr := sqldb.QueryRowContext(runtimeInstance.Context(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&ownerId); nil != ownerErr {
         t.Fatalf("read lock owner: %v", ownerErr)
     }
     if false == ownerId.Valid {
@@ -185,7 +185,7 @@ func TestMysqlLock_ReacquiresAfterRefreshDetectsLostLock(t *testing.T) {
     }
 
     var heldBy sql.NullInt64
-    if heldErr := sqldb.QueryRowContext(runtimeInstance.Context(), "SELECT IS_USED_LOCK(?)", name).Scan(&heldBy); nil != heldErr {
+    if heldErr := sqldb.QueryRowContext(runtimeInstance.Context(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&heldBy); nil != heldErr {
         t.Fatalf("read lock holder after re-acquire: %v", heldErr)
     }
     if false == heldBy.Valid {
@@ -222,7 +222,7 @@ func TestMysqlLock_AcquireAfterAKilledSessionTakesTheLockAfresh(t *testing.T) {
     }
 
     var ownerId sql.NullInt64
-    if ownerErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(?)", name).Scan(&ownerId); nil != ownerErr {
+    if ownerErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&ownerId); nil != ownerErr {
         t.Fatalf("read lock owner: %v", ownerErr)
     }
     if false == ownerId.Valid {
@@ -257,7 +257,7 @@ func TestMysqlLock_AcquireAfterAKilledSessionTakesTheLockAfresh(t *testing.T) {
     }
 
     var holder sql.NullInt64
-    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(?)", name).Scan(&holder); nil != holderErr {
+    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&holder); nil != holderErr {
         t.Fatalf("read lock holder: %v", holderErr)
     }
     if true == holder.Valid {
@@ -298,7 +298,7 @@ func TestMysqlLock_AcquireCanceledRuntimeContextKeepsHeldLock(t *testing.T) {
     }
 
     var holder sql.NullInt64
-    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(?)", name).Scan(&holder); nil != holderErr {
+    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&holder); nil != holderErr {
         t.Fatalf("read lock holder: %v", holderErr)
     }
     if false == holder.Valid {
@@ -342,7 +342,7 @@ func TestMysqlLock_RefreshCanceledRuntimeContextKeepsHeldLock(t *testing.T) {
     }
 
     var holder sql.NullInt64
-    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(?)", name).Scan(&holder); nil != holderErr {
+    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&holder); nil != holderErr {
         t.Fatalf("read lock holder: %v", holderErr)
     }
     if false == holder.Valid {
@@ -353,7 +353,7 @@ func TestMysqlLock_RefreshCanceledRuntimeContextKeepsHeldLock(t *testing.T) {
         t.Fatalf("release: %v", releaseErr)
     }
 
-    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(?)", name).Scan(&holder); nil != holderErr {
+    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&holder); nil != holderErr {
         t.Fatalf("read lock holder after release: %v", holderErr)
     }
     if true == holder.Valid {
@@ -387,7 +387,7 @@ func TestMysqlLock_ReentrantAcquireDetectsLostLockWithoutRefresh(t *testing.T) {
     }
 
     var ownerId sql.NullInt64
-    if ownerErr := sqldb.QueryRowContext(runtimeInstance.Context(), "SELECT IS_USED_LOCK(?)", name).Scan(&ownerId); nil != ownerErr {
+    if ownerErr := sqldb.QueryRowContext(runtimeInstance.Context(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&ownerId); nil != ownerErr {
         t.Fatalf("read lock owner: %v", ownerErr)
     }
     if false == ownerId.Valid {
@@ -446,7 +446,7 @@ func TestMysqlLock_ReleaseOnCanceledContextStillReleases(t *testing.T) {
     }
 
     var holder sql.NullInt64
-    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(?)", name).Scan(&holder); nil != holderErr {
+    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&holder); nil != holderErr {
         t.Fatalf("read lock holder: %v", holderErr)
     }
     if true == holder.Valid {
@@ -516,7 +516,7 @@ func TestBoundedLockName_DeterministicAndDistinct(t *testing.T) {
 }
 
 func TestCreateLock_LongNameYieldsMysqlCompatibleLockName(t *testing.T) {
-    locker := NewLocker(newOfflineLockDatabase(t), LockerConfig{})
+    locker := NewLocker(newOfflineLockDatabase(t), LockerConfig{Namespace: "melody_example"})
 
     name := "melody:command:" + strings.Repeat("a", 80)
 
@@ -530,6 +530,66 @@ func TestCreateLock_LongNameYieldsMysqlCompatibleLockName(t *testing.T) {
     }
     if got := utf8.RuneCountInString(lock.lockName); got > mysqlLockNameMaxLength {
         t.Fatalf("GET_LOCK would receive a %d-character name, which MySQL rejects", got)
+    }
+}
+
+func TestNamespacedLockName_PutsTheNamespaceBeforeTheNameAndLeavesANameOnNoSchemaAlone(t *testing.T) {
+    if "melody_example:job" != namespacedLockName("melody_example", "job") {
+        t.Fatalf("expected the namespace before the name, got %q", namespacedLockName("melody_example", "job"))
+    }
+
+    if "job" != namespacedLockName("", "job") {
+        t.Fatalf("expected a name on no schema left alone, got %q", namespacedLockName("", "job"))
+    }
+
+    if namespacedLockName("schema_a", "job") == namespacedLockName("schema_b", "job") {
+        t.Fatal("expected two namespaces to ask the server for two names")
+    }
+
+    if got := utf8.RuneCountInString(namespacedLockName(strings.Repeat("s", 64), "job")); got > mysqlLockNameMaxLength {
+        t.Fatalf("expected a long namespace folded within the server's limit, got %d characters", got)
+    }
+}
+
+func TestMysqlLock_TwoNamespacesOnOneServerDoNotExcludeEachOtherAndTheDefaultIsTheSchema(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping mysql lock integration test")
+    }
+
+    sqldb, openErr := sql.Open("mysql", dsn)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    t.Cleanup(func() { _ = sqldb.Close() })
+
+    database := bun.NewDB(sqldb, mysqldialect.New())
+    runtimeInstance := newLockRuntime()
+    name := "melody-lock-namespace-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+
+    first := mustCreateLock(NewLocker(database, LockerConfig{Namespace: "tenant_a"}).CreateLock(name, lockcontract.CreateLockOptions{}))
+    second := mustCreateLock(NewLocker(database, LockerConfig{Namespace: "tenant_b"}).CreateLock(name, lockcontract.CreateLockOptions{}))
+    sameNamespace := mustCreateLock(NewLocker(database, LockerConfig{Namespace: "tenant_a"}).CreateLock(name, lockcontract.CreateLockOptions{}))
+    schemaDefault := mustCreateLock(NewLocker(database, LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{}))
+    t.Cleanup(func() {
+        for _, lock := range []lockcontract.Lock{first, second, sameNamespace, schemaDefault} {
+            _ = lock.Release(newLockRuntime())
+        }
+    })
+
+    for label, lock := range map[string]lockcontract.Lock{"tenant_a": first, "tenant_b": second, "the schema": schemaDefault} {
+        if acquired, acquireErr := lock.Acquire(runtimeInstance); nil != acquireErr || false == acquired {
+            t.Fatalf("%s: expected the lock taken under its own namespace, got %v, %v", label, acquired, acquireErr)
+        }
+    }
+
+    if acquired, acquireErr := sameNamespace.Acquire(runtimeInstance); nil != acquireErr || true == acquired {
+        t.Fatalf("expected the same namespace excluded, got %v, %v", acquired, acquireErr)
+    }
+
+    var holder sql.NullInt64
+    if holderErr := sqldb.QueryRowContext(context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name).Scan(&holder); nil != holderErr || false == holder.Valid {
+        t.Fatalf("expected the default namespace to be the connection's schema, got %v, %v", holder, holderErr)
     }
 }
 
@@ -565,7 +625,7 @@ func observeLockHolder(t *testing.T, database *sql.DB, name string) int64 {
 
     var holder sql.NullInt64
     if scanErr := database.QueryRowContext(
-        context.Background(), "SELECT IS_USED_LOCK(?)", name,
+        context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name,
     ).Scan(&holder); nil != scanErr {
         t.Fatalf("observe the lock holder: %v", scanErr)
     }
@@ -735,7 +795,7 @@ func TestMysqlLock_RefreshOnADeadSessionReportsTheLockLost(t *testing.T) {
 
     var ownerId sql.NullInt64
     if ownerErr := observerDb.QueryRowContext(
-        context.Background(), "SELECT IS_USED_LOCK(?)", name,
+        context.Background(), "SELECT IS_USED_LOCK(CONCAT(DATABASE(), ':', ?))", name,
     ).Scan(&ownerId); nil != ownerErr {
         t.Fatalf("read lock owner: %v", ownerErr)
     }
@@ -780,7 +840,7 @@ func TestMysqlLock_FailuresNameTheFoldedLockNameBesideTheName(t *testing.T) {
     }
 
     name := strings.Repeat("melody:lock:", 8)
-    lock := mustCreateLock(NewLocker(database, LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{}))
+    lock := mustCreateLock(NewLocker(database, LockerConfig{Namespace: "melody"}).CreateLock(name, lockcontract.CreateLockOptions{}))
 
     _, acquireErr := lock.Acquire(newLockRuntime())
     if nil == acquireErr {
@@ -792,16 +852,16 @@ func TestMysqlLock_FailuresNameTheFoldedLockNameBesideTheName(t *testing.T) {
         t.Fatalf("expected an exception.Error, got %T", acquireErr)
     }
 
-    if name != typed.Context()["name"] || boundedLockName(name) != typed.Context()["lockName"] {
+    if name != typed.Context()["name"] || namespacedLockName("melody", name) != typed.Context()["lockName"] {
         t.Fatalf("expected the context to carry the name and its folded form, got %v", typed.Context())
     }
 
-    if name == boundedLockName(name) {
+    if name == namespacedLockName("melody", name) {
         t.Fatal("control: the probe name must be long enough to be folded")
     }
 
     refreshErr := lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(time.Second)})
-    if false == errors.As(refreshErr, &typed) || name != typed.Context()["name"] || boundedLockName(name) != typed.Context()["lockName"] {
+    if false == errors.As(refreshErr, &typed) || name != typed.Context()["name"] || namespacedLockName("melody", name) != typed.Context()["lockName"] {
         t.Fatalf("expected the refresh refusal to carry the name and its folded form, got %v", refreshErr)
     }
 }

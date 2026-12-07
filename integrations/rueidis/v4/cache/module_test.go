@@ -93,3 +93,9 @@ func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kin
 func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
     return nil
 }
+
+func TestModule_NameIsTheExportedModuleName(t *testing.T) {
+    if "rueidis.cache" != ModuleName || ModuleName != (&Module{}).Name() {
+        t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}

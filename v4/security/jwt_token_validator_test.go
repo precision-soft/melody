@@ -1346,3 +1346,31 @@ func TestResolveJwtSubjectClaim_TheIssuerAndTheValidatorJudgeTheSubjectClaimAlik
         }
     }
 }
+
+func TestJwtTokenValidator_AcceptedTypes_DefaultRefusesAtJwtAndTheDoorAdmitsIt(t *testing.T) {
+    keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
+    tokenString := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": "HS256", "typ": "at+jwt"}, keySetTestClaims())
+
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), tokenString); nil == validateErr || "jwt type is not accepted" != validateErr.Error() {
+        t.Fatalf("expected at+jwt refused by default, got %v", validateErr)
+    }
+
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{AcceptedTypes: []string{"JWT", "AT+JWT"}}).Validate(testRuntime(), tokenString); nil != validateErr {
+        t.Fatalf("expected at+jwt admitted through the door, got %v", validateErr)
+    }
+
+    plainToken := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": "HS256", "typ": "JWT"}, keySetTestClaims())
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{AcceptedTypes: []string{"at+jwt"}}).Validate(testRuntime(), plainToken); nil == validateErr {
+        t.Fatalf("expected JWT refused once the door lists at+jwt alone")
+    }
+}
+
+func TestNewJwtTokenValidator_AcceptedTypes_ABlankOrPaddedValue_PanicsNamingField(t *testing.T) {
+    keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
+
+    for _, acceptedType := range []string{"", " ", " at+jwt"} {
+        expectPanicNamingField(t, "JwtConfig.AcceptedTypes", func() {
+            NewJwtTokenValidator(keySet, JwtConfig{AcceptedTypes: []string{"JWT", acceptedType}})
+        })
+    }
+}

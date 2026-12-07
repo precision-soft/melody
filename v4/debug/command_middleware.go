@@ -3,9 +3,8 @@ package debug
 import (
     "fmt"
     "reflect"
-    runtimepkg "runtime"
+    goruntime "runtime"
     "sort"
-    "time"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
@@ -50,8 +49,11 @@ type MiddlewareCommand struct {
     buildProvider       MiddlewareBuildProvider
 }
 
+/* MiddlewareCommandName is the name the command registers under */
+const MiddlewareCommandName = "debug:middleware"
+
 func (instance *MiddlewareCommand) Name() string {
-    return "debug:middleware"
+    return MiddlewareCommandName
 }
 
 func (instance *MiddlewareCommand) Description() string {
@@ -72,10 +74,11 @@ func (instance *MiddlewareCommand) Flags() []clicontract.Flag {
 }
 
 func (instance *MiddlewareCommand) Run(
-    _ containercontract.Runtime,
+    runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    startedAt := time.Now()
+    commandClock := clockOfRuntime(runtimeInstance)
+    startedAt := commandClock.Now()
 
     option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
     if nil != normalizeOptionErr {
@@ -96,7 +99,7 @@ func (instance *MiddlewareCommand) Run(
     /* the zero value is constructible without providers; the refusal travels through the envelope, so the document is written before the command fails */
     if nil == instance.descriptionProvider || nil == instance.buildProvider {
         envelope.SetError("debug.providerNil", "middleware provider is nil", output.ErrorConfig{})
-        envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
         return output.Render(commandContext.Writer, envelope, option)
     }
@@ -107,7 +110,7 @@ func (instance *MiddlewareCommand) Run(
         instance.populateDescription(option, &envelope)
     }
 
-    envelope.Meta.DurationMilliseconds = time.Since(startedAt).Milliseconds()
+    envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
 
     return output.Render(commandContext.Writer, envelope, option)
 }
@@ -392,7 +395,7 @@ func middlewareFunctionName(middleware httpcontract.Middleware) string {
         return "<unknown>"
     }
 
-    function := runtimepkg.FuncForPC(pointer)
+    function := goruntime.FuncForPC(pointer)
     if nil == function {
         return "<unknown>"
     }

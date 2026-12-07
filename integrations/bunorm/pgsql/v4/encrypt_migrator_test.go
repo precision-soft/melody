@@ -242,6 +242,95 @@ func encryptProbeSpecification(table string) encrypt.TableSpecification {
     return encrypt.TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(2)}
 }
 
+type encryptedColumnProbeRecord struct {
+    bun.BaseModel `bun:"table:melody_encrypt_column_probe"`
+
+    Id                     int64                                `bun:"id,pk"`
+    RandomVarchar          encrypt.EncryptedString              `bun:"random_varchar,type:varchar(1024)"`
+    RandomText             encrypt.EncryptedString              `bun:"random_text,type:text"`
+    RandomBytea            encrypt.EncryptedString              `bun:"random_bytea,type:bytea"`
+    RandomCharacter        encrypt.EncryptedString              `bun:"random_character,type:character(1024)"`
+    DeterministicVarchar   encrypt.EncryptedDeterministicString `bun:"deterministic_varchar,type:varchar(1024)"`
+    DeterministicText      encrypt.EncryptedDeterministicString `bun:"deterministic_text,type:text"`
+    DeterministicBytea     encrypt.EncryptedDeterministicString `bun:"deterministic_bytea,type:bytea"`
+    DeterministicCharacter encrypt.EncryptedDeterministicString `bun:"deterministic_character,type:character(1024)"`
+}
+
+func TestEncryptedColumn_OnPostgreSql_RoundTripsThroughAVarcharATextACharacterAndAByteaColumn(t *testing.T) {
+    cipher := encryptProbeCipher("k1", "k1")
+    encrypt.NewModule(encrypt.ModuleConfig{Cipher: cipher}).RegisterServices(&spyServiceRegistrar{})
+
+    forEachEncryptProbeDriver(t, func(t *testing.T, database *bun.DB) {
+        ctx := context.Background()
+
+        createEncryptProbeTable(t, database, "melody_encrypt_column_probe")
+        if _, createErr := database.NewCreateTable().Model((*encryptedColumnProbeRecord)(nil)).Exec(ctx); nil != createErr {
+            t.Fatalf("create the probe table: %v", createErr)
+        }
+
+        for index, plaintext := range []string{"alice@example.com", "o'neil", `back\slash`, "ünïcödé ✓", "alice@example.com"} {
+            record := &encryptedColumnProbeRecord{
+                Id:                     int64(index + 1),
+                RandomVarchar:          encrypt.EncryptedString(plaintext),
+                RandomText:             encrypt.EncryptedString(plaintext),
+                RandomBytea:            encrypt.EncryptedString(plaintext),
+                RandomCharacter:        encrypt.EncryptedString(plaintext),
+                DeterministicVarchar:   encrypt.EncryptedDeterministicString(plaintext),
+                DeterministicText:      encrypt.EncryptedDeterministicString(plaintext),
+                DeterministicBytea:     encrypt.EncryptedDeterministicString(plaintext),
+                DeterministicCharacter: encrypt.EncryptedDeterministicString(plaintext),
+            }
+            if _, insertErr := database.NewInsert().Model(record).Exec(ctx); nil != insertErr {
+                t.Fatalf("insert %q: %v", plaintext, insertErr)
+            }
+
+            loaded := new(encryptedColumnProbeRecord)
+            if selectErr := database.NewSelect().Model(loaded).Where("id = ?", record.Id).Scan(ctx); nil != selectErr {
+                t.Fatalf("select %q: %v", plaintext, selectErr)
+            }
+
+            for column, read := range map[string]string{
+                "random_varchar":          string(loaded.RandomVarchar),
+                "random_text":             string(loaded.RandomText),
+                "random_bytea":            string(loaded.RandomBytea),
+                "random_character":        string(loaded.RandomCharacter),
+                "deterministic_varchar":   string(loaded.DeterministicVarchar),
+                "deterministic_text":      string(loaded.DeterministicText),
+                "deterministic_bytea":     string(loaded.DeterministicBytea),
+                "deterministic_character": string(loaded.DeterministicCharacter),
+            } {
+                if plaintext != read {
+                    t.Fatalf("%s: expected %q back, got %q", column, plaintext, read)
+                }
+            }
+        }
+
+        var storedText string
+        if rawErr := database.DB.QueryRowContext(ctx, "SELECT random_text FROM melody_encrypt_column_probe WHERE id = 1").Scan(&storedText); nil != rawErr {
+            t.Fatalf("raw select: %v", rawErr)
+        }
+        if true == strings.Contains(storedText, "alice") || false == strings.HasPrefix(storedText, `\x3c454e433e00`) {
+            t.Fatalf("expected the seal at rest in its bytea hex form, got %q", storedText)
+        }
+
+        candidates, candidatesErr := cipher.CiphertextCandidates("alice@example.com")
+        if nil != candidatesErr {
+            t.Fatalf("candidates: %v", candidatesErr)
+        }
+
+        for _, column := range []string{"deterministic_varchar", "deterministic_text", "deterministic_bytea", "deterministic_character"} {
+            var matches []encryptedColumnProbeRecord
+            if lookupErr := database.NewSelect().Model(&matches).Where("? IN (?)", bun.Ident(column), bun.In(candidates)).Order("id").Scan(ctx); nil != lookupErr {
+                t.Fatalf("%s: deterministic lookup: %v", column, lookupErr)
+            }
+
+            if 2 != len(matches) || 1 != matches[0].Id || 5 != matches[1].Id {
+                t.Fatalf("%s: expected the deterministic lookup to find rows 1 and 5, got %d rows", column, len(matches))
+            }
+        }
+    })
+}
+
 func TestMigrator_OnPostgreSql_EncryptsRotatesAndDecryptsATableRoundTrip(t *testing.T) {
     forEachEncryptProbeDriver(t, func(t *testing.T, database *bun.DB) {
         table := "melody_encrypt_probe_round_trip"

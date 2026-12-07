@@ -904,12 +904,12 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
 
     saveErr := instance.storage.Save(runtimeInstance, sessionId, values, sessionTtl)
 
-    /* once a save was attempted the id may be stored, so a later rotation removes and buries it */
     if true == isConcrete {
-        concreteSession.markStored()
-
         if nil == saveErr {
+            concreteSession.markStored()
             concreteSession.recordStoredTtl(sessionTtl)
+        } else {
+            concreteSession.markSaveFailed()
         }
     }
 
@@ -1071,6 +1071,15 @@ func (instance *Manager) AdmitSession(runtimeInstance containercontract.Runtime,
 
     if "" == account {
         return exception.NewError("the account is empty in admit session", exceptioncontract.Context{"argument": "account"}, nil)
+    }
+
+    /* the save of a cleared session deletes it, so an admission over it would answer nil for a session that is gone */
+    if _, _, sessionCleared := Snapshot(sessionInstance); true == sessionCleared {
+        return exception.NewError(
+            "session was cleared and cannot be admitted",
+            exceptioncontract.Context{"sessionReference": sessionIdLogReference(sessionInstance.Id())},
+            ErrSessionDeleted,
+        )
     }
 
     concreteSession, isConcrete := sessionInstance.(*Session)

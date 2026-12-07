@@ -106,6 +106,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
 - [`BindSet.Name(argumentName, parameterName string) *BindSet`](../../wiring/bind_set.go) — an argument name bound twice on the set is refused by panic naming both parameters, where the second replaced the first
 - [`PackageBinding.Name(argumentName, parameterName string) *PackageBinding`](../../wiring/bind_set.go) — the same, per package
 - [`NewGenerateCommand(bindSet *BindSet, config GenerateConfig) *GenerateCommand`](../../wiring/generate_command.go) — the target declared once in Go: [`GenerateConfig{PackageName, FunctionName, ScopedFunctionName, BuildTags}`](../../wiring/generator.go), the package `config` when it names none, defaulted and checked by `Generate`; the bootstrap program hands the same config to `GenerateRequest.Config`
+- [`const GenerateCommandName`](../../wiring/generate_command.go) (`melody:wiring:generate`) — the name the generate command registers under
 - [`Generate(request *GenerateRequest) (string, *GenerateReport, error)`](../../wiring/generator.go)
 - [`Scan(request ScanRequest) (*ScanResult, error)`](../../wiring/scanner.go) — `ScanRequest` names `ProjectDirectory`, `PackageBinding` and `BuildTags`, mirroring `GenerateRequest`; the scan reads the files a build carrying the tags would compile, nil tags reading as none, and a nil binding is refused by name
 

@@ -2907,3 +2907,53 @@ func TestRememberFlightKey_TellsTypesOfOneNameApart(t *testing.T) {
         t.Fatalf("expected two types of one name to lead two flights")
     }
 }
+
+func TestRemember_EveryRefusalQuotesALongKeyCut(t *testing.T) {
+    longKey := strings.Repeat("k", 300)
+    renderedKey := renderedCacheKey(longKey)
+
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(100), CleanupInterval: bound.Of(time.Hour), Clock: clock.NewSystemClock()})
+    defer backend.CloseWithContext(context.Background())
+    manager := NewManager(backend, NewJsonSerializer(), ManagerConfig{})
+
+    canceledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    _, panickingSetErr := Remember(For(testRuntime(), &testPanickingSetCache{inner: manager}), longKey, RememberOptions{Ttl: bound.Of(time.Minute)}, func(runtimeInstance containercontract.Runtime, _ *RememberItem) (any, error) {
+        return "computed", nil
+    })
+
+    _, callbackPanicErr := Remember(For(testRuntime(), manager), longKey, RememberOptions{Ttl: bound.Of(time.Minute)}, func(runtimeInstance containercontract.Runtime, _ *RememberItem) (any, error) {
+        panic("callback exploded")
+    })
+
+    _, unencodableErr := Remember(For(testRuntime(), manager), longKey, RememberOptions{Ttl: bound.Of(time.Minute)}, func(runtimeInstance containercontract.Runtime, _ *RememberItem) (any, error) {
+        return math.NaN(), nil
+    })
+
+    if setErr := backend.Set(testRuntime(), longKey, []byte("not a counter"), bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("set: %v", setErr)
+    }
+    _, _, counterErr := manager.GetCounter(testRuntime(), longKey)
+
+    _, readTargetErr := resolveReadTarget(nil, longKey)
+
+    for name, refusal := range map[string]error{
+        "cache access panic": panickingSetErr,
+        "callback panic":     callbackPanicErr,
+        "unencodable value":  unencodableErr,
+        "flight type":        newRememberFlightTypeError[int](longKey),
+        "wait timed out":     newRememberWaitTimedOutError(longKey, time.Second),
+        "wait canceled":      newRememberWaitCanceledError(canceledContext, longKey),
+        "counter":            counterErr,
+        "read target":        readTargetErr,
+    } {
+        if nil == refusal {
+            t.Fatalf("%s: expected a refusal", name)
+        }
+
+        if renderedKey != exception.LogContext(refusal, exception.LogContextOptions{})["key"] {
+            t.Fatalf("%s: expected the key cut to %d bytes, got %v", name, len(renderedKey), exception.LogContext(refusal, exception.LogContextOptions{})["key"])
+        }
+    }
+}

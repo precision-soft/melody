@@ -36,12 +36,15 @@ func NewModule(config ModuleConfig) *Module {
     return &Module{config: config}
 }
 
+/* ModuleName is the name the module registers under, the one a boot report and a module lookup carry */
+const ModuleName = "opentelemetry-otlp"
+
 type Module struct {
     config ModuleConfig
 }
 
 func (instance *Module) Name() string {
-    return "opentelemetry-otlp"
+    return ModuleName
 }
 
 func (instance *Module) Description() string {
@@ -52,13 +55,13 @@ func (instance *Module) Description() string {
 func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
     registrar.RegisterService(
         ServiceTracerProvider,
-        func(resolver containercontract.Resolver) (*providerHandle, error) {
+        func(resolver containercontract.Resolver) (*TracerProviderHandle, error) {
             provider, providerErr := newTracerProvider(resolver.Runtime(), instance.config.Endpoint, instance.config.Config)
             if nil != providerErr {
                 return nil, providerErr
             }
 
-            return &providerHandle{provider: provider}, nil
+            return &TracerProviderHandle{provider: provider}, nil
         },
         container.RegisterOptions{},
     )
@@ -66,7 +69,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
 
 /* RegisterHttpMiddlewares resolves the tracer provider, which instantiates it so the container tracks it for shutdown, and installs the tracing middleware; the boot calls every module's RegisterServices before any module's RegisterHttpMiddlewares, so the service is registered here. */
 func (instance *Module) RegisterHttpMiddlewares(kernelInstance kernelcontract.Kernel, registrar applicationcontract.HttpMiddlewareRegistrar) {
-    handle := runtime.MustFromRuntime[*providerHandle](kernelInstance.BootRuntime(), ServiceTracerProvider)
+    handle := runtime.MustFromRuntime[*TracerProviderHandle](kernelInstance.BootRuntime(), ServiceTracerProvider)
 
     tracerName := instance.config.TracerName
     if "" == tracerName {
@@ -83,13 +86,17 @@ func (instance *Module) RegisterHttpMiddlewares(kernelInstance kernelcontract.Ke
     })
 }
 
-/* providerHandle adapts the OTLP TracerProvider's Shutdown to CloseWithContext, the one door the container's teardown closes a service through. */
-type providerHandle struct {
+/* TracerProviderHandle is what ServiceTracerProvider resolves to: TracerProvider answers the provider, for instrumentation outside the http middleware, and CloseWithContext is the door the container's teardown flushes it through. */
+type TracerProviderHandle struct {
     provider *sdktrace.TracerProvider
 }
 
+func (instance *TracerProviderHandle) TracerProvider() *sdktrace.TracerProvider {
+    return instance.provider
+}
+
 /* CloseWithContext hands the teardown's own context to the provider's Shutdown, deadline or none: a declared unlimited teardown stays unlimited. A context already spent is not handed on: the sdk's Shutdown (go.opentelemetry.io/otel/sdk trace/provider.go) latches isShutdown by compare-and-swap before its loop, returns at the loop's first ctx.Done() read with the span processors still registered, and answers nil to every later Shutdown, which would leave the provider unclosable with its batch goroutine, ticker and exporter connection running. Refusing the call keeps it closable by whatever comes next, and the container's failure map names this service either way. A remainder too small for one processor to shut down inside still latches. */
-func (instance *providerHandle) CloseWithContext(closeContext context.Context) error {
+func (instance *TracerProviderHandle) CloseWithContext(closeContext context.Context) error {
     if nil != closeContext.Err() {
         return exception.NewError(
             "otlp tracer provider was not shut down: its close was reached with the deadline already spent, and a shutdown driven under one is answered by locking the provider shut with every span processor still running",
@@ -101,11 +108,16 @@ func (instance *providerHandle) CloseWithContext(closeContext context.Context) e
     return instance.provider.Shutdown(closeContext)
 }
 
-/* the code is declared whether or not the export is insecure, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment the module is registered in */
+/* the codes are declared whether or not they are written, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment the module is registered in */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
     registrar.DeclareBootWarning(InsecureCollectorBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(IgnoredEnvironmentBootWarningName, applicationcontract.BootWarningConfig{})
 
     if warning, warns := insecureCollectorWarningOf(instance.config.Endpoint, instance.config.Config); true == warns {
+        registrar.AddBootWarning(warning)
+    }
+
+    if warning, warns := ignoredEnvironmentWarningOf(); true == warns {
         registrar.AddBootWarning(warning)
     }
 }

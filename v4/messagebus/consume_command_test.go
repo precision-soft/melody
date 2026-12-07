@@ -364,6 +364,98 @@ func TestConsume_BoundedDeadLetterStopsRequeueAfterMax(t *testing.T) {
     }
 }
 
+type recoveringFailureTransport struct {
+    alwaysFailingTransport
+    sends    int
+    failures int
+    sent     messagebuscontract.Envelope
+}
+
+func (instance *recoveringFailureTransport) Send(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) error {
+    instance.sends++
+    if instance.sends <= instance.failures {
+        return exception.NewError("failure transport is down", nil, nil)
+    }
+
+    instance.sent = envelope
+
+    return nil
+}
+
+func TestConsume_AMessageRequeuedAfterARefusedDeadLetterRoutingIsRoutedAgainWithoutRunningItsHandlers(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    handled := 0
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message consumeTestMessage, envelope messagebuscontract.Envelope) error {
+        handled++
+        return exception.NewError("handler always fails", nil, nil)
+    })
+
+    failureTransport := &recoveringFailureTransport{failures: 2}
+    command := newConsumeCommandOverTransports(
+        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}),
+        ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(0), FailureTransportName: "failed", Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}}},
+        map[string]messagebuscontract.Transport{"failed": failureTransport},
+    )
+
+    source := &recordingNackTransport{}
+    envelope := messagebuscontract.Envelope(NewEnvelope(consumeTestMessage{Value: 1}, nil))
+
+    for round := 1; round <= 2; round++ {
+        mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, envelope)
+        if round != source.nackCount || false == source.nackRequeue || round != DeadLetterAttemptCount(source.nackEnvelope) {
+            t.Fatalf("round %d: expected the refused routing requeued with attempt %d, got nacks=%d requeue=%v attempt=%d", round, round, source.nackCount, source.nackRequeue, DeadLetterAttemptCount(source.nackEnvelope))
+        }
+
+        envelope = source.nackEnvelope
+    }
+
+    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, envelope)
+
+    if 1 != handled {
+        t.Fatalf("expected the handlers run once, before the dead-letter routing, got %d runs", handled)
+    }
+
+    if 3 != failureTransport.sends || nil == failureTransport.sent || 0 != DeadLetterAttemptCount(failureTransport.sent) {
+        t.Fatalf("expected the third routing to land without its dead-letter attempt stamp, got %d sends", failureTransport.sends)
+    }
+}
+
+func TestConsume_AMessageCarryingADeadLetterAttemptLogsWhyItsHandlersDoNotRun(t *testing.T) {
+    runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
+
+    handled := 0
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message consumeTestMessage, envelope messagebuscontract.Envelope) error {
+        handled++
+        return nil
+    })
+
+    failureTransport := &recoveringFailureTransport{}
+    command := newConsumeCommandOverTransports(
+        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}),
+        ConsumeCommandConfig{Retry: RetryPolicy{FailureTransportName: "failed"}},
+        map[string]messagebuscontract.Transport{"failed": failureTransport},
+    )
+
+    envelope := withReplacedStamp(NewEnvelope(consumeTestMessage{Value: 1}, nil), DeadLetterAttemptStamp{Count: 1})
+    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, &recordingNackTransport{}, envelope)
+
+    if 0 != handled || 1 != failureTransport.sends {
+        t.Fatalf("expected the message routed without its handlers, got %d runs and %d sends", handled, failureTransport.sends)
+    }
+
+    if false == logger.hasMessageContaining("routed to the failure transport without running its handlers") {
+        t.Fatalf("expected the routing without the handlers logged, got %v", logger.messages)
+    }
+
+    if true == logger.hasMessageContaining("exhausted") {
+        t.Fatalf("expected no message called exhausted, got %v", logger.messages)
+    }
+}
+
 func TestConsume_UnlimitedDeadLetterAttemptsKeepRequeueing(t *testing.T) {
     command, runtimeInstance := newAlwaysFailingConsumeCommand(t, RetryPolicy{
         MaxRetries:            bound.Of(0),
@@ -1459,5 +1551,41 @@ func TestConsumeCommand_ASessionWithoutABusOrTransportsAnswersTheResolutionError
 
     if bus, busErr := ConsumeBusFromResolver(context.Background(), nil); nil != bus || nil == busErr {
         t.Fatalf("expected a nil resolver refused, got %v %v", bus, busErr)
+    }
+}
+
+func TestConsumeCommand_RefusesANegativeLimitOrConcurrencyNamingTheFlag(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(ServiceBus, func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
+        return NewManager("default", nil), nil
+    }, container.RegisterOptions{})
+    serviceContainer.MustRegister(ServiceTransports, func(resolver containercontract.Resolver) (map[string]messagebuscontract.Transport, error) {
+        return map[string]messagebuscontract.Transport{"async": transport}, nil
+    }, container.RegisterOptions{})
+
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+    command := NewConsumeCommand(ConsumeCommandConfig{})
+
+    for flag, argument := range map[string]string{ConsumeCommandFlagLimit: "--limit=-1", ConsumeCommandFlagConcurrency: "--concurrency=-2"} {
+        var runErr error
+        engineCommand := &clicontract.CommandContext{
+            Name:           command.Name(),
+            Flags:          command.Flags(),
+            Writer:         io.Discard,
+            ErrWriter:      io.Discard,
+            ExitErrHandler: func(context.Context, *clicontract.CommandContext, error) {},
+            Action: func(_ context.Context, actionCommand *clicontract.CommandContext) error {
+                runErr = command.Run(runtimeInstance, actionCommand)
+
+                return runErr
+            },
+        }
+        _ = engineCommand.Run(context.Background(), []string{command.Name(), "--transport=async", argument})
+
+        if nil == runErr || flag != exception.LogContext(runErr, exception.LogContextOptions{})["flag"] {
+            t.Fatalf("%s: expected the negative value refused naming the flag, got %v", flag, runErr)
+        }
     }
 }

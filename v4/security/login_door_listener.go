@@ -345,6 +345,13 @@ func serveLoginDoor(
     }
 
     if dispatchErr := firewall.announceLoginSuccess(runtimeInstance, request, result); nil != dispatchErr {
+        /* the handler succeeded, so the session carries the identity whether or not its id changed */
+        if false == firewall.stateless {
+            if currentSession, currentSessionErr := http.RequestSession(request); nil == currentSessionErr {
+                currentSession.Clear()
+            }
+        }
+
         requestEvent.Refuse(refuseFailedSignIn(runtimeInstance, requestEvent, firewall, sessionIdAtDoor, dispatchErr))
 
         return

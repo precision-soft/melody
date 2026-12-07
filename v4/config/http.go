@@ -331,6 +331,7 @@ func (instance *httpConfiguration) validateAddress() error {
         )
     }
 
+    /* the parse error quotes the port, which the address may carry from a secret; the context names it, redacted where it is one */
     port, atoiErr := strconv.Atoi(portString)
     if nil != atoiErr {
         return exception.NewError(
@@ -339,7 +340,7 @@ func (instance *httpConfiguration) validateAddress() error {
                 "address": address,
                 "port":    portString,
             },
-            atoiErr,
+            nil,
         )
     }
 

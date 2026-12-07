@@ -175,7 +175,7 @@ func (instance *Request) loadForm() {
     }
 
     _ = httpRequest.Body.Close()
-    restoreRequestBody(httpRequest, rawBody)
+    restoreRequestBody(httpRequest, rawBody, maxBodyBytes)
 
     if maxBodyBytes < len(rawBody) {
         instance.formErr = newRequestBodyTooLargeError(maxBodyBytes, nil)
@@ -233,11 +233,30 @@ func isUrlEncodedFormSubmission(httpRequest *nethttp.Request) bool {
 }
 
 /* restoreRequestBody replaces Body and GetBody with fresh readers over the given bytes. */
-func restoreRequestBody(httpRequest *nethttp.Request, bodyBytes []byte) {
+/* a body read past maxBodyBytes is never handed on cut */
+func restoreRequestBody(httpRequest *nethttp.Request, bodyBytes []byte, maxBodyBytes int) {
+    if maxBodyBytes < len(bodyBytes) {
+        refusal := newRequestBodyTooLargeError(maxBodyBytes, nil)
+        httpRequest.Body = io.NopCloser(refusedBodyReader{err: refusal})
+        httpRequest.GetBody = func() (io.ReadCloser, error) {
+            return nil, refusal
+        }
+
+        return
+    }
+
     httpRequest.Body = io.NopCloser(bytes.NewReader(bodyBytes))
     httpRequest.GetBody = func() (io.ReadCloser, error) {
         return io.NopCloser(bytes.NewReader(bodyBytes)), nil
     }
+}
+
+type refusedBodyReader struct {
+    err error
+}
+
+func (instance refusedBodyReader) Read(buffer []byte) (int, error) {
+    return 0, instance.err
 }
 
 func (instance *Request) ContentType() string {

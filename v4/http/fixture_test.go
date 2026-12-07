@@ -207,11 +207,12 @@ func (instance *countingSessionStorage) Save(runtimeInstance containercontract.R
 }
 
 type exceptionListenerCaptureLogger struct {
-    errorCalls       int
-    warningCalls     int
-    lastMessage      string
-    lastContext      map[string]any
-    lastErrorContext map[string]any
+    errorCalls         int
+    warningCalls       int
+    lastMessage        string
+    lastContext        map[string]any
+    lastErrorContext   map[string]any
+    lastWarningContext map[string]any
 }
 
 func (instance *exceptionListenerCaptureLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
@@ -221,6 +222,7 @@ func (instance *exceptionListenerCaptureLogger) Log(level loggingcontract.Level,
     }
     if loggingcontract.LevelWarning == level {
         instance.warningCalls++
+        instance.lastWarningContext = context
     }
     instance.lastMessage = message
     instance.lastContext = context

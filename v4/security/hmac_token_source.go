@@ -79,8 +79,15 @@ func NewHmacTokenSource(secrets HmacSecretProvider, applications HmacApplication
         exception.Panic(exception.FromError(clockErr))
     }
 
+    refuseTypedNilField(
+        "hmac token source nonce guard is a typed nil",
+        "HmacTokenSourceConfig.NonceGuard",
+        "NewHmacTokenSource",
+        config.NonceGuard,
+    )
+
     var nonceGuard securitycontract.NonceGuard = config.NonceGuard
-    if true == exception.IsNil(nonceGuard) {
+    if nil == nonceGuard {
         nonceGuard = NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: clockInstance})
     }
 
@@ -226,7 +233,7 @@ func (instance *HmacTokenSource) verifyAudience(envelope hmacEnvelope) error {
     if envelope.Audience != instance.serviceIdentity {
         return exception.NewError(
             "internal-auth audience does not match this service",
-            map[string]any{"signed": envelope.Audience, "service": instance.serviceIdentity},
+            map[string]any{"signed": internal.BoundDiagnosticText(envelope.Audience), "service": instance.serviceIdentity},
             nil,
         )
     }
@@ -247,7 +254,7 @@ func (instance *HmacTokenSource) verifyEndpoint(envelope hmacEnvelope, request h
     if envelope.Method != httpRequest.Method {
         return exception.NewError(
             "internal-auth method does not match the request",
-            map[string]any{"signed": envelope.Method, "request": httpRequest.Method},
+            map[string]any{"signed": internal.BoundDiagnosticText(envelope.Method), "request": internal.BoundDiagnosticText(httpRequest.Method)},
             nil,
         )
     }
@@ -259,7 +266,7 @@ func (instance *HmacTokenSource) verifyEndpoint(envelope hmacEnvelope, request h
     if true == internal.RequestPathCarriesLiteralEncodedSeparator(httpRequest.URL) {
         return exception.NewError(
             "internal-auth path carries a literal encoded separator the signed path cannot name",
-            map[string]any{"request": requestPath},
+            map[string]any{"request": internal.BoundDiagnosticText(requestPath)},
             nil,
         )
     }
@@ -267,7 +274,7 @@ func (instance *HmacTokenSource) verifyEndpoint(envelope hmacEnvelope, request h
     if envelope.Path != requestPath {
         return exception.NewError(
             "internal-auth path does not match the request",
-            map[string]any{"signed": envelope.Path, "request": requestPath},
+            map[string]any{"signed": internal.BoundDiagnosticText(envelope.Path), "request": internal.BoundDiagnosticText(requestPath)},
             nil,
         )
     }
@@ -277,8 +284,8 @@ func (instance *HmacTokenSource) verifyEndpoint(envelope hmacEnvelope, request h
         return exception.NewError(
             "internal-auth query does not match the request",
             map[string]any{
-                "signed":  internal.RedactQueryValuesForDiagnostics(envelope.Query),
-                "request": internal.RedactQueryValuesForDiagnostics(httpRequest.URL.RawQuery),
+                "signed":  internal.BoundDiagnosticText(internal.RedactQueryValuesForDiagnostics(envelope.Query)),
+                "request": internal.BoundDiagnosticText(internal.RedactQueryValuesForDiagnostics(httpRequest.URL.RawQuery)),
             },
             nil,
         )

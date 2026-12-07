@@ -304,3 +304,9 @@ func TestModule_RegisterHttpRouteBootWarningsWarnsOnlyForARegisteredRouteNoConfi
         }
     }
 }
+
+func TestModule_NameIsTheExportedModuleName(t *testing.T) {
+    if "opentelemetry" != ModuleName || ModuleName != (&Module{}).Name() {
+        t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}

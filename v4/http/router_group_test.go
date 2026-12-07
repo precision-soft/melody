@@ -97,6 +97,20 @@ func TestRouteGroup_MergesDefaultsAndDoesNotOverrideRouteDefault(t *testing.T) {
     }
 }
 
+func TestRouteGroup_ARequirementReachesOnlyTheRoutesCarryingItsParameter(t *testing.T) {
+    router := NewRouter()
+    group := router.Group(GroupConfig{PathPrefix: "/api", Requirements: map[string]string{"id": "\\d+"}})
+
+    group.Handle("/users", routeRegistryTestHandler(), RouteOptions{Name: "users"})
+    group.Handle("/users/:id", routeRegistryTestHandler(), RouteOptions{Name: "user"})
+
+    users, _ := router.RouteDefinition("users")
+    user, _ := router.RouteDefinition("user")
+    if 0 != len(users.Requirements()) || "\\d+" != user.Requirements()["id"] {
+        t.Fatalf("expected the requirement on the route carrying id only, got %v and %v", users.Requirements(), user.Requirements())
+    }
+}
+
 func TestRouteGroup_MergesRequirementsAndDoesNotOverrideRouteRequirement(t *testing.T) {
     routeRegistry := NewRouteRegistry()
     router := NewRouterWithRouteRegistry(routeRegistry)

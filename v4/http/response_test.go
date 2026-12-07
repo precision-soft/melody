@@ -18,6 +18,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 )
 
@@ -383,6 +384,67 @@ func TestRedirectResponse_RefusesTheLocationsThatLeaveTheApplication(t *testing.
 
             _ = RedirectResponse(location, 0)
         }()
+    }
+}
+
+func TestRedirectResponse_RefusedLocation_ContextIsRedactedAndBounded(t *testing.T) {
+    defer func() {
+        refusal, _ := recover().(*exception.Error)
+        if nil == refusal {
+            t.Fatal("expected the external location refused")
+        }
+
+        location, _ := refusal.Context()["location"].(string)
+        if true == strings.Contains(location, "secret") || true == strings.Contains(location, "token-value") || internal.DiagnosticTextMaxLength+64 < len(location) {
+            t.Fatalf("expected the location without user info or query values and bounded, got %d bytes: %q", len(location), location)
+        }
+    }()
+
+    _ = RedirectResponse("https://user:secret@evil.example.com/"+strings.Repeat("a", 4*internal.DiagnosticTextMaxLength)+"?token=token-value", 0)
+}
+
+func TestConfinedFileResponse_RefusedName_ContextIsBounded(t *testing.T) {
+    rootDirectory := t.TempDir()
+    outsideDirectory := t.TempDir()
+
+    if writeErr := os.WriteFile(filepath.Join(outsideDirectory, "secret.txt"), []byte("secret"), 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    if symlinkErr := os.Symlink(outsideDirectory, filepath.Join(rootDirectory, "outside")); nil != symlinkErr {
+        t.Fatalf("symlink: %v", symlinkErr)
+    }
+
+    if mkdirErr := os.Mkdir(filepath.Join(rootDirectory, "archive"), 0o700); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+
+    padding := strings.Repeat("./", 2*internal.DiagnosticTextMaxLength)
+
+    for refusal, name := range map[string]string{
+        "absolute":    "/" + strings.Repeat("a", 4*internal.DiagnosticTextMaxLength),
+        "climbing":    "../" + strings.Repeat("a", 4*internal.DiagnosticTextMaxLength),
+        "outside":     "outside/" + padding + "secret.txt",
+        "not regular": "archive/" + padding,
+    } {
+        _, refuseErr := ConfinedFileResponse(200, rootDirectory, name)
+
+        found := false
+        for current := refuseErr; nil != current; current = errors.Unwrap(current) {
+            if refusalErr, isError := current.(*exception.Error); true == isError {
+                if quotedName, hasName := refusalErr.Context()["name"].(string); true == hasName {
+                    found = true
+
+                    if internal.DiagnosticTextMaxLength+64 < len(quotedName) {
+                        t.Fatalf("%s: expected the refused name bounded, got %d bytes", refusal, len(quotedName))
+                    }
+                }
+            }
+        }
+
+        if false == found {
+            t.Fatalf("%s: expected a refusal naming the file, got %v", refusal, refuseErr)
+        }
     }
 }
 

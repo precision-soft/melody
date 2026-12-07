@@ -13,5 +13,5 @@ func Duration(parameterBag bagcontract.ParameterBag, name string) (time.Duration
         return 0, false, nil
     }
 
-    return internal.Duration(value, name)
+    return internal.Duration(scalarValue(value), name)
 }

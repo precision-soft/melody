@@ -318,3 +318,21 @@ func TestParameterBag_GetHandsBackACopyOfTheAliasingShapes(t *testing.T) {
         t.Fatalf("expected the bag to keep its own map, got %#v", storedMap)
     }
 }
+
+func TestParameterBag_SetKeepsACopySoTheCallersLaterWritesDoNotReachIt(t *testing.T) {
+    parameterBag := NewParameterBag()
+
+    values := []string{"first"}
+    entries := map[string]string{"key": "first"}
+    parameterBag.Set("values", values)
+    parameterBag.Set("entries", entries)
+
+    values[0] = "changed"
+    entries["key"] = "changed"
+
+    storedValues, _ := parameterBag.Get("values")
+    storedEntries, _ := parameterBag.Get("entries")
+    if "first" != storedValues.([]string)[0] || "first" != storedEntries.(map[string]string)["key"] {
+        t.Fatalf("expected the stored copies untouched, got %v and %v", storedValues, storedEntries)
+    }
+}

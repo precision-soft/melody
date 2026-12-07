@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `module.go`, `service_resolver.go`: `ModuleConfig.BucketCheck`, a `BucketCheckConfig{Enabled, Region, BootFailure}`: enabled, the storage's provider ensures the bucket under the runtime of whoever resolves the storage before answering it, and the storage is built at boot with the declared mode, the zero value warning and the first use checking the bucket again; a bucket check without a client, and a `Region` or a `BootFailure` without `Enabled`, are refused naming the field.
 - `module.go`, `plaintext_endpoint.go`: the module is a `BootWarningModule`: it declares `aws.s3.plaintextEndpoint`, exported as `PlaintextEndpointBootWarningName`, and over a plaintext client off this machine adds the warning at boot, so `MELODY_BOOT_WARNINGS_IGNORED` accepts the code and silences it in the http and the cli process; a storage built with `NewStorage` honours the key at its first use.
 - `storage.go`: `StorageConfig.UnknownSizePartSize`, the part size of a `Put` of unknown size, 16 MiB by default, 5 MiB to 5 GiB, unlimited refused.
+- `storage.go`, `provider.go`, `service_resolver.go`: `StorageConfig.OperationTimeout` bounds each `Stat`, `Delete` and `PresignedUrl` and the module's bucket check, 30s by default, at least 1ms, unlimited admitted, and `EnsureBucketOptions.OperationTimeout` bounds `EnsureBucket` the same way, where an endpoint that never answered held each call through minio's dial and retries, about five minutes, and the boot bucket check as long; `Put` and `Get` stream under the caller's context alone.
+- `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
 
 ### Changed
 

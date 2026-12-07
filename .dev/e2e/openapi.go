@@ -38,6 +38,15 @@ func runOpenApiCheck(target supervisedExample) {
 
     client := newLiveExampleClient(baseUrl)
 
+    /* the fourth major's document lists every path, internal and admin ones among them, so it is the admin's alone */
+    if 4 <= target.major {
+        anonymous := client.call(openApiLabel, liveExampleRequest{method: "GET", path: openApiRoute, headerList: map[string]string{"Accept": "application/json"}})
+        requireLiveExampleStatus(openApiLabel, openApiRoute, anonymous, http.StatusUnauthorized)
+        pass("%s refuses an anonymous caller with 401", openApiRoute)
+
+        client = newSignedInLiveExampleClient(target, exampleHttpAdminUsername, exampleHttpAdminPassword)
+    }
+
     response := client.get(openApiLabel, openApiRoute)
     requireLiveExampleStatus(openApiLabel, openApiRoute, response, http.StatusOK)
 

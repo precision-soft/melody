@@ -2,8 +2,8 @@ package mailer
 
 import (
     "context"
-    "errors"
     "crypto/tls"
+    "errors"
     "io"
     "net"
     "net/smtp"
@@ -78,6 +78,16 @@ func NewSmtpTransport(address string, config SmtpConfig) *SmtpTransport {
         )
     }
 
+    if true == config.RequireAuthentication && "" == config.Password {
+        exception.Panic(
+            exception.NewError(
+                "smtp RequireAuthentication cannot authenticate without a password",
+                exceptioncontract.Context{"field": "SmtpConfig.RequireAuthentication", "conflictsWith": "SmtpConfig.Password"},
+                nil,
+            ),
+        )
+    }
+
     if true == config.AllowPlaintext && true == config.ImplicitTls {
         exception.Panic(
             exception.NewError(
@@ -124,6 +134,7 @@ type SmtpConfig struct {
     Password              string
     /* AllowPlaintext lets a relay that does not offer STARTTLS receive the message in clear; left out, such a relay refuses the send. */
     AllowPlaintext        bool
+    /* RequireAuthentication refuses at construction a config without a Username or a Password, so a deployment whose credentials did not reach it fails at boot instead of sending without them; every send then authenticates, failing closed on a server that does not advertise AUTH. A Username alone already authenticates every send. */
     RequireAuthentication bool
     ImplicitTls           bool
     TlsConfig             *tls.Config

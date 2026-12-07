@@ -138,6 +138,41 @@ func TestStore_ClaimSkipsRowLockedByAnotherTransaction(t *testing.T) {
     }
 }
 
+func TestStore_AClaimWhoseCandidatesAnotherClaimHoldsReadsPastThem(t *testing.T) {
+    store := outboxTestStore(t)
+    ctx := context.Background()
+
+    enqueueOutboxRows(t, store, 6)
+
+    var ids []int64
+    if scanErr := store.database.NewSelect().TableExpr("?", store.table).Column("id").Order("id ASC").Scan(ctx, &ids); nil != scanErr || 6 != len(ids) {
+        t.Fatalf("read the ids: %v %v", ids, scanErr)
+    }
+
+    holdTx, beginErr := store.database.BeginTx(ctx, nil)
+    if nil != beginErr {
+        t.Fatalf("begin holding tx: %v", beginErr)
+    }
+    defer holdTx.Rollback()
+
+    held := make([]Message, 0)
+    if lockErr := holdTx.NewSelect().Model(&held).Where("id IN (?)", bun.In(ids[:3])).For("UPDATE").Scan(ctx); nil != lockErr || 3 != len(held) {
+        t.Fatalf("lock the first batch: %v", lockErr)
+    }
+
+    claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+    defer cancel()
+
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(claimCtx), 3, time.Minute, ClaimOptions{})
+    if nil != claimErr {
+        t.Fatalf("claim: %v", claimErr)
+    }
+
+    if 3 != len(claimed) || ids[3] != claimed[0].Id || ids[5] != claimed[2].Id {
+        t.Fatalf("expected the three rows behind the held batch, %v, got %+v", ids[3:], claimed)
+    }
+}
+
 func TestStore_StaleResolveDoesNotClobberResolvedRow(t *testing.T) {
     store := outboxTestStore(t)
     ctx := context.Background()
@@ -1225,7 +1260,7 @@ func TestStore_EnsureSchema_OnMysqlCreatesTheClaimIndexATableLacks(t *testing.T)
     }
 
     statements, _ := store.SchemaStatements()
-    expected := append(statements, "CREATE INDEX `melody_outbox_claim` ON `melody_outbox` (`transport`, `status`, `available_at`)")
+    expected := append(statements, "CREATE INDEX `melody_outbox_claim` ON `melody_outbox` (`transport`, `status`, `id`, `available_at`)")
     if executed := connector.executed(); false == reflect.DeepEqual(expected, executed) {
         t.Fatalf("expected the statements and the index\n%v\ngot\n%v", expected, executed)
     }
@@ -1254,6 +1289,19 @@ func TestStore_EnsureSchema_RefusesAFailedClaimIndexNoneCreatedOnBothDialects(t 
 
         if schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background())); nil == schemaErr {
             t.Fatalf("%s: expected a failed index creation with no index in place refused", dialectName)
+        }
+    }
+}
+
+func TestStore_EnsureSchema_RefusesAClaimIndexOnTheEarlierColumnsOnBothDialects(t *testing.T) {
+    for _, dialectName := range []string{"mysql", "pgsql"} {
+        database, connector := recordingDatabase(t, dialectName)
+        connector.claimIndexStale = true
+        store := NewStore(database, &stringCodec{}, StoreConfig{})
+
+        schemaErr := store.EnsureSchema(outboxTestRuntime(context.Background()))
+        if false == errors.Is(schemaErr, ErrClaimIndexStale) || "transport, status, available_at" != exception.FromError(schemaErr).Context()["columns"] {
+            t.Fatalf("%s: expected the claim index on the earlier columns refused naming them, got %v", dialectName, schemaErr)
         }
     }
 }
@@ -1296,5 +1344,88 @@ func TestStore_AMaintenanceBatchFailingAtItsDeadlineBeforeTheContextIsDoneNamesI
 
     if failure := store.maintenanceBatchFailure(context.Background(), cause); cause != failure {
         t.Fatalf("expected a failure with no deadline handed on as it is, got %v", failure)
+    }
+}
+
+func TestStore_TheClaimSelectsOneStatusAtATimeAndAnswersBothInIdOrderUnderTheLimit(t *testing.T) {
+    store := outboxTestStore(t)
+    ctx := context.Background()
+
+    enqueueOutboxRows(t, store, 4)
+
+    lapsed, lapsedErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 2, time.Millisecond, ClaimOptions{})
+    if nil != lapsedErr || 2 != len(lapsed) {
+        t.Fatalf("first claim: %d rows, %v", len(lapsed), lapsedErr)
+    }
+
+    time.Sleep(20 * time.Millisecond)
+
+    hook := &claimQueryHook{}
+    store.database.AddQueryHook(hook)
+
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 3, time.Minute, ClaimOptions{})
+    if nil != claimErr || 3 != len(claimed) {
+        t.Fatalf("second claim: %d rows, %v", len(claimed), claimErr)
+    }
+
+    if lapsed[0].Id != claimed[0].Id || lapsed[1].Id != claimed[1].Id || claimed[1].Id >= claimed[2].Id {
+        t.Fatalf("expected the lapsed rows first and the claim in id order, got %d %d %d", claimed[0].Id, claimed[1].Id, claimed[2].Id)
+    }
+
+    for _, query := range hook.queries {
+        if true == strings.Contains(query, "SELECT") && true == strings.Contains(query, "status IN") {
+            t.Fatalf("expected one status per select, an IN walking the primary key, got %s", query)
+        }
+    }
+}
+
+/* changeBetweenClaimPhasesHook runs change once, right after the unlocked candidate read of the in-flight rows, outside the claim's transaction */
+type changeBetweenClaimPhasesHook struct {
+    change func()
+    done   bool
+}
+
+func (instance *changeBetweenClaimPhasesHook) BeforeQuery(ctx context.Context, event *bun.QueryEvent) context.Context {
+    return ctx
+}
+
+func (instance *changeBetweenClaimPhasesHook) AfterQuery(ctx context.Context, event *bun.QueryEvent) {
+    if true == instance.done || false == strings.Contains(event.Query, "SELECT") || false == strings.Contains(event.Query, "'"+StatusInFlight+"'") || true == strings.Contains(event.Query, "FOR UPDATE") {
+        return
+    }
+
+    instance.done = true
+    instance.change()
+}
+
+func TestStore_TheClaimJudgesEachCandidateAgainAsItsLockReadsIt(t *testing.T) {
+    store := outboxTestStore(t)
+    ctx := context.Background()
+
+    enqueueOutboxRows(t, store, 3)
+
+    var ids []int64
+    if scanErr := store.database.NewSelect().TableExpr("?", store.table).Column("id").Order("id ASC").Scan(ctx, &ids); nil != scanErr || 3 != len(ids) {
+        t.Fatalf("read the ids: %v %v", ids, scanErr)
+    }
+
+    hook := &changeBetweenClaimPhasesHook{change: func() {
+        if _, sentErr := store.database.NewUpdate().TableExpr("?", store.table).Set("status = ?", StatusSent).Where("id = ?", ids[0]).Exec(ctx); nil != sentErr {
+            t.Errorf("mark sent: %v", sentErr)
+        }
+
+        if _, laterErr := store.database.NewUpdate().TableExpr("?", store.table).Set("available_at = ?", time.Now().Add(time.Hour)).Where("id = ?", ids[1]).Exec(ctx); nil != laterErr {
+            t.Errorf("push back: %v", laterErr)
+        }
+    }}
+    store.database.AddQueryHook(hook)
+
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    if nil != claimErr || false == hook.done {
+        t.Fatalf("claim: %v (hook ran %t)", claimErr, hook.done)
+    }
+
+    if 1 != len(claimed) || ids[2] != claimed[0].Id {
+        t.Fatalf("expected only the row still due as the lock reads it, %d, got %+v", ids[2], claimed)
     }
 }

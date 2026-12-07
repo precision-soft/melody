@@ -157,11 +157,11 @@ func readFile(path string) []byte {
     - [`NewWarning`](../../exception/error_new.go) — `LevelWarning`
     - [`NewInfo`](../../exception/error_new.go) — `LevelInfo`
 - Error utilities:
-    - [`LogContext(err error, config LogContextOptions) Context`](../../exception/utility.go) — the loggable context of an error; [`LogContextOptions`](../../exception/utility.go) holds `Extra`, merged on top with its keys winning and nil adding nothing, and `CauseChainDepth`, the links of the cause chain and of the cause context chain written, 8 when left out, at least 1, a negative one refused with a panic naming it before the error is read; a nil or typed-nil error answers a copy of `Extra`
+    - [`LogContext(err error, options LogContextOptions) Context`](../../exception/utility.go) — the loggable context of an error; [`LogContextOptions`](../../exception/utility.go) holds `Extra`, merged on top with its keys winning and nil adding nothing, and `CauseChainDepth`, the links of the cause chain and of the cause context chain written, 8 when left out, at least 1, a negative one refused with a panic naming it before the error is read; a nil or typed-nil error answers a copy of `Extra`
     - [`BuildCauseChain(causeErr error, maxDepth int) []string`](../../exception/utility.go) — the `causeChain` value a log record carries: every wrap link rendered as text, a pointer link once, breadth-first and bounded by `maxDepth` links visited in total (not by the tree's depth), with a joined error contributing each of its branches
     - [`BuildCauseContextChain(causeErr error, maxDepth int) []map[string]any`](../../exception/utility.go) — the `causeContextChain` counterpart, one context map per link that implements `ContextProvider`
     - [`FromError`](../../exception/utility.go)
-    - [`FromErrorAs(err error, config FromErrorOptions) *Error`](../../exception/utility.go) — `FromError` at [`FromErrorOptions`](../../exception/utility.go)'s `Level`, error when left out, with its `Context` merged over the context of the nearest `ContextProvider`, its keys winning; the zero config answers exactly what `FromError` answers
+    - [`FromErrorAs(err error, options FromErrorOptions) *Error`](../../exception/utility.go) — `FromError` at [`FromErrorOptions`](../../exception/utility.go)'s `Level`, error when left out, with its `Context` merged over the context of the nearest `ContextProvider`, its keys winning; the zero options answer exactly what `FromError` answers
     - [`MarkLogged`](../../exception/utility.go)
     - [`Logged(err error) error`](../../exception/utility.go)
     - [`IsAlreadyLogged(err error) bool`](../../exception/utility.go)

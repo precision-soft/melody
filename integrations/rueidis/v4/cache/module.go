@@ -14,12 +14,15 @@ func NewModule(config ModuleConfig) *Module {
     return &Module{config: config}
 }
 
+/* ModuleName is the name the module registers under, the one a boot report and a module lookup carry */
+const ModuleName = "rueidis.cache"
+
 type Module struct {
     config ModuleConfig
 }
 
 func (instance *Module) Name() string {
-    return "rueidis.cache"
+    return ModuleName
 }
 
 func (instance *Module) Description() string {

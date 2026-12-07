@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `connection.go`, `transport.go`, `server_sent_event_backplane.go`: `CloseTimeout` on `ProviderConfig`, `TransportConfig` and `ServerSentEventBackplaneConfig` bounds each stretch of a close that cannot observe its signal and every wait on a call the client may park behind a wedged write, 30s when left out as the package constant was, at least 1ms, unlimited refused; a transport or a backplane built through the provider takes the provider's when its own is left out.
 - `transport.go`: `TransportConfig.ExchangeKind`, the kind `Exchange` is declared with, `DefaultExchangeKind`, direct, when left out, one of direct, fanout, topic and headers, refused beside no `Exchange`; `TransportConfig.QueueSuffixes` (`QueueSuffixConfig`) names the dead-letter exchange, the dead-letter queue and the delay queues, `DefaultDeadLetterExchangeSuffix` `.dlx`, `DefaultDeadLetterQueueSuffix` `.dlq` and `DefaultDelaySuffix` `.delay` when left out, a dead-letter queue suffix equal to the delay suffix refused naming the field; `TransportConfig.RepublishAttempts`, the publishes of one requeue carrying its advanced counters, 3 by default, at least 1, unlimited refused.
 - `transport.go`, `stamp.go`: the wire header names and the delivery stamp name are exported, `HeaderMessageType`, `HeaderRedeliveryCount`, `HeaderDeadLetterAttemptCount` and `StampNameDelivery`, and `ConsumerTagPrefix` opens the consumer tag of every broker consumer a `Receive` starts.
+- `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
 
 ### Changed
 
@@ -77,6 +78,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `connection_owner.go`: `Connection.CloseWithContext` reads the client's `amqp091.ErrClosed` as closed, as the transport's close does, so the close of a connection the broker already dropped answers nil instead of `channel/connection is not open`.
 - `transport.go`: a `Receive` ended by its runtime's context cancels its broker consumer and requeues every delivery it pulled and never handed out, where the consumer stayed on the shared consume channel holding up to `Prefetch` unacknowledged deliveries until the process exited, growing with every ended subscription of a long-lived process (`melody:messagebus:consume --limit` under the cron runner); the next `Receive` receives them.
 - `transport.go`: `Send`, `Receive`, `Ack` and `Nack` refuse a nil runtime through `RefuseNilRuntime`, naming the door, where they dereferenced it.
+- `dead_letter_replay.go`: `--message-type` reads an `x-message-type` header sent as a byte array, as the consumer does, where only a long string matched.
 
 ### Security
 

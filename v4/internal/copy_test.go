@@ -532,3 +532,30 @@ func TestCopyAnyMap_ANamedMapTypeSharingABackingArrayDoesNotPoisonTheMemo(t *tes
         }
     }
 }
+
+func TestCopyAnyValue_ASliceOfValuesHoldingNoReferenceIsCopiedInOneMove(t *testing.T) {
+    source := make([]int64, 4096)
+    for index := range source {
+        source[index] = int64(index) * 1_000_003
+    }
+
+    copied := CopyAnyValue(source).([]int64)
+    source[7] = -1
+    if 7*1_000_003 != copied[7] || len(source) != len(copied) {
+        t.Fatalf("expected an independent copy, got %d", copied[7])
+    }
+
+    allocations := testing.AllocsPerRun(10, func() {
+        _ = CopyAnyValue(source)
+    })
+    if 16 < allocations {
+        t.Fatalf("expected the slice copied in one move, got %.0f allocations", allocations)
+    }
+
+    bytes := []byte("payload")
+    copiedBytes := CopyAnyValue(bytes).([]byte)
+    bytes[0] = 'X'
+    if "payload" != string(copiedBytes) {
+        t.Fatalf("expected an independent byte copy, got %q", copiedBytes)
+    }
+}

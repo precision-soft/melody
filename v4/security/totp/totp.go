@@ -37,16 +37,20 @@ type Options struct {
     /* Skew is how many steps on either side of the current one a code is accepted from: 1 by default, 0 for the current step alone, at most 10, since each step widens by two periods the window a guessed code is accepted in, unlimited refused. */
     Skew bound.Count
 
+    /* MinimumSecretBytes is the shortest decoded secret Verify and GenerateCodeAt accept: 16 bytes by default, the 128 bits RFC 4226 asks, at least 1 and at most 64, unlimited refused; bound.Of(10) admits the 80-bit secrets older enrollments carry. */
+    MinimumSecretBytes bound.Count
+
     /* Clock is where Verify reads the current step; nil is the system clock. */
     Clock clockcontract.Clock
 }
 
 /* Resolved is an Options decided against its rules: the values the algorithm runs with. */
 type Resolved struct {
-    Period time.Duration
-    Digits int
-    Skew   int
-    Clock  clockcontract.Clock
+    Period             time.Duration
+    Digits             int
+    Skew               int
+    MinimumSecretBytes int
+    Clock              clockcontract.Clock
 }
 
 var periodRule = bound.Rule[time.Duration]{
@@ -61,6 +65,13 @@ var digitsRule = bound.Rule[int]{
     Default: 6,
     Minimum: 6,
     Maximum: 8,
+}
+
+var minimumSecretBytesRule = bound.Rule[int]{
+    Name:    "totp.Options.MinimumSecretBytes",
+    Default: 16,
+    Minimum: 1,
+    Maximum: 64,
 }
 
 var skewRule = bound.Rule[int]{
@@ -98,16 +109,22 @@ func (instance Options) Resolve() (Resolved, error) {
         return Resolved{}, skewErr
     }
 
+    minimumSecretBytes, minimumSecretBytesErr := bound.Resolve(instance.MinimumSecretBytes, minimumSecretBytesRule)
+    if nil != minimumSecretBytesErr {
+        return Resolved{}, minimumSecretBytesErr
+    }
+
     clockInstance, clockErr := clock.ResolveOptionalClock(instance.Clock, "totp", "totp.Options.Clock")
     if nil != clockErr {
         return Resolved{}, clockErr
     }
 
     return Resolved{
-        Period: period.Value,
-        Digits: digits.Value,
-        Skew:   skew.Value,
-        Clock:  clockInstance,
+        Period:             period.Value,
+        Digits:             digits.Value,
+        Skew:               skew.Value,
+        MinimumSecretBytes: minimumSecretBytes.Value,
+        Clock:              clockInstance,
     }, nil
 }
 
@@ -128,7 +145,7 @@ func Verify(secret string, code string, options Options) (bool, error) {
         return false, resolveErr
     }
 
-    key, decodeErr := decodeSecret(secret)
+    key, decodeErr := decodeSecret(secret, resolved.MinimumSecretBytes)
     if nil != decodeErr {
         return false, decodeErr
     }
@@ -168,7 +185,7 @@ func GenerateCodeAt(secret string, at time.Time, options Options) (string, error
         return "", resolveErr
     }
 
-    key, decodeErr := decodeSecret(secret)
+    key, decodeErr := decodeSecret(secret, resolved.MinimumSecretBytes)
     if nil != decodeErr {
         return "", decodeErr
     }
@@ -250,7 +267,7 @@ func hotpCode(key []byte, counter uint64, digits int) string {
     return fmt.Sprintf("%0*d", digits, truncated%modulo)
 }
 
-func decodeSecret(secret string) ([]byte, error) {
+func decodeSecret(secret string, minimumSecretBytes int) ([]byte, error) {
     normalized := strings.ToUpper(strings.NewReplacer(" ", "", "-", "", "=", "").Replace(secret))
     if "" == normalized {
         return nil, exception.NewError("totp secret is empty", nil, nil)
@@ -259,6 +276,14 @@ func decodeSecret(secret string) ([]byte, error) {
     key, decodeErr := base32NoPadding.DecodeString(normalized)
     if nil != decodeErr {
         return nil, exception.NewError("totp secret is not valid base32", nil, decodeErr)
+    }
+
+    if minimumSecretBytes > len(key) {
+        return nil, exception.NewError(
+            "totp secret is shorter than the minimum",
+            exceptioncontract.Context{"field": minimumSecretBytesRule.Name, "bytes": len(key), "minimum": minimumSecretBytes},
+            nil,
+        )
     }
 
     return key, nil

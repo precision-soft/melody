@@ -5,12 +5,14 @@ import (
     "encoding"
     "encoding/json"
     "fmt"
+    "math"
     "reflect"
     "sort"
     "strings"
     "unicode"
     "unicode/utf8"
 
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
 )
 
@@ -85,6 +87,10 @@ func Render(value any, options Options) string {
     reflected, depth, isNil := walk.resolve(reflect.ValueOf(value), 0)
     if true == isNil {
         return ""
+    }
+
+    if true == walk.ownJsonPastDepth(reflected, depth) {
+        return "..."
     }
 
     if text, isText := methodText(reflected); true == isText {
@@ -166,7 +172,7 @@ func methodText(reflected reflect.Value) (string, bool) {
         case encoding.TextMarshaler:
             text, marshalErr := typedValue.MarshalText()
             if nil != marshalErr {
-                panic(marshalErr)
+                exception.Panic(exception.NewError("a value's MarshalText failed", nil, marshalErr))
             }
 
             return string(text), true
@@ -212,7 +218,7 @@ func (instance *Walk) resolve(value reflect.Value, depth int) (reflect.Value, in
 
     encoded, marshalErr := json.Marshal(marshaler)
     if nil != marshalErr {
-        panic(marshalErr)
+        exception.Panic(exception.NewError("a value's MarshalJSON failed", nil, marshalErr))
     }
 
     decoder := json.NewDecoder(bytes.NewReader(encoded))
@@ -220,10 +226,21 @@ func (instance *Walk) resolve(value reflect.Value, depth int) (reflect.Value, in
 
     var decoded any
     if decodeErr := decoder.Decode(&decoded); nil != decodeErr {
-        panic(decodeErr)
+        exception.Panic(exception.NewError("a value's MarshalJSON wrote json that does not decode", nil, decodeErr))
     }
 
     return instance.unwrap(reflect.ValueOf(decoded), depth)
+}
+
+/* ownJsonPastDepth answers whether a value that writes its own json lies past the depth bound, where resolve stops reading, so the value is written as the depth marker rather than raw or by a method its json would have overridden */
+func (instance *Walk) ownJsonPastDepth(reflected reflect.Value, depth int) bool {
+    if instance.options.MaxDepth > depth {
+        return false
+    }
+
+    _, isMarshaler := jsonMarshaler(reflected)
+
+    return isMarshaler
 }
 
 /* hasOwnForm answers whether a value writes itself, so the walk stops following a pointer at it */
@@ -294,6 +311,12 @@ func (instance *Walk) entry(indent string, key string, value reflect.Value, dept
         return
     }
 
+    if true == instance.ownJsonPastDepth(reflected, depth) {
+        instance.lines = append(instance.lines, labelled(label, "..."))
+
+        return
+    }
+
     if text, isText := methodText(reflected); true == isText {
         instance.lines = append(instance.lines, labelled(label, instance.spend(text)))
 
@@ -339,7 +362,29 @@ func (instance *Walk) entries(indent string, reflected reflect.Value, depth int)
         value   reflect.Value
     }
 
-    mapEntries := make([]mapEntry, 0, reflected.Len())
+    /* two keys of one text, 1 and "1" in a map[any]any, keep one order: their types' */
+    sortEntries := func(mapEntries []mapEntry) {
+        sort.SliceStable(mapEntries, func(left int, right int) bool {
+            if mapEntries[left].key != mapEntries[right].key {
+                return mapEntries[left].key < mapEntries[right].key
+            }
+
+            return mapEntries[left].keyType < mapEntries[right].keyType
+        })
+    }
+
+    /* no more entries than the members and lines left can be written, so only the first of them in key order are kept while the map is read */
+    linesLeft := instance.options.MaxLines - len(instance.lines)
+    if math.MaxInt > linesLeft {
+        linesLeft = linesLeft + 1
+    }
+
+    writable := min(instance.remainingMembers, linesLeft)
+    if 0 >= writable {
+        return
+    }
+
+    mapEntries := make([]mapEntry, 0, min(reflected.Len(), writable))
     iterator := reflected.MapRange()
     for true == iterator.Next() {
         key := iterator.Key()
@@ -348,15 +393,14 @@ func (instance *Walk) entries(indent string, reflected reflect.Value, depth int)
         }
 
         mapEntries = append(mapEntries, mapEntry{key: keyText(key), keyType: key.Type().String(), value: iterator.Value()})
-    }
-    /* two keys of one text, 1 and "1" in a map[any]any, keep one order: their types' */
-    sort.SliceStable(mapEntries, func(left int, right int) bool {
-        if mapEntries[left].key != mapEntries[right].key {
-            return mapEntries[left].key < mapEntries[right].key
-        }
 
-        return mapEntries[left].keyType < mapEntries[right].keyType
-    })
+        if len(mapEntries) >= 2*writable && len(mapEntries) > writable {
+            sortEntries(mapEntries)
+            mapEntries = mapEntries[:writable]
+        }
+    }
+
+    sortEntries(mapEntries)
 
     for _, mapEntry := range mapEntries {
         instance.entry(indent, mapEntry.key, mapEntry.value, depth)
@@ -376,6 +420,12 @@ func (instance *Walk) item(indent string, value reflect.Value, depth int) {
     reflected, depth, isNil := instance.resolve(value, depth)
     if true == isNil {
         instance.lines = append(instance.lines, indent+"-")
+
+        return
+    }
+
+    if true == instance.ownJsonPastDepth(reflected, depth) {
+        instance.lines = append(instance.lines, indent+"- ...")
 
         return
     }

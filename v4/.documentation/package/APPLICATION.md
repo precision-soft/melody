@@ -81,7 +81,7 @@ The order is decided when the pipeline is built, not at registration:
 
 A middleware that answers a request itself, without calling `next`, short-circuits everything ordered inside it — the framework's own static middleware serves a matching file and returns without calling the rest of the chain. It is registered at a priority below the default, which keeps it outermost, so a request for a file that exists is answered before anything registered through the registrar observes it. `debug:middleware` describes and — under `--build` — builds a report of its own rather than reading that record. See [HTTP](HTTP.md) for the full ordering contract and for what a `before`/`after` edge does to the build when it names a definition that is not there.
 
-In a filesystem build, `New` refuses an explicitly set `MELODY_PUBLIC_DIRECTORY` that is not an existing directory, in every process role, resolved against the project directory as the static file server resolves it, a blank value reading as `public`; the default `public` may be absent, for an application that serves no asset. An embedded build is checked by [`static.NewFileServer`](../../http/static/file_server.go) against the embedded filesystem instead.
+In a filesystem build, `New` refuses an explicitly set `MELODY_PUBLIC_DIRECTORY` that is not an existing directory when the process runs in http mode (a cli process serves no file), resolved against the project directory as the static file server resolves it, a blank value reading as `public`; the default `public` may be absent, for an application that serves no asset. An embedded build is checked by [`static.NewFileServer`](../../http/static/file_server.go) against the embedded filesystem instead.
 
 The boot creates the logs directory at `MELODY_LOG_DIRECTORY_MODE`, `0750` by default, and the cache directory at `MELODY_CACHE_DIRECTORY_MODE`, `0750` by default; the container's journal file is created at `MELODY_LOG_FILE_MODE`, `0640` by default, every missing directory of `MELODY_LOG_PATH` at the directory mode, by the writer itself on the first open and on every reopen after a rotation. An existing file or directory keeps its mode (see [Journal modes](CONFIG.md#journal-modes)).
 
@@ -413,6 +413,7 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 - [`MiddlewareNameStatic`](../../application/http_middleware.go)
 - [`MiddlewarePriorityStatic`](../../application/http_middleware.go)
 - [`MiddlewarePriorityDefault`](../../application/http_middleware.go)
+- [`CliSuggestCommandName`](../../application/application_cli.go) (`cli:suggest`) — the command the envelope of an unknown command's suggestions names
 - [`ServiceProcessRole`](../../application/service_resolver.go) — resolves to the process role string, so a service can gate background work without reaching back to the application instance
     - [`ProcessRoleMustFromRuntime(runtimeInstance)`](../../application/service_resolver.go)
     - [`ProcessRoleMustFromResolver(ctx, resolver)`](../../application/service_resolver.go)

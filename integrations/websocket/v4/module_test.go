@@ -357,3 +357,9 @@ func assertRefusalNamesField(t *testing.T, field string, register func()) {
 
     register()
 }
+
+func TestModule_NameIsTheExportedModuleName(t *testing.T) {
+    if "websocket" != ModuleName || ModuleName != (&Module{}).Name() {
+        t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}

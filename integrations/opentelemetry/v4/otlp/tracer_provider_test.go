@@ -5,11 +5,17 @@ import (
     "errors"
     "fmt"
     "math"
+    "net"
+    "net/http"
+    "net/http/httptest"
     "strings"
+    "sync"
     "testing"
     "time"
 
     "go.opentelemetry.io/otel/trace"
+    "google.golang.org/grpc"
+    "google.golang.org/grpc/metadata"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
@@ -169,5 +175,123 @@ func TestNewTracerProvider_RefusesANilRuntimeAndADoneContextBeforeTheDial(t *tes
     doneRuntime := runtime.NewRun(doneContext, container.NewContainer(container.ContainerConfig{}).NewScope())
     if _, doneErr := NewTracerProvider(doneRuntime, "collector:4317", Config{}); nil == doneErr || false == strings.Contains(doneErr.Error(), "before the otlp exporter is dialled") {
         t.Fatalf("expected a done runtime context to be refused before the dial, got %v", doneErr)
+    }
+}
+
+func TestNewTracerProvider_RefusesAnEndpointWithAScheme(t *testing.T) {
+    for _, endpoint := range []string{"http://collector:4318", "https://collector:4317"} {
+        provider, providerErr := NewTracerProvider(tracerTestRuntime(), endpoint, Config{Protocol: ProtocolHttp})
+        if nil != provider || nil == providerErr || false == strings.Contains(providerErr.Error(), "without a scheme") {
+            t.Fatalf("%s: expected the scheme refused, got %v", endpoint, providerErr)
+        }
+    }
+}
+
+func TestNewTracerProvider_RefusesAnEndpointTheUrlParseRefuses(t *testing.T) {
+    for _, protocol := range []string{ProtocolGrpc, ProtocolHttp} {
+        for _, endpoint := range []string{"collector:43a7", "collector:4317/%zz"} {
+            provider, providerErr := NewTracerProvider(tracerTestRuntime(), endpoint, Config{Protocol: protocol, Insecure: true})
+            if nil != provider || nil == providerErr || false == strings.Contains(providerErr.Error(), "does not parse") {
+                t.Fatalf("%s %s: expected the endpoint refused, got %v", protocol, endpoint, providerErr)
+            }
+        }
+    }
+}
+
+func exportOneSpan(t *testing.T, endpoint string, config Config) {
+    t.Helper()
+
+    provider, providerErr := NewTracerProvider(tracerTestRuntime(), endpoint, config)
+    if nil != providerErr {
+        t.Fatalf("build: %v", providerErr)
+    }
+
+    _, span := provider.Tracer("test").Start(context.Background(), "span")
+    span.End()
+
+    flushContext, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+    defer cancel()
+
+    _ = provider.ForceFlush(flushContext)
+    _ = provider.Shutdown(flushContext)
+}
+
+func TestNewTracerProvider_TheTransportAndTheHeadersComeFromConfigWhateverTheEnvironmentSays(t *testing.T) {
+    var mutex sync.Mutex
+    received := make([]http.Header, 0)
+
+    collector := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        mutex.Lock()
+        received = append(received, request.Header.Clone())
+        mutex.Unlock()
+    }))
+    defer collector.Close()
+
+    endpoint := strings.TrimPrefix(collector.URL, "http://")
+
+    t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+    t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=leaked")
+
+    exportOneSpan(t, endpoint, Config{Protocol: ProtocolHttp})
+
+    mutex.Lock()
+    clearExports := len(received)
+    mutex.Unlock()
+
+    if 0 != clearExports {
+        t.Fatalf("expected no export in clear while Config.Insecure is unset, got %d", clearExports)
+    }
+
+    exportOneSpan(t, endpoint, Config{Protocol: ProtocolHttp, Insecure: true})
+
+    mutex.Lock()
+    defer mutex.Unlock()
+
+    if 0 == len(received) || "" != received[0].Get("Authorization") {
+        t.Fatalf("expected the export without the environment's header, got %v", received)
+    }
+}
+
+func TestNewTracerProvider_TheGrpcTransportAndHeadersComeFromConfigWhateverTheEnvironmentSays(t *testing.T) {
+    var mutex sync.Mutex
+    received := make([]metadata.MD, 0)
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+
+    collector := grpc.NewServer(grpc.UnknownServiceHandler(func(server any, stream grpc.ServerStream) error {
+        incoming, _ := metadata.FromIncomingContext(stream.Context())
+
+        mutex.Lock()
+        received = append(received, incoming)
+        mutex.Unlock()
+
+        return nil
+    }))
+    go func() { _ = collector.Serve(listener) }()
+    defer collector.Stop()
+
+    t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+    t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=leaked")
+
+    exportOneSpan(t, listener.Addr().String(), Config{Protocol: ProtocolGrpc})
+
+    mutex.Lock()
+    clearExports := len(received)
+    mutex.Unlock()
+
+    if 0 != clearExports {
+        t.Fatalf("expected no export in clear while Config.Insecure is unset, got %d", clearExports)
+    }
+
+    exportOneSpan(t, listener.Addr().String(), Config{Protocol: ProtocolGrpc, Insecure: true})
+
+    mutex.Lock()
+    defer mutex.Unlock()
+
+    if 0 == len(received) || 0 != len(received[0].Get("authorization")) {
+        t.Fatalf("expected the plaintext export without the environment's header, got %v", received)
     }
 }

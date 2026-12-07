@@ -34,8 +34,11 @@ type GenerateCommand struct {
     config  GenerateConfig
 }
 
+/* GenerateCommandName is the name the command registers under */
+const GenerateCommandName = "melody:wiring:generate"
+
 func (instance *GenerateCommand) Name() string {
-    return "melody:wiring:generate"
+    return GenerateCommandName
 }
 
 func (instance *GenerateCommand) Description() string {

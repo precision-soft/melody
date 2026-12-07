@@ -266,9 +266,9 @@ func (instance *ReopenableFileWriter) watchReopenSignals() {
             reopenErr := instance.Reopen()
             if nil != reopenErr {
                 if true == errors.Is(reopenErr, ErrRotatedDescriptorNotClosed) {
-                    fmt.Fprintf(os.Stderr, "melody: the log journal rotated, and the descriptor it replaced could not be closed: %v\n", reopenErr)
+                    _, _ = fmt.Fprintf(instance.errorOutput, "melody: the log journal rotated, and the descriptor it replaced could not be closed: %v\n", reopenErr)
                 } else {
-                    fmt.Fprintf(os.Stderr, "melody: the log journal could not be reopened after a rotation signal: %v\n", reopenErr)
+                    _, _ = fmt.Fprintf(instance.errorOutput, "melody: the log journal could not be reopened after a rotation signal: %v\n", reopenErr)
                 }
             }
         }

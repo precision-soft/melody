@@ -121,6 +121,13 @@ func copyAnyValueAtDepth(value any, depth int, visited map[visitedKey]any) any {
             visited[key] = copiedSlice.Interface()
         }
 
+        /* a slice whose elements hold no reference, a []byte among them, is copied in one move */
+        if false == typeHoldsReference(reflectedValue.Type().Elem()) {
+            reflect.Copy(copiedSlice, reflectedValue)
+
+            return copiedSlice.Interface()
+        }
+
         for index := 0; index < reflectedValue.Len(); index++ {
             copiedElement := copyAnyValueAtDepth(reflectedValue.Index(index).Interface(), depth+1, visited)
             if nil == copiedElement {
@@ -163,4 +170,24 @@ func copyAnyValueAtDepth(value any, depth int, visited map[visitedKey]any) any {
 
     /* every other kind is returned as-is: the copy descends into maps and slices only */
     return value
+}
+
+/* typeHoldsReference answers whether a value of the type can reach memory a copy would share: a scalar, a string and an array or a struct of them cannot */
+func typeHoldsReference(valueType reflect.Type) bool {
+    switch valueType.Kind() {
+    case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr, reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.String:
+        return false
+    case reflect.Array:
+        return typeHoldsReference(valueType.Elem())
+    case reflect.Struct:
+        for fieldIndex := 0; fieldIndex < valueType.NumField(); fieldIndex = fieldIndex + 1 {
+            if true == typeHoldsReference(valueType.Field(fieldIndex).Type) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    return true
 }

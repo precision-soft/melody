@@ -93,3 +93,17 @@ func TestAnswersUnavailable_ReturnsOnAMarkedCyclicChain(t *testing.T) {
         }
     })
 }
+
+type typedNilInfrastructureCause struct{}
+
+func (instance *typedNilInfrastructureCause) Error() string {
+    return "typed nil"
+}
+
+func TestMarkInfrastructureFailure_ATypedNilErrorStaysNil(t *testing.T) {
+    var typedNil *typedNilInfrastructureCause
+
+    if marked := MarkInfrastructureFailure(typedNil); nil != marked {
+        t.Fatalf("expected a typed nil left unmarked, got %#v", marked)
+    }
+}

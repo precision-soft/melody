@@ -11,22 +11,22 @@ type RouteOptions struct {
     /* Name is the route's name for the url generator and the manifest; "" leaves the route unnamed. */
     Name string
 
-    /* Methods are the http methods the route answers; nil or empty answers every method. */
+    /* Methods are the http methods the route answers; nil or empty answers every method, a value that is not one method token is refused at registration. */
     Methods []string
 
     /* Host is the host the route is bound to; "" binds it to every host. */
     Host string
 
-    /* Schemes are the schemes the route answers; nil or empty answers every scheme. */
+    /* Schemes are the schemes the route answers; nil or empty answers both, a value other than http or https is refused at registration. */
     Schemes []string
 
-    /* Requirements are the regular expressions a parameter must match whole, keyed by parameter name; an empty key or an empty pattern is skipped, an invalid pattern refused at registration. */
+    /* Requirements are the regular expressions a parameter must match whole, keyed by parameter name; an empty key, an empty or invalid pattern and a name the pattern does not carry are refused at registration. */
     Requirements map[string]string
 
     /* Defaults are the parameter values a generated url takes when the caller gives none. */
     Defaults map[string]string
 
-    /* Locales is the whitelist the _locale parameter is checked against; nil or empty admits every locale. */
+    /* Locales is the whitelist the _locale parameter is checked against; required when the pattern carries _locale, refused when neither the pattern nor the defaults supply it. */
     Locales []string
 
     /* Priority decides among routes that all match a request, the higher first; equal priorities keep registration order. */

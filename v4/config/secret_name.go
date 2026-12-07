@@ -21,6 +21,8 @@ func DefaultSecretNamePatterns() []string {
         "*PASSWORD*",
         "*PASSWORDS*",
         "*PASSWD*",
+        "*PASS*",
+        "*PWD*",
         "*PASSPHRASE*",
         "*TOKEN*",
         "*TOKENS*",
@@ -29,6 +31,7 @@ func DefaultSecretNamePatterns() []string {
         "*_KEY",
         "*APIKEY*",
         "*PRIVATE_KEY*",
+        "*PRIVATEKEY*",
         "*_DSN",
         "*DATABASE_URL*",
     }

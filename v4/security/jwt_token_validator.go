@@ -18,9 +18,10 @@ import (
 )
 
 const (
-    jwtDefaultSubject = "sub"
-    jwtDefaultRoles   = "roles"
-    jwtMaxNumericDate = 253402300799
+    jwtDefaultSubject      = "sub"
+    jwtDefaultRoles        = "roles"
+    jwtDefaultAcceptedType = "JWT"
+    jwtMaxNumericDate      = 253402300799
 )
 
 /* jwtRegisteredClaimsOtherThanTheSubject are the RFC 7519 registered claim names a subject may not travel under */
@@ -129,7 +130,24 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
         exception.Panic(exception.FromError(clockErr))
     }
 
+    acceptedTypes := []string{jwtDefaultAcceptedType}
+    if 0 < len(config.AcceptedTypes) {
+        acceptedTypes = make([]string, 0, len(config.AcceptedTypes))
+        for index, acceptedType := range config.AcceptedTypes {
+            if "" == strings.TrimSpace(acceptedType) || acceptedType != strings.TrimSpace(acceptedType) {
+                exception.Panic(exception.NewError(
+                    "jwt accepted type is blank or carries surrounding whitespace",
+                    exceptioncontract.Context{"field": "JwtConfig.AcceptedTypes", "index": index},
+                    nil,
+                ))
+            }
+
+            acceptedTypes = append(acceptedTypes, acceptedType)
+        }
+    }
+
     return &JwtTokenValidator{
+        acceptedTypes:           acceptedTypes,
         keySet:                  keySet,
         maxCandidateKeys:        maxCandidateKeys.Value,
         clock:                   clockInstance,
@@ -168,16 +186,20 @@ type JwtConfig struct {
     RevocationEpochSkew bound.Duration
 
     /* Leeway widens the exp, nbf and iat checks by this much, and the future checks of nbf and iat tolerate one second more, the resolution of a whole-second claim: 5s when left out, bound.Of(time.Duration(0)) for strict, at most 5m, since a wider skew is a misconfigured clock rather than drift, unlimited refused. Neither the revocation boundary nor, under a RevocationEpochStore, the future check of iat is widened by it, since a token an ahead issuer stamped before a revocation would outlive it; RevocationEpochSkew decides those. */
-    Leeway               bound.Duration
-    AllowWithoutExpiry   bool
+    Leeway             bound.Duration
+    AllowWithoutExpiry bool
 
     /* AllowFutureIssuedAt accepts a token whose iat is ahead of the clock by more than the leeway; left out, such a token is refused. Refused beside a RevocationEpochStore. */
-    AllowFutureIssuedAt  bool
-    Issuer               string
-    Audience             string
+    AllowFutureIssuedAt bool
+    Issuer              string
+    Audience            string
+
+    /* AcceptedTypes lists the typ header values accepted beside an absent typ, compared case-insensitively: JWT when left out; add at+jwt for RFC 9068 access tokens; a blank value or one with surrounding whitespace is refused. */
+    AcceptedTypes []string
 }
 
 type JwtTokenValidator struct {
+    acceptedTypes           []string
     keySet                  securitycontract.JwtKeySet
     maxCandidateKeys        int
     clock                   clockcontract.Clock
@@ -193,6 +215,16 @@ type JwtTokenValidator struct {
     audience                string
     issuer                  string
     epochStore              securitycontract.RevocationEpochStore
+}
+
+func (instance *JwtTokenValidator) acceptsType(headerType string) bool {
+    for _, acceptedType := range instance.acceptedTypes {
+        if true == strings.EqualFold(acceptedType, headerType) {
+            return true
+        }
+    }
+
+    return false
 }
 
 func (instance *JwtTokenValidator) Validate(
@@ -232,8 +264,8 @@ func (instance *JwtTokenValidator) Validate(
         )
     }
 
-    /* domain separation from melody's other HS256 credentials: an absent or "JWT" typ is accepted, any other refused */
-    if "" != header.Type && false == strings.EqualFold("JWT", header.Type) {
+    /* domain separation from melody's other HS256 credentials and from the issuer's other token kinds */
+    if "" != header.Type && false == instance.acceptsType(header.Type) {
         return securitycontract.Claims{}, exception.NewError(
             "jwt type is not accepted",
             map[string]any{"type": internal.BoundDiagnosticText(header.Type)},

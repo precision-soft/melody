@@ -22,7 +22,7 @@ func NewUrlGenerator(routeRegistry httpcontract.RouteRegistry, generatorConfig U
         exception.Panic(
             exception.NewError(
                 "the public url is refused",
-                exceptioncontract.Context{"field": "UrlGeneratorConfig.PublicUrl", "key": config.HttpPublicUrlKey, "value": generatorConfig.PublicUrl, "reason": publicUrlRefusal},
+                exceptioncontract.Context{"field": "UrlGeneratorConfig.PublicUrl", "key": config.HttpPublicUrlKey, "value": internal.RedactUrlUserInfoForDiagnostics(generatorConfig.PublicUrl), "reason": publicUrlRefusal},
                 nil,
             ),
         )

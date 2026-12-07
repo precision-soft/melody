@@ -8,7 +8,7 @@ type GroupConfig struct {
     /* NamePrefix is written before every named route's name; an unnamed route stays unnamed. */
     NamePrefix string
 
-    /* Requirements are added to every route that does not name the key itself; the map is copied. */
+    /* Requirements are added to every route that carries the parameter and does not name the key itself; the map is copied. */
     Requirements map[string]string
 
     /* Defaults are added to every route that does not name the key itself; the map is copied. */

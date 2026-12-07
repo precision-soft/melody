@@ -104,6 +104,11 @@ func runOutboxCheck(dsn string) {
     defer database.Close()
 
     codec := &e2eCodec{}
+    /* the table an earlier build created keeps its claim index, which EnsureSchema refuses on other columns */
+    if _, dropErr := database.ExecContext(ctx, "DROP TABLE IF EXISTS "+outboxTable); nil != dropErr {
+        fail("v4 outbox: drop the table: %v", dropErr)
+    }
+
     store := outbox.NewStore(database, codec, outbox.StoreConfig{TableName: outboxTable})
     if schemaErr := store.EnsureSchema(runtimeInstance); nil != schemaErr {
         fail("v4 outbox: ensure schema: %v", schemaErr)

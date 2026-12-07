@@ -506,37 +506,53 @@ func TestRouter_AddRoute_ServesATrailingOptionalReachedThroughTheRoot(t *testing
     }
 }
 
-func TestRouter_Match_NeverAdvertisesAnEmptyAllowedMethod(t *testing.T) {
+func TestRouter_Handle_RefusesAMethodOrASchemeNoRequestCarries(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        options RouteOptions
+        message string
+    }{
+        "empty method":       {options: RouteOptions{Methods: []string{""}}, message: "route method must be one http method token"},
+        "two methods in one": {options: RouteOptions{Methods: []string{"GET, POST"}}, message: "route method must be one http method token"},
+        "empty scheme":       {options: RouteOptions{Schemes: []string{""}}, message: "route scheme must be http or https"},
+        "foreign scheme":     {options: RouteOptions{Schemes: []string{"ftp"}}, message: "route scheme must be http or https"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            testhelper.AssertPanicsWithError(t, func() {
+                NewRouter().Handle("/items", routeRegistryTestHandler(), testCase.options)
+            }, testCase.message)
+        })
+    }
+
+    NewRouter().Handle("/items", routeRegistryTestHandler(), RouteOptions{Methods: []string{" get ", "PROPFIND"}, Schemes: []string{"HTTPS", "http"}})
+}
+
+func TestRouter_Handle_RefusesACatchAllBeforeTheLastSegment(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        NewRouter().Handle("/files/*path.../edit", routeRegistryTestHandler(), RouteOptions{})
+    }, "catch-all route parameter must be the last pattern segment")
+
     router := NewRouter()
+    router.Handle("/files/*name/edit", routeRegistryTestHandler(), RouteOptions{})
+    router.Handle("/files/*path...", routeRegistryTestHandler(), RouteOptions{})
+}
 
-    router.Handle(
-        "/empty-method",
-        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-            return TextResponse(200, "never"), nil
-        },
-        RouteOptions{Methods: []string{""}},
-    )
-
-    matchResult, matched := router.Match(nethttp.MethodGet, "/empty-method", "", "")
-    if true == matched {
-        t.Fatalf("expected a route declared with an empty method to stay unreachable")
+func TestRouter_Handle_RefusesAnUnusableRequirement(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        requirements map[string]string
+        message      string
+    }{
+        "empty name":        {requirements: map[string]string{"": "[0-9]+"}, message: "route requirement parameter name may not be empty"},
+        "empty pattern":     {requirements: map[string]string{"id": ""}, message: "route requirement pattern may not be empty"},
+        "no such parameter": {requirements: map[string]string{"slug": "[a-z]+"}, message: "route requirement names a parameter the pattern does not carry"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            testhelper.AssertPanicsWithError(t, func() {
+                NewRouter().Handle("/items/:id", routeRegistryTestHandler(), RouteOptions{Requirements: testCase.requirements})
+            }, testCase.message)
+        })
     }
 
-    advertised, carried := matchResult.RouteAttributes[RouteAttributeMethods]
-    if false == carried {
-        return
-    }
-
-    methodList, ok := advertised.([]string)
-    if false == ok {
-        t.Fatalf("expected the advertised methods to be a string list, got %T", advertised)
-    }
-
-    for _, methodName := range methodList {
-        if "" == methodName {
-            t.Fatalf("expected no empty method token among the advertised methods, got %q", methodList)
-        }
-    }
+    NewRouter().Handle("/items/:id/*rest...", routeRegistryTestHandler(), RouteOptions{Requirements: map[string]string{"id": "[0-9]+", "rest": ".*"}})
 }
 
 func TestRouter_AllowHeaderRespectsMethodPolicy(t *testing.T) {
@@ -861,10 +877,6 @@ func TestRouterMatch_TheAsteriskFormIsNotPathRouted(t *testing.T) {
     handler, parameters, _ := router.match(nethttp.MethodOptions, "*", "", "https")
     if nil != handler {
         t.Fatalf("expected the asterisk-form target not to be offered to a parameter route, bound %v", parameters)
-    }
-
-    if 0 != len(router.AllowedMethods("*", "", "https")) {
-        t.Fatalf("expected the asterisk-form target to advertise no routed methods")
     }
 }
 

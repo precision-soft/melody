@@ -110,9 +110,9 @@ func (instance *suspendedScope) scopedMembersRefusal(interfaceType reflect.Type)
     return nil
 }
 
-func (instance *suspendedScope) recordLazyHandle(record lazyHandleRecord) {
+func (instance *suspendedScope) recordLazyHandle(buildRecord func() lazyHandleRecord) {
     if recorder, records := instance.resolver.(lazyHandleRecorder); true == records {
-        recorder.recordLazyHandle(record)
+        recorder.recordLazyHandle(buildRecord)
     }
 }
 

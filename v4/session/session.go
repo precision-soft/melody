@@ -131,6 +131,15 @@ func (instance *Session) markStored() {
     instance.mutex.Unlock()
 }
 
+/* a failed save keeps a reserved place held, so the request's end still frees it; any other id may be stored and is removed by a later rotation */
+func (instance *Session) markSaveFailed() {
+    instance.mutex.Lock()
+    if false == instance.placeReserved {
+        instance.minted = false
+    }
+    instance.mutex.Unlock()
+}
+
 func (instance *Session) accountOf() string {
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()

@@ -31,7 +31,7 @@ const (
     exampleReadinessRoute = "/routes/"
 )
 
-/* exampleMajor names one major's .example application: where it lives in the tree and which port the harness serves its copy on. The ports are distinct so all three can run at once, and none of them is 8080 (the dev-supervised v3 example) or 18080 (stack-v3.sh's signal-shutdown check). */
+/* exampleMajor names one major's .example application: where it lives in the tree and which port the harness serves its copy on. The ports are distinct so all four can run at once, and none of them is 8080 (the dev-supervised v3 example) or 18080 (stack-v3.sh's signal-shutdown check). */
 type exampleMajor struct {
     number            int
     label             string
@@ -128,7 +128,7 @@ func examplePostgresDsn(major exampleMajor, postgresDsn string) string {
     return remainder[:separatorIndex+1] + exampleMysqlDatabase(major) + parameters
 }
 
-/* exampleMajorList resolves the majors to exercise from MELODY_E2E_MAJORS, which accepts space or comma separated major numbers ("1 2 3", "1,3", "v2"). An UNSET variable means all three, so a default run drives every major; an empty value opts out of the per-major sections the same way clearing a backend variable opts out of the sections that backend gates. An unknown entry is a hard error rather than a silent narrowing of coverage. */
+/* exampleMajorList resolves the majors to exercise from MELODY_E2E_MAJORS, which accepts space or comma separated major numbers ("1 2 3", "1,3", "v2"). An UNSET variable means all four, so a default run drives every major; an empty value opts out of the per-major sections the same way clearing a backend variable opts out of the sections that backend gates. An unknown entry is a hard error rather than a silent narrowing of coverage. */
 func exampleMajorList() []exampleMajor {
     raw, isSet := os.LookupEnv(exampleMajorListVariable)
     if false == isSet {
@@ -149,7 +149,7 @@ func exampleMajorList() []exampleMajor {
 
         major, exists := exampleMajorByNumber(number)
         if false == exists {
-            fail("%s: melody has no major %d — expected one of 1, 2, 3", exampleMajorListVariable, number)
+            fail("%s: melody has no major %d — expected one of 1, 2, 3, 4", exampleMajorListVariable, number)
         }
 
         majors = append(majors, major)

@@ -49,24 +49,19 @@ func insecureCollectorWarningOf(endpoint string, config Config) (applicationcont
     }, true
 }
 
-/* journalInsecureCollector writes the warning in the runtime's journal for a provider built outside the module, honouring the boot warning ignore key of the configuration it finds; a runtime that holds no logger writes nothing */
-func journalInsecureCollector(runtimeInstance containercontract.Runtime, endpoint string, config Config) {
-    warning, warns := insecureCollectorWarningOf(endpoint, config)
-    if false == warns {
-        return
-    }
-
+/* journalBootWarning writes a warning in the runtime's journal for a provider built outside the module, honouring the boot warning ignore key of the configuration it finds; a runtime that holds no logger writes nothing */
+func journalBootWarning(runtimeInstance containercontract.Runtime, warning applicationcontract.BootWarning) {
     logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
     if nil != loggerErr || nil == logger {
         return
     }
 
     configuration, configurationErr := melodyconfig.ConfigFromRuntime(runtimeInstance)
-    if nil == configurationErr && nil != configuration && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), InsecureCollectorBootWarningName) {
+    if nil == configurationErr && nil != configuration && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), warning.Name) {
         return
     }
 
-    journalContext := loggingcontract.Context{applicationcontract.BootWarningContextKey: InsecureCollectorBootWarningName}
+    journalContext := loggingcontract.Context{applicationcontract.BootWarningContextKey: warning.Name}
     for key, value := range warning.Context {
         journalContext[key] = value
     }

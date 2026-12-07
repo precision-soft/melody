@@ -16,6 +16,7 @@ var (
     ErrDestinationEscape                  = errors.New("cron: path escapes the allowed directory")
     ErrEntryEmptyUser                     = errors.New("cron: entry has empty user")
     ErrLogsDirectoryNotWritable           = errors.New("cron: the logs directory cannot be written by an entry's user")
+    ErrLogDirectoryReplaced               = errors.New("cron: a log directory component is a link or not a directory, which the generator never follows")
     ErrEntryEmptyCommand                  = errors.New("cron: entry has no command to run")
     ErrForbiddenCharacter                 = errors.New("cron: token contains forbidden character")
     ErrFieldContainsWhitespace            = errors.New("cron: field contains whitespace")

@@ -32,6 +32,8 @@ new section turns on one: Authorization, X-Switch-User, X-Melody-Internal-Auth, 
 type liveExampleClient struct {
     baseUrl string
     client  *http.Client
+    /* the password the client signed in with, which the fourth major's enrollment door asks for again */
+    password string
 }
 
 func newLiveExampleClient(baseUrl string) *liveExampleClient {
@@ -57,8 +59,9 @@ func newSignedInLiveExampleClient(target supervisedExample, username string, pas
     signInExampleHttp(client, target, "", username, password)
 
     return &liveExampleClient{
-        baseUrl: strings.TrimRight(baseUrl, "/"),
-        client:  client,
+        baseUrl:  strings.TrimRight(baseUrl, "/"),
+        client:   client,
+        password: password,
     }
 }
 

@@ -40,6 +40,12 @@
                     <p class="mb-2"><span class="badge text-bg-secondary" id="stateBadge">Unknown</span></p>
                     <p class="mb-3 text-muted small" id="stateText"></p>
 
+                    <div class="mb-3">
+                        <label class="form-label" for="currentPassword">Your password</label>
+                        <input autocomplete="current-password" class="form-control" id="currentPassword" type="password"/>
+                        <div class="invalid-feedback d-block d-none" id="currentPasswordError"></div>
+                    </div>
+
                     <div class="d-none mb-3" id="currentFactorGroup">
                         <label class="form-label" for="currentCode">Code from your current authenticator</label>
                         <input autocomplete="one-time-code" class="form-control" id="currentCode" inputmode="numeric" maxlength="8" placeholder="123456" type="text"/>
@@ -205,6 +211,15 @@
 
         enrollButton.on('click', async () => {
             showError(currentFactorError, '');
+            showError($('#currentPasswordError'), '');
+            const currentPassword = $('#currentPassword');
+            const password = String(currentPassword.val() ?? '');
+            if ('' === password) {
+                showError($('#currentPasswordError'), 'Enter your password.');
+                currentPassword.trigger('focus');
+                return;
+            }
+
             const headers = {};
             if (true === enrolled) {
                 const recovery = String(currentRecovery.val() ?? '').trim();
@@ -222,9 +237,10 @@
 
             enrollButton.prop('disabled', true);
             try {
-                const payload = (await example.http.requestJson('POST', example.routing.route('example.twofactor.enroll'), {}, headers)).payload ?? {};
+                const payload = (await example.http.requestJson('POST', example.routing.route('example.twofactor.enroll'), {currentPassword: password}, headers)).payload ?? {};
                 currentCode.val('');
                 currentRecovery.val('');
+                currentPassword.val('');
                 pendingId = String(payload.pendingId ?? '');
                 scanStep.removeClass('d-none');
                 confirmStep.removeClass('d-none');
@@ -248,6 +264,9 @@
                 const serverMessage = String(err?.serverMessage ?? '');
                 if (401 === statusCode && 'unauthorized' === serverMessage) {
                     toLogin();
+                } else if (401 === statusCode && 'the current password is required' === serverMessage) {
+                    showError($('#currentPasswordError'), 'That password was not accepted.');
+                    $('#currentPassword').val('').trigger('focus');
                 } else if (401 === statusCode && 'second factor required' === serverMessage) {
                     renderState({enrolled: true, pending: false});
                     showError(currentFactorError, 'A factor is active on this account: enter a code from it, or a recovery code.');

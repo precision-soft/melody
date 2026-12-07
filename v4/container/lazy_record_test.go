@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "reflect"
     goruntime "runtime"
     "strings"
     "testing"
@@ -379,4 +380,38 @@ func TestVerifyLazyNames_ATypedNilContainerRecordsNothing(t *testing.T) {
     }()
 
     Lazy[*lazyRecordProbe](nilContainer, "app.absent")
+}
+
+func TestRecordLazyHandle_TheRecordIsBuiltOnlyWhenTheRecorderKeepsIt(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{}).(*container)
+    MustRegister[*lazyRecordProbe](serviceContainer, "app.lazy.recorded", func(resolver containercontract.Resolver) (*lazyRecordProbe, error) {
+        return &lazyRecordProbe{}, nil
+    }, RegisterOptions{})
+
+    builtCount := 0
+    buildRecord := func() lazyHandleRecord {
+        builtCount = builtCount + 1
+
+        return lazyHandleRecord{serviceName: "app.lazy.recorded", handleType: reflect.TypeOf((*lazyRecordProbe)(nil))}
+    }
+
+    serviceContainer.recordLazyHandle(buildRecord)
+    if 1 != builtCount {
+        t.Fatalf("expected the record built while the container records, built %d", builtCount)
+    }
+
+    scopeView := newScopeResolverContext(serviceContainer, serviceContainer.NewScope().(*scope))
+    scopeView.recordLazyHandle(buildRecord)
+    if 1 != builtCount {
+        t.Fatalf("expected a view over a scope not to build the record, built %d", builtCount)
+    }
+
+    if verifyErr := serviceContainer.VerifyLazyNames(); nil != verifyErr {
+        t.Fatalf("unexpected verify error: %v", verifyErr)
+    }
+
+    serviceContainer.recordLazyHandle(buildRecord)
+    if 1 != builtCount {
+        t.Fatalf("expected a verified container not to build the record, built %d", builtCount)
+    }
 }

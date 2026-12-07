@@ -720,7 +720,7 @@ func closeCreatedScopeInstances(
             return
         }
 
-        closeErr := closeServiceValueWithin(closeContext, contextCloseable)
+        closeErr := closeServiceValueWithin(closeContext, contextCloseable, bound.Resolved[int]{Unlimited: true})
         if nil != closeErr {
             failureLine := errorText(closeErr)
             failures[nodeKey] = failureLine
