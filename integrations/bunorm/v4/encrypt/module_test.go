@@ -54,6 +54,10 @@ type moduleRegistrar struct {
     containercontract.Container
 }
 
+func (instance moduleRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
+}
+
 func (instance moduleRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
     instance.MustRegister(serviceName, provider, options)
 }
@@ -497,8 +501,8 @@ func TestModule_RegisterCliCommandsDoesNotInvokeDatabaseFactory(t *testing.T) {
         t.Fatalf("expected the melody:encrypt:database command from the factory, got %+v", commands)
     }
 
-    _ = runEncryptCommand(t, commands[0], []string{commands[0].Name()})
-    _ = runEncryptCommand(t, commands[0], []string{commands[0].Name()})
+    _ = runEncryptCommand(t, commands[0], []string{commands[0].Name(), "--table=accounts", "--column=email"})
+    _ = runEncryptCommand(t, commands[0], []string{commands[0].Name(), "--table=accounts", "--column=email"})
 
     if 1 != factoryCalls {
         t.Fatalf("expected exactly one factory evaluation across two command runs, got %d", factoryCalls)
@@ -533,7 +537,7 @@ func TestModule_RegisterCliCommandsBuildsPerContextFromFactory(t *testing.T) {
         t.Fatalf("expected the per-context command from the factory, got %+v", commands)
     }
 
-    _ = runEncryptCommand(t, commands[0], []string{commands[0].Name()})
+    _ = runEncryptCommand(t, commands[0], []string{commands[0].Name(), "--table=accounts", "--column=email"})
 
     if 1 != factoryCalls {
         t.Fatalf("expected the per-context factory to be evaluated at the first command run, got %d calls", factoryCalls)
@@ -601,7 +605,7 @@ func TestModule_CommandRunSurfacesDatabaseFactoryError(t *testing.T) {
         t.Fatalf("expected the command to register despite the failing factory, got %d commands", len(commands))
     }
 
-    runErr := runEncryptCommand(t, commands[0], []string{commands[0].Name()})
+    runErr := runEncryptCommand(t, commands[0], []string{commands[0].Name(), "--table=accounts", "--column=email"})
 
     if nil == runErr {
         t.Fatalf("expected the factory failure to surface from the command run")
@@ -635,7 +639,7 @@ func TestModule_CommandRunSurfacesContextNameOnFactoryError(t *testing.T) {
         t.Fatalf("expected the per-context command to register despite the failing factory, got %d commands", len(commands))
     }
 
-    runErr := runEncryptCommand(t, commands[0], []string{commands[0].Name()})
+    runErr := runEncryptCommand(t, commands[0], []string{commands[0].Name(), "--table=accounts", "--column=email"})
 
     var exceptionErr *exception.Error
     if false == errors.As(runErr, &exceptionErr) {
@@ -1048,11 +1052,67 @@ func TestModule_RefusesADecoratedFakeCipherOutsideDevelopment(t *testing.T) {
         }
     }()
 
-    NewModule(ModuleConfig{Cipher: &unwrappingCipher{inner: NewFakeCipher()}}).refuseFakeCipherOutsideDevelopment(nil)
+    NewModule(ModuleConfig{Cipher: &unwrappingCipher{inner: NewFakeCipher()}}).refuseFakeCipherOutsideDevelopment("")
 }
 
 func TestModule_NameIsTheExportedModuleName(t *testing.T) {
     if "bunorm.encrypt" != ModuleName || ModuleName != (&Module{}).Name() {
         t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}
+
+type configuredModuleRegistrar struct {
+    moduleRegistrar
+    environment string
+}
+
+func (instance configuredModuleRegistrar) Environment() string {
+    return instance.environment
+}
+
+func TestModule_RegisterServicesRefusesTheFakeCipherOutsideDevelopmentBeforeInstallingIt(t *testing.T) {
+    preserveRegistries(t)
+    replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+
+    func() {
+        defer func() {
+            recovered := recover()
+            if nil == recovered || false == strings.Contains(fmt.Sprint(recovered), "fake cipher") {
+                t.Fatalf("expected the fake refused at RegisterServices, got %v", recovered)
+            }
+        }()
+
+        NewModule(ModuleConfig{Cipher: NewFakeCipher()}).RegisterServices(configuredModuleRegistrar{moduleRegistrar: newModuleRegistrar(), environment: melodyconfig.EnvironmentProduction})
+    }()
+
+    if installed, _ := cipherByName(defaultCipherName); nil != installed {
+        t.Fatalf("expected nothing installed after the refusal, got %T", installed)
+    }
+
+    NewModule(ModuleConfig{Cipher: NewFakeCipher()}).RegisterServices(configuredModuleRegistrar{moduleRegistrar: newModuleRegistrar(), environment: melodyconfig.EnvironmentDevelopment})
+
+    if installed, _ := cipherByName(defaultCipherName); false == isFakeCipher(installed) {
+        t.Fatalf("expected the fake installed in development, got %T", installed)
+    }
+}
+
+func TestModule_ALateFakeCipherRefusalWithdrawsTheCiphersItsRegisterServicesInstalled(t *testing.T) {
+    preserveRegistries(t)
+
+    module := NewModule(ModuleConfig{Cipher: NewFakeCipher()})
+    module.RegisterServices(newModuleRegistrar())
+
+    func() {
+        defer func() {
+            if recovered := recover(); nil == recovered {
+                t.Fatal("expected the fake refused at RegisterCliCommands")
+            }
+        }()
+
+        module.RegisterCliCommands(&fakeKernel{environment: melodyconfig.EnvironmentProduction})
+    }()
+
+    if installed, _ := cipherByName(defaultCipherName); nil != installed {
+        t.Fatalf("expected the recovered refusal to leave no cipher installed, got %T", installed)
     }
 }

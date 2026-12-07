@@ -172,8 +172,6 @@ func (instance *emptyNameEvent) StopPropagation() {}
 
 func (instance *emptyNameEvent) IsPropagationStopped() bool { return false }
 
-func (instance *emptyNameEvent) PriorFailure() error { return nil }
-
 func TestEventDispatcher_Dispatch_PanicsOnEmptyName(t *testing.T) {
     dispatcher, _ := testNewEventDispatcher()
 
@@ -1596,10 +1594,6 @@ func (instance *testPanickingPropagationEvent) IsPropagationStopped() bool {
     panic(instance.panicValue)
 }
 
-func (instance *testPanickingPropagationEvent) PriorFailure() error {
-    return nil
-}
-
 func TestEventDispatcher_DispatchPanic_IsDescribedWithTheEventAndTheStack(t *testing.T) {
     dispatcher, _ := testNewEventDispatcher()
 
@@ -1925,7 +1919,6 @@ func TestEventDispatcher_FailingListenerAfterTheRequiredListenerRan_ReportsItsOw
     }
 }
 
-/* the rounds make the racing interleaving near-certain at least once; the race detector reads the same window */
 func TestEventDispatcher_ConcurrentSubscriberRegistrationStaysAtomic(t *testing.T) {
     for round := 0; 100 > round; round++ {
         dispatcher, clockInstance := testNewEventDispatcher()
@@ -1951,7 +1944,6 @@ func TestEventDispatcher_ConcurrentSubscriberRegistrationStaysAtomic(t *testing.
         var panicMutex sync.Mutex
         var registrations sync.WaitGroup
 
-        /* the gate releases every registration at once: started bare, the first goroutine often finishes before the next begins */
         start := make(chan struct{})
 
         for attempt := 0; 4 > attempt; attempt++ {
@@ -2932,7 +2924,7 @@ func newTagsTestRecorder() *tagsTestRecorder {
 func (instance *tagsTestRecorder) listener(name string, answer error) eventcontract.EventListener {
     return func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
         instance.ran = append(instance.ran, name)
-        instance.priorFailures[name] = eventValue.PriorFailure()
+        instance.priorFailures[name] = PriorFailureOf(runtimeInstance)
 
         return answer
     }
@@ -3156,7 +3148,9 @@ func TestEventDispatcher_PriorFailureIsWhatFailedAheadOfTheListener(t *testing.T
 
     eventValue := NewEvent("e", nil, clockInstance.Now())
 
-    dispatched, _ := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), eventValue)
+    callerRuntime := newEventDispatcherAdapterTestRuntime(t)
+
+    dispatched, _ := dispatcher.Dispatch(callerRuntime, eventValue)
 
     if eventcontract.Event(eventValue) != dispatched {
         t.Fatalf("expected Dispatch to answer the caller's own event, got %T", dispatched)
@@ -3175,8 +3169,8 @@ func TestEventDispatcher_PriorFailureIsWhatFailedAheadOfTheListener(t *testing.T
         t.Fatalf("expected the second tagged listener to read the join, got %v", thirdPrior)
     }
 
-    if nil != eventValue.PriorFailure() {
-        t.Fatalf("expected the caller's event to carry no prior failure")
+    if nil != PriorFailureOf(callerRuntime) {
+        t.Fatalf("expected the caller's runtime to carry no prior failure")
     }
 }
 
@@ -3403,13 +3397,13 @@ func TestEventDispatcher_RegisteredEventsReportsTheDeclarationAndTheTags(t *test
     }
 }
 
-func TestEventDispatcher_AForwardedFailureViewCarriesNoPriorFailureIntoAnotherDispatch(t *testing.T) {
+func TestEventDispatcher_AForwardedEventCarriesNoPriorFailureIntoAnotherDispatch(t *testing.T) {
     first, clockInstance := testNewEventDispatcher()
     second, _ := testNewEventDispatcher()
 
     var readByTheSecond error = errors.New("not read")
     second.AddListener("e", func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-        readByTheSecond = eventValue.PriorFailure()
+        readByTheSecond = PriorFailureOf(runtimeInstance)
 
         return nil
     }, eventcontract.ListenerConfig{})

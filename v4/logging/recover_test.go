@@ -6,6 +6,7 @@ import (
     "errors"
     "fmt"
     "io"
+    nethttp "net/http"
     "os"
     "os/exec"
     "strings"
@@ -615,7 +616,6 @@ func TestLogOnRecoverAndExit_AnAbsentBudgetDoesNotDisarmTheShield(t *testing.T) 
     }
 
     for _, probeMode := range probeModes {
-        /* bounded from out here: the refused form never returns, and would hang the suite until go test times out */
         probeContext, cancelProbe := context.WithTimeout(context.Background(), 20*time.Second)
 
         command := exec.CommandContext(
@@ -627,7 +627,6 @@ func TestLogOnRecoverAndExit_AnAbsentBudgetDoesNotDisarmTheShield(t *testing.T) 
 
         output, runErr := command.CombinedOutput()
 
-        /* the deadline is read before the cancel, which would otherwise be why the context carries an error */
         probeDeadlinePassed := errors.Is(probeContext.Err(), context.DeadlineExceeded)
         cancelProbe()
 
@@ -734,6 +733,28 @@ func TestLogOnRecover_AlreadyLoggedException_RePanicsWithoutASecondRecord(t *tes
         defer LogOnRecover(logger, RecoverOptions{PanicAgain: true})
 
         panic(alreadyLogged)
+    }()
+}
+
+func TestLogOnRecover_PanicAgainHandsTheAbortSentinelOnUnchangedAndUnrecorded(t *testing.T) {
+    logger := &captureLogger{}
+
+    defer func() {
+        recoveredValue := recover()
+
+        if nethttp.ErrAbortHandler != recoveredValue {
+            t.Fatalf("expected net/http's abort sentinel itself, matched by identity, got %#v", recoveredValue)
+        }
+
+        if 0 != logger.calls {
+            t.Fatalf("expected no record for an aborted handler, got %d", logger.calls)
+        }
+    }()
+
+    func() {
+        defer LogOnRecover(logger, RecoverOptions{PanicAgain: true})
+
+        panic(nethttp.ErrAbortHandler)
     }()
 }
 
@@ -1191,7 +1212,6 @@ func TestLogOnRecoverAndExit_AStalledStderrDoesNotHoldTheExit(t *testing.T) {
     if "1" == os.Getenv(exitEchoStalledProbeMarker) {
         exitStepBudget = 200 * time.Millisecond
 
-        /* fill the pipe the parent handed us and never drains, so the echo below has nowhere to go */
         go func() {
             _, _ = os.Stderr.Write(make([]byte, 1<<20))
         }()
@@ -1324,7 +1344,6 @@ func TestRunShieldedStep_AnUnlimitedBudgetWaitsWithoutADeadline(t *testing.T) {
     }
 }
 
-/* the package budget sits far below the step's duration, so only a fall back to it abandons the step */
 func TestRunShieldedStep_ARefusedBudgetIsEchoedAndRunsUnderThePackageBudget(t *testing.T) {
     originalBudget := exitStepBudget
     exitStepBudget = 30 * time.Millisecond

@@ -39,6 +39,12 @@ type exampleStoredClaims struct {
 }
 
 func runOpaqueTokenRevocationCheck(target supervisedExample, redisAddress string) {
+    if true == target.revocationByGeneration {
+        runOpaqueTokenGenerationRevocationCheck(target, redisAddress)
+
+        return
+    }
+
     baseUrl := target.baseUrl
 
     redisClient := openRedis(redisAddress)
@@ -255,14 +261,21 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
 
     assertExampleTokenKeyPresent(target, redisClient, otherAccountToken, "another account's token after the deletion")
 
-    /* the release also publishes an account-wide boundary at the deletion's instant, which refuses the tokens no store holds — the bearer tokens */
-    if 0 == readExampleEpoch(target, redisClient, createdUser.Id, "") {
+    /* the release also raises the account's revocation, which refuses the tokens no store holds — the bearer tokens */
+    if true == target.revocationByGeneration {
+        if 0 == readExampleGeneration(target, redisClient, createdUser.Id, "") {
+            fail("opaque token revocation: the deletion raised no account-wide generation for %q", createdUser.Id)
+        }
+    } else if 0 == readExampleEpoch(target, redisClient, createdUser.Id, "") {
         fail("opaque token revocation: the deletion published no account-wide boundary for %q", createdUser.Id)
     }
 
-    /* a token that outlived its account — written after the release, as an issue in flight across the deletion would — is stamped after the boundary, so only the device firewall's account check stands between it and the route: planted out of band for the deleted identifier, it is refused */
+    /* a token that outlived its account carries the current revocation, so only the account check refuses it */
     time.Sleep(50 * time.Millisecond)
     survivor := liveExampleUnique("survivor")
+    if true == target.revocationByGeneration {
+        plantExampleGenerationEntry(target, redisClient, survivor, createdUser.Id, "survivor", readExampleGeneration(target, redisClient, createdUser.Id, ""), 0)
+    }
     survivorPayload, survivorMarshalErr := json.Marshal(exampleStoredClaims{
         UserIdentifier:   createdUser.Id,
         Roles:            []string{"ROLE_USER"},
@@ -273,11 +286,13 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
         fail("opaque token revocation: encode the surviving entry: %v", survivorMarshalErr)
     }
 
-    if setErr := redisClient.Do(
-        context.Background(),
-        redisClient.B().Set().Key(target.tokenKey(survivor)).Value(string(survivorPayload)).Px(5*time.Minute).Build(),
-    ).Error(); nil != setErr {
-        fail("opaque token revocation: plant the surviving entry: %v", setErr)
+    if false == target.revocationByGeneration {
+        if setErr := redisClient.Do(
+            context.Background(),
+            redisClient.B().Set().Key(target.tokenKey(survivor)).Value(string(survivorPayload)).Px(5*time.Minute).Build(),
+        ).Error(); nil != setErr {
+            fail("opaque token revocation: plant the surviving entry: %v", setErr)
+        }
     }
     defer deleteExampleTokenKeys(target, redisClient, survivor)
 
@@ -288,7 +303,7 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
 
     removeExampleAuditTrail(target, "opaque token revocation", database, "user", createdUser.Id)
 
-    pass("a deleted account's device token is gone from redis and refused, its account-wide boundary is published, a token stored after the deletion is refused by the account check, and another account's token stands")
+    pass("a deleted account's device token is gone from redis and refused, its account-wide revocation is published, a token stored after the deletion is refused by the account check, and another account's token stands")
 }
 
 func runExampleJwtRevocationCheck(
@@ -330,7 +345,7 @@ func runExampleJwtRevocationCheck(
         fail("redis holds the boundary %d for device %q but the route reported %d", storedEpoch, deviceJwt, revoked.RevokedBefore.UnixNano())
     }
 
-    /* a token issued past the boundary but inside the example's two-second skew is refused by the skew alone: its issue instant, in whole seconds, is after the boundary redis holds, so without the skew it would be admitted */
+    /* issued past the boundary but inside the two-second skew, so the skew alone refuses it */
     time.Sleep(time.Until(revoked.RevokedBefore.Add(1100 * time.Millisecond)))
 
     insideSkew, _ := runExampleMintCommand(
@@ -357,7 +372,7 @@ func runExampleJwtRevocationCheck(
 
     assertExampleSecureIdentity(bearer, survivorToken, http.StatusOK, "a json web token minted for another device before the revocation")
 
-    /* the example widens a revocation two seconds past its boundary (config/token_auth.go, the skew the replicas' clocks may differ by), and a token's issue instant counts in whole seconds, so the replacement is minted more than three seconds after the revocation to be issued past it */
+    /* minted more than three seconds after the revocation, past the two-second skew in whole seconds */
     time.Sleep(3200 * time.Millisecond)
 
     replacement, _ := runExampleMintCommand(

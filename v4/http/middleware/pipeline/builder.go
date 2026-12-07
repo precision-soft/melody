@@ -2,6 +2,7 @@ package pipeline
 
 import (
     "fmt"
+    "slices"
     "sort"
     "strings"
 
@@ -23,7 +24,7 @@ type Builder struct {
     definitions []*HttpMiddlewareDefinition
 }
 
-/* Add appends the definitions in order, copying each one's lists, since the builder reads them at every Build and Describe; a definition with an empty Name is refused with a panic naming its position in definitions. */
+/* Add appends the definitions in order, copying each one's lists, since the builder reads them at every Build and Describe; a definition with an empty Name, or an EnabledEnvironments entry no configuration admits, which would leave the middleware off everywhere, is refused with a panic naming its position in definitions. */
 func (instance *Builder) Add(definitions []HttpMiddlewareDefinition) {
     for position, definition := range definitions {
         if "" == definition.Name {
@@ -37,6 +38,24 @@ func (instance *Builder) Add(definitions []HttpMiddlewareDefinition) {
                     nil,
                 ),
             )
+        }
+
+        for _, environment := range definition.EnabledEnvironments {
+            if false == slices.Contains(supportedEnvironments, environment) {
+                exception.Panic(
+                    exception.NewError(
+                        "middleware definition names an environment no configuration admits",
+                        exceptioncontract.Context{
+                            "field":          "HttpMiddlewareDefinition.EnabledEnvironments",
+                            "middlewareName": definition.Name,
+                            "position":       position,
+                            "environment":    environment,
+                            "supported":      supportedEnvironments,
+                        },
+                        nil,
+                    ),
+                )
+            }
         }
 
         taken := definition

@@ -3,6 +3,7 @@ package service
 import (
     "context"
     "errors"
+    "fmt"
     "slices"
     "strings"
     "testing"
@@ -420,41 +421,41 @@ func TestUserService_TheReadDoorsEndOnTheCallersContext(t *testing.T) {
     })
 }
 
-func TestUserService_CreateDropsTheKeysWhenAListenerFails(t *testing.T) {
+func TestUserService_CreateDropsTheKeysWhenAListenerFailsAndAnswersTheCommittedAccount(t *testing.T) {
     underTest := newUserServiceUnderTest(t, refusingEveryDispatch, nil)
     keyList := []string{CacheKeyUserById("user-9"), CacheKeyUserByUsername("operator"), CacheKeyUserList}
     underTest.prime(t, keyList...)
 
-    _, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "operator@example.test", "digest", []string{entity.RoleUser})
-    if nil == createErr || false == strings.Contains(createErr.Error(), "refused") {
-        t.Fatalf("expected the listener's failure answered, got %v", createErr)
+    created, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "operator@example.test", "digest", []string{entity.RoleUser})
+    if nil != createErr || nil == created || "user-9" != created.Id {
+        t.Fatalf("expected the committed account answered past the listener's failure, got %+v, %v", created, createErr)
     }
 
     underTest.assertDropped(t, keyList...)
 }
 
-func TestUserService_UpdateDropsTheOldAndTheNewNameWhenAListenerFails(t *testing.T) {
+func TestUserService_UpdateDropsTheOldAndTheNewNameWhenAListenerFailsAndAnswersTheCommittedAccount(t *testing.T) {
     underTest := newUserServiceUnderTest(t, refusingEveryDispatch, nil)
     keyList := []string{CacheKeyUserById("user-1"), CacheKeyUserByUsername("user"), CacheKeyUserByUsername("renamed"), CacheKeyUserList}
     underTest.prime(t, keyList...)
 
     renamed := "renamed"
-    _, updated, updateErr := underTest.service.Update(underTest.runtime, "user-1", repository.UserChange{Username: &renamed}, nil)
-    if nil == updateErr || false == updated {
-        t.Fatalf("expected the committed rename answered with the listener's failure, got %t, %v", updated, updateErr)
+    account, updated, updateErr := underTest.service.Update(underTest.runtime, "user-1", repository.UserChange{Username: &renamed}, nil)
+    if nil != updateErr || false == updated || nil == account || "renamed" != account.Username {
+        t.Fatalf("expected the committed rename answered past the listener's failure, got %+v, %t, %v", account, updated, updateErr)
     }
 
     underTest.assertDropped(t, keyList...)
 }
 
-func TestUserService_DeleteDropsTheKeysWhenAListenerFails(t *testing.T) {
+func TestUserService_DeleteDropsTheKeysWhenAListenerFailsAndAnswersTheCommittedDelete(t *testing.T) {
     underTest := newUserServiceUnderTest(t, refusingEveryDispatch, nil)
     keyList := []string{CacheKeyUserById("user-1"), CacheKeyUserByUsername("user"), CacheKeyUserList}
     underTest.prime(t, keyList...)
 
     deleted, deleteErr := underTest.service.DeleteById(underTest.runtime, "user-1", nil)
-    if nil == deleteErr || false == deleted {
-        t.Fatalf("expected the committed delete answered with the listener's failure, got %t, %v", deleted, deleteErr)
+    if nil != deleteErr || false == deleted {
+        t.Fatalf("expected the committed delete answered past the listener's failure, got %t, %v", deleted, deleteErr)
     }
 
     underTest.assertDropped(t, keyList...)
@@ -492,14 +493,18 @@ func TestUserService_DropAttemptsEveryKeyWhenOneDeleteFails(t *testing.T) {
     }
 }
 
-func TestUserService_CreateAnswersTheDropFailureWhenTheCacheIsDown(t *testing.T) {
+func TestUserService_CreateJournalsTheDropFailureWhenTheCacheIsDownAndAnswersTheCommittedAccount(t *testing.T) {
     underTest := newUserServiceUnderTest(t, nil, func(cacheInstance melodycachecontract.Cache) melodycachecontract.Cache {
         return &deleteFailingCache{Cache: cacheInstance}
     })
 
-    _, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "operator@example.test", "digest", []string{entity.RoleUser})
-    if nil == createErr || false == strings.Contains(createErr.Error(), "cache down") {
-        t.Fatalf("expected the failed drop answered, got %v", createErr)
+    created, createErr := underTest.service.Create(underTest.runtime, "user-9", "operator", "operator@example.test", "digest", []string{entity.RoleUser})
+    if nil != createErr || nil == created {
+        t.Fatalf("expected the committed account answered past the failed drop, got %+v, %v", created, createErr)
+    }
+
+    if records := underTest.logger.recorded(); 1 != len(records) || false == strings.Contains(fmt.Sprint(records[0]), "cache down") {
+        t.Fatalf("expected the failed drop journaled at error, got %v", records)
     }
 
     if _, stored, _ := underTest.service.FindByUsernameInDirectory(exampleTestRuntime(), "operator"); false == stored {
@@ -612,5 +617,54 @@ func TestUserService_UpdateMarksThePasswordChangedOnlyWhenTheHashMoved(t *testin
 
     if 2 != len(marks) || true == marks[0] || false == marks[1] {
         t.Fatalf("expected the role change unmarked and the password change marked, got %v", marks)
+    }
+}
+
+func TestUserService_UpdateMarksTheRolesReducedOnlyWhenARoleWasTakenAway(t *testing.T) {
+    userRepository, repositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
+    if nil != repositoryErr {
+        t.Fatalf("unexpected repository error: %v", repositoryErr)
+    }
+
+    dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
+    var marks []bool
+    dispatcher.AddListener(
+        event.EventUserUpdated,
+        func(runtimeInstance melodycontainercontract.Runtime, eventValue melodyeventcontract.Event) error {
+            marks = append(marks, eventValue.Payload().(*event.UserUpdatedEvent).RolesReduced())
+
+            return nil
+        },
+        melodyeventcontract.ListenerConfig{},
+    )
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodylogging.ServiceLogger,
+        func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+            return melodylogging.NewNopLogger(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+
+    userService := NewUserService(userRepository, newTtlRecordingCache(), dispatcher)
+
+    target, found, findErr := userRepository.FindByUsername(exampleTestRuntime(), "editor")
+    if nil != findErr || false == found {
+        t.Fatalf("expected the seeded editor, got found=%v err=%v", found, findErr)
+    }
+
+    newHash := "a-new-hash"
+    for _, change := range []repository.UserChange{{Roles: []string{"ROLE_EDITOR", "ROLE_ADMIN"}}, {PasswordHash: &newHash}, {Roles: []string{"ROLE_USER"}}} {
+        if _, updated, updateErr := userService.Update(runtimeInstance, target.Id, change, nil); nil != updateErr || false == updated {
+            t.Fatalf("expected the update to land, got updated=%v err=%v", updated, updateErr)
+        }
+    }
+
+    if 3 != len(marks) || true == marks[0] || true == marks[1] || false == marks[2] {
+        t.Fatalf("expected a widening and a password change unmarked and the demotion marked, got %v", marks)
     }
 }

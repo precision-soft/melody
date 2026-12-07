@@ -10,7 +10,7 @@ import (
     melodysecurity "github.com/precision-soft/melody/v4/security"
 )
 
-type whoamiPayload struct {
+type WhoamiPayload struct {
     ServicePrincipal string     `json:"servicePrincipal"`
     Roles            []string   `json:"roles"`
     OnBehalfOf       *actorView `json:"onBehalfOf,omitempty"`
@@ -31,7 +31,7 @@ func WhoamiHandler() melodyhttpcontract.Handler {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "unauthorized"), nil
         }
 
-        payload := whoamiPayload{
+        payload := WhoamiPayload{
             ServicePrincipal: token.UserIdentifier(),
             Roles:            token.Roles(),
         }

@@ -43,7 +43,7 @@ type ListenerFailureConfig struct {
 
 /* EventConfig is what the owner of an event name declares about its dispatch; the zero value declares nothing: the first failure ends the dispatch and no listener behind it runs. */
 type EventConfig struct {
-    /* TagsToRunAfterFailure are the listener tags that still run once a listener failed: every listener behind the failed one carrying at least one of them runs, in priority order, reads the failure through Event.PriorFailure and has its own failure joined to it. A deliberate stop runs none of them. */
+    /* TagsToRunAfterFailure are the listener tags that still run once a listener failed: every listener behind the failed one carrying at least one of them runs, in priority order, reads the failure through event.PriorFailureOf and has its own failure joined to it. A deliberate stop runs none of them. */
     TagsToRunAfterFailure []string `json:"tagsToRunAfterFailure"`
 }
 

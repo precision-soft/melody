@@ -61,6 +61,28 @@ func TestRoot_CommandNamesAnswersTheRegistrationOrder(t *testing.T) {
     }
 }
 
+func TestRoot_NormalizeVerbosityArgumentsReadsTheFlagsOfTheCommandTheLineNames(t *testing.T) {
+    runtimeInstance := newTestRuntime(t)
+    rootCommand := NewRoot("app", "desc", RootConfig{})
+
+    noop := func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+        return nil
+    }
+
+    rootCommand.Register(&testCommand{nameValue: "search", descriptionValue: "search", flagsValue: []clicontract.Flag{&clicontract.StringFlag{Name: "pattern"}}, runCallback: noop}, runtimeInstance)
+    rootCommand.Register(&testCommand{nameValue: "other", descriptionValue: "other", flagsValue: []clicontract.Flag{&clicontract.BoolFlag{Name: "pattern"}}, runCallback: noop}, runtimeInstance)
+
+    kept := rootCommand.NormalizeVerbosityArguments([]string{"app", "search", "--pattern", "-vv"})
+    if 4 != len(kept) || "-vv" != kept[3] {
+        t.Fatalf("expected the search pattern kept, got %#v", kept)
+    }
+
+    rewritten := rootCommand.NormalizeVerbosityArguments([]string{"app", "other", "--pattern", "-vv"})
+    if 4 != len(rewritten) || "--"+output.FlagNameVerbosity+"=2" != rewritten[3] {
+        t.Fatalf("expected -vv after the other command's bool flag rewritten, got %#v", rewritten)
+    }
+}
+
 func TestNewRoot_Config_WritersReachACommandRegisteredLater(t *testing.T) {
     outputBuffer := &bytes.Buffer{}
     errorBuffer := &bytes.Buffer{}

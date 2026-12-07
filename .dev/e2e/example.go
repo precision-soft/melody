@@ -320,7 +320,7 @@ func prepareExampleWorkspace(major exampleMajor, workspace string) {
         fail("[%s] example application: write the workspace .env: %v", major.label, writeErr)
     }
 
-    /* nothing a browser needs beyond the HTML is committed: the bundle is emitted from assets/app.ts and the four icons are copied out of <root>/.assets, both into a git-ignored public/, by the one `npm run build` the container entrypoint runs per major at startup. Their absence is caught HERE, where the cause can be named, instead of downstream as bare 404s that read like a routing or static-surface fault. */
+    /* the browser assets are built at container start, so their absence is named here rather than read downstream as bare 404s */
     if _, statErr := os.Stat(filepath.Join(directory, "assets", "package.json")); nil == statErr {
         producedPathList := []string{
             filepath.Join("public", "assets", "app.js"),
@@ -709,7 +709,7 @@ func assertExamplePublicRoutes(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] an unrouted path under a public prefix answered 404", major.label)
 
-    /* the monitoring probe is asked the way a monitoring system asks: anonymously, and without claiming to be a browser. Both spellings of the answer it used to get are failures here — the 302 an html-accepting client received through the entry point, and the 401 everything else received — and the body is read because a 200 alone is also what an error page carries. */
+    /* a 200 alone is also what an error page carries, so the body is read */
     health := client.call("GET", exampleHealthRoute, "", "", "")
     if http.StatusOK != health.statusCode {
         fail(
@@ -724,7 +724,7 @@ func assertExamplePublicRoutes(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] the monitoring probe answered %s anonymously", major.label, exampleHealthRoute)
 
-    /* the index file and the root are one resource under two spellings, so they must carry one policy. The root rule is anchored at "^/$", which is why the explicit spelling needs its own rule and used to be answered by the ROLE_USER catch-all while "/" was public. */
+    /* the root rule is anchored at "^/$", so the index file's spelling needs a rule of its own */
     indexFile := client.call("GET", exampleIndexFileRoute, "", "", "")
     if http.StatusOK != indexFile.statusCode {
         fail(
@@ -805,7 +805,7 @@ func assertExampleLoginFlow(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] the session loaded from the cookie admitted the protected route", major.label)
 
-    /* the seeded account holds ROLE_USER only, so the admin route must answer 403 and not 401: a 401 here would mean the session was not loaded at all and the run would be proving nothing about authorization */
+    /* a 401 here would mean the session was not loaded, proving nothing about authorization */
     forbidden := client.call("GET", exampleAdminRoute, "", "", "")
     if http.StatusForbidden != forbidden.statusCode {
         fail(
@@ -858,13 +858,13 @@ func assertExampleBrowserAssets(major exampleMajor, client *exampleClient) {
         fail("[%s] %s answered %d, wanted 200 — the browser interface is dead without it; the bundle is built from assets/app.ts by `npm run build`", major.label, exampleFrontendBundle, bundle.statusCode)
     }
 
-    /* the bundle's whole contract with the pages is the object it installs on window: the pages call window.melodyExample.http/ui/routing on every interaction, and a bundle that loads without installing it leaves every one of them throwing on an undefined read; it also hides the links a viewer's roles do not open, reading window.melodyViewer, and a bundle without that rule shows every role every link */
+    /* every page calls window.melodyExample, and the bundle hides the links the viewer's roles do not open */
     for _, expected := range []string{"melodyExample", "melodyRoutes", "melodyViewer", "data-requires-role"} {
         if false == strings.Contains(bundle.body, expected) {
             fail("[%s] %s answered 200 but carries no %q — it is not the example's bundle", major.label, exampleFrontendBundle, expected)
         }
     }
-    /* the strings above are present in a bundle whose rule hides nothing, or hides the wrong links, so the rule's text is read whole, with the ready block that runs it: the harness executes no script, so this pins the rule as written, unminified as `npm run build` writes it, and a change to app.ts's rule or to the esbuild output form lands here first */
+    /* the harness runs no script, so the hiding rule is pinned as written, unminified */
     if false == exampleRoleVisibilityRulePattern.MatchString(bundle.body) {
         fail("[%s] %s does not carry the role rule as app.ts writes it — viewerHoldsRole reading window.melodyViewer.roles and applyRoleVisibility hiding a data-requires-role link only from a viewer without its role", major.label, exampleFrontendBundle)
     }
@@ -873,7 +873,7 @@ func assertExampleBrowserAssets(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] the frontend bundle is served and installs window.melodyExample (%d bytes)", major.label, len(bundle.body))
 
-    /* the manifest the bundle generates URLs from is spliced into every page. The RouteGenerator reads it as an OBJECT under a "routes" key; a bare array — the shape v1 and v2 used to emit — decodes into a value whose .routes is undefined, so the generator is built empty and throws on the first route name it is asked for. */
+    /* the generator reads the manifest as an object under "routes"; a bare array builds it empty */
     loginPage := client.call("GET", exampleLoginRoute, "", "", "")
     if http.StatusOK != loginPage.statusCode {
         fail("[%s] %s answered %d, wanted 200", major.label, exampleLoginRoute, loginPage.statusCode)
@@ -893,7 +893,7 @@ func assertExampleBrowserAssets(major exampleMajor, client *exampleClient) {
 
    The budget is reset on the way in AND on the way out. On the way in because the login flow above already spent two writes against it and the exact exhaustion point is what the allowance means; on the way out because this is the only probe in the harness whose whole purpose is to leave the budget empty, and every section after it signs somebody in — the showcase probes and the session-restart probe do it through the same throttled door, so an exhausted budget left behind fails them with a 429 that says nothing about what they assert.
 
-   The password is deliberately wrong: a correct one would rotate the session under the client's jar on every accepted attempt and leave the flow below signed in as somebody else's request.
+   The password is deliberately wrong: a correct one would rotate the session under the client's jar on every accepted attempt and leave the flow below signed in as somebody else's request. Every attempt names an account of its own, so a per-account budget, which the fourth major's example keeps beside the per-address one, is never what answers the 429.
 
    The allowance is read from the answer rather than hardcoded here: the two examples configure their own, and a harness constant would silently stop measuring the exhaustion point if either changed it. */
 func assertExampleLoginIsThrottled(major exampleMajor, client *exampleClient, redisAddress string) {
@@ -909,13 +909,11 @@ func assertExampleLoginIsThrottled(major exampleMajor, client *exampleClient, re
     resetExampleRateLimitCounters(label, redisAddress, prefix)
     defer resetExampleRateLimitCounters(label, redisAddress, prefix)
 
-    body := exampleCredentialBody(exampleUsername, exampleWrongPassword)
-
     acceptedCount := 0
     throttledAt := 0
 
     for attempt := 1; attempt <= exampleLoginThrottleAttemptCeiling; attempt++ {
-        response := client.call("POST", exampleSignInRoute(major), "", "application/json", body)
+        response := client.call("POST", exampleSignInRoute(major), "", "application/json", exampleCredentialBody(fmt.Sprintf("throttle-probe-%d", attempt), exampleWrongPassword))
 
         if http.StatusTooManyRequests == response.statusCode {
             throttledAt = attempt

@@ -170,7 +170,7 @@ func TestFileServer_AnEmbeddedAssetTagIsWeakUnderTheWeakOption(t *testing.T) {
             t.Fatalf("stat: %v", statErr)
         }
 
-        return server.entityTag("app.css", info)
+        return server.entityTag("app.css", info, "")
     }
 
     strong := tagOf(false)
@@ -197,7 +197,7 @@ func TestFileServer_TwoEmbeddedAssetsOfTheSameSizeKeepTheirOwnTags(t *testing.T)
             t.Fatalf("stat: %v", statErr)
         }
 
-        return server.entityTag(name, info)
+        return server.entityTag(name, info, "")
     }
 
     red := tagOf("red.css")
@@ -230,7 +230,7 @@ func TestFileServer_AnEmbeddedAssetChangedAtTheSameSizeGetsANewTag(t *testing.T)
             t.Fatalf("expected the embedded-shaped file to carry no modification time")
         }
 
-        return server.entityTag("app.css", info)
+        return server.entityTag("app.css", info, "")
     }
 
     before := tagOf("body{color:red}")

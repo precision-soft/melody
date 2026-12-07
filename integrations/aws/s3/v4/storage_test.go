@@ -239,13 +239,16 @@ func TestSizeCheckedReader_RejectionIsReadFromAnotherGoroutineThanTheDrain(t *te
     ready.Add(2)
     done.Add(2)
 
+    var copyErr error
+    observed := false
+
     go func() {
         defer done.Done()
 
         ready.Done()
         <-release
 
-        _, _ = io.Copy(io.Discard, checked)
+        _, copyErr = io.Copy(io.Discard, checked)
     }()
 
     go func() {
@@ -254,13 +257,29 @@ func TestSizeCheckedReader_RejectionIsReadFromAnotherGoroutineThanTheDrain(t *te
         ready.Done()
         <-release
 
-        for false == checked.rejected.Load() {
+        deadline := time.Now().Add(5 * time.Second)
+        for time.Now().Before(deadline) {
+            if true == checked.rejected.Load() {
+                observed = true
+
+                return
+            }
+
+            time.Sleep(time.Millisecond)
         }
     }()
 
     ready.Wait()
     close(release)
     done.Wait()
+
+    if nil == copyErr {
+        t.Fatal("expected the drain of a body longer than its declared size to fail")
+    }
+
+    if false == observed {
+        t.Fatal("expected the rejection observed from the other goroutine")
+    }
 }
 
 func TestSizeCheckedReader_YieldsAnExactlySizedBodyWhole(t *testing.T) {
@@ -1457,7 +1476,6 @@ func TestStorage_AnAbsentKeyAnswersObjectNotFoundAtGetAndStat(t *testing.T) {
     }
 }
 
-/* a HEAD carries no body, so a 404 of a missing bucket reads as NoSuchKey to minio; the bucket asked after it tells the two apart */
 func TestStorage_AMissingBucketIsNotObjectNotFound(t *testing.T) {
     recorder := newScriptedObjectServer(t, http.StatusNotFound, http.StatusOK, "")
     recorder.bucketStatus = http.StatusNotFound
@@ -1500,7 +1518,6 @@ func TestStorage_AnObjectStoredWithoutAContentTypeReadsTheStoreDefault(t *testin
     }
 }
 
-/* a 5xx is retried by minio for seconds, so the refusals that are no absence are read on two statuses it answers at once */
 func TestStorage_AnOutageIsNotObjectNotFound(t *testing.T) {
     for _, headStatus := range []int{http.StatusForbidden, http.StatusBadRequest} {
         store := newScriptedObjectServer(t, headStatus, http.StatusOK, "").newStorage(t)
@@ -1552,7 +1569,6 @@ func TestStorage_PresignedUrlSignsTheExpiryAsked(t *testing.T) {
     }
 }
 
-/* minio takes no clock, so the method is read through the signature: two urls of one key and one expiry signed in one second differ only by it */
 func TestStorage_PresignedUrlSignsTheMethodAsked(t *testing.T) {
     store := newScriptedObjectServer(t, http.StatusOK, http.StatusOK, "").newStorage(t)
 
@@ -1861,7 +1877,6 @@ func TestObjectStorage_AMultipartPutThatCannotCompleteCommitsNothingAndLeavesNoU
         _ = client.RemoveObject(context.Background(), bucket, key, minio.RemoveObjectOptions{})
 
         requestContext, cancelRequest := context.WithCancel(context.Background())
-        /* a spool limit below the body streams it, so a part is uploaded while the body is still being read */
         putErr := NewStorage(client, bucket, StorageConfig{PutSpoolLimit: bound.Of(1024)}).Put(runtime.NewRun(requestContext, container.NewContainer(container.ContainerConfig{}).NewScope()), key, body(cancelRequest), declared, storagecontract.PutOptions{})
         cancelRequest()
 

@@ -546,3 +546,17 @@ func recoveredManagerRefusal(callback func()) (refusal *exception.Error) {
 
     return nil
 }
+
+func TestTranslate_AScriptAndRegionLocaleAsksItsScriptLocaleBeforeItsLanguage(t *testing.T) {
+    chinese := NewMapCatalog("zh")
+    chinese.Add("messages", "greeting", "simplified")
+
+    traditional := NewMapCatalog("zh-Hant")
+    traditional.Add("messages", "greeting", "traditional")
+
+    manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{chinese, traditional}, FallbackLocales: []string{"zh"}})
+
+    if result := mustTranslate(t, manager, "greeting", translationcontract.TranslateOptions{Domain: "messages", Locale: "zh-Hant-TW"}); "traditional" != result {
+        t.Fatalf("expected the zh-Hant catalog asked for zh-Hant-TW, got %q", result)
+    }
+}

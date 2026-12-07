@@ -29,6 +29,15 @@ if count == 1 or ttl < 0 then
 end
 return {count, ttl}`)
 
+/* rateLimiterRefundScript takes back at most the units the counter holds, so a refund never goes below zero; DECRBY keeps the counter's ttl and a lapsed counter is absent, so a refund never creates a counter nor reaches another window. */
+var rateLimiterRefundScript = rueidis.NewLuaScript(`local count = tonumber(redis.call("get", KEYS[1]))
+if not count or count <= 0 then
+    return 0
+end
+local refunded = math.min(count, tonumber(ARGV[1]))
+redis.call("decrby", KEYS[1], refunded)
+return refunded`)
+
 type RateLimiterFailureMode string
 
 const (
@@ -234,6 +243,44 @@ func (instance *RateLimiter) Reset(runtimeInstance containercontract.Runtime, ke
             "redis rate limiter reset cancelled by the caller",
             "redis rate limiter reset ended by the caller's deadline",
             "redis rate limiter reset failed",
+        )
+    }
+
+    return nil
+}
+
+/* Refund takes back up to units calls counted against the key in its current window under the runtime's context, capped by CallTimeout, in one atomic round trip, never below zero; a lapsed or absent counter is left absent. A units below 1 is refused. */
+func (instance *RateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+    if refusalErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RateLimiter.Refund"); nil != refusalErr {
+        return refusalErr
+    }
+
+    if 1 > units {
+        return exception.NewError(
+            httpcontract.ErrRefundUnitsBelowOne.Error(),
+            exceptioncontract.Context{"argument": "units", "limiter": instance.name, "value": units, "minimum": 1},
+            httpcontract.ErrRefundUnitsBelowOne,
+        )
+    }
+
+    parentContext := runtimeInstance.Context()
+    callContext, cancel := context.WithTimeout(parentContext, instance.callTimeout)
+    defer cancel()
+
+    client, resultErr := instance.connection.clientWithContext(callContext)
+    if nil == resultErr {
+        resultErr = rateLimiterRefundScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{strconv.Itoa(units)}).Error()
+    }
+
+    if nil != resultErr {
+        return instance.failure(
+            parentContext,
+            callContext,
+            key,
+            resultErr,
+            "redis rate limiter refund cancelled by the caller",
+            "redis rate limiter refund ended by the caller's deadline",
+            "redis rate limiter refund failed",
         )
     }
 

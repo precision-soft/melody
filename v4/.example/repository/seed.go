@@ -144,7 +144,7 @@ func newCategorySeeder(storage *persistence.CatalogStorage) Seeder {
         return seederFunc(seedNothing)
     }
 
-    return seederFunc(newBunCategoryRepository(storage.Database()).seedIfEmpty)
+    return seederFunc(newBunCategoryRepository(storage).seedIfEmpty)
 }
 
 func newCurrencySeeder(storage *persistence.CatalogStorage) Seeder {
@@ -152,7 +152,7 @@ func newCurrencySeeder(storage *persistence.CatalogStorage) Seeder {
         return seederFunc(seedNothing)
     }
 
-    return seederFunc(newBunCurrencyRepository(storage.Database()).seedIfEmpty)
+    return seederFunc(newBunCurrencyRepository(storage).seedIfEmpty)
 }
 
 func newProductSeeder(storage *persistence.CatalogStorage) Seeder {

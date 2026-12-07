@@ -110,24 +110,34 @@ A routed type is published to RabbitMQ and the dispatch returns immediately; an 
 
 ### Configure a consumer
 
-Build a handle-only bus and the consume command, then run it as a long-lived worker:
+The framework registers `melody:messagebus:consume` itself. It resolves at run time the bus registered as `messagebus.ServiceConsumeBus` (the shared `messagebus.ServiceBus` when there is none) and the transport map registered through `messagebus.RegisterTransports`. The retry policy is `ApplicationConfig.MessageBus.Retry`. Register a handle-only consume bus and the transports in your `RegisterServices`:
 
 ```go
-consumeBus := messagebus.NewManager(
-    "default.consume",
-    []messagebuscontract.Middleware{
-        messagebus.NewHandleMessageMiddleware(locator, messagebus.HandleMiddlewareConfig{}),
+registrar.RegisterService(
+    messagebus.ServiceConsumeBus,
+    func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
+        return messagebus.NewManager(
+            "default.consume",
+            []messagebuscontract.Middleware{
+                messagebus.NewHandleMessageMiddleware(locator, messagebus.HandleMiddlewareConfig{}),
+            },
+        ), nil
     },
+    container.RegisterOptions{},
 )
 
-consumeCommand := messagebus.NewConsumeCommand(
-    consumeBus,
-    map[string]messagebuscontract.Transport{"async": transport},
-    messagebus.ConsumeCommandConfig{Retry: messagebus.RetryPolicy{MaxRetries: bound.Of(3)}},
-)
+messagebus.RegisterTransports(registrar, map[string]messagebuscontract.Transport{"async": transport})
 ```
 
-Register `consumeCommand` in your application's command list (so it shows up as `melody:messagebus:consume`), then run it:
+Set the retry policy on the application:
+
+```go
+application.NewApplication(ctx, application.ApplicationConfig{
+    MessageBus: application.MessageBusConfig{Retry: messagebus.RetryPolicy{MaxRetries: bound.Of(3)}},
+})
+```
+
+Then run it as a long-lived worker:
 
 ```bash
 app melody:messagebus:consume --transport=async
@@ -141,7 +151,7 @@ app melody:messagebus:consume --transport=async --concurrency=8
 The transport binds one queue and uses a single, static routing key — there is no per-message routing key. Message types are routed to transports in the bus layer (the `Routing` built above), not by an AMQP routing key.
 
 - **No `Exchange` (default):** the transport publishes to the default exchange using the queue name as the routing key — a direct delivery to the queue. The `RoutingKey` field is ignored.
-- **With `Exchange` set:** the transport declares it as a `direct` exchange, binds its queue to the exchange with `RoutingKey`, and publishes to `(Exchange, RoutingKey)`. To deliver different message types to different queues, build one transport per destination (each with its own `Queue`/`RoutingKey`) and map the types to them.
+- **With `Exchange` set:** the transport declares it with `ExchangeKind`, `direct` when left out, binds its queue to the exchange with `RoutingKey`, and publishes to `(Exchange, RoutingKey)`. A requeue (`Nack` with `Requeue`) goes through the default exchange to the queue itself, delayed or not, so another queue bound to the exchange never receives a retry. To deliver different message types to different queues, build one transport per destination (each with its own `Queue`/`RoutingKey`) and map the types to them.
 
 ### Plug-and-play registration
 
@@ -207,14 +217,15 @@ transport := provider.NewTransport("welcome_email", registry, amqp.FromDialer(pr
 A field left out keeps what the layer under it resolved — the provider's for a component it built, the default for the provider's own and for a standalone component. The merged backoff is judged whole: an initial backoff above the cap is refused naming both fields, including a cap a transport lowers under an inherited initial, and a `Backoff.Factor` below 1 or NaN is refused, since it would decay the wait toward zero and turn an outage into a reconnect storm. The backoff only resets once a subscription has lived at least the initial backoff. `CloseTimeout` is inherited the same way: a transport or a backplane built through the provider takes the provider's when its own is left out.
 
 The **write** of a `Send` is bounded by `TransportConfig.CallTimeout` (30s when left out, sized like the close join to a full amqp handshake, at least 1ms, unlimited refused). The amqp client discards the context it is handed for the write and holds its send locks across the blocking socket write, so a broker that stops reading its socket — a resource alarm, a half-dead peer — would otherwise hold that send, every later send and `CloseWithContext` for good; the confirmation wait that follows the write is bounded by `TransportConfig.ConfirmationTimeout`, the resolved `CallTimeout` when left out and at most it, and a confirmation cut short by it is ambiguous — the message is on the wire — and is not retried; it fails the send marked by `exception.MarkInfrastructureFailure`, as an unreachable broker does. A write that outlives the timeout fails as a channel fault: on a connection the transport dialed itself (a `Dialer`) the connection is cut with a socket deadline — the one door the client leaves open once its locks are held — and the send's one retry redials; on a connection you passed in, which the transport must not cut, sends are refused at once until that
-write returns, by your hand or never, and `CloseWithContext` reports the write it could not end. The same applies to a shared connection you close yourself: close it through `connection.CloseWithContext(ctx)`, which arms a deadline on the socket and returns within the bound (the close timeout the owner carries, the provider's `CloseTimeout`, 30s by default, within your deadline) plus a 250 ms grace even behind a shutdown the client already began, because the client's plain `Close` is an RPC over the same locks and never returns over a wedged socket. The connection the module registers is closed by the container the same way, under the teardown's budget. A write the cut of a dialed connection did not free is left to end with that connection: its channel is not closed, and sends are refused at once until the write returns.
+write returns, by your hand or never, and `CloseWithContext` reports the write it could not end. The same applies to a shared connection you close yourself: close it through `connection.CloseWithContext(ctx)`, which arms a deadline on the socket and returns within the bound (the close timeout the owner carries, the provider's `CloseTimeout`, 30s by default, within your deadline) plus a 250 ms grace even behind a shutdown the client already began, because the client's plain `Close` is an RPC over the same locks and never returns over a wedged socket. The connection the module registers is closed by the container the same way, under the teardown's budget. A write the cut of a dialed connection did not free is left to end with that connection: its channel is not closed, and sends are refused at once until the write returns. When the transport's or the backplane's `CloseWithContext` finds a publish write still in flight on a connection it dialed itself, it cuts that connection at once and always answers an error naming the cut, `amqp connection close cut a publish write in flight; the publish was abandoned`, wrapping the client's own answer, an i/o timeout or `amqp091.ErrClosed`, whichever the client gave; an `ErrClosed` from a close that cut nothing is not reported.
 
-`CallTimeout` bounds a send and, in `CloseWithContext`, only the wait for the publishes in flight; every other stretch of the close — the consume join, the channel closes, the close of a connection the transport dialed itself and of a dial that lands after the close began — is bounded by `CloseTimeout`, so a short `CallTimeout` does not shorten a teardown and `CloseTimeout` is the one knob of how long a connection's close may take. The backplane splits its close the same way.
+`CallTimeout` bounds the write of a send. The dial a send's first use of a connection starts runs on the transport's own goroutine under `DialTimeout` and the dialer's own `DialTimeout`: a caller whose context ends first stops waiting and is answered at once, and the dial goes on to install the connection the next send finds, a dial landing after the close began being closed instead. The channel open, the topology declare and the confirm-mode switch that follow take no context: a broker that stops answering after the handshake holds them until the connection's heartbeat drops it. In `CloseWithContext` `CallTimeout` bounds only the wait for the publishes in flight; every other stretch of the close — the consume join, the channel closes, the close of a connection the transport dialed itself and of a dial that lands after the close began — is bounded by `CloseTimeout`, so a short `CallTimeout` does not shorten a teardown and `CloseTimeout` is the one knob of how long a connection's close may take. The backplane splits its close the same way.
 
 | Field                 | Bounds                                                                                     | Left out          |
 |-----------------------|--------------------------------------------------------------------------------------------|-------------------|
 | `CallTimeout`         | a send's wait for its turn on the publish channel and its write; the publish join of a close | `30s`             |
 | `ConfirmationTimeout` | the wait for the broker's confirmation once the write returned, at most `CallTimeout`      | the `CallTimeout` |
+| `DialTimeout`         | a dial the transport runs on its own, past the caller that started it                       | `30s`             |
 | `CloseTimeout`        | every close stretch that cannot observe its signal, an owned connection's close included   | `30s`             |
 
 Each is at least 1ms, unlimited refused. The confirmation wait holds the publish channel's turn, since a returned unroutable message carries no delivery tag and is matched to its publish by that order, so a send queued behind it waits under `CallTimeout`; a `ConfirmationTimeout` above `CallTimeout` is refused naming the field. A broker that confirms slowly under load, a quorum queue waiting for its majority, takes a larger `CallTimeout`, and a shorter `ConfirmationTimeout` fails an unconfirmed send sooner without shortening the write's bound.
@@ -252,7 +263,7 @@ The module registers the command that runs it, its first:
 melody:amqp:dead-letter:replay <transport> [--limit 100|unlimited] [--hold-limit 1000|unlimited] [--message-type order.placed]... [--dry-run]
 ```
 
-Its one argument is the transport's container service name or its name in `messagebus.RegisterTransports`, the name `melody:messagebus:consume` takes; it is resolved at run time, so registering the command dials nothing. A name of both a container service, whatever its type, and a message bus transport is refused naming both; a name of neither, or of a message bus transport that is not an amqp one, is refused naming it. It prints `replayed N, skipped N, remaining N dead letters of <transport>`; a SIGINT or SIGTERM ends it after the dead letter in hand, prints the same line behind `interrupted: ` and fails the command. `DeadLetterReplayCommandName`, `DeadLetterReplayLimitFlagName`, `DeadLetterReplayHoldLimitFlagName`, `DeadLetterReplayMessageTypeFlagName` and `DeadLetterReplayDryRunFlagName` name it for a script; `ModuleConfig.DeadLetterReplayCommand` configures it, and its `Disabled` keeps the module from registering it.
+Its one argument is the transport's container service name or its name in `messagebus.RegisterTransports`, the name `melody:messagebus:consume` takes; it is resolved at run time, so registering the command dials nothing. A name of both a container service, whatever its type, and a message bus transport is refused naming both; a name of neither, or of a message bus transport that is not an amqp one, is refused naming it. It prints `replayed N, skipped N, remaining N dead letters of <transport>`; a SIGINT or SIGTERM ends it after the dead letter in hand, prints the same line behind `interrupted: ` and fails the command; a run that fails otherwise prints `failed: replayed N, skipped N dead letters of <transport>`, with no remaining count, since it read none, and fails with the error. `DeadLetterReplayCommandName`, `DeadLetterReplayLimitFlagName`, `DeadLetterReplayHoldLimitFlagName`, `DeadLetterReplayMessageTypeFlagName` and `DeadLetterReplayDryRunFlagName` name it for a script; `ModuleConfig.DeadLetterReplayCommand` configures it, and its `Disabled` keeps the module from registering it.
 
 ### Delay buckets
 
@@ -275,7 +286,7 @@ A delay **below the smallest bucket** keeps the legacy `<queue>.delay` queue wit
 
 ## Server-Sent Events backplane
 
-`NewServerSentEventBackplane(hub, ServerSentEventBackplaneConfig{...})` makes the core `http.ServerSentEventHub` fan its broadcasts out across every application instance behind a load balancer over a fanout exchange — without it, a `Broadcast` reaches only the clients connected to the instance that emitted it. Each instance binds its own exclusive, auto-deleted queue to the exchange (default `<namespace>.sse` through `Provider.NewServerSentEventBackplane`, `melody.sse` through the package's own constructor, an `Exchange` set used verbatim), so a published broadcast reaches every instance; the events of other instances are forwarded into the hub via `DeliverLocal`, and a tagged per-instance origin makes each instance skip the echo of its own broadcasts. Replication is best-effort in BOTH directions by design: the consumer runs auto-ack over a transient queue, and `Publish` runs no confirm mode — an event the broker discards after accepting the frame is gone with no error, so the hub's
+`NewServerSentEventBackplane(hub, source, ServerSentEventBackplaneConfig{...})` makes the core `http.ServerSentEventHub` fan its broadcasts out across every application instance behind a load balancer over a fanout exchange — without it, a `Broadcast` reaches only the clients connected to the instance that emitted it. Each instance binds its own exclusive, auto-deleted queue to the exchange (default `<namespace>.sse` through `Provider.NewServerSentEventBackplane`, `melody.sse` through the package's own constructor, an `Exchange` set used verbatim), so a published broadcast reaches every instance; the events of other instances are forwarded into the hub via `DeliverLocal`, and a tagged per-instance origin makes each instance skip the echo of its own broadcasts. Replication is best-effort in BOTH directions by design: the consumer runs auto-ack over a transient queue, and `Publish` runs no confirm mode — an event the broker discards after accepting the frame is gone with no error, so the hub's
 backplane-failure counter counts local publish refusals, not broker-side outcomes (the redis backplane behaves identically over pub/sub). A server-sent event is ephemeral fan-out state; the next event or a client refresh corrects a missed one. Over `FromDialer` the subscription and publisher re-establish after a broker restart; over `FromConnection`, a lost connection stops the receive half permanently, and that terminal stop is reported through the configured `Logger` — or on the emergency stderr channel when none was configured. Each of the two stretches a publish spends time in — the wait for its turn behind the broadcasts ahead of it, and the write — is bounded by `ServerSentEventBackplaneConfig.CallTimeout` (1s when left out, the same budget the redis backplane gives one round trip, at least 1ms, unlimited refused), so one attempt over an open channel costs at most two of these budgets — a `Publish` that opens or reopens its channel first, or retries once, pays the channel round
 trips beyond them, which the amqp client bounds by nothing but the socket: the amqp client discards the context a publish is handed and a broker that stops reading its socket would otherwise hold the write — and with it every later broadcast and the hub's shutdown, which waits for the publishes in flight — for good. `Publish` runs under the context of the runtime the broadcast was handed: a done context is refused before the event is encoded, with `sse backplane publish refused: the caller's context is done` and the context's cause, and a nil runtime is refused naming `door` `amqp.ServerSentEventBackplane.Publish`; the wait for the turn ends at the earlier of `CallTimeout` and that context, while a write once begun is waited for under `CallTimeout` alone, since giving it up on the caller's word would cut the connection it rides. A broadcast that runs out of budget, or whose caller's context ends, while waiting for its turn is told so and marks nothing; a write that outlives the timeout
 fails and is not retried; on a connection the backplane dialed itself the connection is cut and redialed on the next publish, on a connection you passed in publishes are refused until that write returns. The backplane carries `CloseWithContext(context.Context) error` and no module registration door, and needs none: the hub owns it — the hub's `CloseWithContext`, which the container reaches when the hub is registered, closes the backplane it carries — so register the hub, or call `hub.CloseWithContext(closeContext)` at shutdown; closing the backplane directly is allowed and idempotent.

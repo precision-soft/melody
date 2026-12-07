@@ -8,7 +8,9 @@ import (
     "time"
 
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/v4/.example/entity"
+    "github.com/precision-soft/melody/v4/.example/persistence"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
 )
@@ -40,14 +42,16 @@ func (instance *currencyRow) toEntity() *entity.Currency {
     return entity.NewQuotedCurrency(instance.Id, instance.Code, instance.Name, entity.NewRateQuote(instance.Rate, instance.RateAsOf, instance.ProviderRateAsOf))
 }
 
-func newBunCurrencyRepository(database *bun.DB) *bunCurrencyRepository {
-    return &bunCurrencyRepository{database: database}
+func newBunCurrencyRepository(storage *persistence.CatalogStorage) *bunCurrencyRepository {
+    return &bunCurrencyRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder()}
 }
 
 const currencyIdentifierMintLockName = "melody_example_v4_currency.id"
 
 type bunCurrencyRepository struct {
     database *bun.DB
+    tracker  *melodyaudit.Tracker
+    recorder *melodyaudit.Recorder
 }
 
 func (instance *bunCurrencyRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
@@ -56,7 +60,7 @@ func (instance *bunCurrencyRepository) seedIfEmpty(runtimeInstance melodycontain
         identifierList = append(identifierList, currency.Id)
     }
 
-    return seedIfEmptyRows(runtimeInstance, instance.database, "cur-", identifierList, func() []*currencyRow {
+    return seedIfEmptyAudited(runtimeInstance, instance.database, instance.recorder, persistence.AuditEntityCurrency, "cur-", identifierList, func() []*currencyRow {
         seedList := seedCurrencyList()
         rowList := make([]*currencyRow, 0, len(seedList))
         for _, currency := range seedList {
@@ -64,6 +68,8 @@ func (instance *bunCurrencyRepository) seedIfEmpty(runtimeInstance melodycontain
         }
 
         return rowList
+    }, func(row *currencyRow) string {
+        return row.Id
     })
 }
 
@@ -179,12 +185,7 @@ func (instance *bunCurrencyRepository) Create(runtimeInstance melodycontainercon
             return nil
         },
         func(executor bun.IDB) error {
-            _, insertErr := executor.
-                NewInsert().
-                Model(newCurrencyRow(currency)).
-                Exec(ctx)
-
-            return insertErr
+            return auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityCurrency, currency.Id, newCurrencyRow(currency))
         },
     ))
 }
@@ -193,9 +194,6 @@ func (instance *bunCurrencyRepository) Update(runtimeInstance melodycontainercon
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.Update"); nil != refuseErr {
         return false, refuseErr
     }
-
-    executor := melodybunorm.Executor(runtimeInstance, instance.database)
-    ctx := runtimeInstance.Context()
 
     validationErr := validateCurrency(currency)
     if nil != validationErr {
@@ -207,34 +205,26 @@ func (instance *bunCurrencyRepository) Update(runtimeInstance melodycontainercon
         return false, fmt.Errorf("id is required")
     }
 
-    _, found, findErr := instance.findRowById(runtimeInstance, id)
-    if nil != findErr {
-        return false, findErr
-    }
+    /* the rename writes the code and the name alone, so a quote a refresh wrote since the caller's read is kept and recorded as it stands */
+    found, txErr := instance.auditedUpdate(runtimeInstance, id, func(tx bun.IDB, before *currencyRow) (*currencyRow, bool, error) {
+        after := *before
+        after.Code = currency.Code
+        after.Name = currency.Name
 
-    if false == found {
-        return false, nil
-    }
+        if _, updateErr := renameQuery(tx, &after).Exec(runtimeInstance.Context()); nil != updateErr {
+            return nil, false, asCurrencyCodeAlreadyExists(updateErr)
+        }
 
-    result, updateErr := renameQuery(executor, currency).Exec(ctx)
-    if nil != updateErr {
-        return false, asCurrencyCodeAlreadyExists(updateErr)
-    }
+        return &after, true, nil
+    })
 
-    if true == affectedAtLeastOneRow(result) {
-        return true, nil
-    }
-
-    /* MySQL answers the rows an update changed, not matched, so an unchanged row is read again to tell it from a gone one */
-    _, stillFound, refindErr := instance.findRowById(runtimeInstance, id)
-
-    return stillFound, refindErr
+    return found, txErr
 }
 
-func renameQuery(executor bun.IDB, currency *entity.Currency) *bun.UpdateQuery {
+func renameQuery(executor bun.IDB, row *currencyRow) *bun.UpdateQuery {
     return executor.
         NewUpdate().
-        Model(newCurrencyRow(currency)).
+        Model(row).
         Column("code", "name").
         WherePK()
 }
@@ -244,20 +234,66 @@ func (instance *bunCurrencyRepository) UpdateQuote(runtimeInstance melodycontain
         return false, refuseErr
     }
 
-    executor := melodybunorm.Executor(runtimeInstance, instance.database)
-    ctx := runtimeInstance.Context()
-
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
         return false, fmt.Errorf("id is required")
     }
 
-    result, updateErr := updateQuoteQuery(executor, normalizedId, quote).Exec(ctx)
-    if nil != updateErr {
-        return false, updateErr
+    return instance.auditedUpdate(runtimeInstance, normalizedId, func(tx bun.IDB, before *currencyRow) (*currencyRow, bool, error) {
+        result, updateErr := updateQuoteQuery(tx, normalizedId, quote).Exec(runtimeInstance.Context())
+        if nil != updateErr {
+            return nil, false, updateErr
+        }
+
+        if false == affectedAtLeastOneRow(result) {
+            return nil, false, nil
+        }
+
+        after := *before
+        after.Rate = quote.Rate
+        after.RateAsOf = quote.AsOf.UTC()
+        after.ProviderRateAsOf = quote.ProviderAsOf.UTC()
+
+        return &after, true, nil
+    })
+}
+
+/* auditedUpdate reads the row under its lock, lets write change it and records the change in the same unit; write answers false for a conditional write that changed nothing, which records nothing and answers false */
+func (instance *bunCurrencyRepository) auditedUpdate(
+    runtimeInstance melodycontainercontract.Runtime,
+    id string,
+    write func(tx bun.IDB, before *currencyRow) (*currencyRow, bool, error),
+) (bool, error) {
+    written := false
+
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+        before := &currencyRow{Id: id}
+
+        selectErr := tx.NewSelect().Model(before).WherePK().For("UPDATE").Scan(ctx)
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil
+        }
+        if nil != selectErr {
+            return selectErr
+        }
+
+        after, changed, writeErr := write(tx, before)
+        if nil != writeErr || false == changed {
+            return writeErr
+        }
+
+        written = true
+
+        return recordUpdateWhenChanged(ctx, instance.recorder, persistence.AuditEntityCurrency, id, before, after)
+    })
+    if nil != txErr {
+        return false, txErr
     }
 
-    return affectedAtLeastOneRow(result), nil
+    return written, nil
 }
 
 func updateQuoteQuery(executor bun.IDB, id string, quote entity.RateQuote) *bun.UpdateQuery {
@@ -280,24 +316,40 @@ func (instance *bunCurrencyRepository) DeleteById(runtimeInstance melodycontaine
         return false, refuseErr
     }
 
-    executor := melodybunorm.Executor(runtimeInstance, instance.database)
-    ctx := runtimeInstance.Context()
-
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
         return false, fmt.Errorf("id is required")
     }
 
-    result, deleteErr := executor.
-        NewDelete().
-        Model((*currencyRow)(nil)).
-        Where("id = ?", normalizedId).
-        Exec(ctx)
-    if nil != deleteErr {
-        return false, asCurrencyInUse(deleteErr)
+    deleted := false
+
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+        row := &currencyRow{Id: normalizedId}
+
+        selectErr := tx.NewSelect().Model(row).WherePK().For("UPDATE").Scan(ctx)
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil
+        }
+        if nil != selectErr {
+            return selectErr
+        }
+
+        if _, deleteErr := tx.NewDelete().Model(row).WherePK().Exec(ctx); nil != deleteErr {
+            return asCurrencyInUse(deleteErr)
+        }
+
+        deleted = true
+
+        return instance.recorder.RecordDelete(ctx, persistence.AuditEntityCurrency, normalizedId, row)
+    })
+    if nil != txErr {
+        return false, txErr
     }
 
-    return affectedAtLeastOneRow(result), nil
+    return deleted, nil
 }
 
 var _ CurrencyRepository = (*bunCurrencyRepository)(nil)

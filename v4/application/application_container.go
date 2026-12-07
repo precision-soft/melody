@@ -23,6 +23,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
+    "github.com/precision-soft/melody/v4/internal"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -475,6 +476,9 @@ func newContainerLogger(
 func (instance *Application) registerCache() {
     serviceContainer := instance.kernel.ServiceContainer()
 
+    /* the default backend is flagged only when the framework's cache reads it: a cache of the application's names its own backend */
+    frameworkCache := false == serviceContainer.Has(cache.ServiceCache)
+
     if false == serviceContainer.Has(cache.ServiceCacheSerializer) {
         instance.RegisterService(
             cache.ServiceCacheSerializer,
@@ -486,7 +490,7 @@ func (instance *Application) registerCache() {
     }
 
     if false == serviceContainer.Has(cache.ServiceCacheBackend) {
-        instance.defaultInMemoryCacheBackend = true
+        instance.defaultInMemoryCacheBackend = frameworkCache
 
         instance.RegisterService(
             cache.ServiceCacheBackend,
@@ -494,6 +498,10 @@ func (instance *Application) registerCache() {
                 clockInstance, clockErr := clock.ClockFromResolver(resolver.Runtime().Context(), resolver)
                 if nil != clockErr {
                     return nil, clockErr
+                }
+
+                if false == frameworkCache {
+                    instance.writeDefaultBuiltForApplicationReader(resolver, []internal.BootWarning{defaultInMemoryCacheBackendWarning()})
                 }
 
                 return cache.NewInMemoryBackend(
@@ -535,8 +543,11 @@ func (instance *Application) registerCache() {
 func (instance *Application) registerHttpSession() {
     serviceContainer := instance.kernel.ServiceContainer()
 
+    /* the default storage is flagged, warned of and bound-checked only when the framework's session manager reads it: a manager of the application's names its own storage */
+    frameworkSessionManager := false == serviceContainer.Has(session.ServiceSessionManager)
+
     if false == serviceContainer.Has(session.ServiceSessionStorage) {
-        instance.defaultInMemorySessionStorage = true
+        instance.defaultInMemorySessionStorage = frameworkSessionManager
 
         instance.RegisterService(
             session.ServiceSessionStorage,
@@ -544,6 +555,20 @@ func (instance *Application) registerHttpSession() {
                 clockInstance, clockErr := clock.ClockFromResolver(resolver.Runtime().Context(), resolver)
                 if nil != clockErr {
                     return nil, clockErr
+                }
+
+                /* a manager of the application's reading the default storage is known only now: the bound the boot judges for the framework's manager is judged at this build */
+                if false == frameworkSessionManager && config.ModeHttp == instance.runtimeFlags.Mode() {
+                    warnings := []internal.BootWarning{defaultInMemorySessionStorageWarning()}
+                    if true == instance.configuration.Http().SessionTtl().Unlimited {
+                        if true == instance.configuration.Http().SessionMaxSessions().Unlimited {
+                            return nil, instance.defaultSessionStorageUnboundedRefusal()
+                        }
+
+                        warnings = append(warnings, instance.defaultSessionStorageUnboundedTtlWarning())
+                    }
+
+                    instance.writeDefaultBuiltForApplicationReader(resolver, warnings)
                 }
 
                 return session.NewInMemoryStorage(

@@ -126,7 +126,9 @@ registry.Describe("products.create", openapi.Descriptor{
 
 Register the registry as `ServiceOpenApiRegistry` and the `Info` as `ServiceOpenApiInfo`; the generate command and the spec handler both resolve them from the container.
 
-`Describe` stores a copy of the descriptor's `Tags` and `Responses` and `Get` answers a copy, an entry of `Responses` repeating a status replacing the earlier one in its place, so a tag list built once and appended to between routes describes each route with the tags it had at that moment, and a reader of `Get` cannot write into the registry from the request path.
+A descriptor's `Security` lists the requirements its operation admits, any one of them, each naming schemes described through `DescribeSecurityScheme`; `Generate` publishes every described scheme under `components.securitySchemes` and copies the requirements onto each operation of the route, and a requirement naming a scheme the registry does not describe is refused by `Generate` and `VerifyDescriptors` like a descriptor of no route.
+
+`Describe` stores a copy of the descriptor's `Tags`, `Security` and `Responses` and `Get` answers a copy, an entry of `Responses` repeating a status replacing the earlier one in its place, so a tag list built once and appended to between routes describes each route with the tags it had at that moment, and a reader of `Get` cannot write into the registry from the request path.
 
 A response with no body is `openapi.ResponseDescription{Status: 204}`, documented with an `application/json` media type and an empty schema; a route with no response at all is documented with a single `default` response.
 
@@ -160,6 +162,7 @@ The example application registers a registry (`config/openapi.go`) and the comma
 ### Types (`openapi`)
 
 - [`Document`, `Info`, `Components`, `PathItem`, `Operation`, `Parameter`, `RequestBody`, `ResponseObject`, `MediaType`, `Schema`](../../openapi/document.go)
+- [`SecurityScheme`, `SecurityRequirement`](../../openapi/document.go), with the constants `SecuritySchemeTypeApiKey`, `SecuritySchemeTypeHttp`, `SecuritySchemeInHeader`, `SecuritySchemeInQuery` and `SecuritySchemeInCookie`
 - [`Registry`](../../openapi/registry.go)
 - [`Descriptor`](../../openapi/registry.go), [`ResponseDescription`](../../openapi/registry.go)
 - [`GenerateCommand`](../../openapi/generate_command.go)
@@ -168,6 +171,7 @@ The example application registers a registry (`config/openapi.go`) and the comma
 
 - [`NewRegistry() *Registry`](../../openapi/registry.go)
 - [`(*Registry).Describe(routeName string, descriptor Descriptor) *Registry`](../../openapi/registry.go)
+- [`(*Registry).DescribeSecurityScheme(schemeName string, scheme SecurityScheme) *Registry`](../../openapi/registry.go) — publishes a scheme under `components.securitySchemes`, refused under an empty name and once the registry serves; [`(*Registry).SecurityScheme(schemeName string) (SecurityScheme, bool)`](../../openapi/registry.go) reads it back
 - [`TypeOf[T any]() reflect.Type`](../../openapi/registry.go)
 - [`Response[T any](status int) ResponseDescription`](../../openapi/registry.go) — builds one entry of `Descriptor.Responses`, a status repeating another replacing it
 - [`Generate(info Info, routeDefinitions []httpcontract.RouteDefinition, registry *Registry) *Document`](../../openapi/generator.go)

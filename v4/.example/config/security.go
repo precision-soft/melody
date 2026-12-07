@@ -47,14 +47,14 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
 
-        melodyaccesscontrol.NewExactRule("/health", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewExactRule(route.HealthPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
         melodyaccesscontrol.NewExactRule(metricsPath, melodyaccesscontrol.RuleConfig{
             Attributes: []string{instance.metricsAccessAttribute()},
         }),
         /* the document lists every path, the internal and admin ones among them */
-        melodyaccesscontrol.NewExactRule("/openapi.json", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewExactRule(route.OpenApiPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleAdmin},
         }),
         /* not public: each call holds the distributed lock and spends the bucket's request budget */

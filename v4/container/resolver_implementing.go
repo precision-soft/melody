@@ -118,7 +118,7 @@ func AllImplementing[T any](ctx context.Context, resolver containercontract.Reso
             }
 
             /* the canonical pointer type carries the matched method set while the stored instance is a value, so the cause is named */
-            if nil != reference.ServiceType && reflect.Ptr == reference.ServiceType.Kind() && reflect.Ptr != reflect.ValueOf(value).Kind() {
+            if nil != reference.ServiceType && reflect.Pointer == reference.ServiceType.Kind() && reflect.Pointer != reflect.ValueOf(value).Kind() {
                 context["hint"] = "the service was registered from a value provider, so the stored instance does not carry the pointer method set that satisfies the interface"
             }
 

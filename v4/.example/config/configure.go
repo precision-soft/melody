@@ -20,14 +20,14 @@ import (
     melodylogging "github.com/precision-soft/melody/v4/logging"
 )
 
-func (instance *Module) otlpModuleConfig(endpoint string) melodyotlp.ModuleConfig {
+func (instance *Module) otlpModuleConfig(endpoint string, insecure bool) melodyotlp.ModuleConfig {
     return melodyotlp.ModuleConfig{
         Endpoint: endpoint,
         Config: melodyotlp.Config{
             Protocol:       melodyotlp.ProtocolGrpc,
             ServiceName:    "melody.example",
             ServiceVersion: instance.applicationVersion,
-            Insecure:       true,
+            Insecure:       insecure,
         },
     }
 }
@@ -53,10 +53,10 @@ func Configure(ctx context.Context, app *melodyapplication.Application, applicat
     app.RegisterModule(moduleInstance)
 
     if otelEndpoint := moduleInstance.parameterValue(parameterOtelExporterEndpoint); "" != otelEndpoint {
-        app.RegisterModule(melodyotlp.NewModule(moduleInstance.otlpModuleConfig(otelEndpoint)))
+        app.RegisterModule(melodyotlp.NewModule(moduleInstance.otlpModuleConfig(otelEndpoint, moduleInstance.booleanSwitch(environmentKeyOtelExporterInsecure, parameterOtelExporterInsecure))))
     }
 
-    /* the encrypt module installs the cipher the encrypted columns read in every process mode, and its bulk command resolves its database through the factory at its first run, after Boot, so a boot without MYSQL_HOST stays clean and the first run reports the missing service. */
+    /* the bulk command resolves its database at its first run, so a boot without MYSQL_HOST stays clean */
     app.RegisterModule(melodyencrypt.NewModule(melodyencrypt.ModuleConfig{
         DatabaseFactory: moduleInstance.encryptDatabaseFactory,
         Cipher:          moduleInstance.cipher,

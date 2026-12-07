@@ -8,6 +8,8 @@ import (
     "io"
     nethttp "net/http"
     "net/http/httptest"
+    "os"
+    "path/filepath"
     "runtime"
     "strconv"
     "strings"
@@ -21,6 +23,8 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/http/static"
+    "github.com/precision-soft/melody/v4/internal/compression"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/session"
 )
@@ -118,7 +122,6 @@ func TestCompressionMiddleware_ReleasesGzipGoroutineWhenRequestUnwinds(t *testin
         t.Fatalf("expected the response to be compressed, got encoding %q", resultResponse.Headers().Get("Content-Encoding"))
     }
 
-    /* the pipe-backed body is deliberately never read, as an outer-middleware panic abandons the response */
     cancel()
 
     select {
@@ -752,11 +755,11 @@ func TestCompressionMiddleware_CopiesTheExclusionListsWhenBuilt(t *testing.T) {
     excludedContentTypes[0] = "text/plain"
     excludedPaths[0] = "/"
 
-    if "application/pdf" != settings.excludedContentTypes[0] || "/download" != settings.excludedPaths[0] {
-        t.Fatalf("expected the middleware to keep its own copies, got %v and %v", settings.excludedContentTypes, settings.excludedPaths)
+    if "application/pdf" != settings.rules.ExcludedContentTypes[0] || "/download" != settings.excludedPaths[0] {
+        t.Fatalf("expected the middleware to keep its own copies, got %v and %v", settings.rules.ExcludedContentTypes, settings.excludedPaths)
     }
 
-    if 0 != len(resolveCompressionConfig(CompressionConfig{ExcludedContentTypes: []string{}}).excludedContentTypes) {
+    if 0 != len(resolveCompressionConfig(CompressionConfig{ExcludedContentTypes: []string{}}).rules.ExcludedContentTypes) {
         t.Fatalf("expected an empty content type list to exclude none")
     }
 }
@@ -764,11 +767,11 @@ func TestCompressionMiddleware_CopiesTheExclusionListsWhenBuilt(t *testing.T) {
 func TestCompressionConfig_TheZeroValueExcludesTheAlreadyCompressedMediaTypes(t *testing.T) {
     settings := resolveCompressionConfig(CompressionConfig{})
 
-    if 1024 != settings.minSize {
-        t.Fatalf("unexpected default minimum size: %d", settings.minSize)
+    if 1024 != settings.rules.MinimumSize {
+        t.Fatalf("unexpected default minimum size: %d", settings.rules.MinimumSize)
     }
 
-    excluded := settings.excludedContentTypes
+    excluded := settings.rules.ExcludedContentTypes
 
     for _, required := range []string{"image/", "video/", "audio/", "application/zip", "application/gzip", "application/x-gzip"} {
         found := false
@@ -972,7 +975,6 @@ func TestCompressionMiddleware_AnOversizedMinSizeDoesNotAllocateItUpfront(t *tes
     var after runtime.MemStats
     runtime.ReadMemStats(&after)
 
-    /* TotalAlloc is monotonic and precise: the forbidden upfront allocation was the full GiB threshold */
     if allocatedDelta := after.TotalAlloc - before.TotalAlloc; 100*1024*1024 < allocatedDelta {
         t.Fatalf("expected the oversized threshold not to be allocated upfront, allocated %d bytes", allocatedDelta)
     }
@@ -1083,16 +1085,6 @@ func TestCompressionMiddleware_ConcurrentResponsesDoNotShareAPooledWriter(t *tes
     }
 
     waitGroup.Wait()
-}
-
-func TestCompressionMiddleware_AnInvalidCompressionLevelIsRefused(t *testing.T) {
-    if _, acquireErr := acquireGzipWriter(io.Discard, highestGzipLevel+1); nil == acquireErr {
-        t.Fatalf("expected a level above BestCompression to be refused")
-    }
-
-    if _, acquireErr := acquireGzipWriter(io.Discard, lowestGzipLevel-1); nil == acquireErr {
-        t.Fatalf("expected a level below HuffmanOnly to be refused")
-    }
 }
 
 func TestCompressionMiddleware_DropsTheContentLengthTheUncompressedBodyDeclared(t *testing.T) {
@@ -1244,7 +1236,7 @@ func TestAddVaryAcceptEncoding_ReadsAnExistingFieldTokenByToken(t *testing.T) {
     headers := nethttp.Header{}
     headers.Set("Vary", "Origin, Accept-Encoding")
 
-    addVaryAcceptEncoding(headers)
+    compression.AddVaryAcceptEncoding(headers)
 
     if 1 != len(headers.Values("Vary")) {
         t.Fatalf("expected the token already in the list to be found, got: %v", headers.Values("Vary"))
@@ -1259,7 +1251,7 @@ func TestAddVaryAcceptEncoding_ReadsAnExistingTokenInAnyCase(t *testing.T) {
     headers := nethttp.Header{}
     headers.Set("Vary", "ACCEPT-ENCODING")
 
-    addVaryAcceptEncoding(headers)
+    compression.AddVaryAcceptEncoding(headers)
 
     if 1 != len(headers.Values("Vary")) {
         t.Fatalf("expected the upper-case spelling to be recognised, got: %v", headers.Values("Vary"))
@@ -1824,16 +1816,123 @@ func TestCompressionSettings_ExcludesAContentTypeWhateverItsCase(t *testing.T) {
     configured := resolveCompressionConfig(CompressionConfig{ExcludedContentTypes: []string{"Application/Vnd.Archive"}})
 
     for _, contentType := range []string{"application/vnd.archive; charset=binary", "APPLICATION/VND.ARCHIVE"} {
-        if false == configured.excludesContentType(contentType) {
+        if false == configured.rules.ExcludesContentType(contentType) {
             t.Fatalf("expected %q excluded", contentType)
         }
     }
 
-    if false == resolveCompressionConfig(CompressionConfig{}).excludesContentType("IMAGE/PNG") {
+    if false == resolveCompressionConfig(CompressionConfig{}).rules.ExcludesContentType("IMAGE/PNG") {
         t.Fatal("expected the default family to exclude IMAGE/PNG")
     }
 
-    if true == configured.excludesContentType("text/html") {
+    if true == configured.rules.ExcludesContentType("text/html") {
         t.Fatal("expected text/html compressed")
+    }
+}
+
+func runCompressionOver(t *testing.T, response httpcontract.Response, headerPairs ...string) httpcontract.Response {
+    t.Helper()
+
+    handler := CompressionMiddleware(CompressionConfig{MinSize: bound.Of(10)})(
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return response, nil
+        },
+    )
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/", nil)
+    for index := 0; index+1 < len(headerPairs); index = index + 2 {
+        request.Header.Add(headerPairs[index], headerPairs[index+1])
+    }
+
+    result, handlerErr := handler(nil, httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+    if nil != handlerErr {
+        t.Fatalf("unexpected error: %v", handlerErr)
+    }
+
+    return result
+}
+
+func TestCompressionMiddleware_APartialResponseIsNeverCompressed(t *testing.T) {
+    response := &http.Response{}
+    response.SetStatusCode(nethttp.StatusPartialContent)
+    responseHeaders := make(nethttp.Header)
+    responseHeaders.Set("Content-Type", "multipart/byteranges; boundary=b")
+    response.SetHeaders(responseHeaders)
+    response.SetBodyReader(strings.NewReader(strings.Repeat("--b\r\nContent-Range: bytes 0-1/9\r\n\r\nab\r\n", 50)))
+
+    result := runCompressionOver(t, response, "Accept-Encoding", "gzip")
+    if "" != result.Headers().Get("Content-Encoding") {
+        t.Fatalf("expected a multipart 206 without a top-level Content-Range left uncompressed")
+    }
+}
+
+func TestCompressionMiddleware_ACompressedResponseStopsAdvertisingRanges(t *testing.T) {
+    response := &http.Response{}
+    response.SetStatusCode(nethttp.StatusOK)
+    responseHeaders := make(nethttp.Header)
+    responseHeaders.Set("Content-Type", "text/plain")
+    responseHeaders.Set("Accept-Ranges", "bytes")
+    responseHeaders.Set("ETag", `"tag"`)
+    response.SetHeaders(responseHeaders)
+    response.SetBodyReader(strings.NewReader(strings.Repeat("melody ", 200)))
+
+    result := runCompressionOver(t, response, "Accept-Encoding", "gzip")
+    if "gzip" != result.Headers().Get("Content-Encoding") || "" != result.Headers().Get("Accept-Ranges") || `W/"tag"` != result.Headers().Get("ETag") {
+        t.Fatalf("expected gzip, no Accept-Ranges and a weak tag, got %v", result.Headers())
+    }
+}
+
+func TestCompressionMiddleware_APrecompressedStaticAnswerIsNotCompressedAgain(t *testing.T) {
+    directory := t.TempDir()
+    content := []byte(strings.Repeat("body{color:red}\n", 200))
+
+    var siblingBuffer bytes.Buffer
+    siblingWriter := gzip.NewWriter(&siblingBuffer)
+    _, _ = siblingWriter.Write(content)
+    _ = siblingWriter.Close()
+
+    _ = os.WriteFile(filepath.Join(directory, "app.css"), content, 0o644)
+    _ = os.WriteFile(filepath.Join(directory, "app.css.gz"), siblingBuffer.Bytes(), 0o644)
+    _ = os.WriteFile(filepath.Join(directory, "plain.css"), content, 0o644)
+
+    chain := CompressionMiddleware(CompressionConfig{})(
+        StaticMiddleware(static.Config{PublicDirectory: directory})(
+            func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                t.Fatalf("expected the static middleware to answer")
+
+                return nil, nil
+            },
+        ),
+    )
+
+    serve := func(target string, headerPairs ...string) (httpcontract.Response, []byte) {
+        request := httptest.NewRequest(nethttp.MethodGet, target, nil)
+        for index := 0; index+1 < len(headerPairs); index = index + 2 {
+            request.Header.Add(headerPairs[index], headerPairs[index+1])
+        }
+
+        response, serveErr := chain(newStaticTestRuntime(), httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+        if nil != serveErr {
+            t.Fatalf("serve: %v", serveErr)
+        }
+
+        body, _ := io.ReadAll(response.BodyReader())
+
+        return response, body
+    }
+
+    response, body := serve("/app.css", "Accept-Encoding", "gzip")
+    if "gzip" != response.Headers().Get("Content-Encoding") || false == bytes.Equal(siblingBuffer.Bytes(), body) || true == strings.HasPrefix(response.Headers().Get("ETag"), "W/") || 1 != len(response.Headers().Values("Vary")) {
+        t.Fatalf("expected the sibling's bytes untouched under its strong tag, got %v", response.Headers())
+    }
+
+    response, body = serve("/plain.css", "Accept-Encoding", "gzip", "Range", "bytes=0-3")
+    if nethttp.StatusPartialContent != response.StatusCode() || "" != response.Headers().Get("Content-Encoding") || "body" != string(body) {
+        t.Fatalf("expected an identity 206 untouched, got %d %v", response.StatusCode(), response.Headers())
+    }
+
+    response, _ = serve("/plain.css", "Accept-Encoding", "gzip")
+    if "gzip" != response.Headers().Get("Content-Encoding") || false == strings.HasPrefix(response.Headers().Get("ETag"), "W/") || "" != response.Headers().Get("Accept-Ranges") {
+        t.Fatalf("expected a compressed stream with a weak tag and no Accept-Ranges, got %v", response.Headers())
     }
 }

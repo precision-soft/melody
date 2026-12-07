@@ -469,3 +469,9 @@ func (instance *recordingJournalLogger) Enabled(level loggingcontract.Level) boo
 func (instance *recordingJournalLogger) CauseChainDepth() int {
     return 8
 }
+
+/* abandonFileStorage releases the path lock the way a process that dies does, leaving the journal as it stands */
+func abandonFileStorage(storage *FileStorage) {
+    releaseSessionFileStorageLock(storage.lockFile)
+    storage.lockFile = nil
+}

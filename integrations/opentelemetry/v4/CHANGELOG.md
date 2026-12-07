@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - metrics: a handler's error whose `Unwrap` chain reaches itself no longer holds the request in the status classification, and a writer's flush or hijack failure of that shape no longer holds the response writer.
 - `otlp/tracer_provider.go`: an endpoint with a scheme (`http://collector:4318`) is refused at construction, where it was accepted and every export failed on a doubled scheme, and so is an endpoint the url parse refuses (`collector:43a7`), where the exporter kept the endpoint and the insecure flag the environment set.
 - `handler_decorator.go`: the lifecycle histogram records under the decorator's span, so its exemplars name that span, where they named the inbound parent or none.
+- `otlp/tracer_provider.go`: the grpc exporter's dial options are handed in one `WithDialOption`, so the plain-text credentials of `Insecure` stay beside the disabled service config lookup, where the second call replaced the first and, with `OTEL_EXPORTER_OTLP_CERTIFICATE` set, the exporter dialed TLS to a plain-text collector and exported no span, with no warning.
 
 ### Security
 
@@ -55,4 +56,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Documentation
 
+- `README.md`: the version lines name the third major's own module, `integrations/opentelemetry/v3`; the teardown applies no reserve of its own when the teardown has no deadline, where the caveat promised five seconds; an `Insecure` export ignores the vendor's certificate keys.
 - README: the metrics route is registered with no access rule, so the application covers `MetricsPath` with a firewall or an access-control rule, or serves it on a listener only scrapers reach; the tests of `otlp/sampling.go` move to its own test file.

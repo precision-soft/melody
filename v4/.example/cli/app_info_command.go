@@ -7,8 +7,8 @@ import (
     melodyapplication "github.com/precision-soft/melody/v4/application"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
-    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
 )
 
@@ -47,7 +47,7 @@ func (instance *ApplicationInformationCommand) Run(runtimeInstance melodycontain
     fmt.Fprintln(writer, "routes:", len(router.RouteDefinitions()))
 
 
-    /* resolving the catalog report proves the generated wiring end to end: the service is registered only by melody:wiring:generate, and its provider pulls a collaborator from the container by type while reading three scalars from the parameters they are bound to. */
+    /* the catalog report is registered only by melody:wiring:generate; its provider resolves a collaborator by type and reads three bound parameters */
     catalogReport := melodyruntime.MustFromRuntimeByType[*reporting.CatalogReportService](runtimeInstance)
     fmt.Fprintln(writer, "catalog_report:", catalogReport.Title())
     fmt.Fprintln(writer, "catalog_report_page_size:", catalogReport.PageSize())

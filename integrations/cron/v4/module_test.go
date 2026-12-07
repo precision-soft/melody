@@ -75,7 +75,6 @@ func TestModule_RegisterCliCommandsFromConfiguration(t *testing.T) {
     }
 }
 
-/* 2026-07-20 is an even-numbered Monday, due only under the kubernetes dialect's or rule */
 func TestModule_RegisterCliCommandsThreadsTheRunnerDialect(t *testing.T) {
     evenMonday := time.Date(2026, time.July, 20, 0, 0, 0, 0, time.UTC)
     if time.Monday != evenMonday.Weekday() {
@@ -238,6 +237,19 @@ func TestModule_RegisterCliCommandsRefusesTheRetiredLogsDirParameter(t *testing.
     NewModule(ModuleConfig{}).RegisterCliCommands(kernelInstance)
 }
 
+func TestModule_RegisterCliCommandsRefusesTheRetiredHeartbeatPathParameter(t *testing.T) {
+    kernelInstance := &configurationKernel{configuration: newStubConfiguration(map[string]string{"melody.cron.heartbeat_path": "/var/run/heartbeat"})}
+
+    defer func() {
+        refusal, _ := recover().(*exception.Error)
+        if nil == refusal || false == strings.Contains(refusal.Message(), "rename it to "+ParameterHeartbeatPath) {
+            t.Fatalf("expected the retired heartbeat path parameter refused, got %v", refusal)
+        }
+    }()
+
+    NewModule(ModuleConfig{}).RegisterCliCommands(kernelInstance)
+}
+
 func TestModule_RegisterCliCommandsAdmitsTheSpelledOutParameter(t *testing.T) {
     kernelInstance := &configurationKernel{configuration: newStubConfiguration(map[string]string{ParameterLogsDirectory: "/var/log/app"})}
 
@@ -372,5 +384,17 @@ func TestModule_DeclaresTheTickDedupWarningCodes(t *testing.T) {
 func TestModule_NameIsTheExportedModuleName(t *testing.T) {
     if "cron" != ModuleName || ModuleName != (&Module{}).Name() {
         t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
+    }
+}
+
+func TestModule_DescriptionNamesTheRunnerWhenTheModuleAddsIt(t *testing.T) {
+    withRunner := NewModule(ModuleConfig{Runner: RunnerConfig{Commands: []clicontract.Command{newRecordingCommand("job:top")}}})
+    if false == strings.Contains(withRunner.Description(), "runner") {
+        t.Fatalf("expected the description to name the runner the module adds, got %q", withRunner.Description())
+    }
+
+    withoutRunner := NewModule(ModuleConfig{})
+    if true == strings.Contains(withoutRunner.Description(), "runner") {
+        t.Fatalf("expected no runner named when the module adds none, got %q", withoutRunner.Description())
     }
 }

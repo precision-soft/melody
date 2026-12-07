@@ -3,6 +3,7 @@ package logging
 import (
     "context"
     "fmt"
+    nethttp "net/http"
     "os"
     "runtime/debug"
     "time"
@@ -27,6 +28,11 @@ func LogOnRecover(
     recoveredValue := recover()
     if nil == recoveredValue {
         return
+    }
+
+    /* net/http's abort sentinel is matched by identity up the stack and is no failure: with PanicAgain it goes back up unchanged and unrecorded, as net/http writes no record for it */
+    if nethttp.ErrAbortHandler == recoveredValue && true == options.PanicAgain {
+        panic(recoveredValue)
     }
 
     if exitError, isExitError := internal.RecoveredExitError(recoveredValue); true == isExitError {
@@ -196,7 +202,7 @@ func LogOnRecoverAndExit(
         })
     }
 
-    /* the certificate is written always, at emergency level, since the detailed record at the error's own level can be dropped by a threshold while still marked logged; it says the process is exiting and with what code */
+    /* the detailed record may be dropped by a threshold, so the exit certificate is written always */
     runExitStepShielded("logging the exit certificate", func(_ context.Context) {
         writeExitCertificate(logger, err, resolvedExitCode)
     })
@@ -205,7 +211,7 @@ func LogOnRecoverAndExit(
         runExitStepShieldedWithin(beforeExitBudget.Value, "running the before-exit hook", options.BeforeExit)
     }
 
-    /* the echo leaves a trace on the standard streams when the record went to a file. It runs under the package budget, not the hook's, and outside the shield, since the shield reports on stderr, the very channel this step can block on; an abandoned echo is followed by os.Exit, silently. */
+    /* outside the shield: the shield reports on stderr, the channel this step can block on */
     echoDone := make(chan struct{})
     causeChainDepth := shieldedCauseChainDepth(logger)
 
@@ -394,7 +400,7 @@ func resolveRecoveredExit(
     if exitError, isExitError := internal.RecoveredExitError(recovered); true == isExitError {
         ownExitCode := exitError.ExitCode()
 
-        /* the rule NewExitError enforces, read again where the process ends: the zero value answers 0, which os.Exit reports as success, so a wrapper with an out-of-range code is normalized under the caller's code */
+        /* the zero value answers 0, which os.Exit reports as success */
         if 1 > ownExitCode || 255 < ownExitCode {
             var cause error
             if carried := exitError.ErrorValue(); nil != carried {

@@ -125,7 +125,7 @@ func (instance *pgsqlLock) Acquire(runtimeInstance containercontract.Runtime) (b
         instance.keyLow,
     ).Scan(&acquired)
     if nil != queryErr {
-        /* pg_try_advisory_lock may have taken the lock server-side before Scan failed (for example on context cancellation), so release it — ending the session if the unlock cannot be issued — before the connection returns to the pool. */
+        /* the lock may be taken server-side before Scan failed, so it is released before the connection returns to the pool */
         orphanCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
         _ = releaseLockedConnection(orphanCtx, connection, instance.keyHigh, instance.keyLow)
         cancel()
@@ -176,7 +176,7 @@ func (instance *pgsqlLock) Refresh(runtimeInstance containercontract.Runtime, op
         return exception.NewError("pgsql lock is no longer held", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, nil)
     }
 
-    /* a session advisory lock has no ttl: it lives as long as its backend session, so Refresh is a liveness probe on a fresh bounded context and only a dead connection fails it; nothing is released on a transient error */
+    /* a session lock has no ttl, so a failed probe reads it as lost and ends the pinned session */
     if alive, lostCause := instance.pinnedConnectionAlive(); false == alive {
         instance.discardPinnedConnection()
 

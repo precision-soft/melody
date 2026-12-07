@@ -34,7 +34,7 @@ func TestResolverContext_GetSnapshotsProviderUnderTheLock(t *testing.T) {
     readerCount := 4
     readersStarted := make(chan struct{}, readerCount)
 
-    for readerIndex := 0; readerIndex < readerCount; readerIndex++ {
+    for readerIndex := 0; readerIndex < readerCount; readerIndex = readerIndex + 1 {
         missingServiceName := "resolver.race.missing." + strconv.Itoa(readerIndex)
 
         waitGroup.Add(1)
@@ -49,11 +49,11 @@ func TestResolverContext_GetSnapshotsProviderUnderTheLock(t *testing.T) {
         }()
     }
 
-    for readerIndex := 0; readerIndex < readerCount; readerIndex++ {
+    for readerIndex := 0; readerIndex < readerCount; readerIndex = readerIndex + 1 {
         <-readersStarted
     }
 
-    for registrationIndex := 0; registrationIndex < 2000; registrationIndex++ {
+    for registrationIndex := 0; registrationIndex < 2000; registrationIndex = registrationIndex + 1 {
         registerErr := serviceContainer.Register(
             "resolver.race.service."+strconv.Itoa(registrationIndex),
             func(resolver containercontract.Resolver) (*testService, error) {
@@ -639,7 +639,7 @@ type lateLeafOwner struct{}
 func TestResolverContext_ConcurrentFirstUsesOfALazyOverAProvidersResolverAllResolve(t *testing.T) {
     const workers = 8
 
-    for round := 0; round < 50; round++ {
+    for round := 0; round < 50; round = round + 1 {
         serviceContainer := NewContainer(ContainerConfig{})
 
         MustRegister[*lateLeafA](serviceContainer, "leaf.a", func(resolver containercontract.Resolver) (*lateLeafA, error) {
@@ -666,7 +666,7 @@ func TestResolverContext_ConcurrentFirstUsesOfALazyOverAProvidersResolverAllReso
         start := make(chan struct{})
         failures := make(chan error, workers)
         var waitGroup sync.WaitGroup
-        for worker := 0; worker < workers; worker++ {
+        for worker := 0; worker < workers; worker = worker + 1 {
             waitGroup.Add(1)
             go func() {
                 defer waitGroup.Done()
@@ -699,7 +699,7 @@ func (instance *lateLeafA) leafName() string {
 func TestResolverContext_ACollectionAndAResolutionThroughARunningProvidersResolverRaceNothing(t *testing.T) {
     const workers = 8
 
-    for round := 0; round < 50; round++ {
+    for round := 0; round < 50; round = round + 1 {
         serviceContainer := NewContainer(ContainerConfig{})
 
         MustRegister[*lateLeafA](serviceContainer, "leaf.a", func(resolver containercontract.Resolver) (*lateLeafA, error) {
@@ -718,7 +718,7 @@ func TestResolverContext_ACollectionAndAResolutionThroughARunningProvidersResolv
         MustRegister[*lateLeafOwner](serviceContainer, "app.owner", func(resolver containercontract.Resolver) (*lateLeafOwner, error) {
             start := make(chan struct{})
             var waitGroup sync.WaitGroup
-            for worker := 0; worker < workers; worker++ {
+            for worker := 0; worker < workers; worker = worker + 1 {
                 waitGroup.Add(1)
                 go func(worker int) {
                     defer waitGroup.Done()

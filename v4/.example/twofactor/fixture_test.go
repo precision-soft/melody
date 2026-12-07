@@ -3,8 +3,8 @@ package twofactor
 import (
     "database/sql"
 
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/feature"
@@ -66,6 +66,10 @@ var _ schema.Dialect = (*renderingDialect)(nil)
 
 type moduleRegistrar struct {
     melodycontainercontract.Container
+}
+
+func (instance moduleRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance moduleRegistrar) RegisterService(serviceName string, provider any, options melodycontainercontract.RegisterOptions) {

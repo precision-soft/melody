@@ -24,13 +24,13 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodysecurity "github.com/precision-soft/melody/v4/security"
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 type ttlRecordingCache struct {
@@ -558,6 +558,7 @@ type userServiceUnderTest struct {
     userRepository repository.UserRepository
     cache          melodycachecontract.Cache
     serializer     *recordingSerializer
+    logger         *errorRecordingLogger
     runtime        melodycontainercontract.Runtime
 }
 
@@ -583,13 +584,15 @@ func newUserServiceUnderTest(t *testing.T, dispatcherOf func(melodyeventcontract
         dispatcher = dispatcherOf(dispatcher)
     }
 
+    logger := &errorRecordingLogger{Logger: melodylogging.NewNopLogger()}
+
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
     melodycontainer.MustRegister(
         containerInstance,
         melodylogging.ServiceLogger,
         func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
-            return melodylogging.NewNopLogger(), nil
+            return logger, nil
         },
         melodycontainer.RegisterOptions{},
     )
@@ -599,6 +602,7 @@ func newUserServiceUnderTest(t *testing.T, dispatcherOf func(melodyeventcontract
         userRepository: userRepository,
         cache:          cacheInstance,
         serializer:     serializer,
+        logger:         logger,
         runtime:        melodyruntime.NewRun(context.Background(), containerInstance.NewScope()),
     }
 }

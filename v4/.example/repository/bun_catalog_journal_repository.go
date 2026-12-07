@@ -61,7 +61,7 @@ func (instance *bunCatalogJournalRepository) Append(runtimeInstance melodycontai
     executor := melodybunorm.Executor(runtimeInstance, instance.database)
     ctx := runtimeInstance.Context()
 
-    row, prepareErr := prepareCatalogJournalRow(entry)
+    row, prepareErr := prepareCatalogJournalRow(entry, kernelNow(runtimeInstance))
     if nil != prepareErr {
         return nil, prepareErr
     }
@@ -92,7 +92,7 @@ func (instance *bunCatalogJournalRepository) AppendBatch(runtimeInstance melodyc
     rowList := make([]*catalogJournalRow, 0, len(entryList))
 
     for _, entry := range entryList {
-        row, prepareErr := prepareCatalogJournalRow(entry)
+        row, prepareErr := prepareCatalogJournalRow(entry, kernelNow(runtimeInstance))
         if nil != prepareErr {
             return prepareErr
         }
@@ -154,7 +154,7 @@ func (instance *bunCatalogJournalRepository) Count(runtimeInstance melodycontain
         Count(ctx)
 }
 
-func prepareCatalogJournalRow(entry *CatalogJournalEntry) (*catalogJournalRow, error) {
+func prepareCatalogJournalRow(entry *CatalogJournalEntry, now time.Time) (*catalogJournalRow, error) {
     validationErr := validateCatalogJournalEntry(entry)
     if nil != validationErr {
         return nil, validationErr
@@ -167,7 +167,7 @@ func prepareCatalogJournalRow(entry *CatalogJournalEntry) (*catalogJournalRow, e
     }
 
     if true == row.RecordedAt.IsZero() {
-        row.RecordedAt = time.Now()
+        row.RecordedAt = now
     }
 
     return row, nil

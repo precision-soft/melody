@@ -84,6 +84,11 @@ func (instance *container) serviceWithCreationGuardLocked(
             )
         }
 
+        /* a ring is answered as one before the waiter cap, which would otherwise hide it */
+        if refusal := instance.resolverWaitRefusalLocked(resolver.contextId, currentState.ownerContextId, creatingKey, resolver.stackStringWithRepeat(creatingKey)); nil != refusal {
+            return nil, refusal
+        }
+
         if false == instance.creationWaiters.Unlimited && instance.creationWaiters.Value <= len(currentState.waiterContextIds) {
             return nil, exception.NewError(
                 "too many resolutions are waiting on the service's creation",
@@ -110,7 +115,7 @@ func (instance *container) serviceWithCreationGuardLocked(
 
         instance.mutex.Unlock()
 
-        /* the channel is closed on every exit of the creating call, panics included; the caller's context, the container's CloseWithContext and, for a scoped creation, the scope's CloseWithContext release a waiter whose provider never returns */
+        /* closed on every exit, panics included, so a waiter is never left behind a provider that never returns */
         var releaseErr error
         select {
         case <-currentState.waitChannel:
@@ -163,7 +168,7 @@ func (instance *container) serviceWithCreationGuardLocked(
             return nil, releaseErr
         }
 
-        /* the owner left with its own context, so its failure is not this waiter's: a done waiter answers its own refusal, a closed scope refuses, and a live waiter runs the guard again, becoming the creator or waiting behind the waiter that did */
+        /* the owner left with its own context, so its failure is not this waiter's */
         if true == currentState.endedByOwnerContext {
             if nil != creation.waitContext.Err() {
                 return nil, newCreationWaitCancelledError(creation.waitContext, creatingKey, currentState.ownerContextId, resolver)
@@ -292,7 +297,7 @@ func (instance *container) serviceWithCreationGuardLocked(
             var recoveredErr error
             recoveredErr, _ = recoveredValue.(error)
 
-            /* a typed-nil error panic value is normalized away and its context rendered under its own containment: this runs with the mutex unlocked, where a second panic would unwind through the caller's deferred Unlock */
+            /* runs unlocked, where a second panic would unwind through the caller's deferred Unlock */
             if true == exception.IsNil(recoveredErr) {
                 recoveredErr = nil
             }
@@ -506,6 +511,22 @@ func (instance *container) registerResolverWaitLocked(
     creatingKey string,
     stack string,
 ) error {
+    if refusal := instance.resolverWaitRefusalLocked(fromContextId, toContextId, creatingKey, stack); nil != refusal {
+        return refusal
+    }
+
+    instance.recordResolverWaitEdgeLocked(fromContextId, toContextId)
+
+    return nil
+}
+
+/* resolverWaitRefusalLocked answers why a wait of fromContextId on toContextId is refused, an invalid id or a ring, without recording it, so the creation guard reads a ring before its waiter cap */
+func (instance *container) resolverWaitRefusalLocked(
+    fromContextId uint64,
+    toContextId uint64,
+    creatingKey string,
+    stack string,
+) error {
     if 0 == fromContextId || 0 == toContextId {
         return exception.NewError(
             "resolver context id is invalid",
@@ -545,8 +566,6 @@ func (instance *container) registerResolverWaitLocked(
         )
     }
 
-    instance.recordResolverWaitEdgeLocked(fromContextId, toContextId)
-
     return nil
 }
 
@@ -570,7 +589,7 @@ func (instance *container) ownsCreationInFlightLocked(
 ) bool {
     creationMaps := []map[string]*creationState{instance.creatingByName}
     if nil != scopeInstance {
-        creationMaps = append(creationMaps, scopeInstance.creatingByName, scopeInstance.creatingByType)
+        creationMaps = append(creationMaps, scopeInstance.creatingByName)
     }
 
     for _, creations := range creationMaps {

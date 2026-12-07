@@ -187,3 +187,25 @@ func TestRedactUrlUserInfoInText_RedactsARawDelimiterPasswordTheShortDsnFormsAnd
         }
     }
 }
+
+func TestRedactUrlUserInfoInText_APasswordHoldingAQuoteASpaceOrAnAngleBracketOrUserDigitsIsRedactedWhole(t *testing.T) {
+    for text, expected := range map[string]string{
+        `parse "postgres://app:s3\"cr3t@db/app": invalid port`:          `parse "postgres://xxxxx@db/app": invalid port`,
+        "dial postgres://app:s3 cr3t@db/app failed":                       "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:s3'cr3t@db/app failed":                       "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:s3<cr>3t@db/app failed":                      "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:s3 c@r3t@db/app failed":                      "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:2024/x@db/app failed":                        "dial postgres://xxxxx@db/app failed",
+        `parse "postgres://app:50%off@db/app": invalid URL escape "%of"`: `parse "postgres://xxxxx@db/app": invalid URL escape "%of"`,
+        "dial postgres://db:5432/app failed for user@example.com":         "dial postgres://db:5432/app failed for user@example.com",
+        "see https://registry.example.com/@scope/package":                 "see https://registry.example.com/@scope/package",
+        "dial postgres://db:5432 failed\nmail user@example.com":           "dial postgres://db:5432 failed\nmail user@example.com",
+        "dial postgres://db:5432 failed for user@example.com":             "dial postgres://db:5432 failed for user@example.com",
+        "dial=postgres://db:5432 user=app mail=user@example.com":          "dial=postgres://db:5432 user=app mail=user@example.com",
+        "dial postgres://app:1234 5@db/app failed":                        "dial postgres://xxxxx@db/app failed",
+    } {
+        if redacted := RedactUrlUserInfoInText(text); expected != redacted {
+            t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+}

@@ -29,13 +29,16 @@ var ansibleCronNameForbiddenCharacters = []melodycron.ForbiddenCharacter{
     {Character: '\r', Reason: "a carriage return ends the #Ansible: comment line on many cron daemons; remove it at the source"},
 }
 
+/* TemplateNameAnsibleCron is the name --template selects this dialect by */
+const TemplateNameAnsibleCron = "ansible-cron"
+
 /* AnsibleCronTemplate renders every entry as one ansible.builtin.cron task, the five schedule fields mapped one to one onto the module's minute/hour/day/month/weekday arguments. The module writes the crontab line as its arguments joined on a space with no validation and no escaping, so the template holds the schedule fields, the user and the job to the builtin crontab dialect's rules through the binding's validators and shell quoting. TaskNamePrefix reaches only the play's task name and is not validated. */
 type AnsibleCronTemplate struct {
     TaskNamePrefix string
 }
 
 func (instance *AnsibleCronTemplate) Name() string {
-    return "ansible-cron"
+    return TemplateNameAnsibleCron
 }
 
 /* OwnershipMarker opts this dialect into --prune: a playbook file this generator wrote for this application and does not produce in this run is emptied down to the marker, while a file carrying another application's name is left alone. */
@@ -100,7 +103,7 @@ func (instance *AnsibleCronTemplate) Render(entries []melodycron.Entry, options 
 func (instance *AnsibleCronTemplate) buildTask(entry melodycron.Entry) (string, string, error) {
     if "" == entry.User {
         return "", "", exception.NewError(
-            fmt.Sprintf("ansible-cron: command %q has no user; set EntryConfig.User on the schedule, pass --user, or register the melody.cron.user parameter", entry.Name),
+            fmt.Sprintf("ansible-cron: command %q has no user; set EntryConfig.User on the schedule, pass --user, or set %s", entry.Name, melodycron.KeyUser),
             exceptioncontract.Context{"entry": entry.Name},
             melodycron.ErrEntryEmptyUser,
         )

@@ -8,6 +8,7 @@ import (
     nethttp "net/http"
     "net/url"
     "slices"
+    "strings"
     "sync"
     "sync/atomic"
 
@@ -204,7 +205,7 @@ func (instance *Request) loadForm() {
         return
     }
 
-    /* published as ParseForm would, so a reader of the net/http request finds the form the framework read; with PostForm set, ParseForm only merges the query into Form, and a malformed query is not the form's failure */
+    /* published as ParseForm would, so a reader of the net/http request finds the form the framework read */
     httpRequest.PostForm = postForm
     _ = httpRequest.ParseForm()
     instance.post = bag.NewParameterBagFromValues(postForm)
@@ -373,6 +374,19 @@ func RequestForwardedHeadersPolicy(request httpcontract.Request) (httpcontract.F
 }
 
 type forwardedHeadersPolicyContextKey struct{}
+
+/* withUpperCaseMethod answers the request with its method upper-cased, a shallow copy when it changes, so the router, csrf, cors, the static file server and every handler compare one spelling */
+func withUpperCaseMethod(request *nethttp.Request) *nethttp.Request {
+    upperCaseMethod := strings.ToUpper(request.Method)
+    if upperCaseMethod == request.Method {
+        return request
+    }
+
+    copiedRequest := *request
+    copiedRequest.Method = upperCaseMethod
+
+    return &copiedRequest
+}
 
 func withForwardedHeadersPolicyView(request *nethttp.Request, view *forwardedHeadersPolicyView) *nethttp.Request {
     if published, _ := request.Context().Value(forwardedHeadersPolicyContextKey{}).(*forwardedHeadersPolicyView); published == view {

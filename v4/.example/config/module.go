@@ -172,6 +172,7 @@ const (
     environmentKeyLocalStorageDirectory = "APP_LOCAL_STORAGE_DIRECTORY"
 
     environmentKeyOtelExporterEndpoint = "OTEL_EXPORTER_OTLP_ENDPOINT"
+    environmentKeyOtelExporterInsecure = "OTEL_EXPORTER_OTLP_INSECURE"
 
     environmentKeyCorsAllowOrigins     = "APP_CORS_ALLOW_ORIGINS"
     environmentKeyRequestBudgetPerHour = "APP_REQUEST_BUDGET_PER_HOUR"

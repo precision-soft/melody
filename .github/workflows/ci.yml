@@ -152,9 +152,15 @@ jobs:
             rabbitmq:
                 image: rabbitmq:3.13
                 ports: [ '5672:5672' ]
+                options: >-
+                    --health-cmd="rabbitmq-diagnostics -q ping"
+                    --health-interval=5s --health-timeout=5s --health-retries=30
             redis:
                 image: redis:7-alpine
                 ports: [ '6379:6379' ]
+                options: >-
+                    --health-cmd="redis-cli ping"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
             mysql:
                 image: mysql:8.4
                 env:
@@ -181,6 +187,9 @@ jobs:
                 env:
                     SERVICES: s3
                 ports: [ '4566:4566' ]
+                options: >-
+                    --health-cmd="curl -sf http://localhost:4566/_localstack/health"
+                    --health-interval=5s --health-timeout=5s --health-retries=30
         env:
             AMQP_DSN: amqp://guest:guest@localhost:5672/
             REDIS_ADDRESS: localhost:6379
@@ -359,4 +368,4 @@ jobs:
                 run: .dev/validate/all.sh --e2e
             -   name: compose logs on failure
                 if: failure()
-                run: docker compose -f .dev/docker/docker-compose.yml --env-file .dev/docker/.env logs --tail=200
+                run: docker compose -f .dev/docker/docker-compose.yml --env-file .dev/docker/.env --profile all logs --tail=200

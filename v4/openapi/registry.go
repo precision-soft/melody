@@ -3,6 +3,7 @@ package openapi
 import (
     "reflect"
     "sort"
+    "strings"
     "sync/atomic"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -38,17 +39,22 @@ type Descriptor struct {
 
     /* Responses holds one entry per status, each built by Response; an entry repeating a status replaces the earlier one. */
     Responses []ResponseDescription
+
+    /* Security lists the requirements the operation admits, any one of them; each names schemes described through DescribeSecurityScheme, a name the registry does not describe refused like a descriptor of no route. */
+    Security []SecurityRequirement
 }
 
 func NewRegistry() *Registry {
     return &Registry{
         descriptorsByRoute: make(map[string]Descriptor),
+        securitySchemes:    make(map[string]SecurityScheme),
     }
 }
 
 /* Registry holds the descriptors of every described route. It is written at boot and read on the request path with no lock; MarkServing turns that ordering into a refusal. */
 type Registry struct {
     descriptorsByRoute map[string]Descriptor
+    securitySchemes    map[string]SecurityScheme
     serving            atomic.Bool
 }
 
@@ -77,6 +83,10 @@ func copyDescriptor(descriptor Descriptor) Descriptor {
         copied.RequestBody = &requestBody
     }
 
+    if nil != descriptor.Security {
+        copied.Security = copySecurityRequirements(descriptor.Security)
+    }
+
     if nil != descriptor.Responses {
         copied.Responses = make([]ResponseDescription, 0, len(descriptor.Responses))
         positionByStatus := make(map[int]int, len(descriptor.Responses))
@@ -92,6 +102,89 @@ func copyDescriptor(descriptor Descriptor) Descriptor {
     }
 
     return copied
+}
+
+func copySecurityRequirements(requirements []SecurityRequirement) []SecurityRequirement {
+    copied := make([]SecurityRequirement, 0, len(requirements))
+    for _, requirement := range requirements {
+        copiedRequirement := make(SecurityRequirement, len(requirement))
+        for schemeName, scopes := range requirement {
+            copiedRequirement[schemeName] = append(make([]string, 0, len(scopes)), scopes...)
+        }
+        copied = append(copied, copiedRequirement)
+    }
+
+    return copied
+}
+
+/* DescribeSecurityScheme records a scheme the document publishes under components.securitySchemes, for a descriptor's Security to name; it belongs to boot like Describe, and a repeated name replaces the earlier scheme. */
+func (instance *Registry) DescribeSecurityScheme(schemeName string, scheme SecurityScheme) *Registry {
+    if true == instance.serving.Load() {
+        exception.Panic(
+            exception.NewError(
+                "may not describe a security scheme after the application started serving",
+                map[string]any{
+                    "schemeName": schemeName,
+                },
+                nil,
+            ),
+        )
+    }
+
+    if "" == schemeName {
+        exception.Panic(
+            exception.NewError("an openapi security scheme is described under an empty name", nil, nil),
+        )
+    }
+
+    if schemeErr := refuseAnIncompleteSecurityScheme(schemeName, scheme); nil != schemeErr {
+        exception.Panic(exception.FromError(schemeErr))
+    }
+
+    instance.securitySchemes[schemeName] = scheme
+    return instance
+}
+
+/* refuseAnIncompleteSecurityScheme refuses a scheme the published document could not carry as valid OpenAPI 3.0: SecurityScheme describes an apiKey scheme, which names its Name and its In, and an http scheme, which names its Scheme */
+func refuseAnIncompleteSecurityScheme(schemeName string, scheme SecurityScheme) error {
+    missing := ""
+
+    switch scheme.Type {
+    case SecuritySchemeTypeApiKey:
+        if "" == scheme.Name {
+            missing = "Name"
+        } else if SecuritySchemeInHeader != scheme.In && SecuritySchemeInQuery != scheme.In && SecuritySchemeInCookie != scheme.In {
+            missing = "In"
+        }
+
+    case SecuritySchemeTypeHttp:
+        if "" == strings.TrimSpace(scheme.Scheme) {
+            missing = "Scheme"
+        }
+
+    default:
+        return exception.NewError(
+            "an openapi security scheme has a type SecurityScheme cannot describe",
+            map[string]any{"schemeName": schemeName, "type": scheme.Type, "admitted": []string{SecuritySchemeTypeApiKey, SecuritySchemeTypeHttp}},
+            nil,
+        )
+    }
+
+    if "" == missing {
+        return nil
+    }
+
+    return exception.NewError(
+        "an openapi security scheme misses a field its type requires",
+        map[string]any{"schemeName": schemeName, "type": scheme.Type, "field": "SecurityScheme." + missing},
+        nil,
+    )
+}
+
+/* SecurityScheme answers the scheme described under the name. */
+func (instance *Registry) SecurityScheme(schemeName string) (SecurityScheme, bool) {
+    scheme, exists := instance.securitySchemes[schemeName]
+    return scheme, exists
 }
 
 /* MarkServing ends the wiring phase: the application calls it from Run, and from then on Describe is refused. A registry never marked keeps admitting descriptions. */

@@ -11,6 +11,7 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -209,7 +210,7 @@ func TestInternalSignCommand_SignsTheActorWithTheRolesAndAttributesAsked(t *test
     }
 }
 
-func TestInternalSignCommand_DefaultsTheActorsRolesAndTenant(t *testing.T) {
+func TestInternalSignCommand_DefaultsTheActorToTheApplicationsUserRoleAndNoAttribute(t *testing.T) {
     captured := &bytes.Buffer{}
 
     runErr := newInternalSignTestCommand(newInternalSignTestSigner).Run(signTestRuntime(), newStringFlagContext(map[string]string{"actor": "user-7"}, captured))
@@ -218,8 +219,8 @@ func TestInternalSignCommand_DefaultsTheActorsRolesAndTenant(t *testing.T) {
     }
 
     actor := signedActorOf(t, captured.String())
-    if false == reflect.DeepEqual([]any{"ROLE_BUYER"}, actor["roles"]) || false == reflect.DeepEqual(map[string]any{"tenant": "acme"}, actor["attributes"]) {
-        t.Fatalf("expected the default role and tenant, got %v", actor)
+    if false == reflect.DeepEqual([]any{entity.RoleUser}, actor["roles"]) || 0 != len(asAttributeMap(actor["attributes"])) {
+        t.Fatalf("expected the application's user role and no attribute, got %v", actor)
     }
 }
 
@@ -379,4 +380,10 @@ func TestInternalSignCommand_TheHelpPrintsNoZeroTtlDefault(t *testing.T) {
     if true == strings.Contains(help, "default: 0s") || false == strings.Contains(help, "--ttl duration") {
         t.Fatalf("expected the --ttl line without a 0s default, got %s", help)
     }
+}
+
+func asAttributeMap(value any) map[string]any {
+    attributes, _ := value.(map[string]any)
+
+    return attributes
 }

@@ -880,19 +880,23 @@ func TestRouterMatch_TheAsteriskFormIsNotPathRouted(t *testing.T) {
     }
 }
 
-func TestRouterMatch_AnEncodedSlashDoesNotSplitASegment(t *testing.T) {
+func TestRouterMatch_AnEncodedSlashNeitherSplitsASegmentNorBindsASingleSegmentParameter(t *testing.T) {
     router := NewRouter()
 
     router.Handle("/admin/users", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
     router.Handle("/:name", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/single/*segment/end", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/files/*path...", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
 
-    handler, parameters, _ := router.match(nethttp.MethodGet, "/admin%2Fusers", "", "https")
-    if nil == handler {
-        t.Fatalf("expected the encoded spelling to match the single-segment route")
+    for _, path := range []string{"/admin%2Fusers", "/..%2F..%2Fetc", "/single/a%2Fb/end"} {
+        if handler, parameters, _ := router.match(nethttp.MethodGet, path, "", "https"); nil != handler {
+            t.Fatalf("expected %s to match no route, bound %v", path, parameters)
+        }
     }
 
-    if "admin/users" != parameters["name"] {
-        t.Fatalf("expected the encoded separator to stay inside the bound value, got %q", parameters["name"])
+    handler, parameters, _ := router.match(nethttp.MethodGet, "/files/a%2Fb", "", "https")
+    if nil == handler || "a%2Fb" != parameters["path"] {
+        t.Fatalf("expected the catch-all to keep the decoded separator, got %v", parameters)
     }
 }
 
@@ -1008,7 +1012,6 @@ func TestRouter_CatchAllKeepsAnEncodedSeparatorInsideItsSegment(t *testing.T) {
     }
 }
 
-/* a literal "%2F" is sent as "%252F", binding the same encoded separator "/files/a%2Fb" binds */
 func TestRouter_CatchAllBindsALiteralEncodedSeparatorAsTheEncodedSeparator(t *testing.T) {
     router := NewRouter()
 

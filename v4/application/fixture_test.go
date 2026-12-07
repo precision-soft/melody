@@ -49,6 +49,17 @@ func bootServingTestApplication(t *testing.T, environmentName string, applicatio
 func bootServingTestApplicationWithEnvironment(t *testing.T, environmentName string, environmentLines string, applicationConfig ApplicationConfig, prepare func(applicationInstance *Application)) *Application {
     t.Helper()
 
+    applicationInstance := newServingTestApplicationWithEnvironment(t, environmentName, environmentLines, applicationConfig, prepare)
+
+    applicationInstance.Boot()
+
+    return applicationInstance
+}
+
+/* newServingTestApplicationWithEnvironment is bootServingTestApplicationWithEnvironment without the boot, for a test whose boot is refused through HttpHandler */
+func newServingTestApplicationWithEnvironment(t *testing.T, environmentName string, environmentLines string, applicationConfig ApplicationConfig, prepare func(applicationInstance *Application)) *Application {
+    t.Helper()
+
     directory := t.TempDir()
     environment := []byte(config.EnvironmentNameKey + "=" + environmentName + "\n" + environmentLines)
     staticFile := []byte("body{}")
@@ -86,8 +97,6 @@ func bootServingTestApplicationWithEnvironment(t *testing.T, environmentName str
     if nil != prepare {
         prepare(applicationInstance)
     }
-
-    applicationInstance.Boot()
 
     return applicationInstance
 }

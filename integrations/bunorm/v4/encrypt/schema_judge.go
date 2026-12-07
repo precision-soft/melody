@@ -143,7 +143,7 @@ func (instance *Migrator) judgeSpecificationAgainstTheSchema(ctx context.Context
         }
     }
 
-    if keyErr := instance.judgeTheKey(ctx, resolved.Table, resolved.PrimaryKey, nullableByColumn[resolved.PrimaryKey]); nil != keyErr {
+    if keyErr := instance.judgeTheKey(ctx, resolved.Table, resolved.PrimaryKey, nullableByColumn[resolved.PrimaryKey], spelling); nil != keyErr {
         return specification, keyErr
     }
 
@@ -190,8 +190,14 @@ func (instance *Migrator) tableColumns(ctx context.Context, table string) (map[s
     return nullableByColumn, nil
 }
 
-/* judgeTheKey refuses a paging key that is not the only column of a unique index, or, for a unique index that is not the primary key, a key that admits NULL: `key > ?` never visits a NULL row, and a key two rows share skips one of them */
-func (instance *Migrator) judgeTheKey(ctx context.Context, table string, key string, nullable bool) error {
+/* judgeTheKey refuses a paging key that is not the only column of a unique index, or, for a unique index that is not the primary key, a key that admits NULL: `key > ?` never visits a NULL row, and a key two rows share skips one of them; an index column is the key when it resolves to the key's stored spelling, so a column stored in another letter case beside it is never taken for it */
+func (instance *Migrator) judgeTheKey(ctx context.Context, table string, key string, nullable bool, spelling storedSpelling) error {
+    isTheKey := func(column string) bool {
+        stored, resolveErr := spelling.resolve(table, column, "")
+
+        return nil == resolveErr && key == stored
+    }
+
     parts, partsErr := instance.migrationDialect().indexParts(ctx, instance.queries(), table, instance.relationOf(table))
     if nil != partsErr {
         return partsErr
@@ -228,7 +234,7 @@ func (instance *Migrator) judgeTheKey(ctx context.Context, table string, key str
 
         if 1 < len(candidate.columns) {
             for _, column := range candidate.columns {
-                if true == strings.EqualFold(column, key) {
+                if true == isTheKey(column) {
                     found = "part of the composite unique index " + name
                 }
             }
@@ -236,7 +242,7 @@ func (instance *Migrator) judgeTheKey(ctx context.Context, table string, key str
             continue
         }
 
-        if false == strings.EqualFold(candidate.columns[0], key) {
+        if false == isTheKey(candidate.columns[0]) {
             continue
         }
 

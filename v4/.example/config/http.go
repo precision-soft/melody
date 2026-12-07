@@ -31,9 +31,9 @@ import (
     melodyhttpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
     melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     melodyopenapi "github.com/precision-soft/melody/v4/openapi"
-    bun "github.com/uptrace/bun"
     melodystorage "github.com/precision-soft/melody/v4/storage"
     melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
+    bun "github.com/uptrace/bun"
 )
 
 /* ProductPictureMaxBodyBytes is the picture upload's own body cap, above the application's MELODY_HTTP_MAX_REQUEST_BODY_BYTES: the largest picture and the multipart envelope around it */
@@ -48,18 +48,18 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
 
     /* exposed and zoned public as working proof of melody:routes:manifest */
     router.Handle(
-        "/health",
+        route.HealthPattern,
         handler.HealthHandler(instance.applicationVersion),
-        melodyhttp.RouteOptions{Name: "example.health", Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
+        melodyhttp.RouteOptions{Name: route.HealthName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
     )
 
     router.Handle(
-        "/openapi.json",
+        route.OpenApiPattern,
         melodyopenapi.SpecificationHandler(),
-        melodyhttp.RouteOptions{Name: "example.openapi", Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
+        melodyhttp.RouteOptions{Name: route.OpenApiName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
     )
 
-    router.Handle("/platform/check", handler.PlatformCheckHandler(), melodyhttp.RouteOptions{Name: "example.platform.check", Methods: []string{"GET"}})
+    router.Handle(route.PlatformCheckPattern, handler.PlatformCheckHandler(), melodyhttp.RouteOptions{Name: route.PlatformCheckName, Methods: []string{"GET"}})
 
     /* the write budget is built before the first door it guards */
     if true == instance.redisConfigured() {
@@ -74,11 +74,11 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
 
     deviceIdentifierMaximumBytes := instance.deviceIdentifierMaximumBytes()
     melodyhttp.HandleJson(router, route.AccessTokenIssuePattern, accesstoken.Issue(deviceIdentifierMaximumBytes), melodyhttp.RouteOptions{Name: route.AccessTokenIssueName, Methods: []string{"POST"}}, melodyhttp.JsonHandlerConfig{})
-    melodyhttp.HandleJson(router, route.AccessTokenRevokeDevicePattern, accesstoken.RevokeDevice, melodyhttp.RouteOptions{Name: route.AccessTokenRevokeDeviceName, Methods: []string{"POST"}}, melodyhttp.JsonHandlerConfig{})
+    router.Handle(route.AccessTokenRevokeDevicePattern, instance.accessTokenRevokeDeviceHandler(), melodyhttp.RouteOptions{Name: route.AccessTokenRevokeDeviceName, Methods: []string{"POST"}, RequestType: reflect.TypeFor[accesstoken.RevokeDeviceRequest]()})
     melodyhttp.HandleJson(router, route.AccessTokenRevokeUserPattern, accesstoken.RevokeUser, melodyhttp.RouteOptions{Name: route.AccessTokenRevokeUserName, Methods: []string{"POST"}}, melodyhttp.JsonHandlerConfig{})
     router.Handle(route.DeviceIdentityPattern, handlersecure.MeHandler(), melodyhttp.RouteOptions{Name: route.DeviceIdentityName, Methods: []string{"GET"}})
 
-    router.Handle(route.LoginPagePattern, handler.LoginPageHandler(), melodyhttp.RouteOptions{Name: route.LoginPageName, Methods: []string{"GET"}})
+    router.Handle(route.LoginPagePattern, handler.LoginPageHandler(instance.loginSeededCredentialsHint()), melodyhttp.RouteOptions{Name: route.LoginPageName, Methods: []string{"GET"}})
 
     secondFactorReplayGuard := instance.buildSecondFactorReplayGuard(kernelInstance.Clock())
 
@@ -117,8 +117,8 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
 
         catalogueDatabase := melodycontainer.Lazy[*bun.DB](kernelInstance.ServiceContainer(), serviceDatabase)
 
-        router.Handle("/outbox/relay", instance.throttledWrite(handleroutbox.RelayHandler(outboxRelay)), melodyhttp.RouteOptions{Name: "example.outbox.relay", Methods: []string{"POST"}})
-        router.Handle("/outbox/status", handleroutbox.StatusHandler(catalogueDatabase, outboxStore), melodyhttp.RouteOptions{Name: "example.outbox.status", Methods: []string{"GET"}})
+        router.Handle(route.OutboxRelayPattern, instance.throttledWrite(handleroutbox.RelayHandler(outboxRelay)), melodyhttp.RouteOptions{Name: route.OutboxRelayName, Methods: []string{"POST"}})
+        router.Handle(route.OutboxStatusPattern, handleroutbox.StatusHandler(catalogueDatabase, outboxStore), melodyhttp.RouteOptions{Name: route.OutboxStatusName, Methods: []string{"GET"}})
     }
 
     router.Handle(route.EventsStreamPattern, handlerevent.StreamHandler(instance.eventStreamSlots, instance.eventStreamRevision()), melodyhttp.RouteOptions{Name: route.EventsStreamName, Methods: []string{"GET"}})
@@ -134,10 +134,10 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
     router.Handle(route.ProductsListPagePattern, handlerproduct.ListPageHandler(), frontendRoute(route.ProductsListPageName, "GET"))
     router.Handle(route.ProductsCreatePagePattern, handlerproduct.CreatePageHandler(), frontendRoute(route.ProductsCreatePageName, "GET"))
     router.Handle(route.ProductsUpdatePagePattern, handlerproduct.UpdatePageHandler(), frontendRoute(route.ProductsUpdatePageName, "GET"))
-    router.Handle(route.ProductsApiCreatePattern, instance.throttledWrite(handlerproduct.ApiCreateHandler()), frontendJsonRoute(route.ProductsApiCreateName, "POST", reflect.TypeFor[handlerproduct.CreateRequest]()))
+    router.Handle(route.ProductsApiCreatePattern, instance.throttledWrite(handlerproduct.ApiCreateHandler()), frontendJsonRoute(route.ProductsApiCreateName, "POST", reflect.TypeFor[handlerproduct.CreateProductRequest]()))
     router.Handle(route.ProductsApiReadAllPattern, handlerproduct.ApiReadAllHandler(), frontendRoute(route.ProductsApiReadAllName, "GET"))
     router.Handle(route.ProductsApiReadPattern, handlerproduct.ApiReadHandler(), frontendRoute(route.ProductsApiReadName, "GET"))
-    router.Handle(route.ProductsApiUpdatePattern, instance.throttledWrite(handlerproduct.ApiUpdateHandler()), frontendJsonRoute(route.ProductsApiUpdateName, "PUT", reflect.TypeFor[handlerproduct.UpdateRequest]()))
+    router.Handle(route.ProductsApiUpdatePattern, instance.throttledWrite(handlerproduct.ApiUpdateHandler()), frontendJsonRoute(route.ProductsApiUpdateName, "PUT", reflect.TypeFor[handlerproduct.UpdateProductRequest]()))
     /* the S3 storage with S3_ENDPOINT, the local disk otherwise, resolved at each request, so the first upload after an outage checks the bucket again */
     pictureStorage := melodycontainer.Lazy[melodystoragecontract.Storage](kernelInstance.ServiceContainer(), melodystorage.ServiceStorage)
 
@@ -152,10 +152,10 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
     router.Handle(route.UsersListPagePattern, handleruser.ListPageHandler(), frontendRoute(route.UsersListPageName, "GET"))
     router.Handle(route.UsersCreatePagePattern, handleruser.CreatePageHandler(), frontendRoute(route.UsersCreatePageName, "GET"))
     router.Handle(route.UsersUpdatePagePattern, handleruser.UpdatePageHandler(), frontendRoute(route.UsersUpdatePageName, "GET"))
-    router.Handle(route.UsersApiCreatePattern, instance.throttledWrite(handleruser.ApiCreateHandler()), frontendJsonRoute(route.UsersApiCreateName, "POST", reflect.TypeFor[handleruser.CreateRequest]()))
+    router.Handle(route.UsersApiCreatePattern, instance.throttledWrite(handleruser.ApiCreateHandler()), frontendJsonRoute(route.UsersApiCreateName, "POST", reflect.TypeFor[handleruser.CreateUserRequest]()))
     router.Handle(route.UsersApiReadAllPattern, handleruser.ApiReadAllHandler(), frontendRoute(route.UsersApiReadAllName, "GET"))
     router.Handle(route.UsersApiReadPattern, handleruser.ApiReadHandler(), frontendRoute(route.UsersApiReadName, "GET"))
-    router.Handle(route.UsersApiUpdatePattern, instance.throttledWrite(handleruser.ApiUpdateHandler()), frontendJsonRoute(route.UsersApiUpdateName, "PUT", reflect.TypeFor[handleruser.UpdateRequest]()))
+    router.Handle(route.UsersApiUpdatePattern, instance.throttledWrite(handleruser.ApiUpdateHandler()), frontendJsonRoute(route.UsersApiUpdateName, "PUT", reflect.TypeFor[handleruser.UpdateUserRequest]()))
     router.Handle(route.UsersApiDeletePattern, instance.throttledWrite(handleruser.ApiDeleteHandler()), frontendRoute(route.UsersApiDeleteName, "DELETE"))
 }
 
@@ -167,8 +167,8 @@ func (instance *Module) registerCategoryApiRoutes(router melodyhttpcontract.Rout
         },
     )
     categoryApi.Handle(route.CategoriesApiReadAllRelativePattern, handlercategory.ApiReadAllHandler(), frontendRoute(route.CategoriesApiReadAllRelativeName, "GET"))
-    categoryApi.Handle(route.CategoriesApiCreateRelativePattern, instance.throttledWrite(handlercategory.ApiCreateHandler()), frontendJsonRoute(route.CategoriesApiCreateRelativeName, "POST", reflect.TypeFor[handlercategory.CreateRequest]()))
-    categoryApi.Handle(route.CategoriesApiUpdateRelativePattern, instance.throttledWrite(handlercategory.ApiUpdateHandler()), frontendJsonRoute(route.CategoriesApiUpdateRelativeName, "PUT", reflect.TypeFor[handlercategory.UpdateRequest]()))
+    categoryApi.Handle(route.CategoriesApiCreateRelativePattern, instance.throttledWrite(handlercategory.ApiCreateHandler()), frontendJsonRoute(route.CategoriesApiCreateRelativeName, "POST", reflect.TypeFor[handlercategory.CreateCategoryRequest]()))
+    categoryApi.Handle(route.CategoriesApiUpdateRelativePattern, instance.throttledWrite(handlercategory.ApiUpdateHandler()), frontendJsonRoute(route.CategoriesApiUpdateRelativeName, "PUT", reflect.TypeFor[handlercategory.UpdateCategoryRequest]()))
     categoryApi.Handle(route.CategoriesApiDeleteRelativePattern, instance.throttledWrite(handlercategory.ApiDeleteHandler()), frontendRoute(route.CategoriesApiDeleteRelativeName, "DELETE"))
 }
 
@@ -180,8 +180,8 @@ func (instance *Module) registerCurrencyApiRoutes(router melodyhttpcontract.Rout
         },
     )
     currencyApi.Handle(route.CurrenciesApiReadAllRelativePattern, handlercurrency.ApiReadAllHandler(), frontendRoute(route.CurrenciesApiReadAllRelativeName, "GET"))
-    currencyApi.Handle(route.CurrenciesApiCreateRelativePattern, instance.throttledWrite(handlercurrency.ApiCreateHandler()), frontendJsonRoute(route.CurrenciesApiCreateRelativeName, "POST", reflect.TypeFor[handlercurrency.CreateRequest]()))
-    currencyApi.Handle(route.CurrenciesApiUpdateRelativePattern, instance.throttledWrite(handlercurrency.ApiUpdateHandler()), frontendJsonRoute(route.CurrenciesApiUpdateRelativeName, "PUT", reflect.TypeFor[handlercurrency.UpdateRequest]()))
+    currencyApi.Handle(route.CurrenciesApiCreateRelativePattern, instance.throttledWrite(handlercurrency.ApiCreateHandler()), frontendJsonRoute(route.CurrenciesApiCreateRelativeName, "POST", reflect.TypeFor[handlercurrency.CreateCurrencyRequest]()))
+    currencyApi.Handle(route.CurrenciesApiUpdateRelativePattern, instance.throttledWrite(handlercurrency.ApiUpdateHandler()), frontendJsonRoute(route.CurrenciesApiUpdateRelativeName, "PUT", reflect.TypeFor[handlercurrency.UpdateCurrencyRequest]()))
     currencyApi.Handle(route.CurrenciesApiDeleteRelativePattern, instance.throttledWrite(handlercurrency.ApiDeleteHandler()), frontendRoute(route.CurrenciesApiDeleteRelativeName, "DELETE"))
 }
 
@@ -213,6 +213,14 @@ func frontendJsonRoute(name string, method string, requestType reflect.Type) mel
     return options
 }
 
+func (instance *Module) loginSeededCredentialsHint() string {
+    if false == instance.isDevelopment() {
+        return ""
+    }
+
+    return handler.LoginSeededCredentialsHint
+}
+
 var _ melodyapplicationcontract.HttpModule = (*Module)(nil)
 
 /* the counter lives in redis so replicas share one limit; with redis unreachable it fails closed */
@@ -226,7 +234,7 @@ func (instance *Module) buildCatalogWriteThrottle() {
     })
 }
 
-/* limits this process only; past 10,000 addresses the longest-unseen one is evicted */
+/* limits this process only; past 10,000 addresses the longest-unseen one whose budget is not spent is evicted, and a newcomer waits while every one is spent */
 func (instance *Module) buildInProcessCatalogWriteThrottle(clockInstance melodyclockcontract.Clock) {
     limiter := melodyhttpmiddleware.NewSlidingWindowLimiter(catalogWriteLimiterName, catalogWriteAllowance, catalogWriteWindow, melodyhttpmiddleware.LimiterConfig{
         MaxKeys: melodybound.Of(inProcessWriteThrottleMaxAddresses),
@@ -238,6 +246,11 @@ func (instance *Module) buildInProcessCatalogWriteThrottle(clockInstance melodyc
     instance.catalogWriteThrottle = melodyhttpmiddleware.RateLimitMiddleware(limiter, melodyhttpmiddleware.RateLimitConfig{
         ClientIpResolver: instance.trustedProxyResolver.Resolve,
     })
+}
+
+/* every call raises a device counter the store keeps, so the device revocation spends the write budget as the other writes do */
+func (instance *Module) accessTokenRevokeDeviceHandler() melodyhttpcontract.Handler {
+    return instance.throttledWrite(melodyhttp.JsonHandler(accesstoken.RevokeDevice, melodyhttp.JsonHandlerConfig{}))
 }
 
 /* reads are left unthrottled on purpose: a catalogue is meant to be browsed */
@@ -264,6 +277,10 @@ func (instance *lateBoundRateLimiter) Allow(runtimeInstance melodycontainercontr
 
 func (instance *lateBoundRateLimiter) Reset(runtimeInstance melodycontainercontract.Runtime, key string) error {
     return instance.limiter.Reset(runtimeInstance, key)
+}
+
+func (instance *lateBoundRateLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
+    return instance.limiter.Refund(runtimeInstance, key, units)
 }
 
 var _ melodyhttpcontract.RateLimiter = (*lateBoundRateLimiter)(nil)

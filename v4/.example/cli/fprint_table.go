@@ -19,14 +19,14 @@ func fprintTable(writer io.Writer, headers []string, rows [][]string) error {
     rows = escapedRows
 
     widths := make([]int, len(headers))
-    for i, header := range headers {
-        widths[i] = utf8.RuneCountInString(header)
+    for index, header := range headers {
+        widths[index] = utf8.RuneCountInString(header)
     }
 
     for _, row := range rows {
-        for i, col := range row {
-            if utf8.RuneCountInString(col) > widths[i] {
-                widths[i] = utf8.RuneCountInString(col)
+        for index, cell := range row {
+            if utf8.RuneCountInString(cell) > widths[index] {
+                widths[index] = utf8.RuneCountInString(cell)
             }
         }
     }
@@ -74,8 +74,8 @@ func escapeControl(text string) string {
 
 func printRow(writer io.Writer, columns []string, widths []int) error {
     parts := make([]string, 0, len(columns))
-    for i, column := range columns {
-        padding := widths[i] - utf8.RuneCountInString(column)
+    for index, column := range columns {
+        padding := widths[index] - utf8.RuneCountInString(column)
         parts = append(parts, column+strings.Repeat(" ", padding))
     }
 

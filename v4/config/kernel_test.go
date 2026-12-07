@@ -36,7 +36,7 @@ func TestKernelGettersMatchParameterValues(t *testing.T) {
     }
 }
 
-func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
+func TestNewKernelConfiguration_RefusesEveryValueItCannotActNamingTheKeyAndTheParameter(t *testing.T) {
     cases := []struct {
         name             string
         defaultMode      string
@@ -48,28 +48,38 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
         logLevel         string
         cacheDirectory   string
         expectedMessage  string
+        environmentKey   string
+        parameterName    string
     }{
         {
             name:            "an empty mode",
             defaultMode:     "",
             expectedMessage: "default mode may not be empty",
+            environmentKey:  DefaultModeKey,
+            parameterName:   KernelDefaultMode,
         },
         {
             name:            "a mode nothing dispatches",
             defaultMode:     "grpc",
             expectedMessage: "default mode is not supported",
+            environmentKey:  DefaultModeKey,
+            parameterName:   KernelDefaultMode,
         },
         {
             name:            "an empty process role",
             defaultMode:     ModeHttp,
             processRole:     "",
             expectedMessage: "process role may not be empty",
+            environmentKey:  ProcessRoleKey,
+            parameterName:   KernelProcessRole,
         },
         {
             name:            "a process role no runner matches",
             defaultMode:     ModeHttp,
             processRole:     "database",
             expectedMessage: "process role is not supported",
+            environmentKey:  ProcessRoleKey,
+            parameterName:   KernelProcessRole,
         },
         {
             name:            "an empty environment",
@@ -77,6 +87,8 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
             processRole:     RoleAll,
             environment:     "",
             expectedMessage: "environment may not be empty",
+            environmentKey:  EnvironmentNameKey,
+            parameterName:   KernelEnvironment,
         },
         {
             name:            "an environment nothing describes",
@@ -84,6 +96,8 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
             processRole:     RoleAll,
             environment:     "staging",
             expectedMessage: "environment is not supported",
+            environmentKey:  EnvironmentNameKey,
+            parameterName:   KernelEnvironment,
         },
         {
             name:             "an empty project directory",
@@ -92,6 +106,7 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
             environment:      EnvironmentDevelopment,
             projectDirectory: "",
             expectedMessage:  "project directory may not be empty",
+            parameterName:   KernelProjectDirectory,
         },
         {
             name:             "an empty logs directory",
@@ -101,6 +116,7 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
             projectDirectory: "/srv/app",
             logsDirectory:    "",
             expectedMessage:  "logs directory may not be empty",
+            parameterName:   KernelLogsDirectory,
         },
         {
             name:             "an empty cache directory",
@@ -111,6 +127,20 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
             logsDirectory:    "/srv/app/var/log",
             cacheDirectory:   "",
             expectedMessage:  "cache directory may not be empty",
+            parameterName:   KernelCacheDirectory,
+        },
+        {
+            name:             "a log level no logger knows",
+            defaultMode:      ModeHttp,
+            processRole:      RoleAll,
+            environment:      EnvironmentDevelopment,
+            projectDirectory: "/srv/app",
+            logsDirectory:    "/srv/app/var/log",
+            logLevel:         "verbose",
+            cacheDirectory:   "/srv/app/var/cache",
+            expectedMessage:  "log level is not supported",
+            environmentKey:   LogLevelKey,
+            parameterName:    KernelLogLevel,
         },
     }
 
@@ -133,6 +163,21 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
 
             if testCase.expectedMessage != kernelErr.Error() {
                 t.Fatalf("expected %q, got %q", testCase.expectedMessage, kernelErr.Error())
+            }
+
+            var exceptionErr *exception.Error
+            if false == errors.As(kernelErr, &exceptionErr) {
+                t.Fatalf("expected an exception error, got %v", kernelErr)
+            }
+
+            refusalContext := exceptionErr.Context()
+
+            if testCase.parameterName != refusalContext["parameterName"] {
+                t.Fatalf("expected the refusal to name the parameter %q, got %#v", testCase.parameterName, refusalContext["parameterName"])
+            }
+
+            if "" != testCase.environmentKey && testCase.environmentKey != refusalContext["environmentKey"] {
+                t.Fatalf("expected the refusal to name the key %q, got %#v", testCase.environmentKey, refusalContext["environmentKey"])
             }
         })
     }

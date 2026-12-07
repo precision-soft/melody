@@ -23,12 +23,12 @@
                     <form id="loginForm">
                         <div class="mb-3">
                             <label class="form-label" for="username">Username</label>
-                            <input autocomplete="username" class="form-control" id="username" name="username" type="text" value="admin"/>
+                            <input autocomplete="username" class="form-control" id="username" name="username" type="text"/>
                         </div>
 
                         <div class="mb-3">
                             <label class="form-label" for="password">Password</label>
-                            <input autocomplete="current-password" class="form-control" id="password" name="password" type="password" value="admin"/>
+                            <input autocomplete="current-password" class="form-control" id="password" name="password" type="password"/>
                         </div>
 
                         <div class="form-check mb-3">
@@ -45,7 +45,7 @@
                         <button class="btn btn-primary w-100" type="submit">Login</button>
                     </form>
 
-                    <div class="text-muted small mt-3">Credentials: admin / admin</div>
+                    <div class="text-muted small mt-3">{{seeded_credentials}}</div>
                 </div>
             </div>
 

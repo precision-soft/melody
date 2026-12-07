@@ -40,17 +40,17 @@ func deletionRuntime(t *testing.T, cacheInstance melodycachecontract.Cache) melo
     return melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
 }
 
-func deletionDispatcher(tokenStore melodysecuritycontract.EpochRevocableTokenStore, twoFactorStore twofactor.StoreSource) *melodyevent.EventDispatcher {
+func deletionDispatcher(tokenStore melodysecuritycontract.GenerationRevocableTokenStore, twoFactorStore twofactor.StoreSource) *melodyevent.EventDispatcher {
     dispatcher := undeclaredDeletionDispatcher(tokenStore, twoFactorStore)
     dispatcher.DeclareEvent(event.EventUserDeleted, event.UserDeletedEventConfig())
 
     return dispatcher
 }
 
-func undeclaredDeletionDispatcher(tokenStore melodysecuritycontract.EpochRevocableTokenStore, twoFactorStore twofactor.StoreSource) *melodyevent.EventDispatcher {
+func undeclaredDeletionDispatcher(tokenStore melodysecuritycontract.GenerationRevocableTokenStore, twoFactorStore twofactor.StoreSource) *melodyevent.EventDispatcher {
     dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
     dispatcher.AddSubscriber(NewUserEventSubscriber())
-    dispatcher.AddSubscriber(NewAccessTokenReleaseSubscriber(func(runtimeInstance melodycontainercontract.Runtime) melodysecuritycontract.EpochRevocableTokenStore {
+    dispatcher.AddSubscriber(NewAccessTokenReleaseSubscriber(func(runtimeInstance melodycontainercontract.Runtime) melodysecuritycontract.GenerationRevocableTokenStore {
         return tokenStore
     }))
     dispatcher.AddSubscriber(NewTwoFactorEnrollmentSubscriber(twoFactorStore))
@@ -90,7 +90,7 @@ func TestUserDeleted_AFailingListenerDoesNotLeaveTheDeletedAccountsTokens(t *tes
         t.Fatal("expected the deleted account's device token released ahead of the listeners that failed")
     }
 
-    if epoch, _ := tokenStore.RevocationEpoch(runtimeInstance, "user-4", melodysecuritycontract.RevocationOptions{}); true == epoch.IsZero() {
+    if generation, _ := tokenStore.RevocationGeneration(runtimeInstance, "user-4", melodysecuritycontract.RevocationOptions{}); 0 == generation.User {
         t.Fatal("expected the deleted account revoked ahead of the listeners that failed")
     }
 
@@ -99,7 +99,7 @@ func TestUserDeleted_AFailingListenerDoesNotLeaveTheDeletedAccountsTokens(t *tes
     database, recorder := newRecordingDatabase()
 
     controlDispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: clockInstance})
-    controlDispatcher.AddSubscriber(NewAccessTokenReleaseSubscriber(func(runtimeInstance melodycontainercontract.Runtime) melodysecuritycontract.EpochRevocableTokenStore {
+    controlDispatcher.AddSubscriber(NewAccessTokenReleaseSubscriber(func(runtimeInstance melodycontainercontract.Runtime) melodysecuritycontract.GenerationRevocableTokenStore {
         return controlStore
     }))
     controlDispatcher.AddSubscriber(NewTwoFactorEnrollmentSubscriber(fixedTwoFactorStore(twofactor.NewStore(database, twofactor.StoreConfig{}))))

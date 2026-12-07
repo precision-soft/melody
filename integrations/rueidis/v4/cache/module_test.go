@@ -8,12 +8,17 @@ import (
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     "github.com/precision-soft/melody/v4/bound"
     melodycache "github.com/precision-soft/melody/v4/cache"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 type spyServiceRegistrar struct {
     names []string
+}
+
+func (instance *spyServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *spyServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

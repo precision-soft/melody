@@ -28,10 +28,15 @@ func RelayHandler(relay *melodycontainer.LazyService[*outboxintegration.Relay]) 
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "outbox relay failed", runErr), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{
-            "published": published,
-        }), nil
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, RelayResponse{Published: published}), nil
     }
+}
+
+/* StatusCounts holds the number of outbox messages under each status. */
+type StatusCounts map[string]int
+
+type RelayResponse struct {
+    Published int `json:"published"`
 }
 
 /* the lazy store resolves first, so the outbox schema exists before the count query */
@@ -53,7 +58,7 @@ func StatusHandler(database *melodycontainer.LazyService[*bun.DB], store *melody
         }
         defer rows.Close()
 
-        counts := map[string]int{}
+        counts := StatusCounts{}
         for rows.Next() {
             var status string
             var count int

@@ -24,7 +24,7 @@ Please report vulnerabilities privately through GitHub's private vulnerability r
 
 Include in your report:
 
-- The affected version line (s) and tag/commit.
+- The affected version lines and the tag or commit.
 - Go version and operating system.
 - A minimal reproduction (proof of concept where possible).
 - The observed impact and your assessment of severity.

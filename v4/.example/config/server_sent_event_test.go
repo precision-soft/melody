@@ -12,9 +12,9 @@ import (
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     melodywebsocket "github.com/precision-soft/melody/integrations/websocket/v4"
+    handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/repository"
-    handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
     "github.com/precision-soft/melody/v4/.example/subscriber"
     "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"

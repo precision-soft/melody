@@ -11,8 +11,8 @@ import (
 
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/event"
-    "github.com/precision-soft/melody/v4/.example/repository"
     examplejournal "github.com/precision-soft/melody/v4/.example/journal"
+    "github.com/precision-soft/melody/v4/.example/repository"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyexceptioncontract "github.com/precision-soft/melody/v4/exception/contract"

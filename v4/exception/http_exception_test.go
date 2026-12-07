@@ -273,3 +273,20 @@ func TestAsHttpException_ReturnsOnACyclicChain(t *testing.T) {
         }
     })
 }
+
+func TestValidationFailed_FilesItsDetailUnderTheExportedContextKey(t *testing.T) {
+    if "validationErrors" != ContextKeyValidationErrors {
+        t.Fatalf("expected the key spelled validationErrors, got %q", ContextKeyValidationErrors)
+    }
+
+    detail := []string{"name: is required"}
+
+    filed, exists := ValidationFailed(detail).Context()[ContextKeyValidationErrors]
+    if false == exists {
+        t.Fatalf("expected the detail under %q", ContextKeyValidationErrors)
+    }
+
+    if filedDetail, isList := filed.([]string); false == isList || 1 != len(filedDetail) || detail[0] != filedDetail[0] {
+        t.Fatalf("expected the detail itself, got %#v", filed)
+    }
+}

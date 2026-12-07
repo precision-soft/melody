@@ -11,6 +11,7 @@ import (
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/event"
+    examplejournal "github.com/precision-soft/melody/v4/.example/journal"
     "github.com/precision-soft/melody/v4/.example/repository"
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycache "github.com/precision-soft/melody/v4/cache"
@@ -21,6 +22,7 @@ import (
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
 )
 
 const (
@@ -164,7 +166,7 @@ func (instance *CurrencyService) Create(
     /* stored in the spelling the conversion compares on, so the unique key holds the identity the lookup reads */
     currency := entity.NewCurrency(currencyId, foldCurrencyCode(code), name, rate, quoteInstantOf(instance.clock.Now()))
 
-    createErr := instance.currencyRepository.Create(runtimeInstance, currency)
+    createErr := instance.currencyRepository.Create(WriteRuntime(runtimeInstance), currency)
     if nil != createErr {
         return nil, createErr
     }
@@ -194,7 +196,7 @@ func (instance *CurrencyService) Update(
     modified.Code = foldCurrencyCode(code)
     modified.Name = name
 
-    updated, updateErr := instance.currencyRepository.Update(runtimeInstance, &modified)
+    updated, updateErr := instance.currencyRepository.Update(WriteRuntime(runtimeInstance), &modified)
     if nil != updateErr {
         return nil, false, updateErr
     }
@@ -205,14 +207,15 @@ func (instance *CurrencyService) Update(
     /* a refresh may write the quote between the read and the write, so the row read back is answered */
     written, stillFound, rereadErr := instance.currencyRepository.FindById(runtimeInstance, currencyId)
     if nil != rereadErr {
-        /* the row is written, so the event goes out even though the row cannot be read back */
-        _, dispatchErr := instance.eventDispatcher.DispatchName(
-            runtimeInstance,
-            event.EventCurrencyUpdated,
-            event.NewCurrencyUpdatedEvent(&modified),
+        /* the rename is stored: it is answered as written and its event goes out, the read-back's failure journaled */
+        examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
+            "a renamed currency could not be read back; the rename is answered as written",
+            exception.LogContext(rereadErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"currencyId": currencyId}}),
         )
 
-        return nil, true, errors.Join(rereadErr, dispatchErr)
+        dispatchCommitted(runtimeInstance, instance.eventDispatcher, instance.cache, event.EventCurrencyUpdated, event.NewCurrencyUpdatedEvent(&modified), modified.Id, CacheKeyCurrencyList, CacheKeyCurrencyById(modified.Id))
+
+        return &modified, true, nil
     }
     if false == stillFound {
         return nil, false, nil
@@ -279,7 +282,7 @@ func (instance *CurrencyService) UpdateRate(
     }
 
     /* the refresh takes no lock, so the write is conditional on the row's reading */
-    written, updateErr := instance.currencyRepository.UpdateQuote(runtimeInstance, currencyId, quote)
+    written, updateErr := instance.currencyRepository.UpdateQuote(WriteRuntime(runtimeInstance), currencyId, quote)
     if nil != updateErr {
         return nil, RateUpdateAbsent, updateErr
     }
@@ -310,15 +313,7 @@ func (instance *CurrencyService) UpdateRate(
     modified.RateAsOf = quote.AsOf
     modified.ProviderRateAsOf = quote.ProviderAsOf
 
-    updatedEvent := event.NewCurrencyUpdatedEvent(&modified)
-    _, dispatchErr := instance.eventDispatcher.DispatchName(
-        runtimeInstance,
-        event.EventCurrencyUpdated,
-        updatedEvent,
-    )
-    if nil != dispatchErr {
-        return nil, RateUpdateWritten, dispatchErr
-    }
+    dispatchCommitted(runtimeInstance, instance.eventDispatcher, instance.cache, event.EventCurrencyUpdated, event.NewCurrencyUpdatedEvent(&modified), modified.Id, CacheKeyCurrencyList, CacheKeyCurrencyById(modified.Id))
 
     return &modified, RateUpdateWritten, nil
 }
@@ -394,7 +389,7 @@ func (instance *CurrencyService) DeleteById(
         }
 
         var removeErr error
-        deleted, removeErr = instance.currencyRepository.DeleteById(runtimeInstance, currencyId)
+        deleted, removeErr = instance.currencyRepository.DeleteById(WriteRuntime(runtimeInstance), currencyId)
 
         return removeErr
     })

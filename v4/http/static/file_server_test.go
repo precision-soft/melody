@@ -5,8 +5,11 @@ import (
     "errors"
     "io"
     "io/fs"
+    "mime"
+    "mime/multipart"
     "net/http"
     "os"
+    "strconv"
     "path"
     "path/filepath"
     "strings"
@@ -688,21 +691,6 @@ func TestFileServer_ReturnsNotServedForMissingFile(t *testing.T) {
 
     if true == served {
         t.Fatalf("expected not served for missing file")
-    }
-}
-
-func TestContentTypeByExtension_ResolvesIcoAndIsCaseInsensitive(t *testing.T) {
-    icoType := contentTypeByExtension(".ico")
-    if false == strings.HasPrefix(icoType, "image/") {
-        t.Fatalf("expected an image content type for .ico, got %q", icoType)
-    }
-
-    if contentTypeByExtension(".ICO") != icoType {
-        t.Fatalf("expected case-insensitive resolution for .ICO, got %q want %q", contentTypeByExtension(".ICO"), icoType)
-    }
-
-    if "" == contentTypeByExtension(".svg") {
-        t.Fatalf("expected a content type for .svg, got empty")
     }
 }
 
@@ -3518,7 +3506,6 @@ func TestNewFileServer_AcceptsAnEmptyEmbeddedPublicDirectory(t *testing.T) {
     }
 }
 
-/* os.Open on a fifo blocks until a writer appears, so a hang here is the failure the pre-open check prevents */
 func TestFileServer_RefusesAFifoInThePublicDirectory(t *testing.T) {
     directory := t.TempDir()
 
@@ -3888,4 +3875,325 @@ func TestFileServer_ReturnsOnACyclicChainFromTheFileSystem(t *testing.T) {
             ServeOptions{Logger: logging.NewNopLogger()},
         )
     })
+}
+
+func TestNewFileServer_AFilesystemPublicDirectoryThatIsAFileIsRefusedAndAnAbsentOneAdmitted(t *testing.T) {
+    root := t.TempDir()
+    if writeErr := os.WriteFile(filepath.Join(root, "public"), []byte("not a directory"), 0o600); nil != writeErr {
+        t.Fatalf("unexpected write error: %v", writeErr)
+    }
+
+    var recovered any
+    func() {
+        defer func() {
+            recovered = recover()
+        }()
+
+        NewFileServer(Config{Root: root, PublicDirectory: "public"})
+    }()
+
+    refusal, isRefusal := recovered.(*exception.Error)
+    if false == isRefusal || "the public directory is not a directory" != refusal.Message() {
+        t.Fatalf("expected a public directory that is a file refused, got %v", recovered)
+    }
+
+    NewFileServer(Config{Root: root, PublicDirectory: "absent"})
+}
+
+func newTenByteTestServer(t *testing.T, configure func(config *Config)) *FileServer {
+    t.Helper()
+
+    server, _ := newFilesystemTestServer(t, map[string][]byte{"data.txt": []byte("0123456789")}, configure)
+
+    return server
+}
+
+func TestFileServer_ASingleRangeIsAnsweredPartial(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+
+    for _, serve := range []func(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, http.Header, []byte){serveReaderTest, serveTest} {
+        statusCode, headers, body := serve(t, server, http.MethodGet, "/data.txt", "Range", "bytes=2-5")
+
+        if http.StatusPartialContent != statusCode || "2345" != string(body) {
+            t.Fatalf("expected 206 with 2345, got %d %q", statusCode, body)
+        }
+
+        if "bytes 2-5/10" != headers.Get("Content-Range") || "4" != headers.Get("Content-Length") {
+            t.Fatalf("unexpected range headers: %v", headers)
+        }
+
+        if "" == headers.Get("ETag") || "" == headers.Get("Last-Modified") || "" == headers.Get("Cache-Control") || "bytes" != headers.Get("Accept-Ranges") {
+            t.Fatalf("expected the validators, Cache-Control and Accept-Ranges kept, got %v", headers)
+        }
+
+        if false == strings.HasPrefix(headers.Get("Content-Type"), "text/plain") {
+            t.Fatalf("expected the file's type, got %q", headers.Get("Content-Type"))
+        }
+    }
+}
+
+func TestFileServer_AMultiRangeIsAnsweredAsByteranges(t *testing.T) {
+    server := newTenByteTestServer(t, func(config *Config) { config.Range.CoalesceGap = bound.Of(0) })
+
+    for _, serve := range []func(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, http.Header, []byte){serveReaderTest, serveTest} {
+        statusCode, headers, body := serve(t, server, http.MethodGet, "/data.txt", "Range", "bytes=7-8, 0-1")
+        if http.StatusPartialContent != statusCode {
+            t.Fatalf("expected 206, got %d", statusCode)
+        }
+
+        mediaType, parameters, parseErr := mime.ParseMediaType(headers.Get("Content-Type"))
+        if nil != parseErr || "multipart/byteranges" != mediaType || 60 != len(parameters["boundary"]) {
+            t.Fatalf("expected multipart/byteranges with a boundary, got %q", headers.Get("Content-Type"))
+        }
+
+        if strconv.Itoa(len(body)) != headers.Get("Content-Length") || "" != headers.Get("Content-Range") {
+            t.Fatalf("expected the exact length and no top-level range, got %v for %d bytes", headers, len(body))
+        }
+
+        reader := multipart.NewReader(bytes.NewReader(body), parameters["boundary"])
+        for _, expected := range []struct{ contentRange, content string }{{"bytes 7-8/10", "78"}, {"bytes 0-1/10", "01"}} {
+            part, partErr := reader.NextPart()
+            if nil != partErr {
+                t.Fatalf("part: %v", partErr)
+            }
+
+            partBytes, _ := io.ReadAll(part)
+            if expected.contentRange != part.Header.Get("Content-Range") || expected.content != string(partBytes) || false == strings.HasPrefix(part.Header.Get("Content-Type"), "text/plain") {
+                t.Fatalf("unexpected part %v %q", part.Header, partBytes)
+            }
+        }
+    }
+}
+
+func TestFileServer_AMultiRangeThatMergesToOneIsAnsweredAsOnePart(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+
+    statusCode, headers, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1,3-4")
+    if http.StatusPartialContent != statusCode || "bytes 0-4/10" != headers.Get("Content-Range") || "01234" != string(body) {
+        t.Fatalf("expected one part merged over the default gap, got %d %v %q", statusCode, headers, body)
+    }
+}
+
+type closeRecordingFileSystem struct {
+    fs.FS
+    closed *int
+}
+
+type closeRecordingFile struct {
+    fs.File
+    closed *int
+}
+
+func (instance closeRecordingFileSystem) Open(name string) (fs.File, error) {
+    file, openErr := instance.FS.Open(name)
+    if nil != openErr {
+        return nil, openErr
+    }
+
+    return &closeRecordingFile{File: file, closed: instance.closed}, nil
+}
+
+func (instance *closeRecordingFile) Close() error {
+    *instance.closed = *instance.closed + 1
+
+    return instance.File.Close()
+}
+
+func (instance *closeRecordingFile) Seek(offset int64, whence int) (int64, error) {
+    return instance.File.(io.Seeker).Seek(offset, whence)
+}
+
+func TestFileServer_AnUnsatisfiableRangeIsAnswered416(t *testing.T) {
+    closed := 0
+    server := NewFileServer(Config{
+        Mode:       ModeEmbedded,
+        FileSystem: closeRecordingFileSystem{FS: fstest.MapFS{"data.txt": &fstest.MapFile{Data: []byte("0123456789"), ModTime: time.Unix(1700000000, 0)}}, closed: &closed},
+    })
+
+    statusCode, headers, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=10-")
+    if http.StatusRequestedRangeNotSatisfiable != statusCode || nil != body {
+        t.Fatalf("expected 416 without a body, got %d %q", statusCode, body)
+    }
+
+    if "bytes */10" != headers.Get("Content-Range") || "bytes" != headers.Get("Accept-Ranges") {
+        t.Fatalf("unexpected 416 headers: %v", headers)
+    }
+
+    for _, absent := range []string{"ETag", "Last-Modified", "Cache-Control", "Content-Type", "Content-Length"} {
+        if "" != headers.Get(absent) {
+            t.Fatalf("expected no %s on a 416, got %v", absent, headers)
+        }
+    }
+
+    if 1 != closed {
+        t.Fatalf("expected the file closed once, got %d", closed)
+    }
+}
+
+func TestFileServer_AStaleIfRangeAnswersTheWholeFile(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+
+    statusCode, _, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1", "If-Range", `"stale"`)
+    if http.StatusOK != statusCode || "0123456789" != string(body) {
+        t.Fatalf("expected the whole 200, got %d %q", statusCode, body)
+    }
+}
+
+func TestFileServer_AWeakIfRangeAnswersTheWholeFile(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+    _, headers, _ := serveReaderTest(t, server, http.MethodHead, "/data.txt")
+
+    statusCode, _, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1", "If-Range", "W/"+headers.Get("ETag"))
+    if http.StatusOK != statusCode || 10 != len(body) {
+        t.Fatalf("expected a weak client tag to answer whole, got %d", statusCode)
+    }
+
+    weakServer := newTenByteTestServer(t, func(config *Config) { config.WeakEtag = true })
+    _, weakHeaders, _ := serveReaderTest(t, weakServer, http.MethodHead, "/data.txt")
+
+    statusCode, _, body = serveReaderTest(t, weakServer, http.MethodGet, "/data.txt", "Range", "bytes=0-1", "If-Range", weakHeaders.Get("ETag"))
+    if false == strings.HasPrefix(weakHeaders.Get("ETag"), "W/") || http.StatusOK != statusCode || 10 != len(body) {
+        t.Fatalf("expected the echoed weak server tag to answer whole, got %d", statusCode)
+    }
+}
+
+func TestFileServer_AMatchingIfRangeIsAnsweredPartial(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+    _, headers, _ := serveReaderTest(t, server, http.MethodHead, "/data.txt")
+
+    for _, validator := range []string{headers.Get("ETag"), headers.Get("Last-Modified")} {
+        statusCode, _, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1", "If-Range", validator)
+        if http.StatusPartialContent != statusCode || "01" != string(body) {
+            t.Fatalf("expected %q to admit the range, got %d %q", validator, statusCode, body)
+        }
+    }
+}
+
+func TestFileServer_IfRangeWithTheCacheDisabledAnswersTheWholeFile(t *testing.T) {
+    server := newTenByteTestServer(t, func(config *Config) { config.CacheDisabled = true })
+
+    statusCode, _, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1", "If-Range", `"anything"`)
+    if http.StatusOK != statusCode || 10 != len(body) {
+        t.Fatalf("expected the whole 200 with no validator to match, got %d", statusCode)
+    }
+
+    statusCode, _, body = serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1")
+    if http.StatusPartialContent != statusCode || "01" != string(body) {
+        t.Fatalf("expected a plain Range still answered partial, got %d", statusCode)
+    }
+}
+
+func TestFileServer_HeadIgnoresRange(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+
+    for _, serve := range []func(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, http.Header, []byte){serveReaderTest, serveTest} {
+        statusCode, headers, body := serve(t, server, http.MethodHead, "/data.txt", "Range", "bytes=0-1")
+        if http.StatusOK != statusCode || nil != body || "10" != headers.Get("Content-Length") || "bytes" != headers.Get("Accept-Ranges") || "" != headers.Get("Content-Range") {
+            t.Fatalf("expected a whole 200 HEAD, got %d %v", statusCode, headers)
+        }
+    }
+}
+
+func TestFileServer_ANotModifiedAnswerWinsOverRange(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+    _, headers, _ := serveReaderTest(t, server, http.MethodHead, "/data.txt")
+
+    statusCode, _, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1", "If-None-Match", headers.Get("ETag"))
+    if http.StatusNotModified != statusCode || nil != body {
+        t.Fatalf("expected 304, got %d", statusCode)
+    }
+}
+
+func TestFileServer_TheWholeAnswerAdvertisesRangesAndKeepsTheFileAsItsBody(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+
+    statusCode, headers, body, _ := serveReaderTestOpen(t, server, http.MethodGet, "/data.txt")
+    defer func() {
+        _ = body.Close()
+    }()
+
+    if http.StatusOK != statusCode || "bytes" != headers.Get("Accept-Ranges") {
+        t.Fatalf("expected a 200 advertising ranges, got %d %v", statusCode, headers)
+    }
+
+    if _, isFile := body.(*os.File); false == isFile {
+        t.Fatalf("expected the open file itself as the body, got %T", body)
+    }
+}
+
+func TestFileServer_RangeDisabledAnswersAsBefore(t *testing.T) {
+    server := newTenByteTestServer(t, func(config *Config) { config.Range.Disabled = true })
+
+    statusCode, headers, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1")
+    if http.StatusOK != statusCode || 10 != len(body) || "" != headers.Get("Accept-Ranges") {
+        t.Fatalf("expected the whole 200 without Accept-Ranges, got %d %v", statusCode, headers)
+    }
+}
+
+func TestFileServer_ARangeSetPastMaxRangesIsAnsweredWhole(t *testing.T) {
+    server := newTenByteTestServer(t, func(config *Config) { config.Range.MaxRanges = bound.Of(2) })
+
+    statusCode, _, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-0,2-2,4-4")
+    if http.StatusOK != statusCode || 10 != len(body) {
+        t.Fatalf("expected the whole 200 past the cap, got %d", statusCode)
+    }
+
+    singleServer := newTenByteTestServer(t, func(config *Config) { config.Range.MaxRanges = bound.Of(1) })
+
+    statusCode, _, body = serveReaderTest(t, singleServer, http.MethodGet, "/data.txt", "Range", "bytes=0-0,8-8")
+    if http.StatusOK != statusCode || 10 != len(body) {
+        t.Fatalf("expected a two-range request answered whole at a cap of 1, got %d", statusCode)
+    }
+
+    statusCode, _, _ = serveReaderTest(t, singleServer, http.MethodGet, "/data.txt", "Range", "bytes=0-0")
+    if http.StatusPartialContent != statusCode {
+        t.Fatalf("expected one range still partial at a cap of 1, got %d", statusCode)
+    }
+}
+
+func TestFileServer_Embedded_ARangeIsAnsweredPartial(t *testing.T) {
+    server := NewFileServer(Config{
+        Mode:       ModeEmbedded,
+        FileSystem: fstest.MapFS{"data.txt": &fstest.MapFile{Data: []byte("0123456789")}},
+    })
+
+    statusCode, headers, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=-3")
+    if http.StatusPartialContent != statusCode || "789" != string(body) || "bytes 7-9/10" != headers.Get("Content-Range") {
+        t.Fatalf("expected the suffix range, got %d %q %v", statusCode, body, headers)
+    }
+}
+
+type unseekableFileSystem struct {
+    fs.FS
+}
+
+type unseekableFile struct {
+    file fs.File
+}
+
+func (instance unseekableFileSystem) Open(name string) (fs.File, error) {
+    file, openErr := instance.FS.Open(name)
+    if nil != openErr {
+        return nil, openErr
+    }
+
+    return &unseekableFile{file: file}, nil
+}
+
+func (instance *unseekableFile) Stat() (fs.FileInfo, error) { return instance.file.Stat() }
+
+func (instance *unseekableFile) Read(buffer []byte) (int, error) { return instance.file.Read(buffer) }
+
+func (instance *unseekableFile) Close() error { return instance.file.Close() }
+
+func TestFileServer_AFileThatCannotSeekIsNotRangeable(t *testing.T) {
+    server := NewFileServer(Config{
+        Mode:       ModeEmbedded,
+        FileSystem: unseekableFileSystem{FS: fstest.MapFS{"data.txt": &fstest.MapFile{Data: []byte("0123456789")}}},
+    })
+
+    statusCode, headers, body := serveReaderTest(t, server, http.MethodGet, "/data.txt", "Range", "bytes=0-1")
+    if http.StatusOK != statusCode || 10 != len(body) || "" != headers.Get("Accept-Ranges") {
+        t.Fatalf("expected the whole 200 without Accept-Ranges, got %d %v", statusCode, headers)
+    }
 }

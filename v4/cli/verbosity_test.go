@@ -3,6 +3,7 @@ package cli
 import (
     "testing"
 
+    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
 )
 
@@ -56,7 +57,7 @@ func TestNormalizeVerbosityArguments_RewritesOnlyTheRepeatedVerbosityFlag(t *tes
 
     for _, testCase := range cases {
         t.Run(testCase.name, func(t *testing.T) {
-            normalized := NormalizeVerbosityArguments(testCase.arguments)
+            normalized := NormalizeVerbosityArguments(testCase.arguments, nil)
 
             if len(testCase.expected) != len(normalized) {
                 t.Fatalf("expected %d arguments, got %d: %#v", len(testCase.expected), len(normalized), normalized)
@@ -65,6 +66,74 @@ func TestNormalizeVerbosityArguments_RewritesOnlyTheRepeatedVerbosityFlag(t *tes
             for index := range testCase.expected {
                 if testCase.expected[index] != normalized[index] {
                     t.Fatalf("expected argument %d to be %q, got %q", index, testCase.expected[index], normalized[index])
+                }
+            }
+        })
+    }
+}
+
+func TestNormalizeVerbosityArguments_LeavesTheValueOfAValueTakingFlagAlone(t *testing.T) {
+    flags := []clicontract.Flag{
+        &clicontract.StringFlag{Name: "pattern", Aliases: []string{"p"}},
+        &clicontract.BoolFlag{Name: "dry-run"},
+    }
+
+    verbosityTwo := "--" + output.FlagNameVerbosity + "=2"
+    verbosityOne := "--" + output.FlagNameVerbosity + "=1"
+
+    cases := []struct {
+        name      string
+        arguments []string
+        expected  []string
+    }{
+        {
+            name:      "the value of a value-taking flag is kept",
+            arguments: []string{"work", "--pattern", "-vv"},
+            expected:  []string{"work", "--pattern", "-vv"},
+        },
+        {
+            name:      "the value of an alias spelled with one dash is kept",
+            arguments: []string{"work", "-p", "-vv", "-v"},
+            expected:  []string{"work", "-p", "-vv", verbosityOne},
+        },
+        {
+            name:      "a standalone -vv is still rewritten",
+            arguments: []string{"work", "-vv"},
+            expected:  []string{"work", verbosityTwo},
+        },
+        {
+            name:      "a bool flag before -v does not swallow it",
+            arguments: []string{"work", "--dry-run", "-v"},
+            expected:  []string{"work", "--dry-run", verbosityOne},
+        },
+        {
+            name:      "a value given with = leaves the next token to the rewrite",
+            arguments: []string{"work", "--pattern=x", "-v"},
+            expected:  []string{"work", "--pattern=x", verbosityOne},
+        },
+        {
+            name:      "a terminator standing as a value is the value, not the terminator",
+            arguments: []string{"work", "--pattern", "--", "-vv"},
+            expected:  []string{"work", "--pattern", "--", verbosityTwo},
+        },
+        {
+            name:      "the rewrite stops at the terminator",
+            arguments: []string{"work", "--", "--pattern", "-vv"},
+            expected:  []string{"work", "--", "--pattern", "-vv"},
+        },
+    }
+
+    for _, testCase := range cases {
+        t.Run(testCase.name, func(t *testing.T) {
+            normalized := NormalizeVerbosityArguments(testCase.arguments, flags)
+
+            if len(testCase.expected) != len(normalized) {
+                t.Fatalf("expected %#v, got %#v", testCase.expected, normalized)
+            }
+
+            for index := range testCase.expected {
+                if testCase.expected[index] != normalized[index] {
+                    t.Fatalf("expected %#v, got %#v", testCase.expected, normalized)
                 }
             }
         })

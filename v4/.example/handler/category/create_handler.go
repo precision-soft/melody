@@ -17,7 +17,7 @@ import (
 
 func ApiCreateHandler() melodyhttpcontract.Handler {
     createCategory := melodyhttp.JsonHandler(
-        func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateRequest) (melodyhttpcontract.Response, error) {
+        func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateCategoryRequest) (melodyhttpcontract.Response, error) {
             dto = dto.trimmed()
             if refusal := presenter.ApiRefusalOfInvalidBody(runtimeInstance, request, dto); nil != refusal {
                 return refusal, nil
@@ -61,15 +61,14 @@ func createRefusal(
     return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to create category", createErr)
 }
 
-/* bound by the openapi descriptor in config; keep it exported */
-type CreateRequest struct {
+type CreateCategoryRequest struct {
     /* an empty id is minted by the repository; a supplied one becomes a cache key component, whose grammar refuses spaces and newlines */
     Id   string `json:"id" validate:"max=60,regex=^\\S+$"`
     Name string `json:"name" validate:"notBlank,min=2,max=120"`
 }
 
 /* trimmed answers the body as the door stores it, so it is validated in that spelling */
-func (instance CreateRequest) trimmed() CreateRequest {
+func (instance CreateCategoryRequest) trimmed() CreateCategoryRequest {
     instance.Id = strings.TrimSpace(instance.Id)
     instance.Name = strings.TrimSpace(instance.Name)
 

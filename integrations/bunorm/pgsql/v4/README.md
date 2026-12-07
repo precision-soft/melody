@@ -64,12 +64,12 @@ The provider is **secure-by-default**: `pgdriver` negotiates a TLS handshake on 
 - `TlsConfig` — forwards a caller-built `*crypto/tls.Config` to `pgdriver.WithTLSConfig(...)`. Set beside `Insecure: true`, `NewProvider` refuses both.
 
 ```go
-// Connect against a local Postgres that does not expose TLS:
+/* connect against a local Postgres that does not expose TLS */
 provider := pgsql.NewProvider(pgsql.ProviderConfig{Insecure: true})
 ```
 
 ```go
-// Force TLS with a pinned root CA:
+/* force TLS with a pinned root CA */
 rootCaPool := x509.NewCertPool()
 rootCaPool.AppendCertsFromPEM(rootCaPem)
 
@@ -87,17 +87,20 @@ provider := pgsql.NewProvider(pgsql.ProviderConfig{
 [`pgsql.NewLocker(database, config)`](./lock.go) returns a `lock/contract.Locker` backed by PostgreSQL session advisory locks (`pg_try_advisory_lock` / `pg_advisory_unlock`) — the Postgres counterpart of the [MySQL `GET_LOCK` locker](../../mysql/v4/README.md). Lock names are hashed with FNV-1a (64-bit) into the two 32-bit halves of the advisory key.
 
 ```go
-locker := pgsql.NewLocker(database, pgsql.LockerConfig{}) // database is a *bun.DB
+/* database is a *bun.DB */
+locker := pgsql.NewLocker(database, pgsql.LockerConfig{})
 
 namedLock, _ := locker.CreateLock("import:catalog", lockcontract.CreateLockOptions{Ttl: bound.UnlimitedDuration()})
 
-acquired, err := namedLock.Acquire(runtime)
-if err != nil {
-    // connection or query error
+acquired, acquireErr := namedLock.Acquire(runtime)
+if nil != acquireErr {
+    /* a connection or query error */
+    return acquireErr
 }
-if !acquired {
-    // another holder owns the lock — do not proceed
-    return
+
+if false == acquired {
+    /* another holder owns the lock: do not proceed */
+    return nil
 }
 defer namedLock.Release(runtime)
 ```
@@ -106,8 +109,8 @@ defer namedLock.Release(runtime)
 - **Session-pinned.** Each held lock pins a dedicated `*sql.Conn` for its lifetime; `Release` runs `pg_advisory_unlock` on that same connection — on a context without the caller's cancellation, bounded by [`LockerConfig.ReleaseTimeout`](./lock.go) (5s by default, at least 1ms, unlimited refused) or by the caller's own deadline when that one is earlier and still ahead — before returning it to the pool. A release cut by either deadline ends the session, which frees the lock server-side.
 - **No transaction-pooling proxy.** A session advisory lock lives on one backend session, so the locker needs a direct connection or a proxy pooling by session: behind one pooling by transaction the unlock can land on another session, which the server answers `false`, and `Release` then fails and ends the pinned session rather than report a lock still held as released. `Acquire` and `Refresh` judge by the pinned connection alone, a reentrant `Acquire` and every `Refresh` answering held while its ping answers, so behind such a proxy they report a lock the server may have handed to another session as still held: only the release detects it.
 - **Reentrant within a `Lock`.** Calling `Acquire` on a lock that is already held verifies ownership and returns `(true, nil)`; if the lease was lost it re-acquires on a fresh connection.
-- **No TTL.** Session advisory locks do not auto-expire — the `CreateLockOptions.Ttl` passed to `CreateLock` is a limit the locker ignores, every state of it admitted, as are the `RefreshOptions` of its `Refresh`; `bound.UnlimitedDuration()` is the honest spelling. The lock is released by `Release` or when its connection drops (e.g. the process dies). For TTL-based auto-expiry, use the Redis backend in [`integrations/rueidis/v4`](../../../rueidis). A session lock is not a shared lease: the locker does not answer `lockcontract.SharedLeaseLocker`, and the cron tick dedup warns over it.
-- **`Refresh` is a liveness probe.** Because there is nothing to extend, `Refresh` instead pings the pinned connection (`PingContext`, on a fresh context bounded by the release timeout) rather than introspecting `pg_locks`: a session advisory lock is held for exactly as long as its backend session lives, so a connection that still answers still holds the lock. Only a genuinely dead session fails the refresh — its connection is then discarded and a "lock is no longer held" error returned, matching the lost-lock signal of the other backends. A transient cause such as a cancelled or expired request context can never be mistaken for a lost lock, because the probe does not use the caller's context.
+- **No TTL.** Session advisory locks do not auto-expire — the `CreateLockOptions.Ttl` passed to `CreateLock` is a limit the locker ignores, every state of it admitted, as are the `RefreshOptions` of its `Refresh`; `bound.UnlimitedDuration()` is the honest spelling. The lock is released by `Release` or when its connection drops (e.g. the process dies). For TTL-based auto-expiry, use the Redis backend in [`integrations/rueidis/v4`](../../../rueidis/v4). A session lock is not a shared lease: the locker does not answer `lockcontract.SharedLeaseLocker`, and the cron tick dedup warns over it.
+- **`Refresh` is a liveness probe.** Because there is nothing to extend, `Refresh` instead pings the pinned connection (`PingContext`, on a fresh context bounded by the release timeout) rather than introspecting `pg_locks`: a session advisory lock is held for exactly as long as its backend session lives, so a connection that still answers still holds the lock. A ping that fails, one that outlasts the release timeout included, fails the refresh — its connection is then discarded, ending the session and with it the lock, and a "lock is no longer held" error returned, matching the lost-lock signal of the other backends: a lock the probe cannot confirm is never reported held while a session might still keep it. A transient cause such as a cancelled or expired request context can never be mistaken for a lost lock, because the probe does not use the caller's context.
 
 ### Registering it
 

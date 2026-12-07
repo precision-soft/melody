@@ -79,7 +79,7 @@ func TestApiErrorAnswersATextPlainClientWithReadableLines(t *testing.T) {
 func TestPlainTextRefusalListsNestedEntriesAndTheTrace(t *testing.T) {
     response := plainTextRefusal(
         nethttp.StatusInternalServerError,
-        apiResponse{
+        ApiResponse[any]{
             Errors: []string{"could not verify the code", "try again"},
             Context: map[string]any{
                 "statusCode":   500,
@@ -127,7 +127,7 @@ func TestApiSuccessKeepsTheSerializerRenderingForATextPlainClient(t *testing.T) 
 func TestApiErrorWithPayloadWritesThePayloadBeneathTheStatusLine(t *testing.T) {
     runtimeInstance, request := textNegotiatingRequest(t)
 
-    response := ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, map[string]any{"factor": "totp"}, "second factor required")
+    response := ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, RefusalPayload{Factor: RefusalFactorTotp}, "second factor required")
 
     body := responseBodyOf(t, response)
     lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
@@ -140,7 +140,7 @@ func TestApiErrorWithPayloadWritesThePayloadBeneathTheStatusLine(t *testing.T) {
 func TestPlainTextRefusal_KeepsOneEntryOnOneLine(t *testing.T) {
     response := plainTextRefusal(
         nethttp.StatusBadRequest,
-        apiResponse{
+        ApiResponse[any]{
             Errors: []string{"refused\nrequest id: forged"},
             Context: map[string]any{
                 "requestId":  "abc",

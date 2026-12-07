@@ -2,6 +2,7 @@ package persistence
 
 import (
     "context"
+    "errors"
 
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -17,8 +18,13 @@ const (
     /* per major, so applications sharing one database keep separate histories */
     AuditTable = "melody_example_v4_audit"
 
-    AuditEntityProduct = "product"
-    AuditEntityUser    = "user"
+    AuditEntityProduct  = "product"
+    AuditEntityUser     = "user"
+    AuditEntityCategory = "category"
+    AuditEntityCurrency = "currency"
+
+    /* AuditEntityTwoFactorEnrollment records who removed an account's second factor, never the secret: a delete carries no before image */
+    AuditEntityTwoFactorEnrollment = "two_factor_enrollment"
 )
 
 /* a key of this package's own, so the service sets the actor without importing an ORM integration */
@@ -75,9 +81,14 @@ func NewCatalogStorageAt(database *bun.DB, location string) *CatalogStorage {
 
     /* updated_at is carried by the entry's own timestamp, so it is not recorded as a change */
     registry := melodyaudit.NewRegistry(melodyaudit.RegistryConfig{DefaultTable: AuditTable, GlobalIgnoredFields: []string{"updated_at"}}).
-        Register(AuditEntityProduct, melodyaudit.EntityOptions{}).
+        /* the version moves on every write as the optimistic lock's counter, so it is not recorded as a change */
+        Register(AuditEntityProduct, melodyaudit.EntityOptions{IgnoredFields: []string{"version"}}).
         /* a deleted account's roles stay answerable after the fact */
-        Register(AuditEntityUser, melodyaudit.EntityOptions{CaptureDeleteBeforeImage: true})
+        Register(AuditEntityUser, melodyaudit.EntityOptions{CaptureDeleteBeforeImage: true}).
+        Register(AuditEntityTwoFactorEnrollment, melodyaudit.EntityOptions{}).
+        /* a deleted category's or currency's name stays answerable after the fact */
+        Register(AuditEntityCategory, melodyaudit.EntityOptions{CaptureDeleteBeforeImage: true}).
+        Register(AuditEntityCurrency, melodyaudit.EntityOptions{CaptureDeleteBeforeImage: true})
 
     recorder := melodyaudit.NewRecorder(melodyaudit.NewBunStorage(database), melodyaudit.RecorderConfig{Registry: registry})
 
@@ -146,6 +157,15 @@ func (instance *CatalogStorage) Location() string {
 
 func (instance *CatalogStorage) Recorder() *melodyaudit.Recorder {
     return instance.recorder
+}
+
+/* RecordTwoFactorRemoval writes the audit entry of a removed second factor under the actor, in the transaction ctx carries */
+func (instance *CatalogStorage) RecordTwoFactorRemoval(ctx context.Context, actor string, userId string) error {
+    if nil == instance.recorder {
+        return errors.New("the catalogue has no audit trail to record the removal of a second factor in")
+    }
+
+    return instance.recorder.RecordDelete(melodyaudit.WithActor(ctx, actor), AuditEntityTwoFactorEnrollment, userId, nil)
 }
 
 func (instance *CatalogStorage) Tracker() *melodyaudit.Tracker {

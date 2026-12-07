@@ -93,6 +93,12 @@ var transportConfirmationTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
+var transportDialTimeoutRule = bound.Rule[time.Duration]{
+    Name:    "TransportConfig.DialTimeout",
+    Default: 30 * time.Second,
+    Minimum: bound.TimeoutMinimum,
+}
+
 var transportCloseTimeoutRule = bound.Rule[time.Duration]{
     Name:    "TransportConfig.CloseTimeout",
     Default: closeJoinTimeout,
@@ -151,6 +157,11 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
     callTimeout, callTimeoutErr := bound.Resolve(config.CallTimeout, transportCallTimeoutRule)
     if nil != callTimeoutErr {
         exception.Panic(exception.FromError(callTimeoutErr))
+    }
+
+    dialTimeout, dialTimeoutErr := bound.Resolve(config.DialTimeout, transportDialTimeoutRule)
+    if nil != dialTimeoutErr {
+        exception.Panic(exception.FromError(dialTimeoutErr))
     }
 
     confirmationTimeoutRule := transportConfirmationTimeoutRule
@@ -226,6 +237,7 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
         reconnect:           reconnect,
         delayBuckets:        delayBuckets,
         callTimeout:         callTimeout.Value,
+        dialTimeout:         dialTimeout.Value,
         confirmationTimeout: confirmationTimeout.Value,
         headerLimits:        headerLimits,
         headerMaxCount:      configuredHeaderLimit(config.Headers.MaxCount, melodymessagebus.DefaultHeaderMaxCount),
@@ -338,6 +350,8 @@ type TransportConfig struct {
     CallTimeout bound.Duration
     /* ConfirmationTimeout bounds the confirmation wait after the write: CallTimeout when left out, at least 1ms and at most CallTimeout; running out fails the send as an infrastructure failure, the broker holding the message or not. */
     ConfirmationTimeout bound.Duration
+    /* DialTimeout bounds a dial the transport runs on its own: the dial a send starts outlives a caller whose context ends first, so the next send finds the connection, and is ended by the close or past this bound: 30s by default, at least 1ms, unlimited refused. A dialer of the provider also keeps the provider's own DialTimeout. */
+    DialTimeout bound.Duration
     /* CloseTimeout bounds each close stretch that cannot observe its signal, the close of an owned connection and of a dial that lands after the close began included: 30s by default, at least 1ms. */
     CloseTimeout bound.Duration
     /* Headers bounds the envelope headers one publish writes; a refusal is answered before any write and is not an outage. */
@@ -365,6 +379,7 @@ type Transport struct {
     reconnect           bound.ResolvedBackoff
     delayBuckets        []time.Duration
     callTimeout         time.Duration
+    dialTimeout         time.Duration
     confirmationTimeout time.Duration
     /* deadLetterReplayed runs after each dead letter a replay republished; nil outside the tests that move a message back meanwhile */
     deadLetterReplayed  func()
@@ -437,7 +452,7 @@ func (instance *Transport) Receive(
     if false == instance.startConsumeLoop(runtimeInstance, channel, generation, consumerTag, deliveries, subscriptionInstance) {
         channel.Close()
 
-        return nil, exception.NewError("amqp transport is closing", nil, nil)
+        return nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
     return subscriptionInstance, nil
@@ -726,13 +741,14 @@ func (instance *Transport) awaitConsumeLoopWithin(limit time.Duration) {
     }
 }
 
-func (instance *Transport) connect() (*amqp091.Connection, error) {
+/* connect dials under the caller's context, so a caller whose context ends is answered at once, the dial abandoned and drained */
+func (instance *Transport) connect(ctx context.Context) (*amqp091.Connection, error) {
     instance.mutex.Lock()
 
     if true == instance.closing {
         instance.mutex.Unlock()
 
-        return nil, exception.NewError("amqp transport is closing", nil, nil)
+        return nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
     existing := instance.connection
@@ -758,25 +774,76 @@ func (instance *Transport) connect() (*amqp091.Connection, error) {
     instance.reconnecting = true
     instance.mutex.Unlock()
 
-    connection, dialErr := instance.dialInterruptibly()
+    return instance.dialInterruptibly(ctx)
+}
 
+/* dialInterruptibly starts the dial on a goroutine of its own, under the caller's context values but not its cancellation, bounded by DialTimeout and ended by the close, and waits for it while the caller does: a caller whose context ends first stops waiting, and the dial goes on to install the connection the next send finds. */
+func (instance *Transport) dialInterruptibly(ctx context.Context) (*amqp091.Connection, error) {
+    /* a caller whose context already ended is answered before any dial, so no connection is opened only to be drained */
+    if nil != ctx.Err() {
+        instance.mutex.Lock()
+        instance.reconnecting = false
+        instance.mutex.Unlock()
+
+        return nil, exception.NewError("amqp dial left by the caller's context", map[string]any{"queue": instance.queue}, ctx.Err())
+    }
+
+    dialContext, cancelDial := context.WithCancel(instance.plaintextDial.dialContext(context.WithoutCancel(ctx)))
+    if 0 < instance.dialTimeout {
+        dialContext, cancelDial = context.WithTimeout(dialContext, instance.dialTimeout)
+    }
+    outcome := make(chan dialOutcome, 1)
+    go func() {
+        defer cancelDial()
+
+        go func() {
+            select {
+            case <-instance.closeSignal:
+                cancelDial()
+            case <-dialContext.Done():
+            }
+        }()
+
+        result := runDialer(dialContext, instance.dialer, "amqp dialer panicked", map[string]any{"queue": instance.queue})
+        outcome <- instance.installDialed(result)
+    }()
+
+    select {
+    case result := <-outcome:
+        return result.connection, result.err
+    case <-instance.closeSignal:
+        return nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
+    case <-ctx.Done():
+        return nil, exception.NewError("amqp dial left by the caller's context", map[string]any{"queue": instance.queue, "dialContinues": true}, ctx.Err())
+    }
+}
+
+/* installDialed takes the dial's outcome under the transport's lock: the connection becomes the transport's unless the close began, when it is closed on its own goroutine */
+func (instance *Transport) installDialed(result dialOutcome) dialOutcome {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
     instance.reconnecting = false
 
-    if nil != dialErr {
-        return nil, exception.NewError("amqp "+instance.dialAttempt()+" dial failed", map[string]any{"queue": instance.queue, "attempt": instance.dialAttempt()}, dialErr)
+    if nil != result.err {
+        return dialOutcome{err: exception.NewError("amqp "+instance.dialAttempt()+" dial failed", map[string]any{"queue": instance.queue, "attempt": instance.dialAttempt()}, result.err)}
     }
 
-    if true == instance.closing {
+    closeSignalled := false
+    select {
+    case <-instance.closeSignal:
+        closeSignalled = true
+    default:
+    }
+
+    if true == instance.closing || true == closeSignalled {
         /* a late dial is closed on its own goroutine: under instance.mutex the close would hold CloseWithContext */
-        closeAbandonedConnection(connection, time.Now().Add(instance.joinBound))
+        closeAbandonedConnection(result.connection, time.Now().Add(instance.joinBound))
 
-        return nil, exception.NewError("amqp transport is closing", nil, nil)
+        return dialOutcome{err: exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)}
     }
 
-    instance.connection = connection
+    instance.connection = result.connection
     instance.connectedOnce = true
     instance.ownsConnection = true
     instance.publishChannel = nil
@@ -784,28 +851,7 @@ func (instance *Transport) connect() (*amqp091.Connection, error) {
     instance.publishConnection = nil
     instance.consumeChannel = nil
 
-    return connection, nil
-}
-
-/* dialInterruptibly cancels the dial's context when the close stops waiting for it; the drain stays for a dialer that ignores its context. */
-func (instance *Transport) dialInterruptibly() (*amqp091.Connection, error) {
-    dialContext, cancelDial := context.WithCancel(instance.plaintextDial.dialContext(context.Background()))
-    outcome := make(chan dialOutcome, 1)
-    go func() {
-        outcome <- runDialer(dialContext, instance.dialer, "amqp dialer panicked", map[string]any{"queue": instance.queue})
-    }()
-
-    select {
-    case result := <-outcome:
-        cancelDial()
-
-        return result.connection, result.err
-    case <-instance.closeSignal:
-        cancelDial()
-        drainAbandonedDial(outcome, instance.joinBound)
-
-        return nil, exception.NewError("amqp transport is closing", nil, nil)
-    }
+    return dialOutcome{connection: result.connection}
 }
 
 func (instance *Transport) ackChannel(channel *amqp091.Channel, tag uint64) error {
@@ -1059,7 +1105,7 @@ func (instance *Transport) publishOnce(
     routingKey string,
     publishing amqp091.Publishing,
 ) (*amqp091.Channel, publishDisposition, error) {
-    channel, returns, channelConnection, channelErr := instance.ensurePublishChannel()
+    channel, returns, channelConnection, channelErr := instance.ensurePublishChannel(ctx)
     if nil != channelErr {
         /* not a channel fault: a retry meets the same refusal, and the write blocks a connection this transport cannot cut */
         recoverable := false == exception.ChainIs(channelErr, errPublishTimedOut)
@@ -1269,8 +1315,8 @@ func (instance *Transport) resetConsumeChannel(failed *amqp091.Channel) {
 }
 
 /* subscribe returns the channel even when Consume refuses, so the retry resets exactly that one. */
-func (instance *Transport) subscribe() (*amqp091.Channel, uint64, string, <-chan amqp091.Delivery, error) {
-    channel, generation, channelErr := instance.ensureConsumeChannel()
+func (instance *Transport) subscribe(ctx context.Context) (*amqp091.Channel, uint64, string, <-chan amqp091.Delivery, error) {
+    channel, generation, channelErr := instance.ensureConsumeChannel(ctx)
     if nil != channelErr {
         return nil, 0, "", nil, channelErr
     }
@@ -1607,7 +1653,7 @@ func (instance *Transport) retrySubscribe(
     logMessage string,
 ) (*amqp091.Channel, uint64, string, <-chan amqp091.Delivery, error) {
     for {
-        channel, generation, consumerTag, deliveries, subscribeErr := instance.subscribe()
+        channel, generation, consumerTag, deliveries, subscribeErr := instance.subscribe(runtimeInstance.Context())
         if nil == subscribeErr {
             return channel, generation, consumerTag, deliveries, nil
         }
@@ -1645,12 +1691,11 @@ func (instance *Transport) republish(
     stamp DeliveryStamp,
     envelopeInstance messagebuscontract.Envelope,
 ) error {
+    /* through the default exchange to the queue itself, as the delayed requeue and the replay go: another queue bound to the transport's exchange must not receive the retry */
     expiration := ""
-    exchange, routingKey := instance.mainTarget()
+    exchange, routingKey := "", instance.queue
 
     if delayStamp, hasDelay := melodymessagebus.LastStampOfType[melodymessagebus.DelayStamp](envelopeInstance); true == hasDelay && 0 < delayStamp.Delay {
-        exchange = ""
-
         if bucket, hasBucket := delayBucketFor(instance.delayBuckets, delayStamp.Delay); true == hasBucket {
             /* no per-message expiration: the bucket queue carries a queue-level ttl */
             routingKey = delayBucketQueueName(instance.queue+instance.queueSuffixes.Delay, bucket)
@@ -2097,7 +2142,7 @@ func clampHeaderFloat(value float64) int {
     return int(value)
 }
 
-func (instance *Transport) ensurePublishChannel() (*amqp091.Channel, <-chan amqp091.Return, *amqp091.Connection, error) {
+func (instance *Transport) ensurePublishChannel(ctx context.Context) (*amqp091.Channel, <-chan amqp091.Return, *amqp091.Connection, error) {
     instance.mutex.Lock()
     closing := instance.closing
     wedged := instance.wedged
@@ -2107,7 +2152,7 @@ func (instance *Transport) ensurePublishChannel() (*amqp091.Channel, <-chan amqp
     instance.mutex.Unlock()
 
     if true == closing {
-        return nil, nil, nil, exception.NewError("amqp transport is closing", nil, nil)
+        return nil, nil, nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
     if true == wedged {
@@ -2122,7 +2167,7 @@ func (instance *Transport) ensurePublishChannel() (*amqp091.Channel, <-chan amqp
         return existing, existingReturns, existingConnection, nil
     }
 
-    connection, connectErr := instance.connect()
+    connection, connectErr := instance.connect(ctx)
     if nil != connectErr {
         return nil, nil, nil, connectErr
     }
@@ -2150,7 +2195,7 @@ func (instance *Transport) ensurePublishChannel() (*amqp091.Channel, <-chan amqp
         instance.mutex.Unlock()
         channel.Close()
 
-        return nil, nil, nil, exception.NewError("amqp transport is closing", nil, nil)
+        return nil, nil, nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
     if nil != instance.publishChannel && false == instance.publishChannel.IsClosed() {
@@ -2174,7 +2219,7 @@ func (instance *Transport) ensurePublishChannel() (*amqp091.Channel, <-chan amqp
 }
 
 /* the generation is read in the channel's own hold, since a later read could be a newer channel's */
-func (instance *Transport) ensureConsumeChannel() (*amqp091.Channel, uint64, error) {
+func (instance *Transport) ensureConsumeChannel(ctx context.Context) (*amqp091.Channel, uint64, error) {
     instance.mutex.Lock()
     closing := instance.closing
     existing := instance.consumeChannel
@@ -2182,14 +2227,14 @@ func (instance *Transport) ensureConsumeChannel() (*amqp091.Channel, uint64, err
     instance.mutex.Unlock()
 
     if true == closing {
-        return nil, 0, exception.NewError("amqp transport is closing", nil, nil)
+        return nil, 0, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
     if nil != existing && false == existing.IsClosed() {
         return existing, existingGeneration, nil
     }
 
-    connection, connectErr := instance.connect()
+    connection, connectErr := instance.connect(ctx)
     if nil != connectErr {
         return nil, 0, connectErr
     }
@@ -2215,7 +2260,7 @@ func (instance *Transport) ensureConsumeChannel() (*amqp091.Channel, uint64, err
         instance.mutex.Unlock()
         channel.Close()
 
-        return nil, 0, exception.NewError("amqp transport is closing", nil, nil)
+        return nil, 0, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
     if nil != instance.consumeChannel && false == instance.consumeChannel.IsClosed() {

@@ -25,21 +25,13 @@ func ApiReadAllHandler() melodyhttpcontract.Handler {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to list users", listErr), nil
         }
 
-        payload := make([]map[string]any, 0, len(users))
+        payload := make(UserList, 0, len(users))
         for _, user := range users {
             if nil == user {
                 continue
             }
 
-            payload = append(
-                payload,
-                map[string]any{
-                    "id":       user.Id,
-                    "username": user.Username,
-                    "email":    user.Email,
-                    "roles":    append([]string{}, user.Roles...),
-                },
-            )
+            payload = append(payload, mapUserProfile(user))
         }
 
         return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, payload), nil
@@ -72,15 +64,30 @@ func ApiReadHandler() melodyhttpcontract.Handler {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"), nil
         }
 
-        payload := map[string]any{
-            "id":       user.Id,
-            "username": user.Username,
-            "email":    user.Email,
-            "roles":    append([]string{}, user.Roles...),
-        }
-
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, payload), nil
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, mapUserProfile(user)), nil
     }
+}
+
+type UserList []UserResponse
+
+type UserResponse struct {
+    Id       string   `json:"id"`
+    Username string   `json:"username"`
+    Email    string   `json:"email"`
+    Roles    []string `json:"roles"`
+}
+
+func mapUserProfile(user *entity.UserProfile) UserResponse {
+    return UserResponse{
+        Id:       user.Id,
+        Username: user.Username,
+        Email:    user.Email,
+        Roles:    append([]string{}, user.Roles...),
+    }
+}
+
+func mapUser(user *entity.User) UserResponse {
+    return mapUserProfile(&entity.UserProfile{Id: user.Id, Username: user.Username, Email: user.Email, Roles: user.Roles})
 }
 
 /* normalizeRoles answers the roles in the order given, deduplicated. The order matters: the repository stores the list comma-joined, and the audit trail compares stored values, so a reordered set would record a change nobody asked for. */

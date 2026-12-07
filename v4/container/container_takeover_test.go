@@ -61,7 +61,7 @@ func (instance *takeoverProvider) runCount() int {
 
 func (instance *takeoverProvider) provide(resolver containercontract.Resolver) (*waitingResolverProbe, error) {
     instance.mutex.Lock()
-    instance.runs++
+    instance.runs = instance.runs + 1
     run := instance.runs
     ctx := resolver.Runtime().Context()
     instance.callers = append(instance.callers, ctx.Value(takeoverCallerKey{}))

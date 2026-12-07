@@ -21,15 +21,30 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 )
 
 const defaultMaxRateLimitKeys = 1_000_000
 
+/* LimiterFullTablePolicy is what a full in-process limiter table does for an unseen key. */
+type LimiterFullTablePolicy string
+
+const (
+    /* LimiterFullTableEvictOldest, the default, gives the slot of the key whose last request is the oldest to an unseen key, spent or not, and never refuses it, so a full table never refuses a newcomer. */
+    LimiterFullTableEvictOldest LimiterFullTablePolicy = "evictOldest"
+
+    /* LimiterFullTableKeepSpent never gives up a key whose budget is spent: a full table gives the slot of the least recently used key whose budget is not spent to an unseen key, and a table every key of which has spent its budget refuses the unseen key, as over its budget, until the first of them lapses. Choose it for a limiter keyed on a value the client chooses, a username or an account, where an eviction would hand a spent budget back. */
+    LimiterFullTableKeepSpent LimiterFullTablePolicy = "keepSpent"
+)
+
 /* LimiterConfig is what an in-process limiter declares beside its name, limit and window; every field has a default. The limiter copies it when it is built. */
 type LimiterConfig struct {
-    /* MaxKeys bounds how many distinct keys the limiter tracks, so a caller varying the key cannot grow the table without bound: 1,000,000 by default, at least 1, unlimited refused. A full table gives the slot of the key whose last request is the oldest to an unseen key, never denies it: a caller minting keys gains nothing a fresh key does not already give it, and a caller who cannot mint the key it is limited by resets it only by sending MaxKeys requests under other keys after its last one. */
+    /* MaxKeys bounds how many distinct keys the limiter tracks, so a caller varying the key cannot grow the table without bound: 1,000,000 by default, at least 1, unlimited refused. What a full table does for an unseen key is FullTable's. */
     MaxKeys bound.Count
+
+    /* FullTable is the policy of a full table: LimiterFullTableEvictOldest when left out, which evicts the least recently used key whatever its budget; LimiterFullTableKeepSpent is the opt-in that never evicts a key whose budget is spent and refuses an unseen key while every key is spent. Another value is refused naming the field. */
+    FullTable LimiterFullTablePolicy
 
     /* CleanupInterval is how often the limiter forgets the keys idle past their window: 5m by default, at least 1ms, unlimited refused, so an idle key is always forgotten. */
     CleanupInterval bound.Duration
@@ -57,6 +72,7 @@ type limiterSettings struct {
     maxKeys         int
     cleanupInterval time.Duration
     clockInstance   clockcontract.Clock
+    evictSpent      bool
 }
 
 func resolveLimiterConfig(name string, limit int, window time.Duration, config LimiterConfig) limiterSettings {
@@ -79,6 +95,14 @@ func resolveLimiterConfig(name string, limit int, window time.Duration, config L
         exception.Panic(exception.FromError(clockErr))
     }
 
+    if "" != config.FullTable && LimiterFullTableKeepSpent != config.FullTable && LimiterFullTableEvictOldest != config.FullTable {
+        exception.Panic(exception.NewError(
+            "the limiter full table policy is not known",
+            exceptioncontract.Context{"field": "LimiterConfig.FullTable", "value": string(config.FullTable), "limiter": name},
+            nil,
+        ))
+    }
+
     return limiterSettings{
         name:            name,
         limit:           limit,
@@ -86,7 +110,20 @@ func resolveLimiterConfig(name string, limit int, window time.Duration, config L
         maxKeys:         maxKeys.Value,
         cleanupInterval: cleanupInterval.Value,
         clockInstance:   clockInstance,
+        evictSpent:      LimiterFullTableKeepSpent != config.FullTable,
     }
+}
+
+func refuseRefundBelowOne(name string, units int) error {
+    if 1 <= units {
+        return nil
+    }
+
+    return exception.NewError(
+        httpcontract.ErrRefundUnitsBelowOne.Error(),
+        exceptioncontract.Context{"argument": "units", "limiter": name, "value": units, "minimum": 1},
+        httpcontract.ErrRefundUnitsBelowOne,
+    )
 }
 
 const limiterNameMaximumLength = 64
@@ -153,6 +190,7 @@ func NewFixedWindowLimiter(name string, limit int, window time.Duration, config 
         cleanupInterval: settings.cleanupInterval,
         maxKeys:         settings.maxKeys,
         recency:         newKeyRecency(),
+        room:            fullTableRoom{evictSpent: settings.evictSpent},
     }
 }
 
@@ -167,6 +205,7 @@ type FixedWindowLimiter struct {
     lastCleanupAt   time.Time
     maxKeys         int
     recency         *keyRecency
+    room            fullTableRoom
 }
 
 type fixedWindowBucket struct {
@@ -192,13 +231,11 @@ func (instance *FixedWindowLimiter) Allow(runtimeInstance containercontract.Runt
 
     bucket, exists := instance.buckets[key]
     if false == exists {
-        for instance.maxKeys <= len(instance.buckets) {
-            oldestKey, held := instance.recency.oldest()
-            if false == held {
-                break
+        if instance.maxKeys <= len(instance.buckets) {
+            made, lapsesAt := instance.room.make(instance.recency, len(instance.buckets), now, instance.spentUntilLocked, instance.deleteLocked)
+            if false == made {
+                return httpcontract.RateLimitDecision{RetryAfter: clampRetryAfter(lapsesAt.Sub(now), instance.window), Limit: instance.capacity}, nil
             }
-
-            instance.deleteLocked(oldestKey)
         }
 
         bucket = &fixedWindowBucket{
@@ -244,6 +281,46 @@ func (instance *FixedWindowLimiter) Reset(runtimeInstance containercontract.Runt
     instance.deleteLocked(key)
 
     return nil
+}
+
+/* Refund puts back up to units tokens the key took in its current window, never past the capacity; a key not held, or whose window has lapsed, is left as it is. */
+func (instance *FixedWindowLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+    if refusalErr := containercontract.RefuseNilRuntime(runtimeInstance, "middleware.FixedWindowLimiter.Refund"); nil != refusalErr {
+        return refusalErr
+    }
+
+    if refusalErr := refuseRefundBelowOne(instance.name, units); nil != refusalErr {
+        return refusalErr
+    }
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    bucket, exists := instance.buckets[key]
+    if false == exists {
+        return nil
+    }
+
+    elapsed := instance.clockInstance.Now().Sub(bucket.lastRefill)
+    if 0 > elapsed || instance.window <= elapsed {
+        return nil
+    }
+
+    bucket.tokens = min(instance.capacity, bucket.tokens+min(units, instance.capacity))
+
+    return nil
+}
+
+/* a bucket is spent while it holds no token inside its window, until its refill */
+func (instance *FixedWindowLimiter) spentUntilLocked(key string, now time.Time) (time.Time, bool) {
+    bucket, exists := instance.buckets[key]
+    if false == exists || 0 < bucket.tokens {
+        return time.Time{}, false
+    }
+
+    refillAt := bucket.lastRefill.Add(instance.window)
+
+    return refillAt, true == refillAt.After(now)
 }
 
 func (instance *FixedWindowLimiter) deleteLocked(key string) {
@@ -301,6 +378,7 @@ func NewSlidingWindowLimiter(name string, limit int, window time.Duration, confi
         cleanupInterval: settings.cleanupInterval,
         maxKeys:         settings.maxKeys,
         recency:         newKeyRecency(),
+        room:            fullTableRoom{evictSpent: settings.evictSpent},
     }
 }
 
@@ -315,6 +393,7 @@ type SlidingWindowLimiter struct {
     lastCleanupAt   time.Time
     maxKeys         int
     recency         *keyRecency
+    room            fullTableRoom
 }
 
 type slidingWindow struct {
@@ -341,13 +420,11 @@ func (instance *SlidingWindowLimiter) Allow(runtimeInstance containercontract.Ru
 
     window, exists := instance.windows[key]
     if false == exists {
-        for instance.maxKeys <= len(instance.windows) {
-            oldestKey, held := instance.recency.oldest()
-            if false == held {
-                break
+        if instance.maxKeys <= len(instance.windows) {
+            made, lapsesAt := instance.room.make(instance.recency, len(instance.windows), now, instance.spentUntilLocked, instance.deleteLocked)
+            if false == made {
+                return httpcontract.RateLimitDecision{RetryAfter: clampRetryAfter(lapsesAt.Sub(now), instance.window), Limit: instance.limit}, nil
             }
-
-            instance.deleteLocked(oldestKey)
         }
 
         window = &slidingWindow{
@@ -358,7 +435,7 @@ func (instance *SlidingWindowLimiter) Allow(runtimeInstance containercontract.Ru
 
     instance.recency.touch(key)
 
-    /* the marks are in clock order, so the expired ones are a prefix trimmed by index and append reclaims the vacated head. The recorded instant is clamped to the last mark, since a clock that steps back would break the order the search needs and could drop a live mark; the clamp can only shorten a caller's budget. */
+    /* the instant is clamped to the last mark so a clock stepped back keeps the order the search needs */
     liveFrom := sort.Search(
         len(window.requests),
         func(index int) bool {
@@ -401,6 +478,61 @@ func (instance *SlidingWindowLimiter) Reset(runtimeInstance containercontract.Ru
     return nil
 }
 
+/* Refund drops up to units of the key's most recent marks inside its window, the ones the caller's own calls left; a key not held, or holding no live mark, is left as it is. */
+func (instance *SlidingWindowLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+    if refusalErr := containercontract.RefuseNilRuntime(runtimeInstance, "middleware.SlidingWindowLimiter.Refund"); nil != refusalErr {
+        return refusalErr
+    }
+
+    if refusalErr := refuseRefundBelowOne(instance.name, units); nil != refusalErr {
+        return refusalErr
+    }
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    window, exists := instance.windows[key]
+    if false == exists {
+        return nil
+    }
+
+    windowStart := instance.clockInstance.Now().Add(-instance.window)
+    liveFrom := sort.Search(
+        len(window.requests),
+        func(index int) bool {
+            return window.requests[index].After(windowStart)
+        },
+    )
+
+    refunded := min(units, len(window.requests)-liveFrom)
+    window.requests = window.requests[:len(window.requests)-refunded]
+
+    return nil
+}
+
+/* a window is spent while it holds limit marks after its start, until the mark that would let one more in leaves it */
+func (instance *SlidingWindowLimiter) spentUntilLocked(key string, now time.Time) (time.Time, bool) {
+    window, exists := instance.windows[key]
+    if false == exists {
+        return time.Time{}, false
+    }
+
+    windowStart := now.Add(-instance.window)
+    liveFrom := sort.Search(
+        len(window.requests),
+        func(index int) bool {
+            return window.requests[index].After(windowStart)
+        },
+    )
+
+    live := len(window.requests) - liveFrom
+    if instance.limit > live {
+        return time.Time{}, false
+    }
+
+    return window.requests[len(window.requests)-instance.limit].Add(instance.window), true
+}
+
 func (instance *SlidingWindowLimiter) deleteLocked(key string) {
     delete(instance.windows, key)
 
@@ -439,6 +571,61 @@ func (instance *SlidingWindowLimiter) pruneIdleLocked(now time.Time) {
 }
 
 var _ httpcontract.RateLimiter = (*SlidingWindowLimiter)(nil)
+
+/* fullTableRoom makes room in a full table for an unseen key under the limiter's LimiterFullTablePolicy */
+type fullTableRoom struct {
+    evictSpent bool
+
+    /* every key was found spent: until the first of them lapses an unseen key is refused without a walk, so a flood of unseen keys walks the table once per lapse, not once per request */
+    spentUntil time.Time
+}
+
+/* make answers true once a slot is free, or false and the instant the first spent key lapses. Under LimiterFullTableKeepSpent it walks from the least recently used key, evicting the first whose budget is not spent and moving each spent one to the front, so a later walk meets the unspent keys first */
+func (instance *fullTableRoom) make(
+    recency *keyRecency,
+    held int,
+    now time.Time,
+    spentUntil func(key string, now time.Time) (time.Time, bool),
+    deleteKey func(key string),
+) (bool, time.Time) {
+    if true == instance.evictSpent {
+        oldestKey, found := recency.oldest()
+        if true == found {
+            deleteKey(oldestKey)
+        }
+
+        return true, time.Time{}
+    }
+
+    if true == now.Before(instance.spentUntil) {
+        return false, instance.spentUntil
+    }
+
+    earliestLapse := time.Time{}
+    for range held {
+        oldestKey, found := recency.oldest()
+        if false == found {
+            return true, time.Time{}
+        }
+
+        lapsesAt, spent := spentUntil(oldestKey, now)
+        if false == spent {
+            deleteKey(oldestKey)
+
+            return true, time.Time{}
+        }
+
+        if true == earliestLapse.IsZero() || true == lapsesAt.Before(earliestLapse) {
+            earliestLapse = lapsesAt
+        }
+
+        recency.touch(oldestKey)
+    }
+
+    instance.spentUntil = earliestLapse
+
+    return false, earliestLapse
+}
 
 /* keyRecency orders a limiter's keys by their last request, the most recent in front, so a full table gives up the key used longest ago without a walk of the map */
 type keyRecency struct {
@@ -559,7 +746,7 @@ func clientIpKey(clientIpResolver ClientIpResolver, request httpcontract.Request
     return clientIpRateLimitKey(DefaultClientIp(request))
 }
 
-/* clientIpRateLimitKey aggregates an IPv6 address to its /64, the block one host is routinely handed: keyed on the /128, one host rotates through 2^64 addresses, each with a budget of its own, and fills the limiter's key table, evicting every other client's count. An IPv4 address, written bare or mapped into IPv6, keys on itself; a value that is not an address is kept as it is. */
+/* clientIpRateLimitKey aggregates an IPv6 address to its /64, the block one host is routinely handed: keyed on the /128, one host rotates through 2^64 addresses, each with a budget of its own, and fills the limiter's key table, evicting every other client's count or, under LimiterFullTableKeepSpent, refusing every newcomer once each key is spent. An IPv4 address, written bare or mapped into IPv6, keys on itself; a value that is not an address is kept as it is. */
 func clientIpRateLimitKey(clientIp string) string {
     address, parseErr := netip.ParseAddr(clientIp)
     if nil != parseErr {
@@ -768,7 +955,7 @@ func allowRequestUnderLimit(settings rateLimitSettings, runtimeInstance containe
     if nil != allowErr && false == exception.IsAlreadyLogged(allowErr) {
         logger := logging.LoggerFromRuntime(runtimeInstance)
         if nil != logger {
-            recordContext := exception.LogContext(allowErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"key": key}})
+            recordContext := exception.LogContext(allowErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"keyDigest": internal.DiagnosticIdentifierDigest(key), "keyBytes": len(key)}})
 
             if true == exception.ChainIs(allowErr, context.Canceled) || nil != runtimeInstance.Context().Err() {
                 logger.Warning("rate limiter call ended by the caller", recordContext)

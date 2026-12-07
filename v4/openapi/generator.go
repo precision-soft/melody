@@ -75,7 +75,7 @@ func Generate(
                     continue
                 }
 
-                /* where two patterns converge on one converted path the route the router would serve wins, the higher Priority() first and then the earlier registration; a mirror is the shortened path its route serves, so it competes on the same terms */
+                /* two patterns converging on one path: the route the router would serve wins */
                 slotKey := path + " " + strings.ToUpper(method)
                 candidate := slotOwner{priority: routeDefinition.Priority()}
                 if nil != operationFor(&pathItem, method) && false == routeOutranks(candidate, slotOwners[slotKey]) {
@@ -99,8 +99,15 @@ func Generate(
         }
     }
 
-    if 0 < len(components) {
-        document.Components = &Components{Schemas: components}
+    securitySchemes := registrySecuritySchemes(registry)
+    if 0 < len(components) || 0 < len(securitySchemes) {
+        document.Components = &Components{}
+        if 0 < len(components) {
+            document.Components.Schemas = components
+        }
+        if 0 < len(securitySchemes) {
+            document.Components.SecuritySchemes = securitySchemes
+        }
     }
 
     return document
@@ -121,6 +128,20 @@ func VerifyDescriptors(routeDefinitions []httpcontract.RouteDefinition, registry
     }
 
     return nil
+}
+
+func registrySecuritySchemes(registry *Registry) map[string]*SecurityScheme {
+    if nil == registry {
+        return nil
+    }
+
+    securitySchemes := make(map[string]*SecurityScheme, len(registry.securitySchemes))
+    for schemeName, scheme := range registry.securitySchemes {
+        copied := scheme
+        securitySchemes[schemeName] = &copied
+    }
+
+    return securitySchemes
 }
 
 func describedRoute(routeDefinition httpcontract.RouteDefinition, registry *Registry) (Descriptor, bool) {
@@ -162,7 +183,37 @@ func refuseDescriptionsOfNoRoute(routeDefinitions []httpcontract.RouteDefinition
         )
     }
 
+    for _, routeName := range registry.describedRouteNames() {
+        for _, requirement := range registry.descriptorsByRoute[routeName].Security {
+            for _, schemeName := range sortedRequirementSchemeNames(requirement) {
+                if _, described := registry.securitySchemes[schemeName]; true == described {
+                    continue
+                }
+
+                return exception.NewError(
+                    "an openapi descriptor names a security scheme the registry does not describe",
+                    map[string]any{
+                        "routeName":  routeName,
+                        "schemeName": schemeName,
+                    },
+                    nil,
+                )
+            }
+        }
+    }
+
     return nil
+}
+
+func sortedRequirementSchemeNames(requirement SecurityRequirement) []string {
+    schemeNames := make([]string, 0, len(requirement))
+    for schemeName := range requirement {
+        schemeNames = append(schemeNames, schemeName)
+    }
+
+    sort.Strings(schemeNames)
+
+    return schemeNames
 }
 
 /* resolveRequestType refuses a second source for the body: another type than the route declares, or a request body beside a type. */
@@ -281,6 +332,10 @@ func buildOperation(
     if true == hasDescriptor {
         operation.Summary = descriptor.Summary
         operation.Description = descriptor.Description
+
+        if 0 < len(descriptor.Security) {
+            operation.Security = copySecurityRequirements(descriptor.Security)
+        }
 
         /* each operation gets its own tag slice, so a post-processor writing a tag into one method does not rewrite its sibling's */
         if 0 < len(descriptor.Tags) {

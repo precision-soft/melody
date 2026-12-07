@@ -182,7 +182,9 @@ func (instance *scope) registerOnScope(
     }
 
     /* what the scope already holds answers before any provider, so a registration made after it would never be used */
-    if _, held := instance.instances[serviceName]; true == held {
+    _, heldInstance := instance.instances[serviceName]
+    _, heldCreated := instance.createdInstances[serviceName]
+    if true == heldInstance || true == heldCreated {
         return exception.NewError(
             "the scope already holds the service, so a scoped registration of it would never be used",
             map[string]any{
@@ -192,7 +194,9 @@ func (instance *scope) registerOnScope(
         )
     }
 
-    if _, held := instance.typeInstances[canonicalType]; true == held && nil != canonicalType && false == options.TypeRegistrationDisabled {
+    _, heldTypeInstance := instance.typeInstances[canonicalType]
+    _, heldCreatedType := instance.createdTypeInstances[canonicalType]
+    if (true == heldTypeInstance || true == heldCreatedType) && nil != canonicalType && false == options.TypeRegistrationDisabled {
         return exception.NewError(
             "the scope already holds the service type, so a scoped registration of it would never be used",
             map[string]any{
@@ -241,7 +245,6 @@ func (instance *scope) registerOnScope(
             containerTypeServiceNames,
             containerIdentityType,
             serviceName,
-            provider,
             false == options.TypeRegistrationRelaxed,
             options.ReplacesContainerService,
         )
@@ -262,7 +265,6 @@ func (instance *scope) registerTypeOnScopeLocked(
     containerTypeServiceNames []string,
     containerIdentityType reflect.Type,
     serviceName string,
-    provider providerAny,
     isStrict bool,
     replacesContainerService bool,
 ) error {
@@ -343,7 +345,6 @@ func (instance *scope) registerTypeOnScopeLocked(
         return nil
     }
 
-    instance.ownTypeProviders[canonicalType] = provider
     instance.ownTypeRegistrationNamesByType[canonicalType] = []string{serviceName}
 
     return nil
@@ -398,20 +399,6 @@ func (instance *scope) scopedTypeRegistrationNames(canonicalType reflect.Type) (
     serviceNames, exists = instance.plan.typeRegistrationNamesByType[canonicalType]
 
     return serviceNames, exists && 0 < len(serviceNames)
-}
-
-func (instance *scope) scopedProviderByType(canonicalType reflect.Type) (providerAny, bool) {
-    instance.mutex.RLock()
-    provider, exists := instance.ownTypeProviders[canonicalType]
-    instance.mutex.RUnlock()
-
-    if true == exists {
-        return provider, true
-    }
-
-    provider, exists = instance.plan.typeProviders[canonicalType]
-
-    return provider, exists
 }
 
 var _ containercontract.ScopedRegistrar = (*scope)(nil)

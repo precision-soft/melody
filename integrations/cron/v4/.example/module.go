@@ -21,12 +21,15 @@ func NewCronModule() *melodycron.Module {
 
 type Module struct{}
 
+/* ModuleName is the name the module registers under */
+const ModuleName = "billing"
+
 func NewModule() *Module {
     return &Module{}
 }
 
 func (instance *Module) Name() string {
-    return "billing"
+    return ModuleName
 }
 
 func (instance *Module) Description() string {

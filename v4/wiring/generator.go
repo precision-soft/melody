@@ -193,7 +193,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
     /* two constructors under one container key would panic at boot, so the collision is refused at generation naming both sites */
     registrationSites := make(map[string]*Constructor)
 
-    /* every identity of every container registration, so a scoped registration that shares one is emitted with ReplacesContainerService, which the container requires for a deliberate scoped shadow; the scoped render is deferred until the whole set is known */
+    /* a scoped registration sharing an identity needs ReplacesContainerService, so the scoped render waits for the whole set */
     containerIdentityKeys := make(map[string]bool)
     pendingScoped := make([]pendingScopedProvider, 0)
 
@@ -256,7 +256,6 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
             unusedDirectiveBinds = append(unusedDirectiveBinds, constructorUnusedDirectiveBinds...)
 
             if true == constructor.IsScoped {
-                /* deferred until every container identity is known */
                 pendingScoped = append(
                     pendingScoped,
                     pendingScopedProvider{
@@ -581,7 +580,7 @@ func resolveArguments(
 
             report.GlobalBindReach[argument.Name] = append(
                 report.GlobalBindReach[argument.Name],
-                constructor.Name,
+                qualifiedConstructorName(constructor),
             )
         }
 
@@ -598,11 +597,20 @@ func resolveArguments(
     unusedDirectiveBinds := make([]string, 0)
     for bindName := range constructor.DirectiveBinds {
         if false == matchedDirectiveBinds[bindName] {
-            unusedDirectiveBinds = append(unusedDirectiveBinds, constructor.Name+"."+bindName)
+            unusedDirectiveBinds = append(unusedDirectiveBinds, qualifiedConstructorName(constructor)+"."+bindName)
         }
     }
 
     return resolvedArguments, unusedDirectiveBinds, nil
+}
+
+/* qualifiedConstructorName names a constructor by its import path and its name, so two constructors of one name in two packages are told apart in a report */
+func qualifiedConstructorName(constructor *Constructor) string {
+    if "" == constructor.ImportPath {
+        return constructor.Name
+    }
+
+    return constructor.ImportPath + "." + constructor.Name
 }
 
 type bindScopeKind int

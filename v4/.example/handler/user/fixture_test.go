@@ -1,13 +1,10 @@
 package user
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
-    melodyvalidation "github.com/precision-soft/melody/v4/validation"
     "bytes"
     "context"
     "errors"
     "fmt"
-    melodycache "github.com/precision-soft/melody/v4/cache"
     nethttp "net/http"
     "net/http/httptest"
     "reflect"
@@ -21,6 +18,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/service"
     examplevalidation "github.com/precision-soft/melody/v4/.example/validation"
     melodybound "github.com/precision-soft/melody/v4/bound"
+    melodycache "github.com/precision-soft/melody/v4/cache"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -29,6 +27,8 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
+    melodyvalidation "github.com/precision-soft/melody/v4/validation"
 )
 
 type recordingUserRepository struct {
@@ -436,13 +436,34 @@ func adminRuntime(t *testing.T, userRepository repository.UserRepository, actorI
 func adminRuntimeOverCache(t *testing.T, userRepository repository.UserRepository, cacheInstance *valueCache, actorId string, actorRoles []string) melodycontainercontract.Runtime {
     t.Helper()
 
+    return adminRuntimeOverDispatcher(t, userRepository, cacheInstance, &silentEventDispatcher{}, actorId, actorRoles)
+}
+
+/* failingEventDispatcher answers every dispatch of its event with its error, as a listener failing after the write committed */
+type failingEventDispatcher struct {
+    silentEventDispatcher
+    eventName string
+    err       error
+}
+
+func (instance *failingEventDispatcher) DispatchName(runtimeInstance melodycontainercontract.Runtime, eventName string, payload any) (melodyeventcontract.Event, error) {
+    if instance.eventName == eventName {
+        return nil, instance.err
+    }
+
+    return nil, nil
+}
+
+func adminRuntimeOverDispatcher(t *testing.T, userRepository repository.UserRepository, cacheInstance *valueCache, eventDispatcher melodyeventcontract.EventDispatcher, actorId string, actorRoles []string) melodycontainercontract.Runtime {
+    t.Helper()
+
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
 
     registerErr := melodycontainer.Register[*service.UserService](
         containerInstance,
         service.ServiceUserService,
         func(resolver melodycontainercontract.Resolver) (*service.UserService, error) {
-            return service.NewUserService(userRepository, cacheInstance, &silentEventDispatcher{}), nil
+            return service.NewUserService(userRepository, cacheInstance, eventDispatcher), nil
         },
         melodycontainer.RegisterOptions{},
     )

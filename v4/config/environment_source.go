@@ -37,22 +37,25 @@ func EnvironmentSourceMaxLineBytesRule() bound.Rule[int] {
     }
 }
 
-/* EnvironmentSourceConfig names where the .env artifacts are read from: the filesystem, and the directory inside it, "" reading as its root. MaxLineBytes bounds one .env line, EnvironmentSourceMaxLineBytesRule; a longer line refuses the load naming the field and the limit. */
+/* EnvironmentSourceConfig names where inside the file system the .env artifacts are read from, "" reading as its root. MaxLineBytes bounds one .env line, EnvironmentSourceMaxLineBytesRule; a longer line refuses the load naming the field and the limit. */
 type EnvironmentSourceConfig struct {
-    FileSystem    fs.FS
     BaseDirectory string
     MaxLineBytes  bound.Count
 }
 
-/* NewEnvironmentSource panics naming the field when MaxLineBytes is outside its rule. */
-func NewEnvironmentSource(environmentSourceConfig EnvironmentSourceConfig) *EnvironmentSource {
+/* NewEnvironmentSource reads the .env artifacts from fileSystem; it panics naming the argument when fileSystem is nil, and naming the field when MaxLineBytes is outside its rule. */
+func NewEnvironmentSource(fileSystem fs.FS, environmentSourceConfig EnvironmentSourceConfig) *EnvironmentSource {
+    if true == exception.IsNil(fileSystem) {
+        exception.Panic(exception.NewError("the environment source needs a file system", exceptioncontract.Context{"argument": "fileSystem", "function": "NewEnvironmentSource"}, nil))
+    }
+
     maxLineBytes, maxLineBytesErr := bound.Resolve(environmentSourceConfig.MaxLineBytes, EnvironmentSourceMaxLineBytesRule())
     if nil != maxLineBytesErr {
         exception.Panic(exception.FromError(maxLineBytesErr))
     }
 
     return &EnvironmentSource{
-        fileSystem:    environmentSourceConfig.FileSystem,
+        fileSystem:    fileSystem,
         baseDirectory: environmentSourceConfig.BaseDirectory,
         maxLineBytes:  maxLineBytes.Value,
     }
@@ -567,7 +570,7 @@ func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
     for true == scanner.Scan() {
         line := scanner.Text()
 
-        /* the line is walked byte by byte, never through runes: a rune round-trip would rewrite bytes that are not valid UTF-8, a Latin-1 password among them. The line is collected into a slice, so the dollar handling below can take back a backslash that escaped the dollar. */
+        /* walked byte by byte: a rune round-trip would rewrite bytes that are not valid UTF-8 */
         output := make([]byte, 0, len(line))
 
         openedInQuotes := inQuotes
@@ -615,7 +618,7 @@ func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
                 }
             }
 
-            /* every dollar in a value leaves here as a marker, so godotenv expands nothing and the references are resolved over the merged files; a single-quoted value is left alone, as godotenv leaves it, and an escaped dollar becomes the literal marker */
+            /* every dollar leaves as a marker, so godotenv expands nothing and references resolve over the merged files */
             if '$' == character && true == sawSeparator {
                 singleQuotedValue := true == inQuotes && '\'' == quoteChar
 

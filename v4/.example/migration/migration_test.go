@@ -103,7 +103,6 @@ func TestDownSchemaDropsTheRetiredTablesThenTheOwnedOnesInReverse(t *testing.T) 
     }
 
     assertQueryOrder(t, recorder.recordedQueries(), []string{
-        "DROP TABLE IF EXISTS `melody_example_v4_user_session`",
         "DROP TABLE IF EXISTS `melody_example_v4_schema_fingerprint`",
         "DROP TABLE IF EXISTS `melody_example_v4_two_factor_pending`",
         "DROP TABLE IF EXISTS `melody_example_v4_two_factor`",

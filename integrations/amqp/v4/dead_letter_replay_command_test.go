@@ -3,8 +3,13 @@ package amqp
 import (
     "bytes"
     "context"
+    "errors"
+    "os"
     "reflect"
+    "strings"
+    "syscall"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     melodycli "github.com/precision-soft/melody/v4/cli"
@@ -154,5 +159,91 @@ func TestDeadLetterReplayCommand_AnInterruptedRunIsReportedAsSuchAndFails(t *tes
 
     if nil == runErr || false == exception.ChainIs(runErr, context.Canceled) || "interrupted: replayed 2, skipped 0, remaining 3 dead letters of service.amqp.transport.orders\n" != output.String() {
         t.Fatalf("expected the interrupted run reported and failed, got %q %v", output.String(), runErr)
+    }
+}
+
+type failingReplayer struct{}
+
+func (instance *failingReplayer) ReplayDeadLetters(_ containercontract.Runtime, _ ReplayDeadLettersOptions) (ReplayDeadLettersResult, error) {
+    return ReplayDeadLettersResult{Replayed: 2, Skipped: 1}, errors.New("broker refused the republish")
+}
+
+func TestDeadLetterReplayCommand_AFailedRunReportsWhatItDidAndNoRemainingCount(t *testing.T) {
+    runtimeInstance := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+    runtimeInstance.Scope().MustOverrideProtectedInstance("service.amqp.transport.orders", &failingReplayer{}, containercontract.OverrideOptions{})
+
+    command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
+    output := &bytes.Buffer{}
+    runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "service.amqp.transport.orders"}, output, melodycli.DispatchOptions{})
+
+    if nil == runErr || false == strings.Contains(runErr.Error(), "broker refused the republish") {
+        t.Fatalf("expected the replayer's failure answered, got %v", runErr)
+    }
+
+    if "failed: replayed 2, skipped 1 dead letters of service.amqp.transport.orders\n" != output.String() {
+        t.Fatalf("expected the failed run's line with no remaining count, got %q", output.String())
+    }
+}
+
+type plainBusTransport struct {
+    messagebuscontract.Transport
+}
+
+func TestDeadLetterReplayCommand_AMessageBusTransportThatIsNoAmqpTransportIsRefused(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    melodymessagebus.RegisterTransports(&containerRegistrar{serviceContainer: serviceContainer}, map[string]messagebuscontract.Transport{
+        "memory": &plainBusTransport{},
+    })
+
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+    command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
+
+    output := &bytes.Buffer{}
+    runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "memory"}, output, melodycli.DispatchOptions{})
+    if nil == runErr || false == strings.Contains(runErr.Error(), "not an amqp transport") || "memory" != exception.LogContext(runErr, exception.LogContextOptions{})["transport"] {
+        t.Fatalf("expected the transport refused as no amqp transport, naming it, got %v", runErr)
+    }
+
+    if "" != output.String() {
+        t.Fatalf("expected nothing printed for a refused transport, got %q", output.String())
+    }
+}
+
+func TestDeadLetterReplayCommand_AServiceThatIsNoReplayerIsRefused(t *testing.T) {
+    runtimeInstance := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+    runtimeInstance.Scope().MustOverrideProtectedInstance("service.amqp.transport.orders", "not a transport", containercontract.OverrideOptions{})
+
+    command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
+    output := &bytes.Buffer{}
+    if runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "service.amqp.transport.orders"}, output, melodycli.DispatchOptions{}); nil == runErr || "" != output.String() {
+        t.Fatalf("expected a service of another type refused with nothing printed, got %q %v", output.String(), runErr)
+    }
+}
+
+type signallingReplayer struct{}
+
+func (instance *signallingReplayer) ReplayDeadLetters(runtimeInstance containercontract.Runtime, _ ReplayDeadLettersOptions) (ReplayDeadLettersResult, error) {
+    if killErr := syscall.Kill(os.Getpid(), syscall.SIGTERM); nil != killErr {
+        return ReplayDeadLettersResult{}, killErr
+    }
+
+    select {
+    case <-runtimeInstance.Context().Done():
+        return ReplayDeadLettersResult{Replayed: 1, Remaining: 4}, runtimeInstance.Context().Err()
+    case <-time.After(5 * time.Second):
+        return ReplayDeadLettersResult{}, errors.New("the signal never reached the run's context")
+    }
+}
+
+func TestDeadLetterReplayCommand_ASigtermEndsTheRunAsAnInterruption(t *testing.T) {
+    runtimeInstance := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+    runtimeInstance.Scope().MustOverrideProtectedInstance("service.amqp.transport.orders", &signallingReplayer{}, containercontract.OverrideOptions{})
+
+    command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
+    output := &bytes.Buffer{}
+    runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "service.amqp.transport.orders"}, output, melodycli.DispatchOptions{})
+
+    if nil == runErr || false == exception.ChainIs(runErr, context.Canceled) || "interrupted: replayed 1, skipped 0, remaining 4 dead letters of service.amqp.transport.orders\n" != output.String() {
+        t.Fatalf("expected a SIGTERM to end the run as an interruption, got %q %v", output.String(), runErr)
     }
 }

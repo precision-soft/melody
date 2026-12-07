@@ -15,3 +15,6 @@ var ErrRangeNotSatisfiable = errors.New("storage range is not satisfiable")
 
 /* ErrPresignUnsupported is the cause of a PresignedUrl the backend cannot sign, or cannot sign for the method asked. */
 var ErrPresignUnsupported = errors.New("storage presign is not supported")
+
+/* ErrContentTypeNotStored is the cause of a Put that stored the object but not the content type it declared: the object is live and reads as no content type, so a caller may store it again rather than treat the key as unwritten. */
+var ErrContentTypeNotStored = errors.New("storage object stored without its content type")

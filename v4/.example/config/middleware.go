@@ -5,7 +5,6 @@ import (
     "strconv"
 
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
-
     examplejournal "github.com/precision-soft/melody/v4/.example/journal"
     "github.com/precision-soft/melody/v4/.example/reporting"
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"

@@ -33,10 +33,11 @@ const (
     EncryptDatabaseTargetKeyFlagName     = "target-key"
     EncryptDatabaseBatchFlagName         = "batch"
     EncryptDatabaseDeterministicFlagName = "deterministic"
+    EncryptDatabaseRandomizeFlagName     = "randomize"
     EncryptDatabaseSealBindingFlagName   = "seal-binding"
 )
 
-/* EncryptDatabaseCommandConfig declares what the bulk command runs against beside its cipher: exactly one of Database, a prebuilt handle, and DatabaseResolver, run at the first command run under the run's runtime and memoized on success, a failure returned from the run and retried on the next one; both or neither is refused naming the two fields. CommandName names the command, melody:encrypt:database when left out. */
+/* EncryptDatabaseCommandConfig declares what the bulk command runs against beside its cipher: exactly one of Database, a prebuilt handle, and DatabaseResolver, run at the first command run whose flags are accepted, under the run's runtime, and memoized on success, a failure or a nil database returned from the run and retried on the next one; both or neither is refused naming the two fields. CommandName names the command, melody:encrypt:database when left out. */
 type EncryptDatabaseCommandConfig struct {
     Database         *bun.DB
     DatabaseResolver func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
@@ -128,6 +129,14 @@ func (instance *EncryptDatabaseCommand) resolveMigrator(runtimeInstance containe
         return nil, resolveErr
     }
 
+    if nil == database {
+        return nil, exception.NewError(
+            "encrypt database command resolver returned no database and no error",
+            map[string]any{"field": "EncryptDatabaseCommandConfig.DatabaseResolver"},
+            nil,
+        )
+    }
+
     instance.migrator = NewMigrator(database, instance.cipher)
 
     return instance.migrator, nil
@@ -156,7 +165,8 @@ func (instance *EncryptDatabaseCommand) Flags() []clicontract.Flag {
         &clicontract.StringFlag{Name: EncryptDatabaseModeFlagName, Value: EncryptDatabaseModeEncrypt, Usage: "encrypt | reencrypt | decrypt"},
         &clicontract.StringFlag{Name: EncryptDatabaseTargetKeyFlagName, Usage: "key id to re-encrypt under (mode=reencrypt)"},
         &clicontract.IntFlag{Name: EncryptDatabaseBatchFlagName, Value: defaultMigrateBatchSize, Usage: "rows per batch", Config: output.DecimalIntegerConfig},
-        &clicontract.BoolFlag{Name: EncryptDatabaseDeterministicFlagName, Usage: "seal the columns deterministically (searchable); without it a rotation keeps each stored value's mode, and a run onto the key a bound seal or an unbound column's seal already carries converts it to random"},
+        &clicontract.BoolFlag{Name: EncryptDatabaseDeterministicFlagName, Usage: "seal the columns deterministically (searchable); without it a rotation keeps each stored value's mode and leaves a value already under the target key as it is"},
+        &clicontract.BoolFlag{Name: EncryptDatabaseRandomizeFlagName, Usage: "re-seal with a random nonce a deterministic value already under the target key, which leaves the column unsearchable (mode=reencrypt, not with --deterministic)"},
         &clicontract.StringSliceFlag{Name: EncryptDatabaseSealBindingFlagName, Usage: "column=label binding a --column to a declared seal binding whose label is not <table>.<column> (repeatable)"},
     }
 }
@@ -171,6 +181,7 @@ func (instance *EncryptDatabaseCommand) Run(
         Columns:       commandContext.StringSlice(EncryptDatabaseColumnFlagName),
         BatchSize:     batchSizeOf(commandContext.Int(EncryptDatabaseBatchFlagName)),
         Deterministic: commandContext.Bool(EncryptDatabaseDeterministicFlagName),
+        Randomize:     commandContext.Bool(EncryptDatabaseRandomizeFlagName),
     }
 
     /* named in the message, since the exit line does not print the cause */
@@ -186,14 +197,13 @@ func (instance *EncryptDatabaseCommand) Run(
     targetKey := commandContext.String(EncryptDatabaseTargetKeyFlagName)
     ctx := runtimeInstance.Context()
 
-    migrator, migratorErr := instance.resolveMigrator(runtimeInstance)
-    if nil != migratorErr {
-        return migratorErr
-    }
-
     /* named here, since the exit line does not print the migrator's refusal */
     if "" == specification.Table || "" == specification.PrimaryKey || false == everyColumnNamed(specification.Columns) {
         return exception.NewError("--table, --primary-key and at least one --column are required, none of them empty", map[string]any{"table": specification.Table, "primaryKey": specification.PrimaryKey, "columns": specification.Columns}, nil)
+    }
+
+    if EncryptDatabaseModeEncrypt != mode && EncryptDatabaseModeReencrypt != mode && EncryptDatabaseModeDecrypt != mode {
+        return exception.NewError("unknown mode", map[string]any{"mode": mode}, nil)
     }
 
     if EncryptDatabaseModeReencrypt == mode && "" == targetKey {
@@ -208,12 +218,26 @@ func (instance *EncryptDatabaseCommand) Run(
         return exception.NewError("--deterministic is not read by mode decrypt", map[string]any{"mode": mode}, nil)
     }
 
+    if true == specification.Randomize && EncryptDatabaseModeReencrypt != mode {
+        return exception.NewError("--randomize is read by mode reencrypt alone", map[string]any{"mode": mode}, nil)
+    }
+
+    if true == specification.Randomize && true == specification.Deterministic {
+        return exception.NewError("--randomize and --deterministic contradict each other; pass one of them", map[string]any{"mode": mode}, nil)
+    }
+
     sealBindings, sealBindingsErr := instance.resolveSealBindings(specification.Table, specification.Columns, commandContext.StringSlice(EncryptDatabaseSealBindingFlagName))
     if nil != sealBindingsErr {
         return sealBindingsErr
     }
 
     specification.SealBindings = sealBindings
+
+    /* resolved once every flag is judged, so a refused invocation opens no pool and journals no warning */
+    migrator, migratorErr := instance.resolveMigrator(runtimeInstance)
+    if nil != migratorErr {
+        return migratorErr
+    }
 
     if false == instance.pgdriverWarningSilenced && true == runsOverPgdriver(migrator.database) {
         warnPgdriverStatementText(runtimeInstance, commandContext, specification.Table)

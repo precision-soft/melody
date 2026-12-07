@@ -77,6 +77,16 @@ func isAsciiLetters(value string) bool {
     return true
 }
 
+func parentLocale(locale string) string {
+    for index := len(locale) - 1; 0 <= index; index = index - 1 {
+        if '_' == locale[index] || '-' == locale[index] {
+            return locale[:index]
+        }
+    }
+
+    return ""
+}
+
 func baseLocale(locale string) string {
     for index := 0; index < len(locale); index++ {
         if '_' == locale[index] || '-' == locale[index] {

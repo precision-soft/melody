@@ -6,6 +6,7 @@ import (
     "testing"
     "time"
 
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/redis/rueidis"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -24,6 +25,10 @@ type fakeClient struct {
 type spyServiceRegistrar struct {
     names   []string
     options map[string]containercontract.RegisterOptions
+}
+
+func (instance *spyServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *spyServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

@@ -44,14 +44,14 @@ func TestSourceWalk_NoEventTagOrAttributeNameIsAPlainString(t *testing.T) {
             case *ast.CallExpr:
                 name := calleeName(typed.Fun)
                 if true == nameDoors[name] && 0 < len(typed.Args) {
-                    doors++
+                    doors = doors + 1
                     if true == isStringLiteral(typed.Args[0]) {
                         t.Errorf("%s: %s names its event through a constant, got %s", fileSet.Position(typed.Pos()), name, typed.Args[0].(*ast.BasicLit).Value)
                     }
                 }
 
                 if true == attributeDoors[name] && 0 < len(typed.Args) && true == isAttributesCall(typed.Fun) {
-                    doors++
+                    doors = doors + 1
                     if true == isStringLiteral(typed.Args[0]) {
                         t.Errorf("%s: Attributes().%s names its key through a constant, got %s", fileSet.Position(typed.Pos()), name, typed.Args[0].(*ast.BasicLit).Value)
                     }
@@ -67,7 +67,7 @@ func TestSourceWalk_NoEventTagOrAttributeNameIsAPlainString(t *testing.T) {
                     return true
                 }
 
-                doors++
+                doors = doors + 1
                 for _, element := range list.Elts {
                     if true == isStringLiteral(element) {
                         t.Errorf("%s: %s lists its tags through constants, got %s", fileSet.Position(element.Pos()), key.Name, element.(*ast.BasicLit).Value)

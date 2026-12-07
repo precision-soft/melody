@@ -84,6 +84,11 @@ func (instance *LoginDoorAuthenticator) Authenticate(runtimeInstance melodyconta
         return nil, chainRefusal(nethttp.StatusTooManyRequests, "too many attempts", authenticationErr, spentErr.RetryAfter)
     }
 
+    var accountSpentErr *AccountSignInBudgetSpentError
+    if true == errors.As(authenticationErr, &accountSpentErr) {
+        return nil, chainRefusal(nethttp.StatusTooManyRequests, "too many attempts", authenticationErr, accountSpentErr.RetryAfter)
+    }
+
     /* an outage carries the framework's mark: the door answers it 503 with the firewall's Retry-After */
     if true == melodyexception.IsInfrastructureFailure(authenticationErr) {
         return nil, authenticationErr

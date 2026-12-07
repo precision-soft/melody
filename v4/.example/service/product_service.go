@@ -223,6 +223,7 @@ func (instance *ProductService) Update(
     price float64,
     currencyId string,
     stock int64,
+    expectedVersion int64,
 ) (*entity.Product, bool, error) {
     writeRuntime := WriteRuntime(runtimeInstance)
 
@@ -254,12 +255,12 @@ func (instance *ProductService) Update(
         }
 
         var writeErr error
-        updated, writeErr = instance.productRepository.Update(writeRuntime, &modified)
+        updated, writeErr = instance.productRepository.Update(writeRuntime, &modified, expectedVersion)
 
         return writeErr
     })
     if nil != updateErr {
-        return nil, false, updateErr
+        return nil, updated, updateErr
     }
     if false == updated {
         return nil, false, nil

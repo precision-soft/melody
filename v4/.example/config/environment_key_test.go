@@ -230,7 +230,7 @@ func TestExampleKeys_TheCommittedEnvPassesEveryRule(t *testing.T) {
 
     environment, environmentErr := melodyconfig.NewEnvironment(
         context.Background(),
-        melodyconfig.NewEnvironmentSource(melodyconfig.EnvironmentSourceConfig{FileSystem: fstest.MapFS{".env": &fstest.MapFile{Data: content}}, BaseDirectory: "."}),
+        melodyconfig.NewEnvironmentSource(fstest.MapFS{".env": &fstest.MapFile{Data: content}}, melodyconfig.EnvironmentSourceConfig{BaseDirectory: "."}),
     )
     if nil != environmentErr {
         t.Fatalf("new environment: %v", environmentErr)

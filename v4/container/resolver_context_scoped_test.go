@@ -65,7 +65,6 @@ func TestScope_AScopedServiceIsBuiltOncePerScopeAndNotShared(t *testing.T) {
     }
 }
 
-/* forced to overlap: a shared guard is invisible to resolutions that run one after the other */
 func TestScope_TwoConcurrentScopesEachBuildTheirOwnInstance(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
@@ -464,7 +463,6 @@ func TestScope_AScopedServiceIsClosedWhenTheScopeCloses(t *testing.T) {
     }
 }
 
-/* the names are chosen so the node-key fallback would produce the opposite order */
 func TestScope_ScopedServicesAreClosedDependentsBeforeDependencies(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
@@ -519,7 +517,6 @@ func TestScope_ScopedServicesAreClosedDependentsBeforeDependencies(t *testing.T)
     }
 }
 
-/* the names are chosen so the node-key fallback would close the dependency first */
 func TestScopedResolution_ExistingInstanceRecordsDependencyEdge(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
@@ -585,56 +582,6 @@ func (instance *scopedTypeOnlyProbe) CloseWithContext(closeContext context.Conte
     *instance.closed = *instance.closed + 1
 
     return nil
-}
-
-func TestScopedServiceByType_BuildsATypeOnlyScopedServiceAndClosesItWithTheScope(t *testing.T) {
-    serviceContainer := NewContainer(ContainerConfig{}).(*container)
-
-    scopeInstance := serviceContainer.NewScope().(*scope)
-
-    canonicalType := canonicalServiceType(reflect.TypeOf((*scopedTypeOnlyProbe)(nil)))
-
-    buildCount := 0
-    closeCount := 0
-
-    scopeInstance.mutex.Lock()
-    scopeInstance.ownTypeProviders[canonicalType] = func(resolver containercontract.Resolver) (any, error) {
-        buildCount = buildCount + 1
-
-        return &scopedTypeOnlyProbe{value: "type only", closed: &closeCount}, nil
-    }
-    scopeInstance.mutex.Unlock()
-
-    firstValue, firstErr := scopeInstance.GetByType(t.Context(), canonicalType)
-    if nil != firstErr {
-        t.Fatalf("unexpected get by type error: %v", firstErr)
-    }
-
-    firstProbe, isProbe := firstValue.(*scopedTypeOnlyProbe)
-    if false == isProbe || "type only" != firstProbe.value {
-        t.Fatalf("unexpected resolved value: %#v", firstValue)
-    }
-
-    secondValue, secondErr := scopeInstance.GetByType(t.Context(), canonicalType)
-    if nil != secondErr {
-        t.Fatalf("unexpected second get by type error: %v", secondErr)
-    }
-
-    if firstValue != secondValue {
-        t.Fatalf("expected the type-only scoped service to be memoized within its scope")
-    }
-
-    if 1 != buildCount {
-        t.Fatalf("expected the provider to run exactly once, got %d", buildCount)
-    }
-
-    if closeErr := scopeInstance.CloseWithContext(context.Background()); nil != closeErr {
-        t.Fatalf("unexpected close error: %v", closeErr)
-    }
-
-    if 1 != closeCount {
-        t.Fatalf("expected the type-only scoped service to be closed exactly once with its scope, got %d", closeCount)
-    }
 }
 
 type keptResolverHolder struct {

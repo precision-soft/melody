@@ -192,7 +192,7 @@ func TestProductService_RefusesAReferenceThatNamesNothing(t *testing.T) {
         t.Fatalf("a refused create stored the product")
     }
 
-    if _, _, updateErr := productService.Update(runtimeInstance, "prod-1", "Probe", "d", "cat-1", 1, "cur-absent", 1); false == errors.Is(updateErr, repository.ErrUnknownCurrency) {
+    if _, _, updateErr := productService.Update(runtimeInstance, "prod-1", "Probe", "d", "cat-1", 1, "cur-absent", 1, entity.ProductFirstVersion); false == errors.Is(updateErr, repository.ErrUnknownCurrency) {
         t.Fatalf("an update naming no currency answered %v", updateErr)
     }
 }
@@ -236,7 +236,7 @@ func TestProductService_AnswersTheCommittedRowWhenADispatchFails(t *testing.T) {
 
     catalogue.logger.records = nil
     catalogue.prime(t, CacheKeyProductList, CacheKeyProductById("prod-committed"))
-    updated, found, updateErr := catalogue.product.Update(catalogue.runtime, "prod-committed", "Renamed", "d", "cat-1", 2, "cur-eur", 1)
+    updated, found, updateErr := catalogue.product.Update(catalogue.runtime, "prod-committed", "Renamed", "d", "cat-1", 2, "cur-eur", 1, entity.ProductFirstVersion)
     if nil != updateErr || false == found || nil == updated || "Renamed" != updated.Name {
         t.Fatalf("expected the updated product answered, got %+v, %t, %v", updated, found, updateErr)
     }
@@ -249,6 +249,29 @@ func TestProductService_AnswersTheCommittedRowWhenADispatchFails(t *testing.T) {
         t.Fatalf("expected the delete answered, got %t, %v", deleted, deleteErr)
     }
     catalogue.assertCommittedDispatchFailure(t, event.EventProductDeleted, "prod-committed", CacheKeyProductList, CacheKeyProductById("prod-committed"), CacheKeyProductViews("prod-committed"), CacheKeyProductDailyViews("prod-committed"))
+}
+
+func TestProductService_TheSecondOfTwoSavesFromOneReadIsRefusedAndTheFirstStands(t *testing.T) {
+    catalogue := newCatalogueUnderTest(t, false)
+
+    if _, createErr := catalogue.product.Create(catalogue.runtime, "prod-edited", "Probe", "d", "cat-1", 1, "cur-eur", 1); nil != createErr {
+        t.Fatalf("create: %v", createErr)
+    }
+
+    first, found, firstErr := catalogue.product.Update(catalogue.runtime, "prod-edited", "First editor", "d", "cat-1", 1, "cur-eur", 1, entity.ProductFirstVersion)
+    if nil != firstErr || false == found || entity.ProductFirstVersion+1 != first.Version {
+        t.Fatalf("expected the first save stored under the next version, got %+v, %t, %v", first, found, firstErr)
+    }
+
+    second, found, secondErr := catalogue.product.Update(catalogue.runtime, "prod-edited", "Second editor", "d", "cat-1", 1, "cur-eur", 7, entity.ProductFirstVersion)
+    if false == errors.Is(secondErr, repository.ErrProductVersionConflict) || false == found || nil != second {
+        t.Fatalf("expected the second save from the same read refused, got %+v, %t, %v", second, found, secondErr)
+    }
+
+    stored, _, _ := catalogue.product.FindById(catalogue.runtime, "prod-edited")
+    if "First editor" != stored.Name || 1 != stored.Stock || entity.ProductFirstVersion+1 != stored.Version {
+        t.Fatalf("expected the first editor's save to stand, got %+v", stored)
+    }
 }
 
 func TestProductService_JournalsNothingWhenTheDispatchSucceeds(t *testing.T) {
@@ -267,7 +290,7 @@ type refusingUpdateProductRepository struct {
     repository.ProductRepository
 }
 
-func (instance *refusingUpdateProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
+func (instance *refusingUpdateProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product, expectedVersion int64) (bool, error) {
     return false, errors.New("the database refused the update")
 }
 
@@ -285,7 +308,7 @@ func TestProductService_ARefusedUpdateLeavesTheStoredEntityUntouched(t *testing.
     before, _, _ := productRepository.FindById(exampleTestRuntime(), "prod-1")
     name := before.Name
 
-    if _, _, updateErr := productService.Update(catalogue.runtime, "prod-1", "Renamed", before.Description, before.CategoryId, before.Price, before.CurrencyId, before.Stock); nil == updateErr {
+    if _, _, updateErr := productService.Update(catalogue.runtime, "prod-1", "Renamed", before.Description, before.CategoryId, before.Price, before.CurrencyId, before.Stock, before.Version); nil == updateErr {
         t.Fatalf("expected the refused update answered")
     }
 

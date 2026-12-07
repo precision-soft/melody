@@ -83,7 +83,7 @@ func (instance *Transport) ReplayDeadLetters(runtimeInstance containercontract.R
         return ReplayDeadLettersResult{}, holdLimitErr
     }
 
-    connection, connectErr := instance.connect()
+    connection, connectErr := instance.connect(runtimeInstance.Context())
     if nil != connectErr {
         return ReplayDeadLettersResult{}, instance.markTransportUnavailable(runtimeInstance.Context(), connectErr)
     }

@@ -1,8 +1,6 @@
 package event
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "errors"
     "net"
@@ -21,9 +19,11 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 type recordingResponseWriter struct {
@@ -364,7 +364,6 @@ func streamServer(t *testing.T, writeTimeout time.Duration) (*httptest.Server, *
     return server, hub, logger
 }
 
-/* past the server's write timeout on purpose: the writer re-arms the deadline per frame */
 func TestStreamHandler_DeliversAnEventPublishedPastTheServersWriteTimeout(t *testing.T) {
     server, hub, _ := streamServer(t, time.Second)
 
@@ -374,7 +373,6 @@ func TestStreamHandler_DeliversAnEventPublishedPastTheServersWriteTimeout(t *tes
     }
     defer response.Body.Close()
 
-    /* only a counted subscription makes the broadcast below a delivery rather than a publish to nobody */
     deadline := time.Now().Add(2 * time.Second)
     for 0 == hub.Broadcast(broadcastRuntime(), "visitor", melodyhttp.ServerSentEvent{Data: "warm-up"}) && time.Now().Before(deadline) {
         time.Sleep(10 * time.Millisecond)

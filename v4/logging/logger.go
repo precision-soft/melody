@@ -37,7 +37,7 @@ func LogError(logger loggingcontract.Logger, err error) {
         return
     }
 
-    /* the mark is read through the exception package's reader, which asks under a recover: LogError runs from recovery defers, where a foreign Unwrap, As or AlreadyLogged that panics would pass the recovery */
+    /* a foreign Unwrap, As or AlreadyLogged that panics would pass the recovery */
     if true == exception.IsAlreadyLogged(err) {
         return
     }
@@ -50,9 +50,9 @@ func LogError(logger loggingcontract.Logger, err error) {
         if true == exception.IsNil(logger) {
             /* this fallback writes through the raw standard logger, so keeping one record on one line is its own duty */
             if 0 < len(enrichedContext) {
-                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeControlCharacters(exceptionValue.Message()), internal.EscapeControlCharacters(renderTextValue(enrichedContext)))
+                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(exceptionValue.Message())), internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
             } else {
-                log.Printf("[%s] %s", levelUpper, internal.EscapeControlCharacters(exceptionValue.Message()))
+                log.Printf("[%s] %s", levelUpper, internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(exceptionValue.Message())))
             }
 
             return
@@ -79,9 +79,9 @@ func LogError(logger loggingcontract.Logger, err error) {
 
     if true == exception.IsNil(logger) {
         if 0 < len(enrichedContext) {
-            log.Printf("[ERROR] %s context=%v", internal.EscapeControlCharacters(renderedMessage), internal.EscapeControlCharacters(renderTextValue(enrichedContext)))
+            log.Printf("[ERROR] %s context=%v", internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderedMessage)), internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
         } else {
-            log.Printf("[ERROR] %s", internal.EscapeControlCharacters(renderedMessage))
+            log.Printf("[ERROR] %s", internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderedMessage)))
         }
 
         return

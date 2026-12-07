@@ -3,6 +3,7 @@ package cache
 import (
     "errors"
     "fmt"
+    "strings"
     "testing"
     "time"
 )
@@ -71,4 +72,28 @@ func TestIsDeserializationError_ReturnsOnACyclicChain(t *testing.T) {
             t.Error("expected a chain without the type to read as another failure")
         }
     })
+}
+
+func TestNewDeserializationError_NamesEachKeyCutAndAtMostTheLimitOfThem(t *testing.T) {
+    longKey := strings.Repeat("k", 4096)
+
+    keys := []string{longKey}
+    for index := 0; index < 2*deserializationErrorKeysLimit; index = index + 1 {
+        keys = append(keys, fmt.Sprintf("key-%d", index))
+    }
+
+    deserializationErr := NewDeserializationError(keys, nil)
+
+    named, isList := deserializationErr.exceptionErr.Context()["keys"].([]string)
+    if false == isList || deserializationErrorKeysLimit != len(named) {
+        t.Fatalf("expected %d keys named, got %#v", deserializationErrorKeysLimit, deserializationErr.exceptionErr.Context()["keys"])
+    }
+
+    if renderedCacheKey(longKey) != named[0] || len(longKey) <= len(named[0]) {
+        t.Fatalf("expected the long key cut, got %d bytes", len(named[0]))
+    }
+
+    if len(keys) != deserializationErr.exceptionErr.Context()["keyCount"] {
+        t.Fatalf("expected the whole count named, got %#v", deserializationErr.exceptionErr.Context()["keyCount"])
+    }
 }

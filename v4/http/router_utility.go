@@ -1293,6 +1293,11 @@ func matchPath(
             }
 
             pathPart := pathSegments[pathIndex]
+            /* a single segment never binds a decoded separator, the value UrlGenerator refuses to mint */
+            if true == strings.Contains(pathPart, "/") {
+                return nil, false
+            }
+
             if "" != wildcardName {
                 if regex, exists := routeDefinition.requirements[wildcardName]; true == exists {
                     if false == regex.MatchString(pathPart) {
@@ -1332,6 +1337,11 @@ func matchPath(
                     continue
                 }
 
+                return nil, false
+            }
+
+            /* a named parameter never binds a decoded separator, the value UrlGenerator refuses to mint */
+            if true == strings.Contains(pathPart, "/") {
                 return nil, false
             }
 

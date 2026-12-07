@@ -1,10 +1,14 @@
 package user
 
 import (
+    "fmt"
     nethttp "net/http"
+    "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    "github.com/precision-soft/melody/v4/.example/event"
+    examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
 )
 
@@ -36,4 +40,19 @@ func TestApiDeleteHandlerDecidesThePeerRefusalOnTheDirectoryNotTheCache(t *testi
     }
 
     userRepository.stored(t, "admin-2")
+}
+
+func TestApiDeleteHandlerAnswersASavedDeletionWhoseTokensWereNotRevoked(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"), editor("editor-1"))
+    dispatcher := &failingEventDispatcher{eventName: event.EventUserDeleted, err: fmt.Errorf("%w: redis is down", examplesecurity.ErrAccessTokensNotRevoked)}
+    runtimeInstance := adminRuntimeOverDispatcher(t, userRepository, &valueCache{values: map[string]any{}}, dispatcher, "admin-1", []string{entity.RoleAdmin})
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiDeleteHandler(), nethttp.MethodDelete, "/users/api/delete/editor-1/", map[string]string{"id": "editor-1"}, "")
+    if nethttp.StatusInternalServerError != statusCode || false == strings.Contains(body, examplesecurity.AccessTokensNotRevokedMessage) {
+        t.Fatalf("expected 500 naming the saved deletion and the tokens not revoked, got %d: %s", statusCode, body)
+    }
+
+    if _, exists, _ := userRepository.FindById(exampleTestRuntime(), "editor-1"); true == exists {
+        t.Fatalf("expected the deletion saved")
+    }
 }

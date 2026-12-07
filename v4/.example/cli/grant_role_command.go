@@ -25,7 +25,7 @@ func (instance *GrantRoleCommand) Name() string {
 }
 
 func (instance *GrantRoleCommand) Description() string {
-    return "grants an application role to the user named as the argument (demonstrates a required command-owned --role flag and a lazily-resolved service)"
+    return "grants an application role, named by --role, to the user named as the argument"
 }
 
 func (instance *GrantRoleCommand) Flags() []melodyclicontract.Flag {
@@ -70,8 +70,6 @@ func (instance *GrantRoleCommand) Run(runtimeInstance melodycontainercontract.Ru
     if nil != findErr {
         return findErr
     }
-
-    _, _ = fmt.Fprintf(writer, "user service resolved lazily: user %q known=%t\n", user, known)
 
     if false == known {
         return fmt.Errorf("user %q does not exist", user)

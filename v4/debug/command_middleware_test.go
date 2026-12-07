@@ -660,3 +660,35 @@ func TestMiddlewareCommand_AFactoryPanickingUnderTheFinishedBootRuntimeNamesTheF
         t.Fatalf("expected the cause chain to name the finished boot, got %v", resolveErrorCauseChain(buildErr))
     }
 }
+
+func TestMiddlewareCommand_TheBuildAndDescriptionFailuresRedactAUrlPassword(t *testing.T) {
+    failure := exception.NewError(
+        "middleware cannot reach postgres://app:hunter2@db:5432/app",
+        nil,
+        exception.NewError("dial postgres://app:hunter3@db/app refused", nil, nil),
+    )
+
+    command := NewMiddlewareCommand(
+        func() ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
+            return nil, nil, failure
+        },
+        func() ([]httpcontract.Middleware, error) {
+            return nil, failure
+        },
+    )
+
+    for _, arguments := range [][]string{{"--format=json", "--build"}, {"--format=json"}, {"--build"}} {
+        rendered, runErr := runDebugCommand(command, newMiddlewareTestRuntime(), arguments)
+        if nil == runErr {
+            t.Fatalf("expected the failure to carry an error under %v, got nil", arguments)
+        }
+
+        if true == strings.Contains(rendered, "hunter2") || true == strings.Contains(rendered, "hunter3") {
+            t.Fatalf("expected the passwords redacted under %v, got %q", arguments, rendered)
+        }
+
+        if false == strings.Contains(rendered, "db:5432/app") {
+            t.Fatalf("expected the failure still named under %v, got %q", arguments, rendered)
+        }
+    }
+}

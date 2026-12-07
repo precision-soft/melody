@@ -1,6 +1,7 @@
 /var/
 /generated_conf/
 /.env.local
+/.env.local.e2e-backup
 
 /melody_default
 /melody_melody_env_embedded
@@ -26,9 +27,5 @@
 # through the generator under wiring/generate (the directive in generated/generate.go), without which the application
 # does not compile; .dev/generate.sh writes it at the dev container's start and before every gate
 /generated/wiring_gen.go
-# the frontend route manifest exported from the route table (the directive in main.go); only the usage sample
-# assets/routes-usage.ts reads it, `npm run typecheck` generating it first, and the pages receive the manifest
-# from the server
-/assets/routes.json
 
 /.example

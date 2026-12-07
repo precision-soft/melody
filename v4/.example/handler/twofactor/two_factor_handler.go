@@ -4,9 +4,9 @@ import (
     "crypto/sha256"
     "encoding/hex"
     "errors"
-    "time"
-
     nethttp "net/http"
+    "strings"
+    "time"
 
     "github.com/precision-soft/melody/v4/.example/page"
     "github.com/precision-soft/melody/v4/.example/presenter"
@@ -46,7 +46,7 @@ func PageHandler() melodyhttpcontract.Handler {
     }
 }
 
-type enrollPayload struct {
+type EnrollPayload struct {
     UserIdentifier string   `json:"userIdentifier"`
     Secret         string   `json:"secret"`
     OtpauthUri     string   `json:"otpauthUri"`
@@ -66,7 +66,7 @@ func pendingIdentifierOf(secret string) string {
 }
 
 /* the password travels in the body, never in a header a proxy may journal */
-type enrollRequest struct {
+type EnrollRequest struct {
     CurrentPassword string `json:"currentPassword"`
 }
 
@@ -101,7 +101,7 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
 
         if true == enrolled {
             _, refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, budget, func() melodyhttpcontract.Response {
-                return presenter.ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, map[string]any{"factor": "totp"}, "second factor required")
+                return presenter.ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, presenter.RefusalPayload{Factor: presenter.RefusalFactorTotp}, "second factor required")
             })
             if nil != refusal {
                 return refusal, nil
@@ -113,7 +113,7 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not enroll the second factor", enrollErr), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, enrollPayload{
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, EnrollPayload{
             UserIdentifier: user,
             Secret:         secret,
             OtpauthUri:     uri,
@@ -126,7 +126,7 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
 
 func refuseWithoutCurrentPassword(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget, passwordCheck PasswordCheck) melodyhttpcontract.Response {
     passwordRequired := func() melodyhttpcontract.Response {
-        return presenter.ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, map[string]any{"factor": "password"}, "the current password is required")
+        return presenter.ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, presenter.RefusalPayload{Factor: presenter.RefusalFactorPassword}, "the current password is required")
     }
 
     binder, isBinder := request.(interface{ BindJson(target any) error })
@@ -134,12 +134,16 @@ func refuseWithoutCurrentPassword(runtimeInstance melodycontainercontract.Runtim
         return passwordRequired()
     }
 
-    body := enrollRequest{}
-    if bindErr := binder.BindJson(&body); nil != bindErr || "" == body.CurrentPassword {
-        return passwordRequired()
+    body := EnrollRequest{}
+    /* trimmed as the sign-in and the account forms trim it, so the password that signs in is the one the enrollment accepts */
+    password := ""
+    if bindErr := binder.BindJson(&body); nil == bindErr {
+        password = strings.TrimSpace(body.CurrentPassword)
     }
 
-    password := body.CurrentPassword
+    if "" == password {
+        return passwordRequired()
+    }
 
     if refusal := refuseOverBudget(runtimeInstance, request, user, budget); nil != refusal {
         return refusal
@@ -219,11 +223,28 @@ func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecurity
             releaseFactorBudget(runtimeInstance, budget, user)
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{"userIdentifier": user, "enrolled": true}), nil
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, ConfirmPayload{UserIdentifier: user, Enrolled: true}), nil
     }
 }
 
-type statusPayload struct {
+type ConfirmPayload struct {
+    UserIdentifier string `json:"userIdentifier"`
+    Enrolled       bool   `json:"enrolled"`
+}
+
+const (
+    VerifiedFactorTotp     = "totp"
+    VerifiedFactorRecovery = "recovery"
+)
+
+/* VerifyPayload carries Verified for a totp code and Redeemed for a recovery code. */
+type VerifyPayload struct {
+    Factor   string `json:"factor"`
+    Verified bool   `json:"verified,omitempty"`
+    Redeemed bool   `json:"redeemed,omitempty"`
+}
+
+type StatusPayload struct {
     Enrolled bool `json:"enrolled"`
     Pending  bool `json:"pending"`
 }
@@ -246,7 +267,7 @@ func StatusHandler(storeSource store2fa.StoreSource) melodyhttpcontract.Handler 
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not look up the enrollment", stateErr), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, statusPayload{Enrolled: enrolled, Pending: pending}), nil
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, StatusPayload{Enrolled: enrolled, Pending: pending}), nil
     }
 }
 
@@ -275,10 +296,10 @@ func VerifyHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
         }
 
         if factorRecovery == factor {
-            return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{"factor": "recovery", "redeemed": true}), nil
+            return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, VerifyPayload{Factor: VerifiedFactorRecovery, Redeemed: true}), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{"factor": "totp", "verified": true}), nil
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, VerifyPayload{Factor: VerifiedFactorTotp, Verified: true}), nil
     }
 }
 

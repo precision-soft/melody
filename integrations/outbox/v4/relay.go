@@ -181,13 +181,7 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
                 return published, endBatch(index+probed, resolveErr)
             }
 
-            if nil == resolved {
-                /* the next row was delivered, so the failure was the message's: the batch goes on after the probed row */
-                index = index + probed
-
-                continue
-            }
-
+            /* answered by the transport or not, the failed row holds the rows past the probe, the probe the one row sent ahead of it */
             failure = resolved
             index = index + probed
         }
@@ -310,6 +304,9 @@ type failedSend struct {
     cause   error
     retryAt time.Time
     unavailable *unavailableSend
+
+    /* noVerdict marks an unmarked failure the transport did not answer about the message: a contained panic, or a transport whose close began */
+    noVerdict bool
 }
 
 type unavailableSend struct {
@@ -374,8 +371,15 @@ func (instance *Relay) reportFailedSend(runtimeInstance containercontract.Runtim
 func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pending Pending) (delivered bool, failure *failedSend, err error) {
     ctx := runtimeInstance.Context()
 
-    /* recorded per row before decode and send, so a row that hangs the relay advances only its own poison counter */
-    deliveryAttempts, claimed, recordErr := instance.config.Repository.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken)
+    /* a row that hangs the relay advances only its own poison counter, and a cancelled run still settles it */
+    var deliveryAttempts int
+    var claimed bool
+    recordErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
+        var writeErr error
+        deliveryAttempts, claimed, writeErr = instance.config.Repository.RecordDeliveryAttempt(resolutionRuntime, pending.Id, pending.ClaimToken)
+
+        return writeErr
+    })
     if nil != recordErr {
         return false, nil, recordErr
     }
@@ -463,18 +467,19 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
         return false, nil, instance.handBackCut(runtimeInstance, pending, storedError, sendErr)
     }
 
-    if nil == sendPanic && true == exception.IsInfrastructureFailure(sendErr) {
+    /* a transport whose close began answered nothing about the message: handed back uncharged, as an outage is */
+    if nil == sendPanic && (true == exception.IsInfrastructureFailure(sendErr) || true == errors.Is(sendErr, messagebus.ErrTransportClosing)) {
         return false, &failedSend{cause: sendErr, unavailable: &unavailableSend{pending: pending, sendErr: sendErr, storedError: storedError}}, nil
     }
 
     return instance.chargeFailedSend(runtimeInstance, pending, sendErr, storedError, nil != sendPanic)
 }
 
-/* a failure the transport answered about the message proves it reachable, so it ends an outage */
+/* a failure the transport answered about the message proves it reachable, so it ends an outage; a contained panic is charged to its row but proves nothing about the transport */
 func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtime, pending Pending, sendErr error, storedError string, panicked bool) (bool, *failedSend, error) {
     sendPanic := panicked
 
-    if false == exception.IsInfrastructureFailure(sendErr) {
+    if false == sendPanic && false == exception.IsInfrastructureFailure(sendErr) {
         instance.endOutage(runtimeInstance)
     }
 
@@ -490,7 +495,7 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
             instance.reportFailedSend(runtimeInstance, pending, attempts, sendErr, exceptioncontract.Context{"deadLettered": true})
         }
 
-        return false, &failedSend{cause: sendErr, retryAt: time.Now().Add(instance.nextBackoff(attempts))}, deadErr
+        return false, &failedSend{cause: sendErr, retryAt: time.Now().Add(instance.nextBackoff(attempts)), noVerdict: sendPanic}, deadErr
     }
 
     availableAt := time.Now().Add(instance.nextBackoff(attempts))
@@ -506,7 +511,7 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
         instance.reportFailedSend(runtimeInstance, pending, attempts, sendErr, exceptioncontract.Context{"availableAt": availableAt})
     }
 
-    return false, &failedSend{cause: sendErr, retryAt: availableAt}, rescheduleErr
+    return false, &failedSend{cause: sendErr, retryAt: availableAt, noVerdict: sendPanic}, rescheduleErr
 }
 
 /* a cut send says nothing about the message: back due at once, uncharged, the delivery attempt kept so a send hanging every run still reaches MaxDeliveryAttempts */
@@ -541,7 +546,7 @@ func (instance *Relay) handBackUncharged(runtimeInstance containercontract.Runti
     return handBackErr
 }
 
-/* the next row probes the transport: delivered, the failure was the message's and is charged; otherwise an outage, charged nothing */
+/* the next row probes the transport: delivered, or failed on a verdict the transport answered, the failure was the message's and is charged; otherwise an outage, charged nothing; either way the answered failure holds the rows after the probe */
 func (instance *Relay) resolveUnavailable(runtimeInstance containercontract.Runtime, unavailable unavailableSend, rest []Pending, keepLease func()) (failure *failedSend, probed int, probeDelivered bool, err error) {
     var probeFailure *failedSend
 
@@ -550,9 +555,16 @@ func (instance *Relay) resolveUnavailable(runtimeInstance containercontract.Runt
 
         delivered, probeResult, probeErr := instance.deliver(runtimeInstance, rest[0])
         if true == delivered {
-            _, _, chargeErr := instance.chargeFailedSend(runtimeInstance, unavailable.pending, unavailable.sendErr, unavailable.storedError, false)
+            _, charged, chargeErr := instance.chargeFailedSend(runtimeInstance, unavailable.pending, unavailable.sendErr, unavailable.storedError, false)
 
-            return nil, 1, true, errors.Join(probeErr, chargeErr)
+            return charged, 1, true, errors.Join(probeErr, chargeErr)
+        }
+
+        if nil == probeErr && nil != probeResult && nil == probeResult.unavailable && false == probeResult.noVerdict {
+            /* a probe refused on a verdict means the transport answers: the first failure is its message's too */
+            _, charged, chargeErr := instance.chargeFailedSend(runtimeInstance, unavailable.pending, unavailable.sendErr, unavailable.storedError, false)
+
+            return charged, 1, false, chargeErr
         }
 
         if nil != probeErr {

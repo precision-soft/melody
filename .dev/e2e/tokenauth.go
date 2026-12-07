@@ -72,11 +72,11 @@ func assertTokenAuthKeyRotation(target supervisedExample, client *liveExampleCli
     currentKeyId := tokenAuthExampleEnvironmentValue(target, "APP_JWT_KEY_ID")
     currentSecret := tokenAuthExampleEnvironmentValue(target, "APP_JWT_SECRET")
 
-    control := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + tokenAuthTokenWithKeyId("e2e-token-user", []string{"ROLE_USER"}, currentKeyId, currentSecret)}})
+    control := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + tokenAuthTokenWithKeyId(token, currentKeyId, currentSecret)}})
     requireLiveExampleStatus(tokenAuthLabel, tokenAuthRoute+" with a token the harness signed with the current secret under the current kid", control, http.StatusOK)
     pass("%s: a token the harness signs with the server's current secret under the current kid %s verifies", tokenAuthLabel, currentKeyId)
 
-    unknownKeyIdToken := tokenAuthTokenWithKeyId("e2e-token-user", []string{"ROLE_USER"}, tokenAuthRemovedKeyId, currentSecret)
+    unknownKeyIdToken := tokenAuthTokenWithKeyId(token, tokenAuthRemovedKeyId, currentSecret)
     assertTokenAuthRejected(client, "a token signed with the current secret under a kid the firewall does not hold", unknownKeyIdToken)
 
     refused := client.call(tokenAuthLabel, liveExampleRequest{method: "GET", path: tokenAuthRoute, headerList: map[string]string{"Authorization": "Bearer " + unknownKeyIdToken}})
@@ -86,17 +86,30 @@ func assertTokenAuthKeyRotation(target supervisedExample, client *liveExampleCli
     pass("%s: a refused bearer token is challenged with error=\"invalid_token\"", tokenAuthLabel)
 }
 
-func tokenAuthTokenWithKeyId(subject string, roles []string, keyId string, secret string) string {
+/* tokenAuthTokenWithKeyId re-signs the claims of a token the application minted, so the claims the server requires (the revocation generation among them) are the server's own and only the key id and the secret decide */
+func tokenAuthTokenWithKeyId(mintedToken string, keyId string, secret string) string {
+    parts := strings.Split(mintedToken, ".")
+    if 3 != len(parts) {
+        fail("%s: the minted token does not have three parts", tokenAuthLabel)
+    }
+
+    payload, decodeErr := base64.RawURLEncoding.DecodeString(parts[1])
+    if nil != decodeErr {
+        fail("%s: the minted token's payload is not base64url: %v", tokenAuthLabel, decodeErr)
+    }
+
+    claims := map[string]any{}
+    if unmarshalErr := json.Unmarshal(payload, &claims); nil != unmarshalErr {
+        fail("%s: the minted token's payload is not json: %v", tokenAuthLabel, unmarshalErr)
+    }
+
     now := time.Now()
+    claims["iat"] = now.Unix()
+    claims["exp"] = now.Add(time.Hour).Unix()
 
     return tokenAuthSign(
         map[string]any{"alg": "HS256", "typ": "JWT", "kid": keyId},
-        map[string]any{
-            "sub":   subject,
-            "roles": roles,
-            "iat":   now.Unix(),
-            "exp":   now.Add(time.Hour).Unix(),
-        },
+        claims,
         []byte(secret),
     )
 }

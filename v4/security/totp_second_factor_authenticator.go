@@ -207,6 +207,13 @@ func (instance *TotpSecondFactorAuthenticator) Authenticate(runtimeInstance cont
         return NewTwoFactorPendingToken(token), nil
     }
 
+    /* a stored secret that does not decode is the application's fault, never the user's, so it is refused as unavailable before an attempt is counted */
+    if "" != request.Header(instance.codeHeaderName) {
+        if secretErr := totp.ValidateSecret(secret, instance.totpOptions); nil != secretErr {
+            return nil, storeFailure("the stored two-factor secret cannot be read", secretErr)
+        }
+    }
+
     /* counted before it is verified, in one step, so concurrent guesses can not all read a count below the allowance */
     if lockedToken, countErr := instance.countPresentedFactor(runtimeInstance, token); nil != countErr {
         return nil, countErr

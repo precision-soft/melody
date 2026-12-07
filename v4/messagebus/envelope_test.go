@@ -116,3 +116,29 @@ func TestWithoutStamps_DropsTheNamedStampsAndKeepsTheRest(t *testing.T) {
         t.Fatalf("expected only the message id stamp kept, got %v", stripped.Stamps())
     }
 }
+
+func TestEnvelope_AFrameworkStampHandedByPointerIsReadAsTheValueItPointsTo(t *testing.T) {
+    envelopeInstance := NewEnvelope("payload", []messagebuscontract.Stamp{&MessageIdStamp{MessageId: "message-1"}})
+
+    messageId, found := MessageId(envelopeInstance)
+    if false == found || "message-1" != messageId {
+        t.Fatalf("expected the pointer message id stamp read, got %q, %v", messageId, found)
+    }
+
+    envelopeInstance = envelopeInstance.WithStamps([]messagebuscontract.Stamp{&HeadersStamp{Headers: map[string]string{"tenant": "acme"}}})
+
+    if "acme" != Headers(envelopeInstance)["tenant"] {
+        t.Fatalf("expected the pointer headers stamp read, got %v", Headers(envelopeInstance))
+    }
+
+    envelopeInstance = withReplacedStamp(envelopeInstance, &RedeliveryStamp{Count: 3})
+
+    if 3 != RedeliveryCount(envelopeInstance) {
+        t.Fatalf("expected the pointer redelivery stamp read, got %d", RedeliveryCount(envelopeInstance))
+    }
+
+    var nilStamp *DelayStamp
+    if messagebuscontract.Stamp(nilStamp) != normalizedStamp(nilStamp) {
+        t.Fatalf("expected a nil pointer stamp left as it is")
+    }
+}

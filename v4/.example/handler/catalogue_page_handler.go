@@ -21,15 +21,22 @@ import (
 
 /* each message id is also its placeholder's name in the page */
 const (
-    CatalogueMessageTitle        = "catalogue.title"
-    CatalogueMessageSubtitle     = "catalogue.subtitle"
-    CatalogueMessageCategories   = "catalogue.categories"
-    CatalogueMessageCurrencies   = "catalogue.currencies"
-    CatalogueMessageColumnId     = "catalogue.column.id"
-    CatalogueMessageColumnName   = "catalogue.column.name"
-    CatalogueMessageColumnCode   = "catalogue.column.code"
-    CatalogueMessageColumnAction = "catalogue.column.actions"
-    CatalogueMessageProductCount = "catalogue.products"
+    CatalogueMessageTitle         = "catalogue.title"
+    CatalogueMessageSubtitle      = "catalogue.subtitle"
+    CatalogueMessageCategories    = "catalogue.categories"
+    CatalogueMessageCurrencies    = "catalogue.currencies"
+    CatalogueMessageColumnId      = "catalogue.column.id"
+    CatalogueMessageColumnName    = "catalogue.column.name"
+    CatalogueMessageColumnCode    = "catalogue.column.code"
+    CatalogueMessageColumnAction  = "catalogue.column.actions"
+    CatalogueMessageProductCount  = "catalogue.products"
+    CatalogueMessageEmpty         = "catalogue.empty"
+    CatalogueMessageLoading       = "catalogue.loading"
+    CatalogueMessageAdd           = "catalogue.add"
+    CatalogueMessageRename        = "catalogue.rename"
+    CatalogueMessageDelete        = "catalogue.delete"
+    CatalogueMessagePromptRename  = "catalogue.prompt.rename"
+    CatalogueMessageConfirmDelete = "catalogue.confirm.delete"
 )
 
 func CatalogueHeadingMessageList() []string {
@@ -42,6 +49,13 @@ func CatalogueHeadingMessageList() []string {
         CatalogueMessageColumnName,
         CatalogueMessageColumnCode,
         CatalogueMessageColumnAction,
+        CatalogueMessageEmpty,
+        CatalogueMessageLoading,
+        CatalogueMessageAdd,
+        CatalogueMessageRename,
+        CatalogueMessageDelete,
+        CatalogueMessagePromptRename,
+        CatalogueMessageConfirmDelete,
     }
 }
 

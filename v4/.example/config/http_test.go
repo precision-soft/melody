@@ -16,14 +16,15 @@ import (
 
     melodyawss3 "github.com/precision-soft/melody/integrations/aws/s3/v4"
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    "github.com/precision-soft/melody/v4/.example/handler"
     handlercategory "github.com/precision-soft/melody/v4/.example/handler/category"
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
+    handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/message"
     "github.com/precision-soft/melody/v4/.example/page"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/route"
-    handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/service"
     examplevalidation "github.com/precision-soft/melody/v4/.example/validation"
     melodyclock "github.com/precision-soft/melody/v4/clock"
@@ -87,8 +88,8 @@ func TestRegisterCategoryApiRoutes_RegistersTheFourDoorsWithTheirMethodsAndBodie
 
     expected := map[string]expectedDoor{
         route.CategoriesApiReadAllName: {pattern: route.CategoriesApiReadAllPattern, method: nethttp.MethodGet},
-        route.CategoriesApiCreateName:  {pattern: route.CategoriesApiCreatePattern, method: nethttp.MethodPost, requestType: reflect.TypeFor[handlercategory.CreateRequest]()},
-        route.CategoriesApiUpdateName:  {pattern: route.CategoriesApiUpdatePattern, method: nethttp.MethodPut, requestType: reflect.TypeFor[handlercategory.UpdateRequest]()},
+        route.CategoriesApiCreateName:  {pattern: route.CategoriesApiCreatePattern, method: nethttp.MethodPost, requestType: reflect.TypeFor[handlercategory.CreateCategoryRequest]()},
+        route.CategoriesApiUpdateName:  {pattern: route.CategoriesApiUpdatePattern, method: nethttp.MethodPut, requestType: reflect.TypeFor[handlercategory.UpdateCategoryRequest]()},
         route.CategoriesApiDeleteName:  {pattern: route.CategoriesApiDeletePattern, method: nethttp.MethodDelete},
     }
 
@@ -114,6 +115,48 @@ func TestRegisterCategoryApiRoutes_RegistersTheFourDoorsWithTheirMethodsAndBodie
         if door.requestType != definition.RequestType() {
             t.Fatalf("expected %s to declare %v, got %v", definition.Name(), door.requestType, definition.RequestType())
         }
+    }
+}
+
+func TestAccessTokenRevokeDeviceHandler_SpendsTheWriteBudget(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{})
+    moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
+    moduleInstance.buildInProcessCatalogWriteThrottle(melodyclock.NewFrozenClock(time.Unix(1700000000, 0)))
+    revokeDevice := moduleInstance.accessTokenRevokeDeviceHandler()
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    melodycontainer.MustRegister(containerInstance, melodyconfig.ServiceConfig, func(resolver melodycontainercontract.Resolver) (melodyconfigcontract.Configuration, error) {
+        return moduleInstance.configuration, nil
+    }, melodycontainer.RegisterOptions{})
+    runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+
+    statusFrom := func() int {
+        httpRequest := httptest.NewRequest(nethttp.MethodPost, "/access-token/revoke/device/", strings.NewReader(`not json`))
+        httpRequest.Header.Set("Content-Type", "application/json")
+        httpRequest.RemoteAddr = "10.1.1.9:41234"
+        request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("revoke-device-test", time.Now())})
+
+        response, handlerErr := revokeDevice(runtimeInstance, httptest.NewRecorder(), request)
+        if nil != handlerErr {
+            var httpException *melodyexception.HttpException
+            if false == errors.As(handlerErr, &httpException) {
+                t.Fatalf("expected a response or an http exception, got %v", handlerErr)
+            }
+
+            return httpException.StatusCode()
+        }
+
+        return response.StatusCode()
+    }
+
+    for write := 1; write <= catalogWriteAllowance; write++ {
+        if status := statusFrom(); nethttp.StatusTooManyRequests == status {
+            t.Fatalf("expected call %d of the allowance through the throttle, got 429", write)
+        }
+    }
+
+    if status := statusFrom(); nethttp.StatusTooManyRequests != status {
+        t.Fatalf("expected the device revocation past the write allowance refused 429, got %d", status)
     }
 }
 
@@ -450,7 +493,7 @@ func TestRegisterHttpRoutes_HoldsTheIssueDoorToTheConfiguredBoundAndTheRevokeDoo
     router := melodyhttp.NewRouter()
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
-    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.EpochRevocableTokenStore, error) {
+    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.GenerationRevocableTokenStore, error) {
         return melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{}), nil
     }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(containerInstance, melodyclock.ServiceClock, func(resolver melodycontainercontract.Resolver) (melodyclockcontract.Clock, error) {
@@ -627,5 +670,15 @@ func TestProductPictureMaxBodyBytes_HoldsTheLargestPictureInItsEnvelopeAboveTheA
 
     if ProductPictureMaxBodyBytes < int64(body.Len()) || 65536 >= ProductPictureMaxBodyBytes {
         t.Fatalf("expected the route's cap %d to hold a %d-byte envelope of the largest picture and to sit above the application's 64 KiB", ProductPictureMaxBodyBytes, body.Len())
+    }
+}
+
+func TestLoginPage_NamesTheSeededAccountsInDevelopmentOnly(t *testing.T) {
+    if hint := moduleWithEnvironment(t, map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentDevelopment}).loginSeededCredentialsHint(); handler.LoginSeededCredentialsHint != hint {
+        t.Fatalf("expected development to name the seeded accounts, got %q", hint)
+    }
+
+    if hint := moduleWithEnvironment(t, map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction}).loginSeededCredentialsHint(); "" != hint {
+        t.Fatalf("expected production, which seeds no account, to name none, got %q", hint)
     }
 }

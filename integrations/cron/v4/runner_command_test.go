@@ -516,7 +516,6 @@ func TestRunnerCommand_CommandContextArgsIsUsable(t *testing.T) {
     }
 }
 
-/* just before the targeted minute while the loop arms, then a stepped-back instant for every later read */
 func TestRunnerCommand_LoopEvaluatesTheTimerTargetedMinute(t *testing.T) {
     ran := make(chan struct{}, 1)
     job := &signalingCommand{commandName: "job:targeted", ran: ran}
@@ -560,7 +559,6 @@ func TestRunnerCommand_LoopEvaluatesTheTimerTargetedMinute(t *testing.T) {
     }
 }
 
-/* each command releases only when its peer has also started, so the tick passes solely when the due entries run concurrently, like crontab starting an independent process per entry. */
 func TestRunnerCommand_RunDueRunsDueEntriesConcurrently(t *testing.T) {
     firstArrived := make(chan struct{})
     secondArrived := make(chan struct{})
@@ -750,6 +748,35 @@ func TestRunnerCommand_CustomArgvEntryPanicsAtConstruction(t *testing.T) {
     NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}})
 }
 
+func TestRunnerCommand_AShellScriptCommandFollowedByArgumentsIsRefusedNamingIt(t *testing.T) {
+    defer func() {
+        recovered := recover()
+        if nil == recovered {
+            t.Fatal("expected a panic for a shell -c command followed by arguments")
+        }
+
+        recoveredErr, isError := recovered.(error)
+        if false == isError {
+            t.Fatalf("expected the panic value to be an error, got %T", recovered)
+        }
+
+        if false == errors.Is(recoveredErr, ErrShellScriptArguments) {
+            t.Fatalf("expected ErrShellScriptArguments, got %v", recoveredErr)
+        }
+    }()
+
+    job := newRecordingCommand("job:script")
+
+    configuration := NewConfiguration().
+        Schedule("job:script", EntryConfig{
+            Schedule:  &Schedule{Minute: "0"},
+            Command:   []string{"sh", "-c", "/usr/local/bin/app job:script"},
+            Arguments: []string{"--format=json"},
+        })
+
+    NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}})
+}
+
 func TestRunnerCommand_MultiInstanceEntryPanicsAtConstruction(t *testing.T) {
     defer func() {
         recovered := recover()
@@ -803,7 +830,6 @@ func TestRunnerCommand_UnknownDialectPanicsAtConstruction(t *testing.T) {
     NewRunnerCommand(configuration, RunnerConfig{Dialect: RunnerDialect("solaris"), Commands: []clicontract.Command{job}})
 }
 
-/* 2026-07-20 is an even-numbered Monday, due only under the kubernetes dialect's or rule */
 func TestRunnerCommand_DialectReachesTheEntryMatchers(t *testing.T) {
     at := time.Date(2026, time.July, 20, 0, 0, 0, 0, time.UTC)
     if time.Monday != at.Weekday() {
@@ -1026,7 +1052,6 @@ func TestReconcileWallClock_LargeJumpReanchorsWithoutCatchUp(t *testing.T) {
     }
 }
 
-/* Europe/Bucharest 2026-03-29: 03:00 EET jumps to 04:00 EEST, so the 03:00-03:59 wall minutes never exist */
 func TestReconcileWallClock_SpringForwardRunsAFixedTimeEntryExactlyOnce(t *testing.T) {
     bucharest, locationErr := time.LoadLocation("Europe/Bucharest")
     if nil != locationErr {
@@ -1054,7 +1079,6 @@ func TestReconcileWallClock_SpringForwardRunsAFixedTimeEntryExactlyOnce(t *testi
     }
 }
 
-/* Europe/Bucharest 2026-10-25: 04:00 EEST falls back to 03:00 EET, so the 03:00-03:59 wall minutes repeat */
 func TestReconcileWallClock_FallBackRunsAFixedTimeEntryExactlyOnce(t *testing.T) {
     bucharest, locationErr := time.LoadLocation("Europe/Bucharest")
     if nil != locationErr {
@@ -1195,7 +1219,6 @@ func TestRunnerCommand_AnAdmittedUserEntryRunsAsTheProcessUser(t *testing.T) {
     }
 }
 
-/* just before a minute boundary once: a second read past it would manufacture a two-minute jump */
 func TestRunnerCommand_LoopAnchorsAndArmsFromOneClockRead(t *testing.T) {
     ran := make(chan struct{}, 1)
     job := &signalingCommand{commandName: "job:boundary", ran: ran}
@@ -1342,7 +1365,6 @@ func TestRunnerCommand_LoopSuppressesAFixedTimeEntryAcrossTheFallBackRepeat(t *t
 
     runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{fixedJob, wildcardJob}})
 
-    /* 03:30 EEST, then 04:00 EEST (03:00 EET), then the repeated 03:30 EET, each approached 10ms before the boundary */
     firstPass := time.Date(2026, time.October, 25, 2, 30, 0, 0, bucharest).Add(time.Hour)
     if 3 != firstPass.Hour() || 30 != firstPass.Minute() {
         t.Fatalf("expected the first pass to render 03:30 EEST, got %v", firstPass)
@@ -1861,7 +1883,6 @@ func TestRunnerCommand_TheAbandonErrorNamesTheWindowTheRunWasActuallyGiven(t *te
     }
 }
 
-/* driven directly: the window where the outer select sees both cases ready is one scheduling instant */
 func TestResolveAbandonedRun_ACommandThatAlreadyAnsweredReportsItsOwnOutcome(t *testing.T) {
     runner := &RunnerCommand{shutdownTimeout: runnerShutdownTimeoutRule.Default}
     entry := &scheduledRunEntry{commandName: "job:top", timeout: time.Minute}
@@ -2573,7 +2594,6 @@ func TestScheduledOutputCapture_ReportsTheFullLengthAndBoundsWhatItKeeps(t *test
         t.Fatalf("expected the first write to be answered in full, got %d, %v", firstWritten, firstErr)
     }
 
-    /* the second write overruns the budget by 512: only 100 bytes of it may be kept */
     secondChunk := strings.Repeat("b", 612)
     secondWritten, secondErr := capture.Write([]byte(secondChunk))
     if nil != secondErr || len(secondChunk) != secondWritten {
@@ -3243,7 +3263,6 @@ func TestReconcileWallClockReportsTheCurrentMinuteAsRealLocalTime(t *testing.T) 
     }
 }
 
-/* the fixed zone has no daylight-saving gap, so every minute a three-minute jump skips exists on its calendar */
 func TestReconcileWallClock_CatchUpMinutesTheZoneHasAreRealLocalTime(t *testing.T) {
     zone := time.FixedZone("probe", 3*3600)
     previousTarget := time.Date(2026, time.August, 15, 3, 0, 0, 0, zone)
@@ -3559,7 +3578,6 @@ func TestWallMinuteTime_AMinuteInsideTheSpringForwardGapStaysUtcMaterialized(t *
         t.Fatalf("could not load the location: %v", locationErr)
     }
 
-    /* 2026-03-29 03:30 does not exist in Bucharest: the clocks go from 03:00 to 04:00 */
     gapIndex := wallMinuteIndex(time.Date(2026, time.March, 29, 3, 30, 0, 0, time.UTC))
 
     materialized := wallMinuteTime(gapIndex, bucharest)
@@ -4097,7 +4115,6 @@ func TestDispatchDue_ALoggerRegisteredUnderItsConcreteTypeFailsTheRunNotTheProce
     }
 }
 
-/* the budget lands in the middle of a two-byte rune, so the cut backs off to the rune's start */
 func TestScheduledOutputCapture_CutsOnARuneBoundary(t *testing.T) {
     capture := newScheduledOutputCapture(runnerOutputCaptureLimitRule.Default)
 
@@ -4465,4 +4482,179 @@ func TestNewRunnerCommand_ResolvesTheScopeCloseTimeout(t *testing.T) {
     }()
 
     NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}, ScopeCloseTimeout: bound.UnlimitedDuration()})
+}
+
+func TestRunnerCommand_ACancellationReadyWithTheTimerDispatchesNothing(t *testing.T) {
+    ran := make(chan struct{}, 64)
+    job := &signalingCommand{commandName: "job:every", ran: ran}
+
+    configuration := NewConfiguration().Schedule("job:every", EntryConfig{})
+    runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}})
+
+    boundary := time.Date(2026, time.July, 15, 9, 30, 0, 0, time.UTC)
+    runner.now = func() time.Time {
+        return boundary.Add(-time.Nanosecond)
+    }
+
+    for attempt := 0; attempt < 40; attempt++ {
+        ctx, cancel := context.WithCancel(context.Background())
+        cancel()
+
+        finished := make(chan error, 1)
+        go func() {
+            finished <- runner.runLoop(newRunnerTestRuntime(ctx), runner.location, nil)
+        }()
+
+        select {
+        case <-finished:
+        case <-time.After(3 * time.Second):
+            t.Fatal("runner loop ignored the cancelled context")
+        }
+    }
+
+    if 0 != len(ran) {
+        t.Fatalf("expected no minute dispatched under a cancelled context, %d ran", len(ran))
+    }
+}
+
+type refusingWriter struct{}
+
+func (instance refusingWriter) Write(_ []byte) (int, error) {
+    return 0, errors.New("stdout closed")
+}
+
+func TestRunnerCommand_OnceAnswersAReportTheWriterRefused(t *testing.T) {
+    job := newRecordingCommand("job:top")
+
+    configuration := NewConfiguration().Schedule("job:top", EntryConfig{Schedule: &Schedule{Minute: "0"}})
+
+    runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}})
+    runner.now = func() time.Time {
+        return time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
+    }
+
+    runErr := melodycli.DispatchCommand(context.Background(), runner, newRunnerTestRuntime(context.Background()), []string{runner.Name(), "--once"}, refusingWriter{}, melodycli.DispatchOptions{})
+    if nil == runErr || false == strings.Contains(runErr.Error(), "stdout closed") {
+        t.Fatalf("expected the refused text report answered, got %v", runErr)
+    }
+
+    if 1 != job.runCount {
+        t.Fatalf("expected the due command run before the report, ran %d", job.runCount)
+    }
+}
+
+func TestRunnerCommand_TheDocumentRedactsASecretFlagsValueAndTheDoorKeepsIt(t *testing.T) {
+    arguments := []string{"--format=json", "--db-password=s3cret", "--api-token", "t0ken", "--verbose", "plain"}
+
+    for _, unredacted := range []bool{false, true} {
+        job := newRecordingCommand("job:top")
+
+        configuration := NewConfiguration().
+            Schedule("job:top", EntryConfig{Schedule: &Schedule{Minute: "0"}, Arguments: arguments})
+
+        runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}, ArgumentsUnredacted: unredacted})
+        runner.now = func() time.Time {
+            return time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
+        }
+
+        buffer := &bytes.Buffer{}
+
+        _ = newRunnerDispatch(runner, nil, buffer).Run(context.Background(), []string{runner.Name(), "--once", "--format=json"})
+
+        document := buffer.String()
+        if false == strings.Contains(document, "--db-password") {
+            t.Fatalf("expected the document to name the entry's arguments, got %s", document)
+        }
+        if false == unredacted {
+            if true == strings.Contains(document, "s3cret") || true == strings.Contains(document, "t0ken") {
+                t.Fatalf("expected the secret flags' values redacted, got %s", document)
+            }
+
+            if false == strings.Contains(document, `"--db-password=\u003credacted\u003e"`) && false == strings.Contains(document, `"--db-password=<redacted>"`) {
+                t.Fatalf("expected the flag kept with its value redacted, got %s", document)
+            }
+
+            if false == strings.Contains(document, `"plain"`) || false == strings.Contains(document, `"--format=json"`) {
+                t.Fatalf("expected the other arguments whole, got %s", document)
+            }
+
+            continue
+        }
+
+        if false == strings.Contains(document, "s3cret") || false == strings.Contains(document, "t0ken") {
+            t.Fatalf("expected ArgumentsUnredacted to keep the values, got %s", document)
+        }
+    }
+}
+
+func TestReportedArgumentsOf_RedactsOnlyASecretFlagsValue(t *testing.T) {
+    reported := reportedArgumentsOf([]string{"--token", "-Zq3x", "--limit=5", "-pass", "x", "--key=v", "--private-key=k", "--dsn=postgres://user:pass@host/db", "--monkey=1", "--dsn"}, false)
+    expected := []string{"--token", RedactedArgumentValue, "--limit=5", "-pass", RedactedArgumentValue, "--key=" + RedactedArgumentValue, "--private-key=" + RedactedArgumentValue, "--dsn=" + RedactedArgumentValue, "--monkey=1", "--dsn"}
+
+    if strings.Join(expected, " ") != strings.Join(reported, " ") {
+        t.Fatalf("expected %v, got %v", expected, reported)
+    }
+}
+
+func TestRunnerCommand_ANilOrTypedNilCommandIsRefusedNamingItsPlace(t *testing.T) {
+    var typedNil *recordingCommand
+
+    for name, commands := range map[string][]clicontract.Command{
+        "nil":       {newRecordingCommand("job:top"), nil},
+        "typed nil": {newRecordingCommand("job:top"), typedNil},
+    } {
+        t.Run(name, func(t *testing.T) {
+            defer func() {
+                recoveredErr, isError := recover().(error)
+                if false == isError || false == errors.Is(recoveredErr, ErrNilRunnerCommand) {
+                    t.Fatalf("expected ErrNilRunnerCommand, got %v", recoveredErr)
+                }
+
+                if false == strings.Contains(fmt.Sprintf("%v", exception.LogContext(recoveredErr, exception.LogContextOptions{})), "RunnerConfig.Commands[1]") {
+                    t.Fatalf("expected the refusal to name the command's place, got %v", exception.LogContext(recoveredErr, exception.LogContextOptions{}))
+                }
+            }()
+
+            NewRunnerCommand(NewConfiguration().Schedule("job:top", EntryConfig{Schedule: &Schedule{Minute: "0"}}), RunnerConfig{Commands: commands})
+        })
+    }
+}
+
+func TestReconcileWallClock_ASmallForwardJumpEvaluatesEveryMinuteOnce(t *testing.T) {
+    previousTarget := time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
+    current := time.Date(2026, time.July, 15, 9, 4, 0, 0, time.UTC)
+
+    evaluations, _, _ := reconcileWallClock(previousTarget, current, runnerClockJumpResetThresholdRule.Default)
+
+    seen := map[int64]bool{}
+    for _, evaluation := range evaluations {
+        index := wallMinuteIndex(evaluation.at)
+        if true == seen[index] {
+            t.Fatalf("expected one evaluation, so one document, per minute, %s evaluated twice", evaluation.at.Format(time.RFC3339))
+        }
+
+        seen[index] = true
+    }
+
+    last := evaluations[len(evaluations)-1]
+    if 4 != last.at.Minute() || false == last.runWildcard || false == last.runFixedTime {
+        t.Fatalf("expected the current minute evaluated last for both classes, got %+v", last)
+    }
+}
+
+func TestRunnerCommand_ARunnerDrivingNoEntryWarnsNothingScheduled(t *testing.T) {
+    runner := NewRunnerCommand(NewConfiguration(), RunnerConfig{})
+    runner.now = func() time.Time {
+        return time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
+    }
+
+    buffer := &bytes.Buffer{}
+
+    if runErr := newRunnerDispatch(runner, nil, buffer).Run(context.Background(), []string{runner.Name(), "--once", "--format=json"}); nil != runErr {
+        t.Fatalf("unexpected error running --once: %v", runErr)
+    }
+
+    if false == strings.Contains(buffer.String(), `"`+NothingScheduledWarningCode+`"`) {
+        t.Fatalf("expected the %s warning in the document, got %s", NothingScheduledWarningCode, buffer.String())
+    }
 }

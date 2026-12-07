@@ -2,10 +2,13 @@ package mailer
 
 import (
     "errors"
+    "fmt"
+    "strings"
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
 )
@@ -153,5 +156,43 @@ func TestManager_SendRefusesANilRuntimeNamingTheDoor(t *testing.T) {
     })
     if nil == sendErr || "mailer.Manager.Send" != exception.LogContext(sendErr, exception.LogContextOptions{})["door"] {
         t.Fatalf("expected a nil runtime refused naming the door, got %v", sendErr)
+    }
+}
+
+func TestManager_AnAddressRefusalAndAHeaderRefusalNameTheirValueCut(t *testing.T) {
+    longLocalPart := strings.Repeat("a", 4096)
+
+    for _, email := range []string{longLocalPart + "@@example.com", "Ada <" + longLocalPart + "@example.com>"} {
+        validationErr := validateAddresses(mailercontract.Message{To: []mailercontract.Address{{Email: email}}})
+
+        var refusal *exception.Error
+        if false == errors.As(validationErr, &refusal) {
+            t.Fatalf("expected the address refused, got %v", validationErr)
+        }
+
+        if internal.BoundDiagnosticText(email) != refusal.Context()["email"] {
+            t.Fatalf("expected the address named cut, got %d bytes", len(fmt.Sprint(refusal.Context()["email"])))
+        }
+    }
+
+    longName := "X-" + strings.Repeat("h", 4096)
+    _, renderErr := RenderMessage(mailercontract.Message{
+        From:    mailercontract.Address{Email: "shop@example.com"},
+        To:      []mailercontract.Address{{Email: "ada@example.com"}},
+        Subject: "Hello",
+        Text:    "body",
+        Headers: map[string]string{longName: "one", strings.ToLower(longName): "two"},
+    })
+
+    var headerRefusal *exception.Error
+    if false == errors.As(renderErr, &headerRefusal) {
+        t.Fatalf("expected the two spellings refused, got %v", renderErr)
+    }
+
+    for _, contextKey := range []string{"header", "otherSpelling"} {
+        named, isText := headerRefusal.Context()[contextKey].(string)
+        if false == isText || internal.DiagnosticTextMaxLength+64 < len(named) {
+            t.Fatalf("expected %s named cut, got %d bytes", contextKey, len(named))
+        }
     }
 }

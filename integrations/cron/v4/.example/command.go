@@ -7,12 +7,15 @@ import (
 
 type BillingCleanupCommand struct{}
 
+/* BillingCleanupCommandName is the name the cron configuration schedules the command by */
+const BillingCleanupCommandName = "billing:cleanup"
+
 func NewBillingCleanupCommand() *BillingCleanupCommand {
     return &BillingCleanupCommand{}
 }
 
 func (instance *BillingCleanupCommand) Name() string {
-    return "billing:cleanup"
+    return BillingCleanupCommandName
 }
 
 func (instance *BillingCleanupCommand) Description() string {

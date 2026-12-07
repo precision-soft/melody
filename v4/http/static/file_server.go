@@ -1,11 +1,11 @@
 package static
 
 import (
-    "fmt"
+    "errors"
     "io"
     "io/fs"
-    "mime"
     nethttp "net/http"
+    "os"
     "path"
     "path/filepath"
     "strings"
@@ -17,6 +17,7 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/compression"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -24,17 +25,35 @@ import (
 type FileServer struct {
     config     *fileServerConfig
     fileSystem fs.FS
-    /* contentTags keeps the content tag of each file that carries no modification time, see entityTag */
-    contentTags *sync.Map
+    /* contentTags keeps the content digest of each file that carries no modification time, see contentDigest */
+    contentTags     *sync.Map
+    compressedCache *compressedCache
 }
 
-/* NewFileServer builds a file server from its configuration, see Config. A configuration it cannot serve panics at construction, naming what is wrong: a cache max age below 0, unlimited or set beside CacheDisabled, the embedded mode without a filesystem, or a public directory the embedded filesystem does not hold as a directory. */
+func refuseAPublicDirectoryThatIsNotADirectory(publicDirectory string) {
+    /* an absent directory is an application with no assets, every request answered 404; the application's boot refuses one its environment names */
+    publicDirectoryInfo, publicDirectoryErr := os.Stat(publicDirectory)
+    if true == errors.Is(publicDirectoryErr, fs.ErrNotExist) {
+        return
+    }
+
+    if nil != publicDirectoryErr {
+        exception.Panic(exception.NewError("the public directory cannot be read", exceptioncontract.Context{"field": "Config.PublicDirectory", "publicDirectory": publicDirectory}, publicDirectoryErr))
+    }
+
+    if false == publicDirectoryInfo.IsDir() {
+        exception.Panic(exception.NewError("the public directory is not a directory", exceptioncontract.Context{"field": "Config.PublicDirectory", "publicDirectory": publicDirectory}, nil))
+    }
+}
+
+/* NewFileServer builds a file server from its configuration, see Config. A configuration it cannot serve panics at construction, naming what is wrong: a cache max age below 0, unlimited or set beside CacheDisabled, the embedded mode without a filesystem, a public directory the embedded filesystem does not hold as a directory, or, in the filesystem mode, a public directory that exists and is not a readable directory. */
 func NewFileServer(config Config) *FileServer {
     resolvedConfig := resolveFileServerConfig(config)
 
     mode := resolvedConfig.mode
 
     fileSystem := config.FileSystem
+    servedDirectory := ""
 
     if ModeFilesystem == mode {
         publicDirectory := strings.TrimSpace(config.PublicDirectory)
@@ -50,10 +69,14 @@ func NewFileServer(config Config) *FileServer {
                 root = "."
             }
 
-            absolutePublicDirectory := filepath.Join(root, publicDirectory)
+            publicDirectory = filepath.Join(root, publicDirectory)
 
-            fileSystem = osDirFileSystem(absolutePublicDirectory)
+            fileSystem = osDirFileSystem(publicDirectory)
         }
+
+        refuseAPublicDirectoryThatIsNotADirectory(publicDirectory)
+
+        servedDirectory = publicDirectory
     }
 
     if nil == fileSystem {
@@ -93,10 +116,49 @@ func NewFileServer(config Config) *FileServer {
     }
 
     return &FileServer{
-        config:      resolvedConfig,
-        fileSystem:  fileSystem,
-        contentTags: &sync.Map{},
+        config:          resolvedConfig,
+        fileSystem:      fileSystem,
+        contentTags:     &sync.Map{},
+        compressedCache: openCompressedCache(config, servedDirectory),
     }
+}
+
+/* VerifyConfig judges what NewFileServer would refuse of the doors that touch no file: the range, the precompressed and the compressed cache configuration, a cache directory inside the public directory included, so an application refuses them at boot rather than when its static middleware is built. It answers the refusal NewFileServer would panic with. */
+func VerifyConfig(config Config) (verifyErr error) {
+    defer func() {
+        recoveredValue := recover()
+        if nil == recoveredValue {
+            return
+        }
+
+        verifyErr = exception.PanicCause(recoveredValue)
+        if nil == verifyErr {
+            panic(recoveredValue)
+        }
+    }()
+
+    resolvedConfig := resolveFileServerConfig(config)
+
+    servedDirectory := ""
+    if ModeFilesystem == resolvedConfig.mode {
+        servedDirectory = strings.TrimSpace(config.PublicDirectory)
+        if "" == servedDirectory {
+            servedDirectory = "public"
+        }
+
+        if false == filepath.IsAbs(servedDirectory) {
+            root := strings.TrimSpace(config.Root)
+            if "" == root {
+                root = "."
+            }
+
+            servedDirectory = filepath.Join(root, servedDirectory)
+        }
+    }
+
+    newCompressedCache(config, servedDirectory)
+
+    return nil
 }
 
 /* ServeOptions is what one serve declares beside its request. */
@@ -119,55 +181,19 @@ func (instance *FileServer) ServeReader(
         return 0, nil, nil, false
     }
 
-    statusCode, headers, file, fileInfo, ok := instance.serveForStreaming(request, logger)
+    resolved, ok := instance.resolveAndOpen(request, logger)
     if false == ok {
         return 0, nil, nil, false
     }
 
-    if nethttp.StatusNotModified == statusCode {
-        return statusCode, headers, nil, true
-    }
-
-    if nethttp.MethodHead == request.HttpRequest().Method {
-        if nil == headers {
-            headers = nethttp.Header{}
-        }
-
-        headers.Set("Content-Length", formatContentLength(fileInfo.Size()))
-
-        _ = file.Close()
-        return nethttp.StatusOK, headers, nil, true
-    }
-
-    readCloser, ok := file.(io.ReadCloser)
-    if false == ok {
-        _ = file.Close()
-
-        logger.Error(
-            "static serve reader file is not a read closer",
-            loggingcontract.Context{
-                "type": fmt.Sprintf("%T", file),
-            },
-        )
-
-        return 0, nil, nil, false
-    }
-
-    if nil == headers {
-        headers = nethttp.Header{}
-    }
-
-    if 0 < fileInfo.Size() {
-        headers.Set("Content-Length", formatContentLength(fileInfo.Size()))
-    }
-
-    return nethttp.StatusOK, headers, readCloser, true
+    return instance.answer(request, resolved, logger)
 }
 
 type resolvedFile struct {
     relativePath string
     file         fs.File
     fileInfo     fs.FileInfo
+    coding       string
     headers      nethttp.Header
     notModified  bool
 }
@@ -189,32 +215,31 @@ func (instance *FileServer) Serve(
         return 0, nil, nil, false
     }
 
-    if true == resolved.notModified {
-        return nethttp.StatusNotModified, resolved.headers, nil, true
+    statusCode, headers, body, answered := instance.answer(request, resolved, logger)
+    if false == answered {
+        return 0, nil, nil, false
+    }
+
+    if nil == body {
+        if nethttp.MethodHead == request.HttpRequest().Method {
+            logger.Debug(
+                "static serve head success",
+                loggingcontract.Context{
+                    "relativePath": resolved.relativePath,
+                    "size":         resolved.fileInfo.Size(),
+                    "contentType":  headers.Get("Content-Type"),
+                },
+            )
+        }
+
+        return statusCode, headers, nil, true
     }
 
     defer func() {
-        if nil != resolved.file {
-            _ = resolved.file.Close()
-        }
+        _ = body.Close()
     }()
 
-    if nethttp.MethodHead == request.HttpRequest().Method {
-        resolved.headers.Set("Content-Length", formatContentLength(resolved.fileInfo.Size()))
-
-        logger.Debug(
-            "static serve head success",
-            loggingcontract.Context{
-                "relativePath": resolved.relativePath,
-                "size":         resolved.fileInfo.Size(),
-                "contentType":  resolved.headers.Get("Content-Type"),
-            },
-        )
-
-        return nethttp.StatusOK, resolved.headers, nil, true
-    }
-
-    content, readErr := io.ReadAll(resolved.file)
+    content, readErr := io.ReadAll(body)
     if nil != readErr {
         logger.Error(
             "static serve read failed",
@@ -231,20 +256,16 @@ func (instance *FileServer) Serve(
         return nethttp.StatusInternalServerError, nil, nil, true
     }
 
-    if 0 < resolved.fileInfo.Size() {
-        resolved.headers.Set("Content-Length", formatContentLength(resolved.fileInfo.Size()))
-    }
-
     logger.Debug(
         "static serve success",
         loggingcontract.Context{
             "relativePath": resolved.relativePath,
             "size":         len(content),
-            "contentType":  resolved.headers.Get("Content-Type"),
+            "contentType":  headers.Get("Content-Type"),
         },
     )
 
-    return nethttp.StatusOK, resolved.headers, content, true
+    return statusCode, headers, content, true
 }
 
 func (instance *FileServer) resolveAndOpen(
@@ -265,7 +286,7 @@ func (instance *FileServer) resolveAndOpen(
         return nil, false
     }
 
-    /* the spelling the router matched, not the decoded URL.Path, so an encoded separator names a file whose name carries "%2F" rather than a file under another prefix the access-control matcher never weighed */
+    /* the raw spelling, so an encoded separator never names a file under a prefix access control did not weigh */
     routedPath := melodyhttp.RequestPathAsRouted(internal.RequestPathAsSent(request.HttpRequest().URL))
     requestPath := routedPath
 
@@ -327,7 +348,7 @@ func (instance *FileServer) resolveAndOpen(
     }
 
     if "/" == cleanedPath {
-        /* a spelling that folds into the root is refused, since the matchers in front compare the raw path and "/open/.." would serve the mount's index page from behind another prefix's rule; the mount root itself, with or without its trailing slash, is canonical */
+        /* the matchers compare the raw path, so "/open/.." would serve the index from behind another rule */
         canonicalRoot := strings.TrimSuffix(instance.config.stripPrefix, "/")
 
         if canonicalRoot != routedPath && canonicalRoot+"/" != routedPath {
@@ -471,12 +492,21 @@ func (instance *FileServer) resolveAndOpen(
     contentType := ""
     extension := path.Ext(relativePath)
     if "" != extension {
-        contentType = contentTypeByExtension(extension)
+        contentType = internal.ContentTypeByExtension(extension)
     }
     if "" == contentType {
         contentType = contentTypeOctetStream
     }
     headers.Set("Content-Type", contentType)
+
+    selected := instance.selectRepresentation(request, relativePath, file, fileInfo, contentType, logger)
+    file = selected.file
+    fileInfo = selected.fileInfo
+
+    /* every answer of a negotiating server, the 304 included, so a shared cache keeps one entry per coding */
+    if true == instance.negotiatesEncoding() {
+        compression.AddVaryAcceptEncoding(headers)
+    }
 
     notModified := false
 
@@ -488,7 +518,7 @@ func (instance *FileServer) resolveAndOpen(
     }
 
     if true == instance.config.enableCache {
-        etag := instance.entityTag(relativePath, fileInfo)
+        etag := instance.representationEntityTag(selected)
         if "" != etag {
             headers.Set("ETag", etag)
         }
@@ -520,6 +550,7 @@ func (instance *FileServer) resolveAndOpen(
                 relativePath: relativePath,
                 file:         nil,
                 fileInfo:     fileInfo,
+                coding:       selected.coding,
                 headers:      headers,
                 notModified:  true,
             }, true
@@ -548,6 +579,7 @@ func (instance *FileServer) resolveAndOpen(
                             relativePath: relativePath,
                             file:         nil,
                             fileInfo:     fileInfo,
+                            coding:       selected.coding,
                             headers:      headers,
                             notModified:  true,
                         }, true
@@ -561,102 +593,21 @@ func (instance *FileServer) resolveAndOpen(
         relativePath: relativePath,
         file:         file,
         fileInfo:     fileInfo,
+        coding:       selected.coding,
         headers:      headers,
         notModified:  notModified,
     }, true
 }
 
-/* the streaming resolution logs as the buffered one does, since every static byte served is resolved here */
-func (instance *FileServer) serveForStreaming(
-    request httpcontract.Request,
-    logger loggingcontract.Logger,
-) (int, nethttp.Header, fs.File, fs.FileInfo, bool) {
-    if true == exception.IsNil(request) {
-        return 0, nil, nil, nil, false
+func (instance *FileServer) representationEntityTag(selected representation) string {
+    if "" != selected.entityTagValue {
+        return formatEtag(selected.entityTagValue+"-"+selected.coding, instance.config.weakEtag)
     }
 
-    resolved, ok := instance.resolveAndOpen(request, logger)
-    if false == ok {
-        return 0, nil, nil, nil, false
-    }
-
-    if true == resolved.notModified {
-        return nethttp.StatusNotModified, resolved.headers, nil, nil, true
-    }
-
-    return nethttp.StatusOK, resolved.headers, resolved.file, resolved.fileInfo, true
+    return instance.entityTag(selected.tagPath, selected.fileInfo, selected.coding)
 }
 
 const contentTypeOctetStream = "application/octet-stream"
-
-func contentTypeByExtension(extension string) string {
-    contentType := mime.TypeByExtension(extension)
-    if "" != contentType {
-        return contentType
-    }
-
-    return fallbackContentTypeByExtension[strings.ToLower(extension)]
-}
-
-var fallbackContentTypeByExtension = map[string]string{
-    ".7z":          "application/x-7z-compressed",
-    ".aac":         "audio/aac",
-    ".avif":        "image/avif",
-    ".bmp":         "image/bmp",
-    ".css":         "text/css; charset=utf-8",
-    ".csv":         "text/csv; charset=utf-8",
-    ".doc":         "application/msword",
-    ".docx":        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".flac":        "audio/flac",
-    ".gif":         "image/gif",
-    ".gz":          "application/gzip",
-    ".htm":         "text/html; charset=utf-8",
-    ".html":        "text/html; charset=utf-8",
-    ".ico":         "image/x-icon",
-    ".jpeg":        "image/jpeg",
-    ".jpg":         "image/jpeg",
-    ".js":          "text/javascript; charset=utf-8",
-    ".json":        "application/json",
-    ".m4a":         "audio/mp4",
-    ".map":         "application/json",
-    ".md":          "text/markdown; charset=utf-8",
-    ".mjs":         "text/javascript; charset=utf-8",
-    ".mov":         "video/quicktime",
-    ".mp3":         "audio/mpeg",
-    ".mp4":         "video/mp4",
-    ".mpeg":        "video/mpeg",
-    ".oga":         "audio/ogg",
-    ".ogg":         "audio/ogg",
-    ".ogv":         "video/ogg",
-    ".odp":         "application/vnd.oasis.opendocument.presentation",
-    ".ods":         "application/vnd.oasis.opendocument.spreadsheet",
-    ".odt":         "application/vnd.oasis.opendocument.text",
-    ".otf":         "font/otf",
-    ".pdf":         "application/pdf",
-    ".png":         "image/png",
-    ".ppt":         "application/vnd.ms-powerpoint",
-    ".pptx":        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    ".rar":         "application/vnd.rar",
-    ".rtf":         "application/rtf",
-    ".svg":         "image/svg+xml",
-    ".tar":         "application/x-tar",
-    ".tif":         "image/tiff",
-    ".tiff":        "image/tiff",
-    ".ttf":         "font/ttf",
-    ".txt":         "text/plain; charset=utf-8",
-    ".wasm":        "application/wasm",
-    ".wav":         "audio/wav",
-    ".weba":        "audio/webm",
-    ".webm":        "video/webm",
-    ".webmanifest": "application/manifest+json",
-    ".webp":        "image/webp",
-    ".woff":        "font/woff",
-    ".woff2":       "font/woff2",
-    ".xls":         "application/vnd.ms-excel",
-    ".xlsx":        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ".xml":         "text/xml; charset=utf-8",
-    ".zip":         "application/zip",
-}
 
 /* logOpenFailure records an ordinary miss at debug, since the static server is consulted for every unrouted request, and a refusal at warning, worded by its cause: a containment guard of dirFileSystem.Open, the operating system, or a path that is not a regular file. */
 func logOpenFailure(logger loggingcontract.Logger, relativePath string, openErr error) {
@@ -702,4 +653,133 @@ func resolveServeLogger(logger loggingcontract.Logger) loggingcontract.Logger {
     }
 
     return resolved
+}
+
+/* answer turns a resolved file into the status, headers and body both serves send: the 304 as resolved; a HEAD with the whole length and no body, its Range ignored; a GET's Range read after the validators, as RFC 9110 orders the preconditions, into a 206, a multipart/byteranges 206 or a 416. The whole 200 hands on the open file itself, so a writer that sends a file by sendfile still does. */
+func (instance *FileServer) answer(
+    request httpcontract.Request,
+    resolved *resolvedFile,
+    logger loggingcontract.Logger,
+) (int, nethttp.Header, io.ReadCloser, bool) {
+    if true == resolved.notModified {
+        return nethttp.StatusNotModified, resolved.headers, nil, true
+    }
+
+    headers := resolved.headers
+    file := resolved.file
+    size := resolved.fileInfo.Size()
+
+    if "" != resolved.coding {
+        headers.Set("Content-Encoding", resolved.coding)
+    }
+
+    seeker, seekable := file.(io.ReadSeeker)
+    rangeable := true == instance.config.rangeEnabled && true == seekable
+    if true == rangeable {
+        headers.Set("Accept-Ranges", "bytes")
+    }
+
+    httpRequest := request.HttpRequest()
+
+    if nethttp.MethodHead == httpRequest.Method {
+        headers.Set("Content-Length", formatContentLength(size))
+        _ = file.Close()
+
+        return nethttp.StatusOK, headers, nil, true
+    }
+
+    if true == rangeable {
+        ranges, outcome, reason := parseRangeHeader(httpRequest.Header.Values("Range"), size, instance.config.maxRanges)
+
+        if rangeAbsent != outcome && false == ifRangeAdmits(httpRequest.Header.Get("If-Range"), headers.Get("ETag"), headers.Get("Last-Modified")) {
+            logger.Debug(
+                "static serve range dropped by if-range",
+                loggingcontract.Context{
+                    "relativePath": resolved.relativePath,
+                },
+            )
+
+            outcome = rangeAbsent
+        }
+
+        switch outcome {
+        case rangeIgnored:
+            logger.Info(
+                "static serve range ignored",
+                loggingcontract.Context{
+                    "relativePath": resolved.relativePath,
+                    "reason":       reason,
+                },
+            )
+        case rangeUnsatisfiable:
+            _ = file.Close()
+
+            logger.Info(
+                "static serve range not satisfiable",
+                loggingcontract.Context{
+                    "relativePath": resolved.relativePath,
+                    "size":         size,
+                },
+            )
+
+            return nethttp.StatusRequestedRangeNotSatisfiable, unsatisfiableHeaders(headers, size), nil, true
+        case rangeSatisfiable:
+            ranges = coalesceRanges(ranges, instance.config.coalesceGap)
+
+            if 1 == len(ranges) {
+                body := newSingleRangeBody(seeker, file, ranges[0])
+                headers.Set("Content-Range", formatContentRange(ranges[0], size))
+                headers.Set("Content-Length", formatContentLength(body.length()))
+
+                logPartialContent(logger, resolved, ranges, size)
+
+                return nethttp.StatusPartialContent, headers, body, true
+            }
+
+            /* a Content-Encoding over a multipart body would be decoded as if the multipart itself were coded */
+            if "" == resolved.coding {
+                boundary, boundaryErr := newMultipartBoundary()
+                if nil == boundaryErr {
+                    body := newMultipartRangeBody(seeker, file, ranges, size, headers.Get("Content-Type"), boundary)
+                    headers.Set("Content-Type", "multipart/byteranges; boundary="+boundary)
+                    headers.Set("Content-Length", formatContentLength(body.length()))
+
+                    logPartialContent(logger, resolved, ranges, size)
+
+                    return nethttp.StatusPartialContent, headers, body, true
+                }
+            }
+        }
+    }
+
+    if 0 < size {
+        headers.Set("Content-Length", formatContentLength(size))
+    }
+
+    return nethttp.StatusOK, headers, file, true
+}
+
+/* unsatisfiableHeaders keep what a 416 states, so no cache stores it as the representation: no type, coding, validator or Cache-Control */
+func unsatisfiableHeaders(headers nethttp.Header, size int64) nethttp.Header {
+    answer := nethttp.Header{}
+    answer.Set("Content-Range", formatUnsatisfiedContentRange(size))
+    answer.Set("Accept-Ranges", "bytes")
+
+    for _, vary := range headers.Values("Vary") {
+        answer.Add("Vary", vary)
+    }
+
+    return answer
+}
+
+func logPartialContent(logger loggingcontract.Logger, resolved *resolvedFile, ranges []byteRange, size int64) {
+    logger.Debug(
+        "static serve partial content",
+        loggingcontract.Context{
+            "relativePath": resolved.relativePath,
+            "ranges":       len(ranges),
+            "size":         size,
+            "coding":       resolved.coding,
+        },
+    )
 }

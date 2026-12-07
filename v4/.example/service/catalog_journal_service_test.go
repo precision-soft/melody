@@ -1,8 +1,6 @@
 package service
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "testing"
     "time"
@@ -12,7 +10,9 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 func actorTestRuntime(processId string, userIdentifier string) melodycontainercontract.Runtime {

@@ -11,8 +11,7 @@ import (
     "github.com/uptrace/bun/dialect"
 )
 
-/* schemaResetCommand is the one door that brings a volume to the present schema: this application has no history,
-   so a volume in an older shape is reset, not repaired step by step. */
+/* schemaResetCommand is the one door that brings a volume to the present schema */
 const schemaResetCommand = "example:db:reset --force"
 
 /* expectedTable is a table as the set's own statements create it: its name and its columns, in the order written. */
@@ -21,9 +20,7 @@ type expectedTable struct {
     columnNameList []string
 }
 
-/* expectedSchemaOf reads the tables a set creates out of the set's own CREATE TABLE statements, so the schema a
-   volume is checked against is the one the set would build and cannot drift from it by being written twice. A
-   statement that creates no table — the constraint the catalogue adds after its tables — adds no expectation. */
+/* expectedSchemaOf reads the tables a set creates out of the set's own CREATE TABLE statements, so the schema a volume is checked against is the one the set would build and cannot drift from it by being written twice */
 func expectedSchemaOf(statementList []string) []expectedTable {
     tableList := make([]expectedTable, 0, len(statementList))
 
@@ -39,10 +36,7 @@ func expectedSchemaOf(statementList []string) []expectedTable {
     return tableList
 }
 
-/* expectedTableOf reads one CREATE TABLE statement: the table named after the keywords, and every item of the
-   parenthesised body that opens with a column name rather than with a constraint keyword. Items are split on the
-   commas at depth one and outside a quoted literal, so a type's own parentheses — VARCHAR(255), DATETIME(6), a
-   key's column list — and a comma or a parenthesis inside a COMMENT or a DEFAULT stay inside their item. */
+/* expectedTableOf reads one CREATE TABLE statement */
 func expectedTableOf(statement string) (expectedTable, bool) {
     const createPrefix = "CREATE TABLE IF NOT EXISTS "
 
@@ -82,8 +76,7 @@ func splitAtDepthOne(body string) []string {
 
     for index, character := range body {
         if 0 != quote {
-            /* inside a string literal mysql reads a backslash as escaping the character after it, so an escaped
-               quote does not close the literal; inside a backquoted identifier a backslash is itself */
+            /* inside a string literal mysql reads a backslash as escaping the character after it, so an escaped quote does not close the literal */
             if true == escaped {
                 escaped = false
 
@@ -134,15 +127,14 @@ func unquotedIdentifier(identifier string) string {
     return strings.Trim(identifier, "`\"")
 }
 
-/* tableDrift is what a volume holds apart from the present schema, for one table: the columns the code reads that
-   the table lacks, and the columns the table carries that no statement of the set declares. */
+/* tableDrift is what a volume holds apart from the present schema, for one table */
 type tableDrift struct {
     table                string
     missingColumnList    []string
     unexpectedColumnList []string
 }
 
-/* refuseSchemaDrift compares every table the set creates with the table the volume holds and refuses a volume that is not in the present shape. The set is recorded as applied by name and its tables are created IF NOT EXISTS, so a volume provisioned before a column was added passes it untouched and would fail at the first request that reads the column; refused here, the refusal names the set, each table, the columns on either side and the reset command. It is not remembered, so the resolution after the reset goes on. */
+/* refuseSchemaDrift compares every table the set creates with the table the volume holds and refuses a volume that is not in the present shape */
 func refuseSchemaDrift(ctx context.Context, database *bun.DB, setName string, expectedSchema []expectedTable) error {
     var driftList []tableDrift
 
@@ -231,9 +223,7 @@ func driftOf(table expectedTable, liveColumnNameList []string) tableDrift {
     return drift
 }
 
-/* informationSchemaScopeOf names, in the handle's own dialect, the schema the information schema is read in: the
-   database the handle is connected to — mysql names it DATABASE(), postgres names the schema it resolves
-   unqualified tables in current_schema(). */
+/* informationSchemaScopeOf names, in the handle's own dialect, the schema the information schema is read in */
 func informationSchemaScopeOf(database *bun.DB) string {
     if dialect.PG == database.Dialect().Name() {
         return "current_schema()"

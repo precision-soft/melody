@@ -17,7 +17,7 @@ import (
 
 func ApiCreateHandler() melodyhttpcontract.Handler {
     createProduct := melodyhttp.JsonHandler(
-        func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateRequest) (melodyhttpcontract.Response, error) {
+        func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateProductRequest) (melodyhttpcontract.Response, error) {
             dto = dto.trimmed()
             if refusal := presenter.ApiRefusalOfInvalidBody(runtimeInstance, request, dto); nil != refusal {
                 return refusal, nil
@@ -58,12 +58,11 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
     }
 }
 
-/* bound by the openapi descriptor in config; keep it exported */
-type CreateRequest struct {
+type CreateProductRequest struct {
     /* the id becomes a cache key component, whose grammar refuses spaces and newlines, so such a spelling is turned away here. The pattern reaches the published document as an OpenAPI 3.0 pattern facet (ECMA-262, no POSIX class), so \S is written. */
     Id          string `json:"id" validate:"max=60,regex=^\\S+$"`
     Name        string `json:"name" validate:"notBlank,min=2,max=120"`
-    Description string `json:"description" validate:"notBlank,min=1,max=40"`
+    Description string `json:"description" validate:"notBlank,min=1,max=255"`
     CategoryId  string `json:"categoryId" validate:"notBlank"`
     /* the bound is repository.ProductPriceBound, spelled out because a tag holds no constant */
     Price      float64 `json:"price" validate:"greaterThan=0,lessThan=1000000000000"`
@@ -93,7 +92,7 @@ func createRefusalStatus(createErr error) (int, string) {
 }
 
 /* trimmed answers the body as the door stores it, so it is validated in that spelling */
-func (instance CreateRequest) trimmed() CreateRequest {
+func (instance CreateProductRequest) trimmed() CreateProductRequest {
     instance.Id = strings.TrimSpace(instance.Id)
     instance.Name = strings.TrimSpace(instance.Name)
     instance.Description = strings.TrimSpace(instance.Description)

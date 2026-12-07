@@ -266,7 +266,6 @@ func TestTransport_SendReceiveAck(t *testing.T) {
         t.Fatalf("receive: %v", receiveErr)
     }
 
-
     queue := queueSubscription.Envelopes()
 
     received := make(map[int]string)
@@ -293,6 +292,107 @@ func TestTransport_SendReceiveAck(t *testing.T) {
 
     if "one" != received[1] || "two" != received[2] {
         t.Fatalf("unexpected payloads: %v", received)
+    }
+}
+
+func TestTransport_AnUndelayedRequeueReachesTheTransportsOwnQueueAloneOnASharedExchange(t *testing.T) {
+    dsn := os.Getenv("AMQP_DSN")
+    if "" == dsn {
+        t.Skip("AMQP_DSN not set; skipping amqp integration test")
+    }
+
+    provider := NewProvider("melody", ProviderConfig{})
+    connectionOwner, openErr := provider.Open(newReconnectRuntime(t.Context()), dsn)
+    if nil != openErr {
+        t.Fatalf("open connection: %v", openErr)
+    }
+    connection := connectionOwner.Raw()
+    defer connectionOwner.CloseWithContext(context.Background())
+
+    registry := NewMessageRegistry()
+    RegisterMessage[testMessage](registry, "amqp.test.requeue.shared")
+
+    queueName := "melody.amqp.v4.requeue.shared"
+    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+        Prefetch:   bound.Of(1),
+        Exchange:   queueName + ".exchange",
+        RoutingKey: "shared",
+    })
+
+    channel, channelErr := connection.Channel()
+    if nil != channelErr {
+        t.Fatalf("channel: %v", channelErr)
+    }
+    defer channel.Close()
+
+    otherQueue := queueName + ".other"
+
+    clearQueues := func() {
+        cleanupChannel, cleanupErr := connection.Channel()
+        if nil != cleanupErr {
+            return
+        }
+        defer cleanupChannel.Close()
+
+        _, _ = cleanupChannel.QueueDelete(otherQueue, false, false, false)
+        _, _ = cleanupChannel.QueuePurge(queueName, false)
+    }
+    clearQueues()
+    defer clearQueues()
+
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
+    defer transport.CloseWithContext(context.Background())
+
+    if _, _, _, channelErr := transport.ensurePublishChannel(ctx); nil != channelErr {
+        t.Fatalf("open the transport's channel: %v", channelErr)
+    }
+
+    if _, declareErr := channel.QueueDeclare(otherQueue, false, false, false, false, nil); nil != declareErr {
+        t.Fatalf("declare the other queue: %v", declareErr)
+    }
+
+    if bindErr := channel.QueueBind(otherQueue, "shared", transport.exchange, false, nil); nil != bindErr {
+        t.Fatalf("bind the other queue: %v", bindErr)
+    }
+
+    if sendErr := transport.Send(runtimeInstance, melodymessagebus.NewEnvelope(testMessage{Id: 1, Name: "shared"}, nil)); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    queueSubscription, receiveErr := transport.Receive(runtimeInstance)
+    if nil != receiveErr {
+        t.Fatalf("receive: %v", receiveErr)
+    }
+
+    queue := queueSubscription.Envelopes()
+
+    first := receiveWithin(t, queue, 10*time.Second)
+    if nackErr := transport.Nack(runtimeInstance, first.WithStamps([]messagebuscontract.Stamp{melodymessagebus.RedeliveryStamp{Count: 1}}), messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+        t.Fatalf("nack requeue: %v", nackErr)
+    }
+
+    second := receiveWithin(t, queue, 10*time.Second)
+    if 1 != melodymessagebus.RedeliveryCount(second) {
+        t.Fatalf("expected the requeued message back on the transport's queue, got count %d", melodymessagebus.RedeliveryCount(second))
+    }
+
+    if ackErr := transport.Ack(runtimeInstance, second); nil != ackErr {
+        t.Fatalf("ack: %v", ackErr)
+    }
+
+    time.Sleep(200 * time.Millisecond)
+
+    inspected, inspectErr := channel.QueueDeclarePassive(otherQueue, false, false, false, false, nil)
+    if nil != inspectErr {
+        t.Fatalf("inspect the other queue: %v", inspectErr)
+    }
+
+    if 1 != inspected.Messages {
+        t.Fatalf("expected the other queue to hold only the send's copy, got %d messages", inspected.Messages)
     }
 }
 
@@ -333,7 +433,6 @@ func TestTransport_RequeuePersistsRedeliveryCountThenDeadLetters(t *testing.T) {
     if nil != receiveErr {
         t.Fatalf("receive: %v", receiveErr)
     }
-
 
     queue := queueSubscription.Envelopes()
 
@@ -397,7 +496,6 @@ func TestTransport_DelayStampRoutesThroughDelayQueue(t *testing.T) {
     if nil != receiveErr {
         t.Fatalf("receive: %v", receiveErr)
     }
-
 
     queue := queueSubscription.Envelopes()
 
@@ -465,7 +563,6 @@ func TestTransport_ReconnectsAfterConnectionDrop(t *testing.T) {
         t.Fatalf("receive: %v", receiveErr)
     }
 
-
     queue := queueSubscription.Envelopes()
 
     if dropErr := connection.Close(); nil != dropErr {
@@ -527,7 +624,7 @@ func TestTransport_TheDefaultReconnectWaitsDoubleFromOneSecondToTheCap(t *testin
 func TestConnect_NoDialerReturnsError(t *testing.T) {
     instance := &Transport{queue: "orders"}
 
-    _, connectErr := instance.connect()
+    _, connectErr := instance.connect(context.Background())
     if nil == connectErr {
         t.Fatalf("expected an error when no connection and no dialer are configured")
     }
@@ -543,7 +640,7 @@ func TestConnect_DialFailureIsWrapped(t *testing.T) {
         },
     }
 
-    _, connectErr := instance.connect()
+    _, connectErr := instance.connect(context.Background())
     if nil == connectErr {
         t.Fatalf("expected the dial failure to surface")
     }
@@ -680,11 +777,11 @@ func TestConnect_SingleFlight(t *testing.T) {
         },
     }
 
-    go instance.connect()
+    go instance.connect(context.Background())
 
     <-entered
 
-    _, secondErr := instance.connect()
+    _, secondErr := instance.connect(context.Background())
     if false == errors.Is(secondErr, errReconnectInProgress) {
         t.Fatalf("expected a concurrent connect to report reconnect-in-progress, got %v", secondErr)
     }
@@ -1483,7 +1580,7 @@ func TestEnsurePublishChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
     transport := NewTransport("melody.amqp.v4.reopen-publish", NewMessageRegistry(), borrowedSource(connection), TransportConfig{
     })
 
-    first, _, _, firstErr := transport.ensurePublishChannel()
+    first, _, _, firstErr := transport.ensurePublishChannel(context.Background())
     if nil != firstErr {
         t.Fatalf("first ensurePublishChannel: %v", firstErr)
     }
@@ -1493,7 +1590,7 @@ func TestEnsurePublishChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
         t.Fatalf("expected the channel to report closed after Close")
     }
 
-    second, _, _, secondErr := transport.ensurePublishChannel()
+    second, _, _, secondErr := transport.ensurePublishChannel(context.Background())
     if nil != secondErr {
         t.Fatalf("second ensurePublishChannel: %v", secondErr)
     }
@@ -1522,7 +1619,7 @@ func TestEnsureConsumeChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
     transport := NewTransport("melody.amqp.v4.reopen-consume", NewMessageRegistry(), borrowedSource(connection), TransportConfig{
     })
 
-    first, firstGeneration, firstErr := transport.ensureConsumeChannel()
+    first, firstGeneration, firstErr := transport.ensureConsumeChannel(context.Background())
     if nil != firstErr {
         t.Fatalf("first ensureConsumeChannel: %v", firstErr)
     }
@@ -1532,7 +1629,7 @@ func TestEnsureConsumeChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
         t.Fatalf("expected the channel to report closed after Close")
     }
 
-    second, secondGeneration, secondErr := transport.ensureConsumeChannel()
+    second, secondGeneration, secondErr := transport.ensureConsumeChannel(context.Background())
     if nil != secondErr {
         t.Fatalf("second ensureConsumeChannel: %v", secondErr)
     }
@@ -1770,7 +1867,6 @@ func TestTransport_BucketedDelaysAvoidHeadOfLineBlocking(t *testing.T) {
         t.Fatalf("receive: %v", receiveErr)
     }
 
-
     queue := queueSubscription.Envelopes()
 
     for draining := true; true == draining; {
@@ -1970,7 +2066,6 @@ func TestTransport_RequeueThatCannotCarryItsCountersDeadLettersInsteadOfLooping(
         t.Fatalf("receive: %v", receiveErr)
     }
 
-
     queue := queueSubscription.Envelopes()
 
     delivered := receiveWithin(t, queue, 10*time.Second)
@@ -2116,8 +2211,8 @@ func TestPublishRecoverable_ACancelledCallerContextDoesNotRetryOrResetTheSharedC
         t.Fatal("expected the publish to fail")
     }
 
-    if 1 != dialCalls {
-        t.Fatalf("expected no retry against the dead context - the failure is the caller's, not the channel's; dialer ran %d times", dialCalls)
+    if 0 != dialCalls {
+        t.Fatalf("expected no dial against the dead context - the failure is the caller's, not the channel's; dialer ran %d times", dialCalls)
     }
 }
 
@@ -2268,7 +2363,7 @@ func TestEnsureConsumeChannel_AnswersTheCachedChannelWithItsOwnGeneration(t *tes
     transport.consumeGeneration = 4
     transport.mutex.Unlock()
 
-    channel, generation, channelErr := transport.ensureConsumeChannel()
+    channel, generation, channelErr := transport.ensureConsumeChannel(context.Background())
     if nil != channelErr {
         t.Fatalf("ensureConsumeChannel: %v", channelErr)
     }
@@ -2472,7 +2567,7 @@ func TestTransport_AnOwnedConnectionClosesUnderCloseTimeout(t *testing.T) {
             CloseTimeout: bound.Of(testCase.closeTimeout),
         })
 
-        if _, connectErr := transport.connect(); nil != connectErr {
+        if _, connectErr := transport.connect(context.Background()); nil != connectErr {
             t.Fatalf("the fake broker connection was not taken: %v", connectErr)
         }
 
@@ -2676,7 +2771,7 @@ func TestTransport_IsClosingAnswersWhileAChannelCloseIsOnAWedgedSocket(t *testin
     connection, gated := dialGated(t, dsn)
     transport, _ := newWedgeTestTransport(t, connection, nil)
 
-    channel, _, _, channelErr := transport.ensurePublishChannel()
+    channel, _, _, channelErr := transport.ensurePublishChannel(context.Background())
     if nil != channelErr {
         t.Fatalf("ensurePublishChannel: %v", channelErr)
     }
@@ -2735,7 +2830,7 @@ func TestTransport_CloseClosesTheChannelsWhenNoWriteIsInFlight(t *testing.T) {
     connection, _ := dialGated(t, dsn)
     transport, _ := newWedgeTestTransport(t, connection, nil)
 
-    channel, _, _, channelErr := transport.ensurePublishChannel()
+    channel, _, _, channelErr := transport.ensurePublishChannel(context.Background())
     if nil != channelErr {
         t.Fatalf("ensurePublishChannel: %v", channelErr)
     }
@@ -2938,7 +3033,7 @@ func TestTransport_CloseWithContextClosesAnOwnedConnectionUnderACancelledContext
     transport := NewTransport("melody.amqp.v4.test.spent.teardown", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownedDial(dsn) }), TransportConfig{
     })
 
-    if _, connectErr := transport.connect(); nil != connectErr {
+    if _, connectErr := transport.connect(context.Background()); nil != connectErr {
         t.Fatalf("the connection was not opened, so nothing below measures a healthy close: %v", connectErr)
     }
 
@@ -2964,7 +3059,7 @@ func TestTransport_CloseWithContextClosesAnOwnedConnectionUnderASpentDeadline(t 
     transport := NewTransport("melody.amqp.v4.test.spent.teardown.deadline", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownedDial(dsn) }), TransportConfig{
     })
 
-    if _, connectErr := transport.connect(); nil != connectErr {
+    if _, connectErr := transport.connect(context.Background()); nil != connectErr {
         t.Fatalf("the connection was not opened, so nothing below measures a healthy close: %v", connectErr)
     }
 
@@ -3080,7 +3175,7 @@ func TestTransport_CloseWithContextStillReportsAnOwnedConnectionThatOutlivesAPos
     connection, gated := dialGated(t, dsn)
     transport, _ := newWedgeTestTransport(t, nil, func(dialContext context.Context) (*Connection, error) { return ownerOf(connection), nil })
 
-    if _, connectErr := transport.connect(); nil != connectErr {
+    if _, connectErr := transport.connect(context.Background()); nil != connectErr {
         t.Fatalf("the connection was not opened: %v", connectErr)
     }
 
@@ -3144,7 +3239,6 @@ func TestTransport_SendRoutesThroughTheConfiguredExchangeAndRoutingKey(t *testin
     if nil != receiveErr {
         t.Fatalf("receive: %v", receiveErr)
     }
-
 
     queue := queueSubscription.Envelopes()
 
@@ -3274,7 +3368,7 @@ func TestTransport_ACutThatDidNotFreeTheWriteIsNoChannelFaultAndASecondSendIsRef
     }
 
     started := time.Now()
-    _, _, _, channelErr := instance.ensurePublishChannel()
+    _, _, _, channelErr := instance.ensurePublishChannel(context.Background())
     elapsed := time.Since(started)
 
     if false == errors.Is(channelErr, errPublishTimedOut) || false == strings.Contains(channelErr.Error(), "still blocked on this connection") {
@@ -3325,7 +3419,7 @@ func TestTransport_ACutOwnedConnectionIsLetGoBeforeTheAbandonReturns(t *testing.
         t.Fatalf("expected the cut connection and its channels let go of, got connection %v publish channel %v returns %v consume channel %v", connection, publishChannel, returns, consumeChannel)
     }
 
-    connected, connectErr := instance.connect()
+    connected, connectErr := instance.connect(context.Background())
     if nil != connectErr {
         t.Fatalf("expected the next connect to redial, got %v", connectErr)
     }
@@ -3485,7 +3579,7 @@ func TestConnect_ADialThatLandsAfterCloseBeganIsClosedOffTheMutexUnderCloseTimeo
 
     connectOutcome := make(chan error, 1)
     go func() {
-        _, connectErr := transport.connect()
+        _, connectErr := transport.connect(context.Background())
         connectOutcome <- connectErr
     }()
 
@@ -3530,7 +3624,7 @@ func TestTransport_AnAbandonedDialIsDrainedUnderCloseTimeout(t *testing.T) {
 
     dialOutcome := make(chan error, 1)
     go func() {
-        _, dialErr := transport.dialInterruptibly()
+        _, dialErr := transport.dialInterruptibly(context.Background())
         dialOutcome <- dialErr
     }()
 
@@ -3554,6 +3648,76 @@ func TestTransport_AnAbandonedDialIsDrainedUnderCloseTimeout(t *testing.T) {
     }
 }
 
+func TestTransport_ASendWhoseContextEndsWhileTheDialHangsIsAnsweredAtOnceAndTheDialLandsForTheNextSend(t *testing.T) {
+    fake := dialFakeBroker(t)
+
+    release := make(chan struct{})
+    dialSawCancellation := make(chan struct{}, 1)
+    transport := &Transport{
+        queue:          "orders",
+        callTimeout:    time.Hour,
+        dialTimeout:    time.Hour,
+        publishHalf:    publishHalf{joinBound: 200 * time.Millisecond},
+        closeSignal:    make(chan struct{}),
+        dialer: func(dialContext context.Context) (*Connection, error) {
+            <-release
+
+            if nil != dialContext.Err() {
+                dialSawCancellation <- struct{}{}
+            }
+
+            return ownerOf(fake.connection), nil
+        },
+    }
+
+    callerContext, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancel()
+
+    started := time.Now()
+    publishErr := transport.publish(callerContext, "", "orders", amqp091.Publishing{Body: []byte("x")})
+    if elapsed := time.Since(started); time.Second < elapsed {
+        t.Fatalf("expected the send answered at its own deadline, it waited %s", elapsed)
+    }
+
+    if false == errors.Is(publishErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the caller's deadline in the chain, got %v", publishErr)
+    }
+
+    if true == exception.IsInfrastructureFailure(publishErr) {
+        t.Fatalf("expected a send its own context ended left unmarked, got %v", publishErr)
+    }
+
+    close(release)
+
+    deadline := time.Now().Add(2 * time.Second)
+    for {
+        transport.mutex.Lock()
+        installed := transport.connection
+        reconnecting := transport.reconnecting
+        transport.mutex.Unlock()
+
+        if nil != installed && false == reconnecting {
+            if fake.connection != installed {
+                t.Fatalf("expected the dial's connection installed for the next send")
+            }
+
+            break
+        }
+
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the dial the short caller started to land and install its connection for the next send")
+        }
+
+        time.Sleep(5 * time.Millisecond)
+    }
+
+    select {
+    case <-dialSawCancellation:
+        t.Fatal("expected the dial to outlive the caller's context")
+    default:
+    }
+}
+
 func TestConnect_TheFirstDialIsNotAReconnect(t *testing.T) {
     instance := &Transport{
         queue: "orders",
@@ -3562,7 +3726,7 @@ func TestConnect_TheFirstDialIsNotAReconnect(t *testing.T) {
         },
     }
 
-    _, connectErr := instance.connect()
+    _, connectErr := instance.connect(context.Background())
     firstRefusal, isFirstRefusal := connectErr.(*exception.Error)
     if false == isFirstRefusal || "amqp first dial failed" != firstRefusal.Message() || "first" != firstRefusal.Context()["attempt"] {
         t.Fatalf("expected the first dial named, got %v", connectErr)
@@ -3570,7 +3734,7 @@ func TestConnect_TheFirstDialIsNotAReconnect(t *testing.T) {
 
     instance.connectedOnce = true
 
-    _, reconnectErr := instance.connect()
+    _, reconnectErr := instance.connect(context.Background())
     reconnectRefusal, isReconnectRefusal := reconnectErr.(*exception.Error)
     if false == isReconnectRefusal || "amqp reconnect dial failed" != reconnectRefusal.Message() || "reconnect" != reconnectRefusal.Context()["attempt"] {
         t.Fatalf("expected the reconnect named after a connection was held, got %v", reconnectErr)
@@ -3585,7 +3749,7 @@ func TestConnect_APanickingDialerIsAnsweredAsADialFailure(t *testing.T) {
         },
     }
 
-    _, connectErr := instance.connect()
+    _, connectErr := instance.connect(context.Background())
     refusal, isRefusal := connectErr.(*exception.Error)
     if false == isRefusal || "amqp first dial failed" != refusal.Message() {
         t.Fatalf("expected the dial failure, got %v", connectErr)
@@ -3646,7 +3810,7 @@ func TestConnect_TheAttemptWordIsReadUnderTheMutex(t *testing.T) {
 
         firstDone := make(chan error, 1)
         go func() {
-            _, firstErr := instance.connect()
+            _, firstErr := instance.connect(context.Background())
             firstDone <- firstErr
         }()
 
@@ -3661,7 +3825,7 @@ func TestConnect_TheAttemptWordIsReadUnderTheMutex(t *testing.T) {
             time.Sleep(time.Millisecond)
         }
 
-        if _, secondErr := instance.connect(); false == errors.Is(secondErr, errReconnectInProgress) {
+        if _, secondErr := instance.connect(context.Background()); false == errors.Is(secondErr, errReconnectInProgress) {
             t.Fatalf("expected the second connect refused as in progress, got %v", secondErr)
         }
 
@@ -3676,7 +3840,7 @@ func TestConnect_TheAttemptWordIsReadUnderTheMutex(t *testing.T) {
                 }
                 landed = true
             default:
-                _, _ = instance.connect()
+                _, _ = instance.connect(context.Background())
             }
         }
 
@@ -4335,7 +4499,7 @@ func TestTransport_ADialerAnsweringNoConnectionAndNoErrorIsRefused(t *testing.T)
     transport := NewTransport("melody.amqp.v4.test.nil-dial", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{})
     defer transport.CloseWithContext(context.Background())
 
-    _, connectErr := transport.connect()
+    _, connectErr := transport.connect(context.Background())
     if nil == connectErr || false == errorChainContains(connectErr, "amqp dialer answered no connection and no error") {
         t.Fatalf("expected a dialer answering nothing refused, got %v", connectErr)
     }
@@ -4352,7 +4516,7 @@ func TestTransport_AStaticConnectionLostIsTerminal(t *testing.T) {
 
     _ = fake.connection.CloseDeadline(time.Now())
 
-    _, connectErr := transport.connect()
+    _, connectErr := transport.connect(context.Background())
     if nil == connectErr || false == errorChainContains(connectErr, "no dialer is configured") {
         t.Fatalf("expected a lost static connection to be terminal, got %v", connectErr)
     }
@@ -4372,8 +4536,8 @@ func TestTransport_ADialerRedials(t *testing.T) {
         t.Fatalf("expected no connection and no dial before the first use, got %d dials", dials.Load())
     }
 
-    _, _ = transport.connect()
-    _, _ = transport.connect()
+    _, _ = transport.connect(context.Background())
+    _, _ = transport.connect(context.Background())
 
     if 2 != dials.Load() {
         t.Fatalf("expected a dial on each use after a failure, got %d", dials.Load())
@@ -4388,7 +4552,7 @@ func TestTransport_AConnectionADialerAnsweredBesideItsErrorIsClosed(t *testing.T
     }), TransportConfig{})
     defer transport.CloseWithContext(context.Background())
 
-    if _, connectErr := transport.connect(); nil == connectErr {
+    if _, connectErr := transport.connect(context.Background()); nil == connectErr {
         t.Fatal("expected the dialer's error")
     }
 
@@ -4543,7 +4707,6 @@ func TestTransport_HeadersSurviveADelayARedeliveryAndADeadLetter(t *testing.T) {
     second := receiveWithin(t, queue, 10*time.Second)
     expectTheTwoHeaders(t, "redelivered", second)
 
-    /* below the smallest bucket, so the republish carries a per-message expiration through <queue>.delay */
     delayed := second.WithStamps([]messagebuscontract.Stamp{melodymessagebus.RedeliveryStamp{Count: 2}, melodymessagebus.DelayStamp{Delay: 300 * time.Millisecond}})
     if nackErr := transport.Nack(runtimeInstance, delayed, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
         t.Fatalf("nack delay: %v", nackErr)
@@ -4932,7 +5095,6 @@ func TestTransport_AHeaderFailingTheWriteRuleIsSkippedWithAWarningNamingIt(t *te
     }
 }
 
-/* a name rides behind ApplicationHeaderPrefix in a key of at most 255 bytes */
 func TestNewTransport_RefusesAHeaderNameLengthBeyondTheKeyBehindThePrefix(t *testing.T) {
     if 239 != HeaderNameMaximumLength {
         t.Fatalf("expected the ceiling 255 less the prefix, 239, got %d", HeaderNameMaximumLength)
@@ -5015,7 +5177,6 @@ func TestTransport_ReceiveEndedByItsContextHandsItsWithheldDeliveriesToTheNextRe
 
     cancelFirst()
 
-    /* a delivery handed out after the cancel returns to the queue only once nacked, so the next receive sees all four */
     drainRuntime := runtime.NewRun(context.Background(), serviceContainer.NewScope())
     for envelopeInstance := range firstSubscription.Envelopes() {
         if nackErr := transport.Nack(drainRuntime, envelopeInstance, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {

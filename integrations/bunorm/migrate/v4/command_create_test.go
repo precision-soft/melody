@@ -33,7 +33,7 @@ func TestCreateCommand_WritesMigrationFileTemplate(t *testing.T) {
     directory := t.TempDir()
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
 
-    command := NewCreateGoCommand(migrations, resolvedDefaultOptions)
+    command := NewCreateCommand(migrations, resolvedDefaultOptions)
 
     rendered, runErr := runMigrationCommand(t, runtimeInstance, command, "--no-color", "create_users")
     if nil != runErr {
@@ -83,7 +83,7 @@ func TestCreateCommand_MissingNameFails(t *testing.T) {
     database, _ := newFakeBunDatabase()
     runtimeInstance := newRuntimeWithDatabase(t, database)
 
-    command := NewCreateGoCommand(migrate.NewMigrations(), resolvedDefaultOptions)
+    command := NewCreateCommand(migrate.NewMigrations(), resolvedDefaultOptions)
 
     rendered, runErr := runMigrationCommand(t, runtimeInstance, command, "--no-color")
     if nil == runErr {
@@ -104,7 +104,7 @@ func TestCreateCommand_TheMachineDocumentCarriesTheArguments(t *testing.T) {
     runtimeInstance := newRuntimeWithDatabase(t, database)
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(t.TempDir()))
 
-    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--format=json", "create_users")
+    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--format=json", "create_users")
     if nil != runErr {
         t.Fatalf("unexpected error: %s", runErr.Error())
     }
@@ -129,7 +129,7 @@ func TestCreateCommand_RefusesANameOutsideTheGrammarBeforeTouchingAnything(t *te
     directory := t.TempDir()
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
 
-    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "../escape")
+    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "../escape")
     if nil == runErr {
         t.Fatal("expected the name to be refused")
     }
@@ -173,7 +173,7 @@ func TestCreateCommand_ADirectorySyncFailureAfterTheRenameIsAWarningNotAFailure(
     directory := t.TempDir()
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
 
-    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "create_users")
+    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "create_users")
     if nil != runErr {
         t.Fatalf("expected the run to succeed with a warning, got %v", runErr)
     }
@@ -239,7 +239,7 @@ func TestCreateCommand_WritesTheFileWithoutOpeningTheDatabase(t *testing.T) {
     directory := t.TempDir()
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
 
-    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "create_users")
+    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "create_users")
     if nil != runErr {
         t.Fatalf("expected the file written without a database, got: %v", runErr)
     }
@@ -265,7 +265,7 @@ func TestCreateCommand_MissingNameNamesTheCommandsOwnFamily(t *testing.T) {
     options := resolvedDefaultOptions
     options.CommandPrefix = "db:archive"
 
-    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrate.NewMigrations(), options), "--no-color")
+    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrate.NewMigrations(), options), "--no-color")
     if nil == runErr || false == strings.Contains(runErr.Error(), "usage: db:archive:create <name>") {
         t.Fatalf("expected the usage to name db:archive:create, got %v", runErr)
     }
@@ -278,7 +278,7 @@ func TestCreateCommand_RefusesAManagerTheRegistryDoesNotKnowWithoutOpeningIt(t *
     directory := t.TempDir()
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
 
-    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "--manager=nope", "create_users")
+    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "--manager=nope", "create_users")
     if false == errors.Is(runErr, bunorm.ErrProviderDefinitionNotFound) {
         t.Fatalf("expected the unknown manager refused by the registry's own class, got: %v", runErr)
     }
@@ -292,7 +292,7 @@ func TestCreateCommand_RefusesAManagerTheRegistryDoesNotKnowWithoutOpeningIt(t *
         t.Fatalf("expected no file written for a refused manager, got %d (%v)", len(entries), readErr)
     }
 
-    _, runErr = runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "--manager=primary", "create_users")
+    _, runErr = runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "--manager=primary", "create_users")
     if nil != runErr {
         t.Fatalf("expected the registered manager admitted, got: %v", runErr)
     }
@@ -321,7 +321,7 @@ func TestCreateCommand_RefusesANilRegistryAsNil(t *testing.T) {
 
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(t.TempDir()))
 
-    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "--manager=primary", "create_users")
+    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "--manager=primary", "create_users")
     if nil == runErr || false == strings.Contains(runErr.Error(), "resolver returned nil value") {
         t.Fatalf("expected the nil registry refused as nil, got: %v", runErr)
     }
@@ -376,7 +376,7 @@ func TestCreateCommand_ALostReportWriteIsAWarningInTheJournalNotAFailure(t *test
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
 
     banner := &failingOnWriter{marker: "migration file created"}
-    runErr := runMigrationCommandTo(t, banner, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--no-color", "create_users")
+    runErr := runMigrationCommandTo(t, banner, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "create_users")
     if nil != runErr {
         t.Fatalf("expected the run to succeed with its file in place, got: %v", runErr)
     }
@@ -395,7 +395,7 @@ func TestCreateCommand_ALostReportWriteIsAWarningInTheJournalNotAFailure(t *test
     }
 
     document := &failingOnWriter{marker: "\"meta\""}
-    runErr = runMigrationCommandTo(t, document, runtimeInstance, NewCreateGoCommand(migrations, resolvedDefaultOptions), "--format=json", "create_orders")
+    runErr = runMigrationCommandTo(t, document, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--format=json", "create_orders")
     if nil != runErr || 2 != len(journal.warnings) {
         t.Fatalf("expected the lost json document journaled the same way, got err=%v warnings=%v", runErr, journal.warnings)
     }
@@ -410,7 +410,7 @@ func runCreateInto(t *testing.T, config CommandConfig, arguments ...string) (str
     directory := t.TempDir()
     migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
 
-    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateGoCommand(migrations, config), append([]string{"--no-color"}, arguments...)...)
+    rendered, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, config), append([]string{"--no-color"}, arguments...)...)
 
     return directory, rendered, runErr
 }
@@ -667,7 +667,7 @@ func TestCreateCommand_AnEmptyJoinedTemplateValueIsRefusedByTheParserWithNoFile(
     config.CreateTemplatePath = writeCreateTemplate(t, "package {{.PackageName}}\n\nconst configured = true\n")
 
     directory := t.TempDir()
-    command := NewCreateGoCommand(migrate.NewMigrations(migrate.WithMigrationsDirectory(directory)), config)
+    command := NewCreateCommand(migrate.NewMigrations(migrate.WithMigrationsDirectory(directory)), config)
 
     parseErr := melodycli.DispatchCommand(
         context.Background(),

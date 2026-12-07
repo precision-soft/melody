@@ -92,7 +92,7 @@ func TestNewCronModule_TheGeneratorRendersTheAnsibleCronDialectTheModuleInstalls
         runtimeInstance,
         []string{
             commands[0].Name(),
-            "--template", "ansible-cron",
+            "--template", TemplateNameAnsibleCron,
             "--out", outputPath,
             "--logs-directory", filepath.Join(temporaryDirectory, "logs"),
             "--binary", "/srv/app/bin/app",

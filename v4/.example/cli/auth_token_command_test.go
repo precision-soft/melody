@@ -138,7 +138,6 @@ func TestAuthenticationTokenCommandKeepsTheDefaultRoleAndNoScopeWithoutEitherFla
     }
 }
 
-/* with the engine's inferred base --ttl=010 would read as eight and --ttl=08 would be refused */
 func TestAuthenticationTokenCommand_IntegerFlagsParseInBaseTen(t *testing.T) {
     for _, flagName := range []string{"ttl"} {
         for spelling, expected := range map[string]int{"010": 10, "08": 8} {
@@ -195,5 +194,19 @@ func TestAuthenticationTokenCommand_SignsUnderTheCurrentKeyAndAKeyIdItIsGiven(t 
     runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), newStringFlagContext(map[string]string{"key-id": "test-0"}, &bytes.Buffer{}))
     if nil == runErr || false == strings.Contains(runErr.Error(), "the key id is not one the token firewall holds") {
         t.Fatalf("expected a key id the firewall does not hold refused, got %v", runErr)
+    }
+}
+
+func TestAuthenticationTokenCommand_RefusesTheProcessesOwnTokenStore(t *testing.T) {
+    captured := &bytes.Buffer{}
+    runtimeInstance := exampleTestRuntimeOver(context.Background(), melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{}))
+
+    runErr := newAuthTokenTestCommand().Run(runtimeInstance, newStringFlagContext(map[string]string{"user": "alice"}, captured))
+    if false == errors.Is(runErr, ErrAuthTokenStoreProcessLocal) || false == strings.Contains(runErr.Error(), "configure redis") {
+        t.Fatalf("expected the mint refused over the process's own store, got %v", runErr)
+    }
+
+    if 0 != captured.Len() {
+        t.Fatalf("expected no token printed, got %q", captured.String())
     }
 }

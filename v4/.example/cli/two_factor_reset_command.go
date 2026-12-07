@@ -2,26 +2,42 @@ package cli
 
 import (
     "fmt"
+    "os"
+    "os/user"
     "strings"
 
+    examplejournal "github.com/precision-soft/melody/v4/.example/journal"
     "github.com/precision-soft/melody/v4/.example/service"
     "github.com/precision-soft/melody/v4/.example/twofactor"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
+    melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
+
+const (
+    TwoFactorResetCommandName = "example:twofactor:reset"
+
+    /* TwoFactorResetActorPrefix marks an audit actor as the account of the system user who ran the command */
+    TwoFactorResetActorPrefix = "operator:"
+)
+
+/* TwoFactorRemovalAudit writes the audit entry of a removed second factor inside the removal's transaction. */
+type TwoFactorRemovalAudit func(transactionRuntime melodycontainercontract.Runtime, actor string, userId string) error
 
 type TwoFactorResetCommand struct {
     userService *melodycontainer.LazyService[*service.UserService]
     storeSource twofactor.StoreSource
+    audit       TwoFactorRemovalAudit
 }
 
-func NewTwoFactorResetCommand(userService *melodycontainer.LazyService[*service.UserService], storeSource twofactor.StoreSource) *TwoFactorResetCommand {
-    return &TwoFactorResetCommand{userService: userService, storeSource: storeSource}
+func NewTwoFactorResetCommand(userService *melodycontainer.LazyService[*service.UserService], storeSource twofactor.StoreSource, audit TwoFactorRemovalAudit) *TwoFactorResetCommand {
+    return &TwoFactorResetCommand{userService: userService, storeSource: storeSource, audit: audit}
 }
 
 func (instance *TwoFactorResetCommand) Name() string {
-    return "example:twofactor:reset"
+    return TwoFactorResetCommandName
 }
 
 func (instance *TwoFactorResetCommand) Description() string {
@@ -61,7 +77,11 @@ func (instance *TwoFactorResetCommand) Run(runtimeInstance melodycontainercontra
         return storeErr
     }
 
-    removed, deleteErr := store.DeleteEnrollment(runtimeInstance, account.Id)
+    actor := twoFactorResetActor(runtimeInstance)
+
+    removed, deleteErr := store.DeleteEnrollment(runtimeInstance, account.Id, func(transactionRuntime melodycontainercontract.Runtime) error {
+        return instance.audit(transactionRuntime, actor, account.Id)
+    })
     if nil != deleteErr {
         return deleteErr
     }
@@ -72,9 +92,27 @@ func (instance *TwoFactorResetCommand) Run(runtimeInstance melodycontainercontra
         return nil
     }
 
+    examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
+        "the second factor of an account was removed from the console",
+        melodyloggingcontract.Context{"userId": account.Id, "username": username, "actor": actor, "command": TwoFactorResetCommandName},
+    )
+
     _, _ = fmt.Fprintf(writer, "removed the second factor of user %q; the account signs in with its password and enrolls again\n", username)
 
     return nil
+}
+
+/* twoFactorResetActor names the system account that ran the command, the console run when none is known */
+func twoFactorResetActor(runtimeInstance melodycontainercontract.Runtime) string {
+    if current, currentErr := user.Current(); nil == currentErr && "" != strings.TrimSpace(current.Username) {
+        return TwoFactorResetActorPrefix + strings.TrimSpace(current.Username)
+    }
+
+    if name := strings.TrimSpace(os.Getenv("USER")); "" != name {
+        return TwoFactorResetActorPrefix + name
+    }
+
+    return service.ActorFromRuntime(runtimeInstance)
 }
 
 var _ melodyclicontract.Command = (*TwoFactorResetCommand)(nil)

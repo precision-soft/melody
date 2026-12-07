@@ -215,3 +215,26 @@ func TestMarkServing_IsNotCallableWithoutTheSeamToken(t *testing.T) {
         }
     }
 }
+
+func TestRegistry_DescribeSecuritySchemeRefusesASchemeTheDocumentCouldNotCarry(t *testing.T) {
+    for name, scheme := range map[string]SecurityScheme{
+        "an apiKey without a name":   {Type: SecuritySchemeTypeApiKey, In: SecuritySchemeInHeader},
+        "an apiKey without a place":  {Type: SecuritySchemeTypeApiKey, Name: "X-Api-Key"},
+        "an http without its scheme": {Type: SecuritySchemeTypeHttp},
+        "an unknown type":            {Type: "oauth2"},
+    } {
+        func() {
+            defer func() {
+                if nil == recover() {
+                    t.Fatalf("%s: expected the scheme refused", name)
+                }
+            }()
+
+            NewRegistry().DescribeSecurityScheme("scheme", scheme)
+        }()
+    }
+
+    NewRegistry().
+        DescribeSecurityScheme("key", SecurityScheme{Type: SecuritySchemeTypeApiKey, Name: "X-Api-Key", In: SecuritySchemeInHeader}).
+        DescribeSecurityScheme("bearer", SecurityScheme{Type: SecuritySchemeTypeHttp, Scheme: "bearer", BearerFormat: "JWT"})
+}

@@ -224,7 +224,7 @@ func (instance *resolverContext) bootScopedRefusal(serviceName string, serviceTy
 
     plan := instance.containerInstance.scopePlanForNewScope()
     _, scopedName := plan.providers[serviceName]
-    _, scopedType := plan.typeProviders[serviceType]
+    _, scopedType := plan.typeRegistrationNamesByType[serviceType]
     if ("" != serviceName && true == scopedName) || (nil != serviceType && true == scopedType) {
         refusalContext := exceptioncontract.Context{"serviceName": serviceName}
         if nil != serviceType {
@@ -380,6 +380,9 @@ func containerNameStore(
 }
 
 func (instance *resolverContext) Get(ctx context.Context, serviceName string) (answeredValue any, answeredErr error) {
+    /* every return overwrites it; a resolution left through runtime.Goexit keeps it, so its dependency edges are released as unacquired */
+    answeredErr = errResolutionLeftWithoutAnswer
+
     if true == exception.IsNil(ctx) {
         return nil, exception.NewError("context is required in get", exceptioncontract.Context{"serviceName": serviceName}, nil)
     }
@@ -649,6 +652,9 @@ func panicNamingService(getErr error, serviceName string) {
 }
 
 func (instance *resolverContext) GetByType(ctx context.Context, targetType reflect.Type) (answeredValue any, answeredErr error) {
+    /* every return overwrites it; a resolution left through runtime.Goexit keeps it, so its dependency edges are released as unacquired */
+    answeredErr = errResolutionLeftWithoutAnswer
+
     if true == exception.IsNil(ctx) {
         return nil, exception.NewError("context is required in get by type", nil, nil)
     }
@@ -686,17 +692,12 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
     /* the scoped registrations are looked up before the node key is settled */
     scopedTypeServiceNames := []string(nil)
     scopedTypeNamesExist := false
-    scopedTypeProvider := providerAny(nil)
-    scopedTypeProviderExists := false
     if true == instance.scopeVisible() {
         scopedTypeServiceNames, scopedTypeNamesExist = instance.scopeInstance.scopedTypeRegistrationNames(canonicalTargetType)
-        if false == scopedTypeNamesExist {
-            scopedTypeProvider, scopedTypeProviderExists = instance.scopeInstance.scopedProviderByType(canonicalTargetType)
-        }
     }
 
     nodeKey := containerTypeNodeKeyPrefix + typeKey
-    if true == scopedTypeNamesExist || true == scopedTypeProviderExists {
+    if true == scopedTypeNamesExist {
         nodeKey = scopedTypeNodeKey(typeKey)
     }
 
@@ -782,24 +783,6 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
 
             /* the type resolves through its registered name, so name and type reach one instance */
             return instance.scopedServiceByName(ctx, scopeInstance, serviceName, scopedProvider, canonicalTargetType)
-        }
-
-        if true == scopedTypeProviderExists {
-            scopeInstance := instance.scopeInstance
-
-            instance.containerInstance.mutex.Lock()
-            defer instance.containerInstance.mutex.Unlock()
-
-            if "" != parentKey && true == isScopedNodeKey(parentKey) {
-                releaseEdge, edgeErr := instance.registerScopedEdgeLocked(scopeInstance, parentKey, nodeKey)
-                if nil != edgeErr {
-                    return nil, edgeErr
-                }
-
-                defer func() { releaseEdge(nil == answeredErr) }()
-            }
-
-            return instance.scopedServiceByType(ctx, scopeInstance, typeKey, canonicalTargetType, scopedTypeProvider)
         }
     }
 

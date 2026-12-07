@@ -781,7 +781,7 @@ func buildStructValidationPlan(structType reflect.Type) []structFieldStep {
                         continue
                     }
 
-                    /* a type reached by several equal-depth paths has its fields duplicated per path, so a diamond annihilates in the dominance pick as in encoding/json; two copies decide every tie, and the count is this level's occurrences, as typeFields counts them */
+                    /* equal-depth paths duplicate a field, so a diamond annihilates in the dominance pick as in encoding/json */
                     nextItem, exists := nextByType[embeddedType]
                     if false == exists {
                         nextItem = &embeddedLevelItem{
@@ -1383,9 +1383,20 @@ func (instance *Validator) validateMap(value reflect.Value, path *validationPath
     }
 
     truncated := false
-    iterator := value.MapRange()
-    for false == walk.exceeded && true == iterator.Next() {
-        if true == memberReachesTheCut(iterator.Value(), depth+1, walk) {
+    /* the entries are walked in key order, so the MaxErrors cut keeps the same entries for the same body */
+    keys := value.MapKeys()
+    sort.SliceStable(keys, func(left int, right int) bool {
+        return mapKeyLess(keys[left], keys[right])
+    })
+
+    for _, key := range keys {
+        if true == walk.exceeded {
+            break
+        }
+
+        entryValue := value.MapIndex(key)
+
+        if true == memberReachesTheCut(entryValue, depth+1, walk) {
             if false == truncated {
                 truncated = true
                 errors = append(errors, walk.admit(ValidationErrors{nestingDepthExceededError(path, walk.limits.maxNestingDepth)})...)
@@ -1394,12 +1405,46 @@ func (instance *Validator) validateMap(value reflect.Value, path *validationPath
             continue
         }
 
-        elementPath := path.entry(iterator.Key(), walk.limits.maxRenderedMapKeyLength)
+        elementPath := path.entry(key, walk.limits.maxRenderedMapKeyLength)
 
-        errors = append(errors, instance.validateReflected(iterator.Value(), elementPath, depth+1, walk)...)
+        errors = append(errors, instance.validateReflected(entryValue, elementPath, depth+1, walk)...)
     }
 
     return errors
+}
+
+/* mapKeyLess orders two map keys: an interface key by what it holds, kinds apart by kind, a string, a number and a bool by value, any other key by its fmt rendering when it can be read, else as equal, the stable sort keeping them as found */
+func mapKeyLess(left reflect.Value, right reflect.Value) bool {
+    for reflect.Interface == left.Kind() && false == left.IsNil() {
+        left = left.Elem()
+    }
+
+    for reflect.Interface == right.Kind() && false == right.IsNil() {
+        right = right.Elem()
+    }
+
+    if left.Kind() != right.Kind() {
+        return left.Kind() < right.Kind()
+    }
+
+    switch left.Kind() {
+    case reflect.String:
+        return left.String() < right.String()
+    case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+        return left.Int() < right.Int()
+    case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+        return left.Uint() < right.Uint()
+    case reflect.Float32, reflect.Float64:
+        return left.Float() < right.Float()
+    case reflect.Bool:
+        return false == left.Bool() && true == right.Bool()
+    }
+
+    if false == left.CanInterface() || false == right.CanInterface() {
+        return false
+    }
+
+    return fmt.Sprint(left.Interface()) < fmt.Sprint(right.Interface())
 }
 
 /* ruleRefusal is why a rule resolves to no constraint, spelled as the field error Validate answers for it. */

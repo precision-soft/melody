@@ -12,8 +12,8 @@ const (
     ParameterLogsDirectory        = "melody.cron.logs_directory"
     ParameterBinary               = "melody.cron.binary"
     ParameterDestinationFile      = "melody.cron.destination_file"
-    ParameterHeartbeatPath        = "melody.cron.heartbeat_path"
-    ParameterHeartbeatAutoEnabled = "melody.cron.heartbeat.enabled"
+    ParameterHeartbeatPath        = "melody.cron.heartbeat.path"
+    ParameterHeartbeatEnabled     = "melody.cron.heartbeat.enabled"
     ParameterTemplate             = "melody.cron.template"
     ParameterImage                = "melody.cron.k8s.image"
     ParameterNamespace            = "melody.cron.k8s.namespace"
@@ -34,9 +34,18 @@ const (
 )
 
 const (
-    retiredKeyLogsDirectory       = "MELODY_CRON_LOGS_DIR"
     retiredParameterLogsDirectory = "melody.cron.logs_dir"
+    retiredParameterHeartbeatPath = "melody.cron.heartbeat_path"
 )
+
+/* the names the third major read, each refused at boot naming its successor, so a renamed parameter is never ignored in silence */
+var retiredParameterSuccessors = []struct {
+    retired   string
+    successor string
+}{
+    {retired: retiredParameterLogsDirectory, successor: ParameterLogsDirectory},
+    {retired: retiredParameterHeartbeatPath, successor: ParameterHeartbeatPath},
+}
 
 const (
     defaultDestinationFile = "%kernel.project_directory%/generated_conf/cron/crontab"
@@ -69,11 +78,11 @@ func environmentKeys(defaults KeyDefaults) []configcontract.EnvironmentKey {
 
     return []configcontract.EnvironmentKey{
         {Key: KeyUser, Parameter: ParameterUser, Field: "cron.KeyDefaults.User", Default: defaults.User},
-        {Key: KeyLogsDirectory, Parameter: ParameterLogsDirectory, Field: "cron.KeyDefaults.LogsDirectory", Default: textOrDefault(defaults.LogsDirectory, defaultLogsDirectory), Retired: []string{retiredKeyLogsDirectory}},
+        {Key: KeyLogsDirectory, Parameter: ParameterLogsDirectory, Field: "cron.KeyDefaults.LogsDirectory", Default: textOrDefault(defaults.LogsDirectory, defaultLogsDirectory)},
         {Key: KeyBinary, Parameter: ParameterBinary, Field: "cron.KeyDefaults.Binary", Default: defaults.Binary},
         {Key: KeyDestinationFile, Parameter: ParameterDestinationFile, Field: "cron.KeyDefaults.DestinationFile", Default: textOrDefault(defaults.DestinationFile, defaultDestinationFile)},
         {Key: KeyHeartbeatPath, Parameter: ParameterHeartbeatPath, Field: "cron.KeyDefaults.HeartbeatPath", Default: defaults.HeartbeatPath},
-        {Key: KeyHeartbeatEnabled, Parameter: ParameterHeartbeatAutoEnabled, Field: "cron.KeyDefaults.HeartbeatEnabled", Default: heartbeatEnabled, Rule: melodyconfig.SwitchKeyRule()},
+        {Key: KeyHeartbeatEnabled, Parameter: ParameterHeartbeatEnabled, Field: "cron.KeyDefaults.HeartbeatEnabled", Default: heartbeatEnabled, Rule: melodyconfig.SwitchKeyRule()},
         {Key: KeyTemplate, Parameter: ParameterTemplate, Field: "cron.KeyDefaults.Template", Default: textOrDefault(defaults.Template, TemplateNameCrontab)},
         {Key: KeyImage, Parameter: ParameterImage, Field: "cron.KeyDefaults.Image", Default: defaults.Image},
         {Key: KeyNamespace, Parameter: ParameterNamespace, Field: "cron.KeyDefaults.Namespace", Default: defaults.Namespace, Rule: namespaceKeyRule{}},
@@ -82,15 +91,21 @@ func environmentKeys(defaults KeyDefaults) []configcontract.EnvironmentKey {
 }
 
 func refuseRetiredParameters(configuration configcontract.Configuration) {
-    if nil == configuration || nil == configuration.Get(retiredParameterLogsDirectory) {
+    if nil == configuration {
         return
     }
 
-    exception.Panic(exception.NewError(
-        "the parameter "+retiredParameterLogsDirectory+" is retired: rename it to "+ParameterLogsDirectory,
-        exceptioncontract.Context{"retiredParameter": retiredParameterLogsDirectory, "successor": ParameterLogsDirectory},
-        nil,
-    ))
+    for _, retiredParameter := range retiredParameterSuccessors {
+        if nil == configuration.Get(retiredParameter.retired) {
+            continue
+        }
+
+        exception.Panic(exception.NewError(
+            "the parameter "+retiredParameter.retired+" is retired: rename it to "+retiredParameter.successor,
+            exceptioncontract.Context{"retiredParameter": retiredParameter.retired, "successor": retiredParameter.successor},
+            nil,
+        ))
+    }
 }
 
 func textOrDefault(text string, defaultText string) string {

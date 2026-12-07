@@ -14,11 +14,11 @@ import (
     "time"
 
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    "github.com/precision-soft/melody/v4/.example/migration"
+    "github.com/precision-soft/melody/v4/.example/persistence"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
-    "github.com/precision-soft/melody/v4/.example/migration"
-    "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/feature"
@@ -500,4 +500,24 @@ func inRolledBackUnit(t *testing.T, database *bun.DB, outerRuntime melodycontain
     if false == errors.Is(unitErr, errRolledBackUnit) {
         t.Fatalf("expected the unit to roll back on its own refusal, got %v", unitErr)
     }
+}
+
+func assertAuditEntryRecords(t *testing.T, recorder *queryRecorder, fragmentList ...string) {
+    t.Helper()
+
+    for _, query := range recorder.recordedQueries() {
+        if false == isAuditInsert(query) {
+            continue
+        }
+
+        for _, fragment := range fragmentList {
+            if false == strings.Contains(query, fragment) {
+                t.Fatalf("expected the audit entry to carry %s, got %q", fragment, query)
+            }
+        }
+
+        return
+    }
+
+    t.Fatalf("expected an audit entry, got %q", recorder.recordedQueries())
 }

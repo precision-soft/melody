@@ -138,6 +138,18 @@ func GenerateSecret() (string, error) {
     return base32NoPadding.EncodeToString(raw), nil
 }
 
+/* ValidateSecret answers the refusal Verify would answer for the secret under the options, nil when the secret decodes and is long enough. */
+func ValidateSecret(secret string, options Options) error {
+    resolved, resolveErr := options.Resolve()
+    if nil != resolveErr {
+        return resolveErr
+    }
+
+    _, decodeErr := decodeSecret(secret, resolved.MinimumSecretBytes)
+
+    return decodeErr
+}
+
 /* Verify reports whether code is a valid TOTP for secret at the config's clock, accepting codes within the configured skew on either side; a config outside its ranges is answered as the error. Whitespace anywhere in the submitted code is stripped before the constant-time comparison, since authenticator apps display "123 456" and a digit code never contains whitespace. */
 func Verify(secret string, code string, options Options) (bool, error) {
     resolved, resolveErr := options.Resolve()

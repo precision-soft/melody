@@ -34,7 +34,7 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
         }
 
         updateUser := melodyhttp.JsonHandler(
-            func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateRequest) (melodyhttpcontract.Response, error) {
+            func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateUserRequest) (melodyhttpcontract.Response, error) {
                 /* the change carries only what the body names: an omitted username, email, password or role list is never written, so the directory keeps whatever it holds when the locked write runs */
                 change := repository.UserChange{}
 
@@ -95,6 +95,11 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                     refusingAnotherAdmin(actorUserId),
                 )
                 if nil != updateErr {
+                    /* the change committed and the tokens it should have ended are still honoured: the same answer in every environment, naming both, so the admin acts */
+                    if true == errors.Is(updateErr, security.ErrAccessTokensNotRevoked) {
+                        return presenter.ApiError(runtimeInstance, request, nethttp.StatusInternalServerError, security.AccessTokensNotRevokedMessage), nil
+                    }
+
                     if true == errors.Is(updateErr, errAnotherAdmin) {
                         return presenter.ApiError(runtimeInstance, request, nethttp.StatusForbidden, "cannot modify another admin"), nil
                     }
@@ -115,12 +120,7 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                     return presenter.ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"), nil
                 }
 
-                return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{
-                    "id":       updatedUser.Id,
-                    "username": updatedUser.Username,
-                    "email":    updatedUser.Email,
-                    "roles":    append([]string{}, updatedUser.Roles...),
-                }), nil
+                return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, mapUser(updatedUser)), nil
             },
             melodyhttp.JsonHandlerConfig{ErrorResponder: presenter.ApiJsonErrorResponder},
         )
@@ -138,8 +138,7 @@ func Actor(runtimeInstance melodycontainercontract.Runtime) (string, []string) {
     return token.UserIdentifier(), token.Roles()
 }
 
-/* bound by the openapi descriptor in config; keep it exported */
-type UpdateRequest struct {
+type UpdateUserRequest struct {
     Username string   `json:"username"`
     Email    string   `json:"email"`
     Password string   `json:"password"`

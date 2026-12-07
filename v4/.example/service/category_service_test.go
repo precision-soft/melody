@@ -1,8 +1,6 @@
 package service
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "errors"
     "strings"
@@ -17,9 +15,11 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyevent "github.com/precision-soft/melody/v4/event"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 type paddingCategoryRepository struct {

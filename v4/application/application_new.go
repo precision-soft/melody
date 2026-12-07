@@ -21,6 +21,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/http/middleware"
+    "github.com/precision-soft/melody/v4/http/static"
     "github.com/precision-soft/melody/v4/internal/kernelseam"
     "github.com/precision-soft/melody/v4/kernel"
     "github.com/precision-soft/melody/v4/logging"
@@ -85,6 +86,15 @@ type ApplicationConfig struct {
     /* SecurityHeaders is the security headers every response carries, through a middleware outside the static file server and a kernel.response listener; the zero value sends the defaults, Disabled none. */
     SecurityHeaders middleware.SecurityHeadersConfig
 
+    /* StaticRange is how the built-in file server answers a Range header, its static.Config.Range; the zero value honours it, Disabled ignores it and sends no Accept-Ranges. */
+    StaticRange static.RangeConfig
+
+    /* StaticPrecompressed is which precompressed siblings the built-in file server serves, its static.Config.Precompressed; the zero value serves <file>.br and <file>.gz, Disabled none. */
+    StaticPrecompressed static.PrecompressedConfig
+
+    /* StaticCompressedCache is the built-in file server's on-disk gzip cache, its static.Config.CompressedCache, off by default; a relative Directory is anchored at the project directory, and one missing or unwritable at boot writes the boot warning http.static.compressedCacheUnavailable in http mode. */
+    StaticCompressedCache static.CompressedCacheConfig
+
     /* MessageBus is what the framework hands the melody:messagebus:consume command it registers. */
     MessageBus MessageBusConfig
 
@@ -126,7 +136,7 @@ func NewApplication(
     ctx context.Context,
     applicationConfig ApplicationConfig,
 ) *Application {
-    /* NewApplication is the outermost frame an application error can reach, with nothing above it to log or answer for the failure, so it owns the process boundary and takes the exit itself; logging.LogOnRecover does not exit */
+    /* nothing above NewApplication can log or answer the failure, so it takes the exit itself */
     defer func() {
         logging.LogOnRecoverAndExit(logging.EmergencyLogger(), recover(), 1, logging.ExitOptions{})
     }()
@@ -264,7 +274,11 @@ func NewApplication(
     refuseAnUnservablePublicDirectory(configuration, runtimeFlags.Mode())
 
     httpMiddleware := newHttpMiddlewareRegistry(
-        newStaticFileServerConfig(embeddedPublicFiles, configuration),
+        withStaticServingDoors(
+            newStaticFileServerConfig(embeddedPublicFiles, configuration),
+            applicationConfig,
+            configuration.Kernel().ProjectDirectory(),
+        ),
     )
     /* built when disabled too, so a malformed value is refused although nothing is sent */
     securityHeaders := middleware.NewSecurityHeaders(applicationConfig.SecurityHeaders)

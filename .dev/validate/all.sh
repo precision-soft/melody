@@ -714,7 +714,8 @@ validation_cache_e2e_input_list() {
     printf 'backend %s\n' "${VALIDATION_CACHE_BACKEND_IMAGE_DIGEST_STRING}"
 
     local VARIABLE_NAME_STRING
-    for VARIABLE_NAME_STRING in $(cat "${REPOSITORY_ROOT_DIRECTORY_STRING}"/.dev/e2e/*.sh | grep -oE '\$\{?[A-Z_][A-Z0-9_]*' | tr -d '${' | sort -u); do
+    # the shell's own variables vary between shells and change nothing the harness asserts
+    for VARIABLE_NAME_STRING in $(cat "${REPOSITORY_ROOT_DIRECTORY_STRING}"/.dev/e2e/*.sh | grep -oE '\$\{?[A-Z_][A-Z0-9_]*' | tr -d '${' | grep -vxE 'PATH|HOME|PWD|OLDPWD|SHLVL|RANDOM|LINENO|PIPESTATUS|BASH_SOURCE|BASHPID|IFS|TERM|USER' | sort -u); do
         local VARIABLE_VALUE_STRING
         if VARIABLE_VALUE_STRING="$(printenv "${VARIABLE_NAME_STRING}")"; then
             printf 'environment %s set %s\n' "${VARIABLE_NAME_STRING}" "${VARIABLE_VALUE_STRING}"
@@ -948,7 +949,8 @@ prepare_validation_cache() {
     done < "${WORK_PATH}/module.list"
 
     local DEV_CONTAINER_IMAGE_STRING
-    DEV_CONTAINER_IMAGE_STRING="$(docker inspect --format '{{.Image}}' "$(docker_compose_no_log ps -q "${SERVICE_NAME_STRING}")" 2>/dev/null || printf 'absent')"
+    # a missing image names this run alone, so two runs without one never share a key
+    DEV_CONTAINER_IMAGE_STRING="$(docker inspect --format '{{.Image}}' "$(docker_compose_no_log ps -q "${SERVICE_NAME_STRING}")" 2>/dev/null || printf 'absent %s %s' "$$" "$(date +%s%N)")"
 
     VALIDATION_CACHE_INFRASTRUCTURE_DIGEST_STRING="$({
         printf 'format %s\n' "${VALIDATION_CACHE_FORMAT_STRING}"
@@ -966,7 +968,7 @@ prepare_validation_cache() {
 
     VALIDATION_CACHE_BACKEND_IMAGE_DIGEST_STRING="$(sort -u <<<"${BACKEND_IMAGE_NAME_LIST_STRING}" |
         while IFS= read -r IMAGE_NAME_STRING; do
-            printf '%s %s\n' "${IMAGE_NAME_STRING}" "$(docker image inspect --format '{{.Id}}' "${IMAGE_NAME_STRING}" 2>/dev/null || printf 'absent')"
+            printf '%s %s\n' "${IMAGE_NAME_STRING}" "$(docker image inspect --format '{{.Id}}' "${IMAGE_NAME_STRING}" 2>/dev/null || printf 'absent %s %s' "$$" "$(date +%s%N)")"
         done | validation_cache_digest)"
 
     VALIDATION_CACHE_ENABLED_BOOLEAN="true"
@@ -1170,10 +1172,23 @@ has_staged_change_in_component() {
         COMPONENT_RELATIVE_PATH_STRING=""
     fi
 
+    # the root module owns every staged path no nested go.mod claims, as a nested module owns every path under it;
+    # the tooling under .dev and .github is no module's content
     if [[ "" = "${COMPONENT_RELATIVE_PATH_STRING}" ]]; then
-        if grep -E -q '\.go$|go\.(mod|sum)$' <<<"${STAGED_PATH_LIST_STRING}"; then
-            return 0
-        fi
+        local STAGED_PATH_STRING
+        while IFS= read -r STAGED_PATH_STRING; do
+            if [[ "${STAGED_PATH_STRING}" == .dev/* ]] || [[ "${STAGED_PATH_STRING}" == .github/* ]]; then
+                continue
+            fi
+            local OWNER_DIRECTORY_STRING
+            OWNER_DIRECTORY_STRING="$(dirname "${STAGED_PATH_STRING}")"
+            while [[ "." != "${OWNER_DIRECTORY_STRING}" ]] && [[ ! -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/${OWNER_DIRECTORY_STRING}/go.mod" ]]; do
+                OWNER_DIRECTORY_STRING="$(dirname "${OWNER_DIRECTORY_STRING}")"
+            done
+            if [[ "." = "${OWNER_DIRECTORY_STRING}" ]]; then
+                return 0
+            fi
+        done <<<"${STAGED_PATH_LIST_STRING}"
         return 1
     fi
 

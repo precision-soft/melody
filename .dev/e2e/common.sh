@@ -180,9 +180,9 @@ e2e_require_dev_service() {
     e2e_ensure_example_postgres_databases
 }
 
-# each .example application holds its schema in a database of its own, all three in the one mysql container:
+# each .example application holds its schema in a database of its own, all four in the one mysql container:
 # the bunorm/migrate command family builds its migrator on bun's default bookkeeping tables and bun matches
-# an applied migration by NAME, so three majors sharing one database would share one bun_migrations and the
+# an applied migration by NAME, so four majors sharing one database would share one bun_migrations and the
 # first set to land would answer for the others.
 #
 # .dev/docker/mysql/init.sql creates them, but only on a FRESH volume — every development volume provisioned

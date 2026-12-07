@@ -117,19 +117,18 @@ func TestCurrencyRefreshRatesCommandPrintsTheTableBeforeHandingBackARefusedQuote
     }
 }
 
-func TestCurrencyRefreshRatesCommandPrintsTheTableBeforeHandingBackABackendFailure(t *testing.T) {
+func TestCurrencyRefreshRatesCommandCountsAWrittenQuoteWhoseListenersFailAsWritten(t *testing.T) {
     runtimeInstance := rateRefreshCommandRuntime(t, `{"base":"EUR","asOf":"2026-09-08T09:00:00Z","rates":{"EUR":1,"USD":1.0842,"RON":4.9761}}`, func(dispatcher melodyeventcontract.EventDispatcher) melodyeventcontract.EventDispatcher {
         return &refusingDispatcher{EventDispatcher: dispatcher}
     }, nil)
 
     buffer := &bytes.Buffer{}
-    runErr := NewCurrencyRefreshRatesCommand().Run(runtimeInstance, newBoolFlagContext("unused", false, buffer))
-    if nil == runErr || true == strings.Contains(runErr.Error(), "the catalogue refused") || true == strings.Contains(runErr.Error(), "could not be written") || false == strings.Contains(runErr.Error(), "the quote was written, but the listeners that drop its cache entries were not told") {
-        t.Fatalf("expected the backend failure to take the exit code as itself, naming the quote as written, got %v", runErr)
+    if runErr := NewCurrencyRefreshRatesCommand().Run(runtimeInstance, newBoolFlagContext("unused", false, buffer)); nil != runErr {
+        t.Fatalf("expected the written quotes answered past their listeners' failure, got %v", runErr)
     }
 
-    if cells := tableCellsOf(t, buffer.String()); "1" != cells[2] || "0" != cells[6] {
-        t.Fatalf("expected the table with the one quote written before the backend failed and none refused, got %v", cells)
+    if cells := tableCellsOf(t, buffer.String()); "3" != cells[2] || "0" != cells[6] {
+        t.Fatalf("expected the table with the three quotes written and none refused, got %v", cells)
     }
 }
 

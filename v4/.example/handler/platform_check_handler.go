@@ -43,14 +43,22 @@ func PlatformCheckHandler() melodyhttpcontract.Handler {
         }
 
         if false == acquired {
-            return melodyhttp.JsonResponse(nethttp.StatusConflict, map[string]string{"status": "busy"})
+            return melodyhttp.JsonResponse(nethttp.StatusConflict, PlatformCheckBusyResponse{Status: PlatformCheckStatusBusy})
         }
 
-        return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]any{
-            "locked": acquired,
-            "stored": string(stored),
-        })
+        return melodyhttp.JsonResponse(nethttp.StatusOK, PlatformCheckResponse{Locked: acquired, Stored: string(stored)})
     }
+}
+
+const PlatformCheckStatusBusy = "busy"
+
+type PlatformCheckResponse struct {
+    Locked bool   `json:"locked"`
+    Stored string `json:"stored"`
+}
+
+type PlatformCheckBusyResponse struct {
+    Status string `json:"status"`
 }
 
 func checkStorage(boundStorage melodystorage.Bound) ([]byte, error) {

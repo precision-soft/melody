@@ -6,6 +6,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/presenter"
     "github.com/precision-soft/melody/v4/.example/subscriber"
+    melodybag "github.com/precision-soft/melody/v4/bag"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
@@ -58,4 +59,14 @@ func StreamTopicGateMiddleware(routeName string) melodyhttpcontract.Middleware {
             return next(runtimeInstance, writer, request)
         }
     }
+}
+
+/* queryStringOr falls back on a present but empty value too, where StringOrDefault answers the empty string. */
+func queryStringOr(request melodyhttpcontract.Request, name string, fallback string) string {
+    value := melodybag.StringOrDefault(request.Query(), name, fallback)
+    if "" == value {
+        return fallback
+    }
+
+    return value
 }

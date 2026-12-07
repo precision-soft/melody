@@ -1,13 +1,13 @@
 package cli
 
 import (
+    "errors"
     "fmt"
     "math"
     "slices"
     "time"
 
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
-
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodyclioutput "github.com/precision-soft/melody/v4/cli/output"
@@ -17,6 +17,9 @@ import (
     melodysecurity "github.com/precision-soft/melody/v4/security"
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
+
+/* ErrAuthTokenStoreProcessLocal refuses a mint over the process's own token store, wired when redis is not: the server's store is another incarnation, so it would refuse the token. */
+var ErrAuthTokenStoreProcessLocal = errors.New("auth token: the token store is this process's own, no redis is configured, so the server, whose store is another incarnation, would refuse the token; configure redis to mint a token from the cli")
 
 /* NewAuthenticationTokenCommand mints with the keys the token firewall verifies with, under currentKeyId unless --key-id names another of them */
 func NewAuthenticationTokenCommand(keys []melodysecuritycontract.JwtKey, currentKeyId string) *AuthenticationTokenCommand {
@@ -78,7 +81,7 @@ func (instance *AuthenticationTokenCommand) Run(
         user = "example-user"
     }
 
-    /* the scope roles are the issuer's grant, read by the firewall's scope enricher; a token that names only them carries an empty roles claim, so the role it is granted is the scope's and nothing else */
+    /* a token naming only scope roles carries an empty roles claim, so its role is the scope's alone */
     roles := commandContext.StringSlice("role")
     scopeRoles := commandContext.StringSlice("scope-role")
     if 0 == len(roles) && 0 == len(scopeRoles) {
@@ -94,7 +97,7 @@ func (instance *AuthenticationTokenCommand) Run(
         ttl = 3600
     }
 
-    /* the seconds-to-nanoseconds multiplication below wraps for a ttl past MaxInt64 nanoseconds (~292 years), minting a token whose exp sits centuries in the PAST — refused by every verifier as expired the moment it is printed. Saturating keeps an absurdly large ttl meaning "far future". */
+    /* seconds to nanoseconds wraps past ~292 years into an exp in the past, so the ttl saturates */
     const maxTtlSeconds = math.MaxInt64 / int64(time.Second)
     if maxTtlSeconds < ttl {
         ttl = maxTtlSeconds
@@ -108,8 +111,20 @@ func (instance *AuthenticationTokenCommand) Run(
         claims["scope"] = map[string]any{"roles": scopeRoles}
     }
 
-    if device := commandContext.String("device"); "" != device {
+    device := commandContext.String("device")
+    if "" != device {
         claims[examplesecurity.DeviceClaim] = device
+    }
+
+    tokenStore := examplesecurity.TokenStoreMustFromRuntime(runtimeInstance)
+    if _, processLocal := tokenStore.TokenStore().(*melodysecurity.InMemoryTokenStore); true == processLocal {
+        return melodyexception.NewError(ErrAuthTokenStoreProcessLocal.Error(), melodyexceptioncontract.Context{"command": "auth:token"}, ErrAuthTokenStoreProcessLocal)
+    }
+
+    /* read before the signature, so a revoke-all landing between the read and the signature revokes the token */
+    generation, generationErr := tokenStore.RevocationGeneration(user, melodysecuritycontract.RevocationOptions{DeviceIdentifier: device})
+    if nil != generationErr {
+        return generationErr
     }
 
     keyId := commandContext.String("key-id")
@@ -129,9 +144,10 @@ func (instance *AuthenticationTokenCommand) Run(
     tokenString, issueErr := issuer.Issue(
         runtimeInstance,
         melodysecurity.JwtIssueOptions{
-            Subject: user,
-            Claims:  claims,
-            Ttl:     melodybound.Of(time.Duration(ttl) * time.Second),
+            Subject:              user,
+            Claims:               claims,
+            Ttl:                  melodybound.Of(time.Duration(ttl) * time.Second),
+            RevocationGeneration: &generation,
         },
     )
     if nil != issueErr {

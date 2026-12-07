@@ -7,7 +7,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/entity"
 )
 
-func TestApiDeleteDoorRefusesAUserWithoutTheEditorRole(t *testing.T) {
+func TestApiDeleteHandler_RefusesAUserWithoutTheEditorRole(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiDeleteHandler(), fixture.runtimeFor(entity.RoleUser), nethttp.MethodDelete, "", map[string]string{"id": "cur-ron"})
@@ -20,7 +20,7 @@ func TestApiDeleteDoorRefusesAUserWithoutTheEditorRole(t *testing.T) {
     }
 }
 
-func TestApiDeleteDoorAnswersNotFoundForAnAbsentCurrency(t *testing.T) {
+func TestApiDeleteHandler_AnswersNotFoundForAnAbsentCurrency(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiDeleteHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodDelete, "", map[string]string{"id": "cur-absent"})
@@ -29,7 +29,7 @@ func TestApiDeleteDoorAnswersNotFoundForAnAbsentCurrency(t *testing.T) {
     }
 }
 
-func TestApiDeleteDoorDeletesACurrencyNoProductIsPricedIn(t *testing.T) {
+func TestApiDeleteHandler_DeletesACurrencyNoProductIsPricedIn(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"id":"cur-chf","code":"CHF","name":"Swiss Franc","rate":0.94}`, nil)
@@ -47,7 +47,7 @@ func TestApiDeleteDoorDeletesACurrencyNoProductIsPricedIn(t *testing.T) {
     }
 }
 
-func TestApiDeleteDoorRefusesACurrencyAProductIsPricedIn(t *testing.T) {
+func TestApiDeleteHandler_RefusesACurrencyAProductIsPricedIn(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiDeleteHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodDelete, "", map[string]string{"id": "cur-ron"})

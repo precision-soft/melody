@@ -27,7 +27,7 @@ func TestTwoFactorResetCommand_DeletesTheEnrollmentOfTheNamedAccount(t *testing.
     output := &bytes.Buffer{}
     command := NewTwoFactorResetCommand(fixture.lazyUserService(), func(runtimeInstance melodycontainercontract.Runtime) (*twofactor.Store, error) {
         return store, nil
-    })
+    }, discardedTwoFactorRemovalAudit)
 
     runErr := command.Run(fixture.runtime, parsedContextValues{ArgumentValues: []string{"editor"}, WriterValue: output}.parse())
     if nil != runErr {
@@ -56,7 +56,7 @@ func TestTwoFactorResetCommand_RefusesAnUnknownAccountBeforeTheStore(t *testing.
         t.Fatal("expected the store never asked for an unknown account")
 
         return nil, nil
-    })
+    }, discardedTwoFactorRemovalAudit)
 
     runErr := command.Run(fixture.runtime, parsedContextValues{ArgumentValues: []string{"nobody"}}.parse())
     if nil == runErr || false == strings.Contains(runErr.Error(), "does not exist") {
@@ -70,7 +70,7 @@ func TestTwoFactorResetCommandReadsThroughItsContext(t *testing.T) {
         t.Fatal("the interrupted reset reached the enrollment store")
 
         return nil, nil
-    })
+    }, discardedTwoFactorRemovalAudit)
 
     if runErr := command.Run(fixture.runtime, parsedContextValues{ArgumentValues: []string{"editor"}}.parse()); false == errors.Is(runErr, context.Canceled) {
         t.Fatalf("expected the interrupted reset to end on its context, got %v", runErr)
@@ -93,10 +93,70 @@ func TestTwoFactorResetCommand_ReadsTheDirectoryPastTheCache(t *testing.T) {
 
     command := NewTwoFactorResetCommand(fixture.lazyUserService(), func(runtimeInstance melodycontainercontract.Runtime) (*twofactor.Store, error) {
         return store, nil
-    })
+    }, discardedTwoFactorRemovalAudit)
 
     runErr := command.Run(fixture.runtime, parsedContextValues{ArgumentValues: []string{"editor"}, WriterValue: &bytes.Buffer{}}.parse())
     if nil == runErr || false == strings.Contains(runErr.Error(), "does not exist") {
         t.Fatalf("expected the deleted account answered unknown, got %v", runErr)
+    }
+}
+
+func discardedTwoFactorRemovalAudit(transactionRuntime melodycontainercontract.Runtime, actor string, userId string) error {
+    return nil
+}
+
+func TestTwoFactorResetCommand_AuditsTheRemovalUnderTheOperatorInsideItsTransactionAndJournalsAWarning(t *testing.T) {
+    fixture := newCommandFixture(t)
+    connector := &recordingResetConnector{}
+    store := twofactor.NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()), twofactor.StoreConfig{})
+
+    account, _, _ := fixture.userService.FindByUsername(exampleTestRuntime(), "editor")
+
+    auditedActor, auditedUserId, statementsBeforeAudit := "", "", 0
+    command := NewTwoFactorResetCommand(fixture.lazyUserService(), func(runtimeInstance melodycontainercontract.Runtime) (*twofactor.Store, error) {
+        return store, nil
+    }, func(transactionRuntime melodycontainercontract.Runtime, actor string, userId string) error {
+        auditedActor, auditedUserId, statementsBeforeAudit = actor, userId, len(connector.recorded())
+
+        return nil
+    })
+
+    if runErr := command.Run(fixture.runtime, parsedContextValues{ArgumentValues: []string{"editor"}, WriterValue: &bytes.Buffer{}}.parse()); nil != runErr {
+        t.Fatalf("expected the reset to succeed, got %v", runErr)
+    }
+
+    if account.Id != auditedUserId || false == strings.HasPrefix(auditedActor, TwoFactorResetActorPrefix) {
+        t.Fatalf("expected the removal audited for %s under an operator, got %q for %q", account.Id, auditedActor, auditedUserId)
+    }
+
+    if committed := connector.recorded()[statementsBeforeAudit:]; 0 == len(committed) || "COMMIT" != committed[len(committed)-1] {
+        t.Fatalf("expected the audit written before the removal's commit, got %q after it", committed)
+    }
+
+    journal := fixture.journal.String()
+    if false == strings.Contains(journal, `"level":"warning"`) || false == strings.Contains(journal, "the second factor of an account was removed from the console") || false == strings.Contains(journal, auditedActor) {
+        t.Fatalf("expected a warning naming the removal and its actor, got %s", journal)
+    }
+}
+
+func TestTwoFactorResetCommand_AFailedAuditRollsTheRemovalBack(t *testing.T) {
+    fixture := newCommandFixture(t)
+    connector := &recordingResetConnector{}
+    store := twofactor.NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()), twofactor.StoreConfig{})
+
+    command := NewTwoFactorResetCommand(fixture.lazyUserService(), func(runtimeInstance melodycontainercontract.Runtime) (*twofactor.Store, error) {
+        return store, nil
+    }, func(transactionRuntime melodycontainercontract.Runtime, actor string, userId string) error {
+        return errors.New("the audit trail refused the entry")
+    })
+
+    runErr := command.Run(fixture.runtime, parsedContextValues{ArgumentValues: []string{"editor"}, WriterValue: &bytes.Buffer{}}.parse())
+    if nil == runErr || false == strings.Contains(runErr.Error(), "the audit trail refused the entry") {
+        t.Fatalf("expected the refused audit to fail the reset, got %v", runErr)
+    }
+
+    recorded := connector.recorded()
+    if "ROLLBACK" != recorded[len(recorded)-1] {
+        t.Fatalf("expected the removal rolled back, got %q", recorded)
     }
 }

@@ -253,6 +253,7 @@ func TestFileStorage_Load_ExpiredEntryIsDeleted(t *testing.T) {
         t.Fatalf("expected the unexpired sibling to survive, got exists=%v data=%v", liveExists, liveData)
     }
 
+    abandonFileStorage(storage)
     storage2, err := NewFileStorage(path, FileStorageConfig{JournalDisabled: true})
     if nil != err {
         t.Fatalf("unexpected storage error: %s", err.Error())
@@ -306,6 +307,7 @@ func TestFileStorage_Save_PurgesEntriesThatLapsedWithoutBeingLoaded(t *testing.T
         t.Fatalf("expected the lapsed entry to be purged from the in-memory state")
     }
 
+    abandonFileStorage(storage)
     reader, err := NewFileStorage(path, FileStorageConfig{JournalDisabled: true})
     if nil != err {
         t.Fatalf("unexpected storage error: %s", err.Error())
@@ -665,7 +667,7 @@ func TestFileStorage_AtomicWrite_DoesNotLeaveTempFiles(t *testing.T) {
 
     for _, entry := range entries {
         name := entry.Name()
-        if "session.json" == name || "session.json.journal" == name {
+        if "session.json" == name || "session.json.journal" == name || "session.json.lock" == name {
             continue
         }
 
@@ -1268,6 +1270,7 @@ func TestFileStorage_Save_TtlBeyondYear2262IsKeptNotPurged(t *testing.T) {
         t.Fatalf("expected the persisted session data to survive, got %v", data)
     }
 
+    abandonFileStorage(storage)
     reader, err := NewFileStorage(path, FileStorageConfig{})
     if nil != err {
         t.Fatalf("unexpected reader storage error: %s", err.Error())
@@ -1319,6 +1322,7 @@ func TestFileStorage_LoadingAnExpiredSessionRemovesItFromTheFile(t *testing.T) {
         t.Fatalf("expected the expired session to be gone from the map")
     }
 
+    abandonFileStorage(storage)
     reopened, reopenErr := NewFileStorage(path, FileStorageConfig{JournalDisabled: true})
     if nil != reopenErr {
         t.Fatalf("unexpected reopen error: %v", reopenErr)
@@ -1664,9 +1668,9 @@ func TestFileStorage_SavesUnderABasenameThatFillsTheFilesystemComponent(t *testi
     }
 
     entries, readErr = os.ReadDir(directory)
-    expectedNames := map[string]bool{filepath.Base(path): true, filepath.Base(sessionJournalPath(path)): true}
-    if nil != readErr || 2 != len(entries) || false == expectedNames[entries[0].Name()] || false == expectedNames[entries[1].Name()] {
-        t.Fatalf("expected only the snapshot and its journal in the directory, got %v, %v", entries, readErr)
+    expectedNames := map[string]bool{filepath.Base(path): true, filepath.Base(sessionJournalPath(path)): true, filepath.Base(sessionFileStorageLockPath(path)): true}
+    if nil != readErr || 3 != len(entries) || false == expectedNames[entries[0].Name()] || false == expectedNames[entries[1].Name()] || false == expectedNames[entries[2].Name()] {
+        t.Fatalf("expected only the snapshot, its journal and its lock in the directory, got %v, %v", entries, readErr)
     }
 }
 
@@ -1719,6 +1723,7 @@ func TestFileStorage_ASessionLapsedInALoadedFileFreesItsSlotAtTheCeiling(t *test
 
     frozenClock.Advance(time.Minute)
 
+    abandonFileStorage(writer)
     storage, storageErr := NewFileStorage(path, FileStorageConfig{Clock: frozenClock, MaxSessions: bound.Of(2)})
     if nil != storageErr {
         t.Fatalf("unexpected storage error: %v", storageErr)
@@ -1805,6 +1810,7 @@ func TestFileStorage_AFileHoldingMoreThanTheCeilingKeepsThemAndRefusesANewId(t *
         }
     }
 
+    abandonFileStorage(writer)
     storage, storageErr := NewFileStorage(path, FileStorageConfig{MaxSessions: bound.Of(2)})
     if nil != storageErr {
         t.Fatalf("unexpected storage error: %v", storageErr)
@@ -2064,6 +2070,7 @@ func TestFileStorage_AContextThatEndsDuringTheWriteDoesNotTearIt(t *testing.T) {
     storage.journalSeam = nil
     _ = storage.journal.Close()
 
+    abandonFileStorage(storage)
     reopened := newJournalStorage(t, path, FileStorageConfig{})
     defer reopened.CloseWithContext(context.Background())
 
@@ -2227,6 +2234,7 @@ func TestFileStorage_TheAccountIndexSurvivesAReopenAndAReplay(t *testing.T) {
     mustStore(t, journaled, "second", time.Hour)
     mustAdmit(t, journaled, "second", "account", bound.Of(3))
 
+    abandonFileStorage(journaled)
     replayed := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
     mustStore(t, replayed, "third", time.Hour)
 
@@ -2441,5 +2449,141 @@ func TestFileStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testing.T
 
     if saveErr := storage.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
         t.Fatalf("expected the lapsed shortened entry swept for the visitor, got %v", saveErr)
+    }
+}
+
+func TestFileStorage_ASecondStorageOnAPathAnotherHoldsIsRefusedUntilTheFirstCloses(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    first, firstErr := NewFileStorage(path, FileStorageConfig{})
+    if nil != firstErr {
+        t.Fatalf("unexpected storage error: %v", firstErr)
+    }
+
+    startedAt := time.Now()
+    second, secondErr := NewFileStorage(path, FileStorageConfig{LockWaitTimeout: bound.Of(time.Duration(0))})
+    if nil != second || false == errors.Is(secondErr, ErrFileStorageLocked) {
+        t.Fatalf("expected the second storage refused with ErrFileStorageLocked, got %v", secondErr)
+    }
+
+    if elapsed := time.Since(startedAt); elapsed > time.Second {
+        t.Fatalf("expected the zero wait to refuse at once, it took %s", elapsed)
+    }
+
+    if closeErr := first.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    reopened, reopenErr := NewFileStorage(path, FileStorageConfig{})
+    if nil != reopenErr {
+        t.Fatalf("expected the path free once the first storage closed, got %v", reopenErr)
+    }
+    _ = reopened.CloseWithContext(context.Background())
+}
+
+func TestFileStorage_APathReachedThroughASymlinkTakesTheSameLock(t *testing.T) {
+    directory := t.TempDir()
+    realPath := filepath.Join(directory, "sessions.json")
+
+    first, firstErr := NewFileStorage(realPath, FileStorageConfig{})
+    if nil != firstErr {
+        t.Fatalf("unexpected storage error: %v", firstErr)
+    }
+    defer func() {
+        _ = first.CloseWithContext(context.Background())
+    }()
+
+    if saveErr := first.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    aliasPath := filepath.Join(directory, "alias.json")
+    if linkErr := os.Symlink(realPath, aliasPath); nil != linkErr {
+        t.Skipf("no symlink here: %v", linkErr)
+    }
+
+    second, secondErr := NewFileStorage(aliasPath, FileStorageConfig{LockWaitTimeout: bound.Of(time.Duration(0))})
+    if nil != second || false == errors.Is(secondErr, ErrFileStorageLocked) {
+        if nil != second {
+            _ = second.CloseWithContext(context.Background())
+        }
+
+        t.Fatalf("expected the storage reached through the symlink refused with ErrFileStorageLocked, got %v", secondErr)
+    }
+}
+
+func TestFileStorage_ASecondStorageWaitsForAHolderThatReleasesWithinLockWaitTimeout(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    first, firstErr := NewFileStorage(path, FileStorageConfig{})
+    if nil != firstErr {
+        t.Fatalf("unexpected storage error: %v", firstErr)
+    }
+
+    if saveErr := first.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    const holdFor = 150 * time.Millisecond
+    released := make(chan error, 1)
+    go func() {
+        time.Sleep(holdFor)
+        released <- first.CloseWithContext(context.Background())
+    }()
+
+    startedAt := time.Now()
+    second, secondErr := NewFileStorage(path, FileStorageConfig{LockWaitTimeout: bound.Of(5 * time.Second)})
+    elapsed := time.Since(startedAt)
+    if closeErr := <-released; nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if nil != secondErr {
+        t.Fatalf("expected the second storage in once the first released the path, got %v", secondErr)
+    }
+    defer func() {
+        _ = second.CloseWithContext(context.Background())
+    }()
+
+    if elapsed < holdFor/2 {
+        t.Fatalf("expected the second storage to wait for the holder, it answered after %s", elapsed)
+    }
+
+    if _, found, loadErr := second.Load(sessionRuntime(), "visitor"); nil != loadErr || false == found {
+        t.Fatalf("expected the second storage to read what the first wrote, got %t %v", found, loadErr)
+    }
+}
+
+func TestFileStorage_AHolderPastLockWaitTimeoutRefusesNamingTheField(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    first, firstErr := NewFileStorage(path, FileStorageConfig{})
+    if nil != firstErr {
+        t.Fatalf("unexpected storage error: %v", firstErr)
+    }
+    defer func() {
+        _ = first.CloseWithContext(context.Background())
+    }()
+
+    const wait = 200 * time.Millisecond
+    startedAt := time.Now()
+    second, secondErr := NewFileStorage(path, FileStorageConfig{LockWaitTimeout: bound.Of(wait)})
+    elapsed := time.Since(startedAt)
+
+    var refusal *exception.Error
+    if nil != second || false == errors.Is(secondErr, ErrFileStorageLocked) || false == errors.As(secondErr, &refusal) || "FileStorageConfig.LockWaitTimeout" != refusal.Context()["field"] {
+        t.Fatalf("expected the second storage refused with ErrFileStorageLocked naming FileStorageConfig.LockWaitTimeout, got %v", secondErr)
+    }
+
+    if elapsed < wait {
+        t.Fatalf("expected the refusal after the wait of %s, it came after %s", wait, elapsed)
+    }
+}
+
+func TestNewFileStorage_RefusesAnUnlimitedLockWaitTimeout(t *testing.T) {
+    storage, storageErr := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{LockWaitTimeout: bound.UnlimitedDuration()})
+    var refusal *exception.Error
+    if nil != storage || false == errors.As(storageErr, &refusal) || "FileStorageConfig.LockWaitTimeout" != refusal.Context()["field"] {
+        t.Fatalf("expected an unlimited wait refused naming the field, got %v", storageErr)
     }
 }

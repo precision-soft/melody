@@ -40,7 +40,7 @@ const (
     createVersionLayout       = "20060102150405"
 )
 
-func NewCreateGoCommand(migrations *migrate.Migrations, config CommandConfig) *CreateCommand {
+func NewCreateCommand(migrations *migrate.Migrations, config CommandConfig) *CreateCommand {
     return &CreateCommand{base: newBaseCommand(migrations, config)}
 }
 

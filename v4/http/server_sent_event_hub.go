@@ -165,6 +165,8 @@ type ServerSentEventSubscriber struct {
 
     disconnectsOnOverflow bool
     overflowed            atomic.Bool
+    /* serializes the deliveries to a subscriber that disconnects on overflow, so no event is sent after the one it dropped */
+    deliveryMutex sync.Mutex
 }
 
 func (instance *ServerSentEventSubscriber) Events() <-chan ServerSentEvent {
@@ -407,6 +409,28 @@ func (instance *ServerSentEventHub) Broadcast(runtimeInstance containercontract.
     return delivered
 }
 
+/* deliverUntilOverflow sends to a subscriber that disconnects on overflow under its delivery lock, and once one event was dropped sends none after it: a client resuming from a later event id would miss the dropped one without knowing. It answers whether the event was sent and whether this call made the first drop. */
+func deliverUntilOverflow(subscriber *ServerSentEventSubscriber, event ServerSentEvent) (bool, bool) {
+    subscriber.deliveryMutex.Lock()
+    defer subscriber.deliveryMutex.Unlock()
+
+    if true == subscriber.overflowed.Load() {
+        subscriber.dropped.Add(1)
+
+        return false, false
+    }
+
+    select {
+    case subscriber.channel <- event:
+        return true, false
+    default:
+        subscriber.dropped.Add(1)
+        subscriber.overflowed.Store(true)
+
+        return false, true
+    }
+}
+
 func (instance *ServerSentEventHub) DeliverLocal(topic string, event ServerSentEvent) int {
     instance.mutex.RLock()
 
@@ -424,20 +448,28 @@ func (instance *ServerSentEventHub) DeliverLocal(topic string, event ServerSentE
     disconnecting := make([]*ServerSentEventSubscriber, 0)
 
     for subscriber := range subscribers {
-        select {
-        case subscriber.channel <- event:
-            delivered++
-        default:
-            instance.dropped.Add(1)
-            dropCount := subscriber.dropped.Add(1)
-
-            if true == subscriber.disconnectsOnOverflow {
-                if true == subscriber.overflowed.CompareAndSwap(false, true) {
-                    disconnecting = append(disconnecting, subscriber)
-                }
+        if true == subscriber.disconnectsOnOverflow {
+            sent, firstDrop := deliverUntilOverflow(subscriber, event)
+            if true == sent {
+                delivered = delivered + 1
 
                 continue
             }
+
+            instance.dropped.Add(1)
+            if true == firstDrop {
+                disconnecting = append(disconnecting, subscriber)
+            }
+
+            continue
+        }
+
+        select {
+        case subscriber.channel <- event:
+            delivered = delivered + 1
+        default:
+            instance.dropped.Add(1)
+            dropCount := subscriber.dropped.Add(1)
 
             /* a record on a subscriber's first drop only: a consumer that stopped reading drops every event from then on */
             if 1 == dropCount {
@@ -549,7 +581,7 @@ func (instance *ServerSentEventHub) shutdownWithin(closeContext context.Context)
 
     backplane := generation.backplane
 
-    /* the publishes past the closed check finish before the backplane they hold is closed; with none, nothing is waited for, since a spent deadline would otherwise win the select against a waiter not yet scheduled */
+    /* with no publish in flight a spent deadline would win the select against a waiter not yet scheduled */
     publishesEnded := 0 == generation.publishesOutstanding.Load()
 
     if false == publishesEnded {

@@ -46,6 +46,8 @@ type scheduledRunEntry struct {
     commandName string
     command     clicontract.Command
     arguments   []string
+    /* the arguments the journal and the documents carry: a secret flag's value redacted unless RunnerConfig.ArgumentsUnredacted */
+    reportedArguments []string
     /* the rendered expression is kept beside the matcher because the runner's documents name the schedule, and the matcher has no way back to its text */
     schedule  string
     matcher   *scheduleMatcher
@@ -88,7 +90,7 @@ type runReporting struct {
     reportIdle     bool
 }
 
-/* NewRunnerCommand resolves every scheduled command name against config.Commands and parses each schedule under config.Dialect; a nil configuration is an empty one. It panics at construction on a RunnerConfig or an entry limit outside its rule, naming the field and, for an entry, its command name, an unknown command name, a malformed schedule, an unknown RunnerDialect (ErrUnknownRunnerDialect), an unknown tick dedup failure mode (ErrUnknownTickDedupFailureMode), a typed-nil RunnerConfig.TickDedup.Locker, a RunnerConfig.TickDedup.KeyPrefix holding whitespace or a control character, two commands sharing a name (ErrDuplicateRunnerCommand), a command whose Flags answers a nil flag (ErrNilRunnerCommandFlag), a configured zone the standard library cannot load (ErrUnknownTimezone), and an entry carrying EntryConfig.Command, several Instances or a DestinationFile, which belong to the generated manifests and would otherwise run twice. An entry naming a system user (EntryConfig.User) is refused too, since in-process it would run as the process user, unless RunnerConfig.EntryUserIgnored admits it. */
+/* NewRunnerCommand resolves every scheduled command name against config.Commands and parses each schedule under config.Dialect; a nil configuration is an empty one. It panics at construction on a RunnerConfig or an entry limit outside its rule, naming the field and, for an entry, its command name, an unknown command name, a malformed schedule, an unknown RunnerDialect (ErrUnknownRunnerDialect), an unknown tick dedup failure mode (ErrUnknownTickDedupFailureMode), a typed-nil RunnerConfig.TickDedup.Locker, a RunnerConfig.TickDedup.KeyPrefix holding whitespace or a control character, two commands sharing a name (ErrDuplicateRunnerCommand), a command whose Flags answers a nil flag (ErrNilRunnerCommandFlag), a configured zone the standard library cannot load (ErrUnknownTimezone), an entry whose EntryConfig.Command runs a shell script through -c beside EntryConfig.Arguments (ErrShellScriptArguments), and an entry carrying EntryConfig.Command, several Instances or a DestinationFile, which belong to the generated manifests and would otherwise run twice. An entry naming a system user (EntryConfig.User) is refused too, since in-process it would run as the process user, unless RunnerConfig.EntryUserIgnored admits it. */
 func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *RunnerCommand {
     if nil == configuration {
         configuration = NewConfiguration()
@@ -100,9 +102,18 @@ func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *Runner
     }
 
     lookup := make(map[string]clicontract.Command, len(config.Commands))
-    for _, command := range config.Commands {
-        if nil == command {
-            continue
+    for index, command := range config.Commands {
+        /* a nil or typed-nil command is refused naming its place, since skipping it leaves the entry that names it unscheduled and calling Name on it panics without a word */
+        if true == exception.IsNil(command) {
+            exception.Panic(
+                exception.NewError(
+                    "cron: a runner command is nil",
+                    exceptioncontract.Context{
+                        "field": fmt.Sprintf("RunnerConfig.Commands[%d]", index),
+                    },
+                    ErrNilRunnerCommand,
+                ),
+            )
         }
 
         if _, alreadyRegistered := lookup[command.Name()]; true == alreadyRegistered {
@@ -150,6 +161,10 @@ func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *Runner
                     ErrUnsupportedRunnerEntry,
                 ),
             )
+        }
+
+        if shellScriptErr := refuseShellScriptArguments(scheduled.CommandName, &scheduled.Config); nil != shellScriptErr {
+            exception.Panic(exception.FromError(shellScriptErr))
         }
 
         if 0 < len(scheduled.Config.Command) {
@@ -240,16 +255,17 @@ func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *Runner
         schedule := scheduled.Config.Schedule.Expression()
 
         entries = append(entries, &scheduledRunEntry{
-            commandName:     scheduled.CommandName,
-            command:         command,
-            arguments:       scheduled.Config.Arguments,
-            schedule:        schedule,
-            matcher:         matcher,
-            fixedTime:       matcher.fixedTime(),
-            timeout:         timeout,
-            shutdownTimeout: shutdownTimeout,
-            identityDigest:  entryIdentityDigest(scheduled.CommandName, schedule, scheduled.Config.Arguments),
-            tickDedup:       tickDedup,
+            commandName:       scheduled.CommandName,
+            command:           command,
+            arguments:         scheduled.Config.Arguments,
+            reportedArguments: reportedArgumentsOf(scheduled.Config.Arguments, config.ArgumentsUnredacted),
+            schedule:          schedule,
+            matcher:           matcher,
+            fixedTime:         matcher.fixedTime(),
+            timeout:           timeout,
+            shutdownTimeout:   shutdownTimeout,
+            identityDigest:    entryIdentityDigest(scheduled.CommandName, schedule, scheduled.Config.Arguments),
+            tickDedup:         tickDedup,
         })
     }
 
@@ -420,7 +436,7 @@ func (instance *RunnerCommand) declareSchedule(runtimeInstance containercontract
         scheduled = append(scheduled, map[string]any{
             "command":       entry.commandName,
             "schedule":      entry.schedule,
-            "arguments":     entry.arguments,
+            "arguments":     entry.reportedArguments,
             "tickDedup":     tickDedup,
             "tickDedupHold": entry.tickDedup.hold.String(),
         })
@@ -443,11 +459,27 @@ func (instance *RunnerCommand) renderRunReport(
     report dueReport,
     runErr error,
 ) error {
+    writeErr := instance.writeRunReport(commandContext, options, startedAt, report, runErr)
+    if nil != runErr {
+        return runErr
+    }
+
+    return writeErr
+}
+
+/* writeRunReport answers only the write's own failure, so the loop, whose runs are journalled one by one, can tell a report it could not write */
+func (instance *RunnerCommand) writeRunReport(
+    commandContext *clicontract.CommandContext,
+    options output.Options,
+    startedAt time.Time,
+    report dueReport,
+    runErr error,
+) error {
     instance.writeMutex.Lock()
     defer instance.writeMutex.Unlock()
 
     if false == output.IsJsonFormat(options.Format) {
-        _, _ = fmt.Fprintf(
+        _, writeErr := fmt.Fprintf(
             commandContext.Writer,
             "%s  dispatched %d of %d configured entries%s%s\n",
             report.At.Format(time.RFC3339),
@@ -457,7 +489,7 @@ func (instance *RunnerCommand) renderRunReport(
             failedSuffixOf(report),
         )
 
-        return runErr
+        return writeErr
     }
 
     meta := output.NewMeta(instance.Name(), output.MetaConfig{Options: options, StartedAt: startedAt, Duration: time.Since(startedAt)})
@@ -487,12 +519,7 @@ func (instance *RunnerCommand) renderRunReport(
         )
     }
 
-    renderErr := output.Render(commandContext.Writer, envelope, options)
-    if nil != runErr {
-        return runErr
-    }
-
-    return renderErr
+    return output.Render(commandContext.Writer, envelope, options)
 }
 
 /* failedCommandsOf answers the failed commands of a minute as a list on every row, empty rather than null when nothing failed */
@@ -545,6 +572,13 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
         case <-timer.C:
         }
 
+        /* a cancellation ready in the same instant as the timer may lose the select; dispatched, the minute would run cancelled and spend its tick on every replica */
+        if nil != runtimeInstance.Context().Err() {
+            instance.inFlight.Wait()
+
+            return nil
+        }
+
         now = instance.nowInZone(location)
 
         instance.sweepWonTicks(runtimeInstance, now)
@@ -570,7 +604,7 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
                 continue
             }
 
-            /* the wait runs on its own goroutine so arming the next minute never blocks on a running job, and it counts towards the in-flight wait so a shutdown does not cut the last minute's document off mid-line */
+            /* arming the next minute never blocks on a running job, and a shutdown waits for the last document */
             instance.inFlight.Add(1)
 
             go func(waitForMinute func() (dueReport, error), minuteStartedAt time.Time) {
@@ -583,7 +617,12 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
                     return
                 }
 
-                _ = instance.renderRunReport(reporting.commandContext, reporting.options, minuteStartedAt, report, runErr)
+                /* the minute's runs are journalled one by one; a report the writer refused is journalled so a closed stdout does not go unseen */
+                if writeErr := instance.writeRunReport(reporting.commandContext, reporting.options, minuteStartedAt, report, runErr); nil != writeErr {
+                    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
+                        logger.Warning("cron runner could not write a minute's report", exception.LogContext(writeErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"at": report.At.Format(time.RFC3339)}}))
+                    }
+                }
             }(wait, instance.nowInZone(location))
         }
     }
@@ -803,7 +842,7 @@ func newDueRun(entry *scheduledRunEntry, runId string, invokedAt time.Time, runE
     return dueRun{
         Command:              entry.commandName,
         Schedule:             entry.schedule,
-        Arguments:            argumentsOrEmpty(entry.arguments),
+        Arguments:            argumentsOrEmpty(entry.reportedArguments),
         RunId:                runId,
         DurationMilliseconds: time.Since(invokedAt).Milliseconds(),
         Failed:               nil != runErr && false == cancelled,
@@ -904,19 +943,19 @@ func reconcileWallClock(previousTarget time.Time, current time.Time, resetThresh
     }
 
     if difference > 1 {
-        evaluations := make([]minuteEvaluation, 0, difference+1)
-        evaluations = append(evaluations, minuteEvaluation{at: currentMinute, runWildcard: true})
+        /* the current minute is one evaluation of both classes, so every minute is one document: the skipped minutes catch the fixed-time entries up first, each under its own minute */
+        evaluations := make([]minuteEvaluation, 0, difference)
 
         for index := previousIndex + 1; index < currentIndex; index++ {
             evaluations = append(evaluations, minuteEvaluation{at: wallMinuteTime(index, current.Location()), runFixedTime: true})
         }
 
-        evaluations = append(evaluations, minuteEvaluation{at: currentMinute, runFixedTime: true})
+        evaluations = append(evaluations, minuteEvaluation{at: currentMinute, runFixedTime: true, runWildcard: true})
 
         return evaluations, currentMinute, ""
     }
 
-    /* the wall clock stepped back less than the threshold (or repeats the anchor minute itself), so the just-woken minute repeats a span that already ran: wildcard entries follow the wall clock, fixed-time entries stay suppressed behind the unchanged anchor. */
+    /* a small step back repeats a span that already ran: wildcard entries follow the clock, fixed-time ones stay suppressed */
     evaluations := []minuteEvaluation{{at: currentMinute, runWildcard: true}}
 
     return evaluations, previousTarget, ""
@@ -1260,7 +1299,7 @@ func (instance *RunnerCommand) resolveAbandonedRun(
     default:
     }
 
-    /* the kill is logged naming the entry and the window it overran, since it is the one path that tears a scope down under running code and the remedy, a longer ShutdownTimeout or a command that watches its context, should be readable from the line */
+    /* the one path that tears a scope down under running code, so the line names the entry and its window */
     if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
         if abandonedAfterShutdown == cause {
             logger.Warning(

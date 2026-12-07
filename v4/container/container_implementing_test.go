@@ -100,7 +100,7 @@ func TestSortServiceReferences_AnswersAnEmptySliceForNoReferences(t *testing.T) 
 func TestTypesImplementing_OrdersSameSpelledTypesOfTwoPackagesStably(t *testing.T) {
     firstOrder := ""
 
-    for attempt := 0; attempt < 50; attempt++ {
+    for attempt := 0; attempt < 50; attempt = attempt + 1 {
         serviceContainer := NewContainer(ContainerConfig{})
 
         MustRegister[collisionalpha.Bus](serviceContainer, "bus.alpha", func(resolver containercontract.Resolver) (collisionalpha.Bus, error) {

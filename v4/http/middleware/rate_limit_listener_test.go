@@ -476,6 +476,10 @@ func (instance *rateLimitListenerTestPanickingLimiter) Reset(runtimeInstance con
     return nil
 }
 
+func (instance *rateLimitListenerTestPanickingLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+    return nil
+}
+
 func TestRegisterRateLimitRequestListener_ItsFailureEndsTheDispatch(t *testing.T) {
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{})
 

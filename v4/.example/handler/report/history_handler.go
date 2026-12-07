@@ -9,8 +9,8 @@ import (
     "github.com/precision-soft/melody/v4/.example/presenter"
     "github.com/precision-soft/melody/v4/.example/reporting"
     melodybag "github.com/precision-soft/melody/v4/bag"
-    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
@@ -49,28 +49,49 @@ func ApiHistoryHandler() melodyhttpcontract.Handler {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "the current reading is unavailable", currentErr), nil
         }
 
-        payload := make([]map[string]any, 0, len(readingList))
+        readings := make([]ReadingResponse, 0, len(readingList))
         for _, reading := range readingList {
-            payload = append(payload, map[string]any{
-                "taken_at":      reading.TakenAt.UTC().Format(time.RFC3339),
-                "headline":      reading.Headline,
-                "payload":       reading.Payload,
-                "product_count": reading.ProductCount,
-                "journal_count": reading.JournalCount,
+            readings = append(readings, ReadingResponse{
+                TakenAt:      reading.TakenAt.UTC().Format(time.RFC3339),
+                Headline:     reading.Headline,
+                Payload:      reading.Payload,
+                ProductCount: reading.ProductCount,
+                JournalCount: reading.JournalCount,
             })
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{
-            "current": map[string]any{
-                "taken_at":   current.RecordedAt.UTC().Format(time.RFC3339),
-                "headline":   current.Headline,
-                "payload":    current.Payload,
-                "from_cache": current.FromCache,
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, HistoryResponse{
+            Current: CurrentReadingResponse{
+                TakenAt:   current.RecordedAt.UTC().Format(time.RFC3339),
+                Headline:  current.Headline,
+                Payload:   current.Payload,
+                FromCache: current.FromCache,
             },
-            "readings": payload,
-            "limit":    limit,
+            Readings: readings,
+            Limit:    limit,
         }), nil
     }
+}
+
+type HistoryResponse struct {
+    Current  CurrentReadingResponse `json:"current"`
+    Readings []ReadingResponse      `json:"readings"`
+    Limit    int                    `json:"limit"`
+}
+
+type CurrentReadingResponse struct {
+    TakenAt   string `json:"taken_at"`
+    Headline  string `json:"headline"`
+    Payload   string `json:"payload"`
+    FromCache bool   `json:"from_cache"`
+}
+
+type ReadingResponse struct {
+    TakenAt      string `json:"taken_at"`
+    Headline     string `json:"headline"`
+    Payload      string `json:"payload"`
+    ProductCount int    `json:"product_count"`
+    JournalCount int    `json:"journal_count"`
 }
 
 /* historyLimitOf reads the caller's limit, capped by the report's page size and the door's own cap, and answers that cap when they gave none. It reads the first value with StringAt, so a repeated key at this door answers like a single one. */

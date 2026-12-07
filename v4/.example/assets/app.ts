@@ -210,58 +210,6 @@ const applyRoleVisibility = (): void => {
     });
 };
 
-const initAuthHeader = async (options?: { loginSelector?: string; logoutSelector?: string }): Promise<void> => {
-    requireJquery();
-
-    const settings = options ?? {};
-    const loginSelector = String(settings.loginSelector ?? "#loginButton").trim();
-    const logoutSelector = String(settings.logoutSelector ?? "#logoutButton").trim();
-
-    const loginNode = $(loginSelector);
-    const logoutNode = $(logoutSelector);
-
-    if (0 === loginNode.length || 0 === logoutNode.length) {
-        return;
-    }
-
-    const showLoggedOut = (): void => {
-        loginNode.removeClass("d-none");
-        logoutNode.addClass("d-none");
-    };
-
-    const showLoggedIn = (): void => {
-        loginNode.addClass("d-none");
-        logoutNode.removeClass("d-none");
-    };
-
-    try {
-        await getJson(route("example.routes"));
-        showLoggedIn();
-    } catch (err: any) {
-        showLoggedOut();
-    }
-
-    logoutNode.off("click").on("click", (event: any) => {
-        event.preventDefault();
-
-        submitLogout();
-    });
-};
-
-/* the sign-out is a door that serves POST alone, so the header button submits a form */
-const submitLogout = (): void => {
-    const form = document.createElement("form");
-    form.method = "post";
-    try {
-        form.action = route("example.logout");
-    } catch (err) {
-        form.action = "/logout/";
-    }
-
-    document.body.appendChild(form);
-    form.submit();
-};
-
 /* drawQrCode paints the text as a QR code on the canvas from the module matrix, so no markup is generated from the text; the quiet zone is the four modules the standard asks for */
 const drawQrCode = (canvas: HTMLCanvasElement, text: string, pixelSize?: number): void => {
     const code = qrcode(0, "M");
@@ -303,7 +251,6 @@ window.melodyExample.http = {getJson, postJson, putJson, deleteJson, requestJson
 window.melodyExample.ui = {setStatus, drawQrCode};
 window.melodyExample.routing = {route, resolveDataRoutes};
 window.melodyExample.viewer = {holdsRole: viewerHoldsRole, applyRoleVisibility};
-window.melodyExample.auth = {initAuthHeader};
 
 $(document).ready(() => {
     try {

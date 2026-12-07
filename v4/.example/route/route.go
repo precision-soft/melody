@@ -15,6 +15,21 @@ const (
     CsrfTokenName    = "example.csrf.token"
     CsrfTokenPattern = "/csrf/token/"
 
+    HealthName    = "example.health"
+    HealthPattern = "/health"
+
+    OpenApiName    = "example.openapi"
+    OpenApiPattern = "/openapi.json"
+
+    PlatformCheckName    = "example.platform.check"
+    PlatformCheckPattern = "/platform/check"
+
+    OutboxRelayName    = "example.outbox.relay"
+    OutboxRelayPattern = "/outbox/relay"
+
+    OutboxStatusName    = "example.outbox.status"
+    OutboxStatusPattern = "/outbox/status"
+
     RoutesName    = "example.routes"
     RoutesPattern = "/routes/"
 

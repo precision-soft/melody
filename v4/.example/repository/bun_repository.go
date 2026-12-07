@@ -163,7 +163,7 @@ func insertWithMintedIdentifier(runtimeInstance melodycontainercontract.Runtime,
         return fmt.Errorf("%w: %s", ErrIdentifierMintNeedsASecondConnection, lockName)
     }
 
-    /* the sequence is raised BEFORE the insert, on both paths, and commits on its own, inside a unit of work too: a raise after the insert could fail over a stored row, answering an error for an entity that exists and leaving the floor below it. Raised first, a failed insert or a rolled back unit costs one unused number, and GREATEST keeps the floor from going back. */
+    /* raised before the insert and committed alone, so a failed insert costs one number and never an error over a stored row */
     if false == mintsIdentifier {
         if recordErr := recordStoredIdentifier(ctx, database, sequence.prefix, sequence.identifier()); nil != recordErr {
             return recordErr
@@ -172,7 +172,7 @@ func insertWithMintedIdentifier(runtimeInstance melodycontainercontract.Runtime,
         return asIdAlreadyExists(insert(executor))
     }
 
-    /* the creates of this process queue here, holding no connection: waiting in GET_LOCK holds a pooled connection, so twenty waiters on a pool of ten would leave the holder none for its read and its insert */
+    /* waiting in GET_LOCK holds a pooled connection, so the creates queue here without one */
     gate := identifierMintGate(lockName)
     select {
     case gate <- struct{}{}:
@@ -352,4 +352,13 @@ func releaseIdentifierMintLock(connection *sql.Conn, lockName string) {
     }
 
     _ = connection.Close()
+}
+
+/* recordUpdateWhenChanged files an update's audit entry only when a column changed: a save that rewrote the same values leaves no empty entry in the trail */
+func recordUpdateWhenChanged(ctx context.Context, recorder *melodyaudit.Recorder, entity string, entityId string, before any, after any) error {
+    if 0 == len(melodyaudit.ChangeSet(before, after)) {
+        return nil
+    }
+
+    return recorder.RecordUpdate(ctx, entity, entityId, before, after)
 }

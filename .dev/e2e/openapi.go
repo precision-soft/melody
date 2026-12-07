@@ -27,7 +27,7 @@ type openApiPin struct {
 
 func openApiPinFor(target supervisedExample) openApiPin {
     if true == target.catalogueTranslated {
-        return openApiPin{path: "/categories/api/update/{id}", method: "put", operation: "example.categories.api.update", schema: "CategoryResponse", describedOperationCount: 7}
+        return openApiPin{path: "/categories/api/update/{id}", method: "put", operation: "example.categories.api.update", schema: "ApiResponse_category.CategoryResponse", describedOperationCount: 20}
     }
 
     return openApiPin{path: "/{_locale}/i18n/greeting", method: "get", operation: "example.i18n.greeting", schema: "GreetingResponse", describedOperationCount: 4}
@@ -69,7 +69,47 @@ func runOpenApiCheck(target supervisedExample) {
 
     if true == target.catalogueTranslated {
         assertOpenApiPictureUploadCarriesItsMultipartBody(document)
+        assertOpenApiDescribesTheEnvelopeRefusalsAndSecurity(document, openApiPinFor(target))
     }
+}
+
+/* the fourth major describes the envelope its doors answer, their refusals and the schemes a caller presents */
+func assertOpenApiDescribesTheEnvelopeRefusalsAndSecurity(document map[string]any, pin openApiPin) {
+    components, _ := document["components"].(map[string]any)
+    schemas, _ := components["schemas"].(map[string]any)
+    envelope, _ := schemas[pin.schema].(map[string]any)
+    properties, _ := envelope["properties"].(map[string]any)
+    for _, property := range []string{"success", "payload", "errors"} {
+        if nil == properties[property] {
+            fail("%s: %s describes no %q, so it is not the envelope the doors answer (%v)", openApiLabel, pin.schema, property, properties)
+        }
+    }
+    pass("the %s component is the {success,payload,errors} envelope the doors answer", pin.schema)
+
+    securitySchemes, _ := components["securitySchemes"].(map[string]any)
+    csrf, _ := securitySchemes["csrf"].(map[string]any)
+    if 5 != len(securitySchemes) || "X-CSRF-Token" != csrf["name"] {
+        fail("%s: the document describes the security schemes %v, wanted session, csrf, jwt, deviceToken and internalSignature", openApiLabel, openApiSortedKeys(securitySchemes))
+    }
+
+    paths, _ := document["paths"].(map[string]any)
+    pathItem, _ := paths[pin.path].(map[string]any)
+    operation, _ := pathItem[pin.method].(map[string]any)
+    responses, _ := operation["responses"].(map[string]any)
+    security, _ := operation["security"].([]any)
+    for _, status := range []string{"400", "401", "403", "404"} {
+        if nil == responses[status] {
+            fail("%s: %s %s describes no %s refusal (%v)", openApiLabel, pin.method, pin.path, status, openApiSortedKeys(responses))
+        }
+    }
+    requirement := map[string]any{}
+    if 1 == len(security) {
+        requirement, _ = security[0].(map[string]any)
+    }
+    if 2 != len(requirement) || nil == requirement["session"] || nil == requirement["csrf"] {
+        fail("%s: %s %s does not require the session with the csrf token, the one requirement it names being %v", openApiLabel, pin.method, pin.path, operation["security"])
+    }
+    pass("%s %s describes its 4xx refusals and requires the session with the csrf token; %d security schemes published", pin.method, pin.path, len(securitySchemes))
 }
 
 /* the fourth major's picture upload takes a multipart part, which its descriptor publishes since no type derives it */

@@ -23,7 +23,7 @@ type migrationUnlocker interface {
 
 /* unlockMigrations reports a failed release both printed and returned, since a surviving lock row refuses every later migration and a command exiting 0 over it misleads the deploy script. The wrap names that the lock row stays held, its table and the unlock command that clears it; the bun error stays the cause, so errors.Is still reaches it. */
 func unlockMigrations(ctx context.Context, unlocker migrationUnlocker, outputInstance *commandOutput, locksTable string, unlockCommand string, unlockTimeout time.Duration) error {
-    /* the unlock must not ride the command context: an interrupted migration cancels it, the delete never reaches the database and the lock row survives, refusing every later migration until someone runs the unlock command */
+    /* an interrupted migration cancels the command context, and an unlock on it would leave the lock row behind */
     unlockContext, cancelUnlock := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
     defer cancelUnlock()
 
@@ -51,8 +51,12 @@ type baseCommand struct {
     unlockTimeout time.Duration
 }
 
-/* newBaseCommand fills the config's left-out strings with their defaults and resolves UnlockTimeout once, so every command constructor takes CommandConfig{} as RegisterCommands does, and a value outside its rule panics where the command is built, naming the field. */
+/* newBaseCommand fills the config's left-out strings with their defaults and resolves UnlockTimeout once, so every command constructor takes CommandConfig{} as RegisterCommands does, and a value outside its rule panics where the command is built, naming the field; a nil migration set is refused at construction, as RegisterCommands does, rather than at the command's invocation. */
 func newBaseCommand(migrations *migrate.Migrations, config CommandConfig) baseCommand {
+    if nil == migrations {
+        exception.Panic(exception.NewError("bunorm migrate: migrations are nil at the command's construction", map[string]any{"argument": "migrations"}, nil))
+    }
+
     if "" == config.ManagerFlagName {
         config.ManagerFlagName = DefaultManagerFlagName
     }
@@ -194,7 +198,7 @@ func (instance *baseCommand) resolveDatabase(
         definitionName = registry.DefaultProviderDefinitionName()
     }
 
-    /* the migration commands run on the provider's migration connection, opened under the run's runtime so a cancelled run refuses before the dial: the request pool carries driver deadlines sized for requests, and a DDL statement that legitimately runs past them is cut mid-statement */
+    /* the request pool's driver deadlines would cut a long DDL statement mid-statement */
     database, migrationDatabaseErr := registry.MigrationDatabase(runtimeInstance, definitionName)
     if nil != migrationDatabaseErr {
         return nil, "", noRelease, migrationDatabaseErr
@@ -207,7 +211,7 @@ func (instance *baseCommand) resolveDatabase(
 
     label = label + " (dedicated migration connection)"
 
-    /* the release ends only the run's hold: the registry closes the migration connection with its last hold, and closes nothing for one it shares with the name's pool, which belongs to the application for as long as the registry does */
+    /* a migration connection shared with the name's pool belongs to the application and is not closed here */
     release := func() {
         if closeErr := registry.CloseMigrationDatabase(definitionName); nil != closeErr {
             outputInstance.printWarning("the dedicated migration connection did not close cleanly: " + closeErr.Error())

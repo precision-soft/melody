@@ -330,7 +330,6 @@ func TestTotpSecondFactor_AnonymousPrimaryPassesThrough(t *testing.T) {
     }
 }
 
-/* decades from the real clock, so the code authenticates only on the injected clock */
 func TestTotpSecondFactor_VerifiesOnTheInjectedClock(t *testing.T) {
     secret, secretErr := totp.GenerateSecret()
     if nil != secretErr {
@@ -475,10 +474,21 @@ func TestTotpSecondFactor_MarksItsThreeStoreFailures(t *testing.T) {
     }
 }
 
-func TestTotpSecondFactor_ASecretThatCannotBeReadIsNoOutage(t *testing.T) {
-    token, err := totpAuthenticator("not base32!", true, nil).Authenticate(withItsRuntime(totpRequest("123456")))
-    if nil != token || nil == err || true == exception.IsInfrastructureFailure(err) {
-        t.Fatalf("expected an unmarked refusal for an unreadable secret, got %v, %v", token, err)
+func TestTotpSecondFactor_ASecretThatCannotBeReadIsAnOutageThatSpendsNoAttempt(t *testing.T) {
+    for name, secret := range map[string]string{"not base32": "not base32!", "too short": "JBSWY3DP"} {
+        t.Run(name, func(t *testing.T) {
+            store := newRecordingFailedAttemptStore()
+            authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{secret: secret, enrolled: true}, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+
+            token, err := authenticator.Authenticate(withItsRuntime(totpRequest("123456")))
+            if nil != token || nil == err || false == exception.IsInfrastructureFailure(err) {
+                t.Fatalf("expected an infrastructure failure for an unreadable secret, got %v, %v", token, err)
+            }
+
+            if 0 != len(store.increments) {
+                t.Fatalf("expected no attempt counted, got %v", store.increments)
+            }
+        })
     }
 }
 

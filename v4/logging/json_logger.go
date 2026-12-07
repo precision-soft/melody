@@ -52,6 +52,9 @@ var jsonLoggerContextNormalizationDepthRule = bound.Rule[int]{
     Maximum: normalizeJsonContextMaxDepth,
 }
 
+/* ErrJsonLoggerCloseWaitExpired is the refusal CloseWithContext answers when its context ends while a write still holds the journal; the writer is left open. */
+var ErrJsonLoggerCloseWaitExpired = errors.New("the json logger close ran out of its context while a write held the journal")
+
 /* NewJsonLogger writes one json record per line to output, which is required, refusing a config field outside its rule by name. */
 func NewJsonLogger(output io.Writer, config JsonLoggerConfig) loggingcontract.Logger {
     return newJsonLogger(output, config)
@@ -107,6 +110,7 @@ func newJsonLogger(output io.Writer, config JsonLoggerConfig) *jsonLogger {
     copiedLabels := copyLevelLabels(config.Labels)
 
     return &jsonLogger{
+        writeSlot:          make(chan struct{}, 1),
         output:             output,
         minLevel:           minLevel,
         levelLabels:        copiedLabels,
@@ -144,7 +148,8 @@ func (instance *jsonLogger) encodedLevelLabel(level loggingcontract.Level, label
 }
 
 type jsonLogger struct {
-    writeMutex  sync.Mutex
+    /* a one-slot channel is the write lock, so CloseWithContext can wait for it under its context */
+    writeSlot   chan struct{}
     output      io.Writer
     minLevel    loggingcontract.Level
     levelLabels loggingcontract.LevelLabels
@@ -154,7 +159,7 @@ type jsonLogger struct {
     clock                     clockcontract.Clock
     causeChainDepth           int
     contextNormalizationDepth int
-    /* closed is atomic so Closed answers without the write lock, which a Write into a stalled pipe could hold while the exit handler asks; the flag is still written under writeMutex */
+    /* closed is atomic so Closed answers without the write lock, which a Write into a stalled pipe could hold while the exit handler asks; the flag is still written holding writeSlot */
     closed           atomic.Bool
     writeFailureOnce sync.Once
 }
@@ -175,7 +180,7 @@ func (instance *jsonLogger) Log(level loggingcontract.Level, message string, con
 
     label := instance.levelLabels.LabelFor(level)
 
-    /* the normalization and the encoding stay outside the lock: they run the caller's MarshalJSON, String or Error, which is unbounded and may log through this very logger, so under the lock it would deadlock the journal */
+    /* the caller's marshallers may log through this logger, so they run outside the lock */
     normalizedContext := normalizeJsonContext(context, instance.contextNormalizationDepth)
     encodedContext, contextMarshalErr := marshalJsonContextContained(normalizedContext)
 
@@ -185,15 +190,17 @@ func (instance *jsonLogger) Log(level loggingcontract.Level, message string, con
     if nil != contextMarshalErr {
         renderedContext = renderJsonContextByKey(normalizedContext)
     } else {
-        encodedMessage, _ = json.Marshal(message)
+        encodedMessage, _ = json.Marshal(internal.RedactUrlUserInfoInText(message))
         encodedLabel = instance.encodedLevelLabel(level, label)
     }
 
-    /* the stamp is taken under the write lock, so the stamps are in write order, and in UTC at fixed width, so their text order is their time order. Only already-encoded values are assembled under the lock, so it is held for bounded work. */
+    /* stamped under the lock in UTC at fixed width, so text order is write order */
     writeErr := func() (writeErr error) {
-        instance.writeMutex.Lock()
+        instance.writeSlot <- struct{}{}
         /* deferred, so a writer that panics leaves the lock free for every later record and for CloseWithContext */
-        defer instance.writeMutex.Unlock()
+        defer func() {
+            <-instance.writeSlot
+        }()
 
         if true == instance.closed.Load() {
             return nil
@@ -215,9 +222,9 @@ func (instance *jsonLogger) Log(level loggingcontract.Level, message string, con
             encoded = append(encoded, encodedContext...)
             encoded = append(encoded, '}')
         } else {
-            /* the fallback keeps the context as text, so one unmarshalable value does not cost every other key of a record describing a failure; every fallback value is a string, so the second marshal cannot fail */
+            /* one unmarshalable value must not cost the other keys of a failure record */
             fallback := map[string]any{
-                "message":      message,
+                "message":      internal.RedactUrlUserInfoInText(message),
                 "level":        label,
                 "time":         instant.Format(jsonLogTimestampLayout),
                 "marshalError": contextMarshalErr.Error(),
@@ -280,10 +287,26 @@ func (instance *jsonLogger) Emergency(message string, context loggingcontract.Co
     instance.Log(loggingcontract.LevelEmergency, message, context)
 }
 
-/* CloseWithContext takes the lock the writes take, since a goroutine outliving the teardown can still be inside Write; a writer carrying CloseWithContext is closed through it under the context, any other through Close. The process console, recognized by identity as os.Stdout or os.Stderr, is left open, and the flag is set only where the writer was really closed. */
+/* CloseWithContext takes the lock the writes take, since a goroutine outliving the teardown can still be inside Write, and waits for it at most as long as the context, answering ErrJsonLoggerCloseWaitExpired over a write still stalled; a writer carrying CloseWithContext is closed through it under the context, any other through Close. The process console, recognized by identity as os.Stdout or os.Stderr, is left open, and the flag is set only where the writer was really closed. */
 func (instance *jsonLogger) CloseWithContext(closeContext context.Context) error {
-    instance.writeMutex.Lock()
-    defer instance.writeMutex.Unlock()
+    if true == exception.IsNil(closeContext) {
+        closeContext = context.Background()
+    }
+
+    select {
+    case instance.writeSlot <- struct{}{}:
+
+    default:
+        select {
+        case instance.writeSlot <- struct{}{}:
+
+        case <-closeContext.Done():
+            return exception.NewError(ErrJsonLoggerCloseWaitExpired.Error(), nil, errors.Join(ErrJsonLoggerCloseWaitExpired, closeContext.Err()))
+        }
+    }
+    defer func() {
+        <-instance.writeSlot
+    }()
 
     if true == instance.closed.Load() {
         return nil
@@ -298,10 +321,6 @@ func (instance *jsonLogger) CloseWithContext(closeContext context.Context) error
         CloseWithContext(closeContext context.Context) error
     }); true == isContextCloser && false == exception.IsNil(contextCloser) {
         instance.closed.Store(true)
-
-        if true == exception.IsNil(closeContext) {
-            return contextCloser.CloseWithContext(context.Background())
-        }
 
         return contextCloser.CloseWithContext(closeContext)
     }
@@ -488,11 +507,19 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
         return nil
     }
 
+    switch textValue := value.(type) {
+    case string:
+        return internal.RedactUrlUserInfoInText(textValue)
+
+    case []string:
+        return redactedTextList(textValue)
+    }
+
     if 0 >= remainingDepth {
         /* the floor bounds the descent, not the conversion: an error at the floor still renders as its message */
         if err, ok := value.(error); true == ok && false == exception.IsNil(err) {
             if _, isMarshaler := value.(json.Marshaler); false == isMarshaler {
-                return recoveredErrorMessage(err)
+                return internal.RedactUrlUserInfoInText(recoveredErrorMessage(err))
             }
         }
 
@@ -514,7 +541,7 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
             return value
         }
 
-        return recoveredErrorMessage(err)
+        return internal.RedactUrlUserInfoInText(recoveredErrorMessage(err))
     }
 
     container := plainJsonContextContainer(value)
@@ -535,6 +562,30 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
     }
 
     return value
+}
+
+/* redactedTextList answers the list with every entry's url user information redacted, a copy only when an entry changed, so a cause chain is written as its links are */
+func redactedTextList(textList []string) []string {
+    var redactedList []string
+    for index, text := range textList {
+        redacted := internal.RedactUrlUserInfoInText(text)
+        if nil == redactedList && redacted == text {
+            continue
+        }
+
+        if nil == redactedList {
+            redactedList = make([]string, len(textList))
+            copy(redactedList, textList[:index])
+        }
+
+        redactedList[index] = redacted
+    }
+
+    if nil == redactedList {
+        return textList
+    }
+
+    return redactedList
 }
 
 /* marshalJsonContextContained encodes the context under a recover: the encoder re-raises a panic from the caller's own marshalers, and a record is written from the recovery defers, where a second panic would pass the one being reported. A panicking value falls back to the text rendering. */

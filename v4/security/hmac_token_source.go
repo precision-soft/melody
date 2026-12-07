@@ -89,6 +89,7 @@ func NewHmacTokenSource(secrets HmacSecretProvider, applications HmacApplication
     var nonceGuard securitycontract.NonceGuard = config.NonceGuard
     if nil == nonceGuard {
         nonceGuard = NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: clockInstance})
+        internal.RecordInMemoryHmacNonceGuardBuilt()
     }
 
     leeway, leewayErr := bound.Resolve(config.Leeway, hmacTokenSourceLeewayRule)

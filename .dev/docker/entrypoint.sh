@@ -26,7 +26,7 @@ done
 
 # write the files the tree does not commit because a generator produces them (.dev/generate.sh names them), before
 # any example is built, so a fresh checkout runs without a step of its own. Every container runs it, for the same
-# reason the icons are synced for all three majors: the end-to-end harness builds the examples out of the tree.
+# reason the icons are synced for all four majors: the end-to-end harness builds the examples out of the tree.
 bash "${WORKDIR}.dev/generate.sh" \
     && echo "[melody-dev] generated files written" \
     || echo "[melody-dev] generating the uncommitted files FAILED; the v3 and v4 examples do not compile without their generated wiring"

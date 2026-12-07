@@ -8,6 +8,7 @@ import (
     "testing"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    "github.com/precision-soft/melody/v4/.example/event"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
@@ -433,5 +434,20 @@ func TestApiUpdateHandlerHandsANamedAddressToTheDirectoryAndKeepsAnOmittedOne(t 
     statusCode, body = callDoor(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"}, `{"email":"moved@example.test"}`)
     if nethttp.StatusOK != statusCode || false == strings.Contains(body, `"email":"moved@example.test"`) || "moved@example.test" != userRepository.stored(t, "editor-1").Email {
         t.Fatalf("expected 200 answering the address it handed to the directory, got %d: %s", statusCode, body)
+    }
+}
+
+func TestApiUpdateHandlerAnswersASavedPasswordChangeWhoseTokensWereNotRevoked(t *testing.T) {
+    userRepository := newRecordingUserRepository(administrator("admin-1"), editor("editor-1"))
+    dispatcher := &failingEventDispatcher{eventName: event.EventUserUpdated, err: fmt.Errorf("%w: redis is down", security.ErrAccessTokensNotRevoked)}
+    runtimeInstance := adminRuntimeOverDispatcher(t, userRepository, &valueCache{values: map[string]any{}}, dispatcher, "admin-1", []string{entity.RoleAdmin})
+
+    statusCode, body := callDoor(t, runtimeInstance, ApiUpdateHandler(), nethttp.MethodPut, "/users/api/update/editor-1/", map[string]string{"id": "editor-1"}, `{"username":"editor-1","roles":["ROLE_USER"]}`)
+    if nethttp.StatusInternalServerError != statusCode || false == strings.Contains(body, security.AccessTokensNotRevokedMessage) {
+        t.Fatalf("expected 500 naming the saved change and the tokens not revoked, got %d: %s", statusCode, body)
+    }
+
+    if roles := userRepository.storedRoles(t, "editor-1"); 1 != len(roles) || entity.RoleUser != roles[0] {
+        t.Fatalf("expected the demotion saved, got %v", roles)
     }
 }

@@ -140,6 +140,8 @@ type gatedConn struct {
     heldReplies atomic.Bool
     releaseOnce sync.Once
     released    chan struct{}
+
+    pastDeadlineArmed func()
 }
 
 func newGatedConn(conn net.Conn) *gatedConn {
@@ -236,7 +238,24 @@ func (instance *gatedConn) recordDeadline(t time.Time) {
 func (instance *gatedConn) SetDeadline(t time.Time) error {
     instance.recordDeadline(t)
 
-    return instance.Conn.SetDeadline(t)
+    deadlineErr := instance.Conn.SetDeadline(t)
+
+    instance.mutex.Lock()
+    pastDeadlineArmed := instance.pastDeadlineArmed
+    instance.mutex.Unlock()
+
+    if nil != pastDeadlineArmed && false == t.IsZero() && false == time.Now().Before(t) {
+        pastDeadlineArmed()
+    }
+
+    return deadlineErr
+}
+
+/* OnPastDeadlineArmed runs the callback inside SetDeadline once a deadline already behind it is armed, before the caller goes on, so a test orders what the caller does next against what the expired deadline triggers elsewhere. */
+func (instance *gatedConn) OnPastDeadlineArmed(callback func()) {
+    instance.mutex.Lock()
+    instance.pastDeadlineArmed = callback
+    instance.mutex.Unlock()
 }
 
 func (instance *gatedConn) SetWriteDeadline(t time.Time) error {

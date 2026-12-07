@@ -1,66 +1,8 @@
-# Melody MySQL lock integration (v4)
+# Bun ORM MySQL provider (v4)
 
-A MySQL-backed implementation of the Melody core [`lock`](https://github.com/precision-soft/melody) contract, built on MySQL advisory locks (`GET_LOCK` / `RELEASE_LOCK`). It is a drop-in `lock/contract.Locker` for applications that already run a MySQL database through [`bunorm`](../../v4) and want a distributed named lock without standing up Redis.
+MySQL provider for the Melody v4 [`bunorm`](../../v4) integration: it implements [`bunorm.Provider`](../../v4/provider.go) and produces a Bun database handle configured with the MySQL dialect. The module also carries a MySQL-backed implementation of the Melody core [`lock`](https://github.com/precision-soft/melody) contract, built on MySQL advisory locks (`GET_LOCK` / `RELEASE_LOCK`): a drop-in `lock/contract.Locker` for applications that already run a MySQL database through `bunorm` and want a distributed named lock without standing up Redis, described under [Distributed lock](#distributed-lock).
 
 Import path: `github.com/precision-soft/melody/integrations/bunorm/mysql/v4`
-
-## Usage
-
-```go
-import (
-    "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
-    "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/lock"
-    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
-)
-
-locker := mysql.NewLocker(database, mysql.LockerConfig{}) // database is a *bun.DB
-
-namedLock, _ := locker.CreateLock("import:catalog", lockcontract.CreateLockOptions{Ttl: bound.UnlimitedDuration()})
-
-acquired, err := namedLock.Acquire(runtime)
-if err != nil {
-    // connection or query error
-}
-if !acquired {
-    // another holder owns the lock — do not proceed
-    return
-}
-defer namedLock.Release(runtime)
-```
-
-`NewLocker(database, config)` takes the `*bun.DB` handle and a [`LockerConfig`](./lock.go), and implements `lock/contract.Locker`; `CreateLock(name, CreateLockOptions)` returns a `lock/contract.Lock` and a nil error for any ttl. A nil database and a `ReleaseTimeout` outside its rule panic, the latter naming the field.
-
-### Plug-and-play registration
-
-The module registers the locker under the core `lock.ServiceLocker` service name, so handlers resolve it with `lock.LockerMustFromResolver`. `ModuleConfig.Locker` is the locker's configuration: nil registers none, a pointer registers it, and one handed with neither `Database` nor `DatabaseFactory`, or with both, is refused at boot naming the field. `Database` is a pool built before the module registers; `DatabaseFactory` is resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens, which the container does not close. A lock's `Acquire` refuses a nil runtime naming `Lock.Acquire`:
-
-```go
-app.RegisterModule(mysql.NewModule(mysql.ModuleConfig{Database: database, Locker: &mysql.LockerConfig{}}))
-```
-
-```go
-app.RegisterModule(mysql.NewModule(mysql.ModuleConfig{
-    DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
-        return registry.Database(runtimeInstance, "primary")
-    },
-    Locker: &mysql.LockerConfig{},
-}))
-```
-
-The configuration is resolved at the registration, so a refused `ReleaseTimeout` panics at the wiring, not at the first lock.
-
-## Semantics
-
-- **Try-acquire only.** `Acquire` issues `SELECT GET_LOCK(?, 0)` — a non-blocking attempt that returns immediately, consistent with the in-memory and Redis backends. A failed acquisition returns `(false, nil)`, not an error.
-- **Names carry a namespace.** A user-level lock is server-wide, so every name is asked for as `<namespace>:<name>`, folded within MySQL's 64 characters: [`LockerConfig.Namespace`](./lock.go), left empty the schema the lock's connection is on, read at its first acquire. Two applications on one server, each on its own schema, do not exclude each other under one name; lockers that must exclude each other across schemas declare the same `Namespace`. A third-major process asks for the bare name, so it and a fourth-major one do not exclude each other during a rolling upgrade.
-- **Names fold by case.** MySQL compares user-level lock names without case, so two names that differ only by letter case are one lock on this backend and two on the pgsql and rueidis ones; name locks in one case.
-- **Session-pinned.** Each held lock owns a dedicated `*sql.Conn` that is pinned for the lifetime of the lock. MySQL advisory locks are scoped to the connection that took them, so `Release` (`DO RELEASE_LOCK(?)`) and the ownership check run on that same connection, which is then closed and returned to the pool.
-- **Reentrant within a `Lock`.** Calling `Acquire` again on a lock that is already held re-verifies ownership first — it issues `SELECT IS_USED_LOCK(?) = CONNECTION_ID()` on the pinned connection (on a fresh, bounded context, so a cancelled request context cannot look like a lost lock) and returns `(true, nil)` when it still holds the lock. If the session answers that it no longer holds the lock, or the pinned connection is dead — MySQL released the lock together with the session — the pinned connection is dropped and a fresh one re-acquires, instead of falsely reporting the lost lock as still held. A probe that fails on a session still alive is read as still held: a `GET_LOCK` lives exactly as long as its session, so releasing on a stalled answer would admit a second holder into the exclusive section.
-- **No TTL.** MySQL advisory locks are connection-lifetime: they do not auto-expire. The `CreateLockOptions.Ttl` passed to `CreateLock` is a limit the locker ignores, every state of it admitted, as are the `RefreshOptions` of its `Refresh`, and is **not** honored as an expiry; `bound.UnlimitedDuration()` is the honest spelling — the lock is released by `Release` or when its connection drops (e.g. the process dies). For TTL-based auto-expiry, use the Redis backend in [`integrations/rueidis/v4`](../../../rueidis). A session lock is not a shared lease: the locker does not answer `lockcontract.SharedLeaseLocker`, and the cron tick dedup warns over it.
-- **`Refresh` verifies ownership.** Because there is nothing to extend, `Refresh` instead confirms the lock is still held on its connection via `SELECT IS_USED_LOCK(?) = CONNECTION_ID()` and returns a "lock is no longer held" error if the lease was lost — matching the lost-lock signal of the in-memory and Redis backends.
-
-See the core [`LOCK.md`](../../../../v4/.documentation/package/LOCK.md) package documentation for the contract and backend comparison.
 
 ## Provider
 
@@ -135,14 +77,15 @@ Two `ProviderConfig` fields shape it:
 - `TlsConfig` hands the connector an explicit `*tls.Config` — a pinned server certificate, a client certificate — replacing the default; set beside `Insecure: true`, `NewProvider` refuses both.
 
 ```go
+/* plaintext, for a trusted network or a server without TLS */
 provider := mysql.NewProvider(mysql.ProviderConfig{
-    Insecure: true, // plaintext, for a trusted network or a server without TLS
+    Insecure: true,
 })
 ```
 
 ### Where bun's own diagnostics go
 
-Bun reports the developer's declaration mistakes — an unknown struct tag option, an unknown `on_update` or `on_delete` rule on a relation, a query carrying arguments and no placeholders — through a package-level logger of its own. Opening a connection through this provider routes that logger into the application's journal, once per process, so those arrive as `warning` records under the message `bun diagnostic` with the line in the context. Without it they are written to standard error as unstructured text, which a deployment whose journal is a JSON file never sees. The pgsql provider does the same. Bun's logger is one variable for the whole process, so it is set exactly once — but what is set is a forwarder onto a destination every routing REPLACES, so the latest routing wins: a process that builds, closes and rebuilds its application has each lifecycle take the channel back, and a registry's `SetLogger` moves it together with the journal it reports through. A `nil` logger routes
+Bun reports the developer's declaration mistakes — an unknown struct tag option, an unknown `on_update` or `on_delete` rule on a relation, a query carrying arguments and no placeholders — through a package-level logger of its own. Opening a connection through this provider routes that logger into the application's journal, once per process, so those arrive as `warning` records under the message `bun diagnostic` with the line in the context. Without it they are written to standard error as unstructured text, which a deployment whose journal is a JSON file never sees. The pgsql provider does the same. Bun's logger is one variable for the whole process, so it is set exactly once — but what is set is a forwarder onto a destination every routing REPLACES, so the latest routing wins: a process that builds, closes and rebuilds its application has each lifecycle take the channel back, and a registry's `CloseWithContext` hands back the routing it left live; `bunorm.RouteDiagnostics` routes the channel by hand. A `nil` logger routes
 nothing rather than installing a silent destination, and neither does an open refused under an already-cancelled context, so an open handed no journal leaves the channel where the last routing put it — or on standard error, where bun writes when nobody routed at all.
 
 One line does **not** travel that way. When the mysql dialect cannot read the server version it writes
@@ -158,3 +101,64 @@ log.SetOutput(logging.NewStandardErrorLogger(logger, "standard logger").Writer()
 ```
 
 In practice the line is harmless: bun writes it only after the boot ping has succeeded, the open then returns the database without an error, and no melody record is written for it.
+
+## Distributed lock
+
+```go
+import (
+    "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
+    "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/lock"
+    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+)
+
+/* database is a *bun.DB */
+locker := mysql.NewLocker(database, mysql.LockerConfig{})
+
+namedLock, _ := locker.CreateLock("import:catalog", lockcontract.CreateLockOptions{Ttl: bound.UnlimitedDuration()})
+
+acquired, acquireErr := namedLock.Acquire(runtime)
+if nil != acquireErr {
+    /* a connection or query error */
+    return acquireErr
+}
+
+if false == acquired {
+    /* another holder owns the lock: do not proceed */
+    return nil
+}
+defer namedLock.Release(runtime)
+```
+
+`NewLocker(database, config)` takes the `*bun.DB` handle and a [`LockerConfig`](./lock.go), and implements `lock/contract.Locker`; `CreateLock(name, CreateLockOptions)` returns a `lock/contract.Lock` and a nil error for any ttl. A nil database and a `ReleaseTimeout` outside its rule panic, the latter naming the field.
+
+### Plug-and-play registration
+
+The module registers the locker under the core `lock.ServiceLocker` service name, so handlers resolve it with `lock.LockerMustFromResolver`. `ModuleConfig.Locker` is the locker's configuration: nil registers none, a pointer registers it, and one handed with neither `Database` nor `DatabaseFactory`, or with both, is refused at boot naming the field. `Database` is a pool built before the module registers; `DatabaseFactory` is resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm `ManagerRegistry` opens, which the container does not close. A lock's `Acquire` refuses a nil runtime naming `Lock.Acquire`:
+
+```go
+app.RegisterModule(mysql.NewModule(mysql.ModuleConfig{Database: database, Locker: &mysql.LockerConfig{}}))
+```
+
+```go
+app.RegisterModule(mysql.NewModule(mysql.ModuleConfig{
+    DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        return registry.Database(runtimeInstance, "primary")
+    },
+    Locker: &mysql.LockerConfig{},
+}))
+```
+
+The configuration is resolved at the registration, so a refused `ReleaseTimeout` panics at the wiring, not at the first lock.
+
+### Semantics
+
+- **Try-acquire only.** `Acquire` issues `SELECT GET_LOCK(?, 0)` — a non-blocking attempt that returns immediately, consistent with the in-memory and Redis backends. A failed acquisition returns `(false, nil)`, not an error.
+- **Names carry a namespace.** A user-level lock is server-wide, so every name is asked for as `<namespace>:<name>`, folded within MySQL's 64 characters: [`LockerConfig.Namespace`](./lock.go), left empty the schema the lock's connection is on, read at its first acquire. Two applications on one server, each on its own schema, do not exclude each other under one name; lockers that must exclude each other across schemas declare the same `Namespace`. A third-major process asks for the bare name, so it and a fourth-major one do not exclude each other during a rolling upgrade.
+- **Names fold by case.** MySQL compares user-level lock names without case, so two names that differ only by letter case are one lock on this backend and two on the pgsql and rueidis ones; name locks in one case.
+- **Session-pinned.** Each held lock owns a dedicated `*sql.Conn` that is pinned for the lifetime of the lock. MySQL advisory locks are scoped to the connection that took them, so `Release` (`DO RELEASE_LOCK(?)`) and the ownership check run on that same connection, which is then closed and returned to the pool.
+- **Reentrant within a `Lock`.** Calling `Acquire` again on a lock that is already held re-verifies ownership first — it issues `SELECT IS_USED_LOCK(?) = CONNECTION_ID()` on the pinned connection (on a fresh, bounded context, so a cancelled request context cannot look like a lost lock) and returns `(true, nil)` when it still holds the lock. If the session answers that it no longer holds the lock, or the pinned connection is dead — MySQL released the lock together with the session — the pinned connection is dropped and a fresh one re-acquires, instead of falsely reporting the lost lock as still held. A probe that fails on a session still alive is read as still held: a `GET_LOCK` lives exactly as long as its session, so releasing on a stalled answer would admit a second holder into the exclusive section.
+- **No TTL.** MySQL advisory locks are connection-lifetime: they do not auto-expire. The `CreateLockOptions.Ttl` passed to `CreateLock` is a limit the locker ignores, every state of it admitted, as are the `RefreshOptions` of its `Refresh`, and is **not** honored as an expiry; `bound.UnlimitedDuration()` is the honest spelling — the lock is released by `Release` or when its connection drops (e.g. the process dies). For TTL-based auto-expiry, use the Redis backend in [`integrations/rueidis/v4`](../../../rueidis/v4). A session lock is not a shared lease: the locker does not answer `lockcontract.SharedLeaseLocker`, and the cron tick dedup warns over it.
+- **`Refresh` verifies ownership.** Because there is nothing to extend, `Refresh` instead confirms the lock is still held on its connection via `SELECT IS_USED_LOCK(?) = CONNECTION_ID()` and returns a "lock is no longer held" error if the lease was lost — matching the lost-lock signal of the in-memory and Redis backends.
+
+See the core [`LOCK.md`](../../../../v4/.documentation/package/LOCK.md) package documentation for the contract and backend comparison.

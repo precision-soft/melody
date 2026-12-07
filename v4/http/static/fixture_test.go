@@ -1,12 +1,23 @@
 package static
 
 import (
+    "bytes"
+    "compress/gzip"
     "errors"
+    "io"
     "io/fs"
+    nethttp "net/http"
+    "net/http/httptest"
+    "os"
+    "path/filepath"
     "testing"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
+    httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 /* a server that does not cache takes no max age, as Config refuses one beside CacheDisabled */
@@ -68,4 +79,112 @@ func assertRefusedNamingField(t *testing.T, config Config, expectedMessage strin
     }()
 
     NewFileServer(config)
+}
+
+/* newFilesystemTestServer serves the files, by relative path, from a fresh directory in the filesystem mode */
+func newFilesystemTestServer(t *testing.T, files map[string][]byte, configure func(config *Config)) (*FileServer, string) {
+    t.Helper()
+
+    directory := t.TempDir()
+    for name, content := range files {
+        filePath := filepath.Join(directory, filepath.FromSlash(name))
+        if mkdirErr := os.MkdirAll(filepath.Dir(filePath), 0o755); nil != mkdirErr {
+            t.Fatalf("mkdir: %v", mkdirErr)
+        }
+
+        if writeErr := os.WriteFile(filePath, content, 0o644); nil != writeErr {
+            t.Fatalf("write: %v", writeErr)
+        }
+    }
+
+    config := Config{Mode: ModeFilesystem, PublicDirectory: directory}
+    if nil != configure {
+        configure(&config)
+    }
+
+    return NewFileServer(config), directory
+}
+
+/* serveReaderTest serves a request carrying the header pairs and reads the body whole, closing it */
+func serveReaderTest(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, nethttp.Header, []byte) {
+    t.Helper()
+
+    statusCode, headers, body, _ := serveReaderTestOpen(t, server, method, target, headerPairs...)
+    if nil == body {
+        return statusCode, headers, nil
+    }
+
+    defer func() {
+        _ = body.Close()
+    }()
+
+    content, readErr := io.ReadAll(body)
+    if nil != readErr {
+        t.Fatalf("read: %v", readErr)
+    }
+
+    return statusCode, headers, content
+}
+
+func serveReaderTestOpen(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, nethttp.Header, io.ReadCloser, bool) {
+    t.Helper()
+
+    statusCode, headers, body, served := server.ServeReader(newHeaderTestRequest(method, target, headerPairs...), ServeOptions{Logger: logging.NewNopLogger()})
+    if false == served {
+        t.Fatalf("expected %s %s served", method, target)
+    }
+
+    return statusCode, headers, body, served
+}
+
+func serveTest(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, nethttp.Header, []byte) {
+    t.Helper()
+
+    statusCode, headers, content, served := server.Serve(newHeaderTestRequest(method, target, headerPairs...), ServeOptions{Logger: logging.NewNopLogger()})
+    if false == served {
+        t.Fatalf("expected %s %s served", method, target)
+    }
+
+    return statusCode, headers, content
+}
+
+func newHeaderTestRequest(method string, target string, headerPairs ...string) httpcontract.Request {
+    request := httptest.NewRequest(method, "http://example.com"+target, nil)
+    for index := 0; index+1 < len(headerPairs); index = index + 2 {
+        request.Header.Add(headerPairs[index], headerPairs[index+1])
+    }
+
+    return testhelper.NewHttpTestRequestFromHttpRequest(request)
+}
+
+func gzipTestBytes(t *testing.T, content []byte) []byte {
+    t.Helper()
+
+    var buffer bytes.Buffer
+    gzipWriter := gzip.NewWriter(&buffer)
+    _, _ = gzipWriter.Write(content)
+    _ = gzipWriter.Close()
+
+    return buffer.Bytes()
+}
+
+/* serveForStreaming answers what resolveAndOpen, the step every serve shares, resolved for the request: the status, the headers and the file before any range or coding is read */
+func (instance *FileServer) serveForStreaming(
+    request httpcontract.Request,
+    logger loggingcontract.Logger,
+) (int, nethttp.Header, fs.File, fs.FileInfo, bool) {
+    if true == exception.IsNil(request) {
+        return 0, nil, nil, nil, false
+    }
+
+    resolved, ok := instance.resolveAndOpen(request, logger)
+    if false == ok {
+        return 0, nil, nil, nil, false
+    }
+
+    if true == resolved.notModified {
+        return nethttp.StatusNotModified, resolved.headers, nil, nil, true
+    }
+
+    return nethttp.StatusOK, resolved.headers, resolved.file, resolved.fileInfo, true
 }

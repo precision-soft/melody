@@ -57,10 +57,10 @@
                             <input class="form-control form-control-sm" id="categoryCreateId" maxlength="60" placeholder="Id (optional)" type="text"/>
                         </div>
                         <div class="col-sm-5">
-                            <input class="form-control form-control-sm" id="categoryCreateName" maxlength="120" placeholder="Name" required type="text"/>
+                            <input class="form-control form-control-sm" id="categoryCreateName" maxlength="120" placeholder="{{catalogue.column.name}}" required type="text"/>
                         </div>
                         <div class="col-sm-3 d-grid">
-                            <button class="btn btn-primary btn-sm" type="submit"><i class="fa-solid fa-plus me-1"></i>Add</button>
+                            <button class="btn btn-primary btn-sm" type="submit"><i class="fa-solid fa-plus me-1"></i>{{catalogue.add}}</button>
                         </div>
                     </form>
                     <div class="alert alert-danger py-1 small d-none" id="categoryError"></div>
@@ -101,8 +101,10 @@
 <script type="text/javascript">window.melodyRoutes = JSON.parse('{{routes_json}}');</script>
 <script type="text/javascript">window.melodyViewer = JSON.parse('{{viewer_json}}');</script>
 <script src="/assets/app.js" type="text/javascript"></script>
+<div class="d-none" data-confirm-delete="{{catalogue.confirm.delete}}" data-delete="{{catalogue.delete}}" data-empty="{{catalogue.empty}}" data-loading="{{catalogue.loading}}" data-prompt-rename="{{catalogue.prompt.rename}}" data-rename="{{catalogue.rename}}" id="catalogueText"></div>
 <script type="text/javascript">
     $(document).ready(() => {
+        const text = $('#catalogueText').data();
         const categoriesBody = $('#categoriesTable tbody');
         const currenciesBody = $('#currenciesTable tbody');
         if (0 === categoriesBody.length || 0 === currenciesBody.length) {
@@ -114,7 +116,7 @@
 
             if (0 === items.length) {
                 const emptyRow = $('<tr/>');
-                $('<td/>').attr('colspan', 2).addClass('text-muted').text('Nothing recorded.').appendTo(emptyRow);
+                $('<td/>').attr('colspan', 2).addClass('text-muted').text(text.empty).appendTo(emptyRow);
                 tableBody.append(emptyRow);
                 return;
             }
@@ -140,7 +142,7 @@
 
             if (0 === items.length) {
                 const emptyRow = $('<tr/>');
-                $('<td/>').attr('colspan', editsCategories ? 3 : 2).addClass('text-muted').text('Nothing recorded.').appendTo(emptyRow);
+                $('<td/>').attr('colspan', editsCategories ? 3 : 2).addClass('text-muted').text(text.empty).appendTo(emptyRow);
                 categoriesBody.append(emptyRow);
                 return;
             }
@@ -154,11 +156,11 @@
 
                 if (true === editsCategories) {
                     const actions = $('<td/>').addClass('text-end text-nowrap').appendTo(row);
-                    $('<button type="button"/>').addClass('btn btn-outline-secondary btn-sm me-1').attr('title', 'Rename')
+                    $('<button type="button"/>').addClass('btn btn-outline-secondary btn-sm me-1').attr('title', text.rename)
                         .append($('<i/>').addClass('fa-solid fa-pen'))
                         .on('click', () => void renameCategory(id, name))
                         .appendTo(actions);
-                    $('<button type="button"/>').addClass('btn btn-outline-danger btn-sm').attr('title', 'Delete')
+                    $('<button type="button"/>').addClass('btn btn-outline-danger btn-sm').attr('title', text.delete)
                         .append($('<i/>').addClass('fa-solid fa-trash'))
                         .on('click', () => void deleteCategory(id))
                         .appendTo(actions);
@@ -188,7 +190,7 @@
         };
 
         const renameCategory = async (id, name) => {
-            const renamed = window.prompt('New name for ' + id, name);
+            const renamed = window.prompt(text.promptRename + ' ' + id, name);
             if (null === renamed || '' === renamed.trim() || name === renamed.trim()) {
                 return;
             }
@@ -200,7 +202,7 @@
         };
 
         const deleteCategory = async (id) => {
-            if (false === window.confirm('Delete the category ' + id + '?')) {
+            if (false === window.confirm(text.confirmDelete + ' ' + id + '?')) {
                 return;
             }
 
@@ -226,7 +228,7 @@
         });
 
         const load = async () => {
-            window.melodyExample.ui.setStatus('Loading catalogue...');
+            window.melodyExample.ui.setStatus(text.loading);
 
             try {
                 await loadCategories();

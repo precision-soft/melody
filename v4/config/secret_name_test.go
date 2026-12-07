@@ -309,8 +309,8 @@ func TestDefaultSecretNamePatterns_AnswersACopyOfTheCallersOwn(t *testing.T) {
     patterns := DefaultSecretNamePatterns()
     patterns[0] = "changed"
 
-    if "*SECRET*" != DefaultSecretNamePatterns()[0] || 18 != len(DefaultSecretNamePatterns()) {
-        t.Fatalf("expected the eighteen defaults untouched, got %v", DefaultSecretNamePatterns())
+    if "*SECRET*" != DefaultSecretNamePatterns()[0] || 19 != len(DefaultSecretNamePatterns()) {
+        t.Fatalf("expected the nineteen defaults untouched, got %v", DefaultSecretNamePatterns())
     }
 }
 
@@ -330,13 +330,13 @@ func TestDefaultSecretNamePatterns_CoverPluralsJoinedAndShortFormsAndSuffixedKey
         return false
     }
 
-    for _, name := range []string{"APP_SECRETS", "AWS_CREDENTIALS", "TOKENS", "APP_PASSWORDS", "APP_PASSWD", "APIKEY", "APP_PRIVATE_KEY_PEM", "DATABASE_URL", "API_KEY_1", "apiKey", "dbPassword", "app.api-key", "MYSQL_DSN", "myAPIToken", "JWTSecret", "HTTPToken", "clientIDSecret", "stripeAPISecret", "dbURLPassword", "API_KEY_V2"} {
+    for _, name := range []string{"APP_SECRETS", "AWS_CREDENTIALS", "TOKENS", "APP_PASSWORDS", "APP_PASSWD", "APIKEY", "APP_PRIVATE_KEY_PEM", "DATABASE_URL", "API_KEY_1", "apiKey", "dbPassword", "app.api-key", "MYSQL_DSN", "myAPIToken", "JWTSecret", "HTTPToken", "clientIDSecret", "stripeAPISecret", "dbURLPassword", "API_KEY_V2", "STRIPE_API_KEY_LIVE", "APP_KEY_ID", "app.signing_key.current"} {
         if false == matchesAny(name) {
             t.Errorf("expected the defaults to match %s", name)
         }
     }
 
-    for _, name := range []string{"CLIENTSECRET", "APP_SECRETARY_NAME", "APP_KEY_ID", "APP_ENCRYPT_KEYS", "REDIS_URL", "DSNX"} {
+    for _, name := range []string{"CLIENTSECRET", "APP_SECRETARY_NAME", "APP_ENCRYPT_KEYS", "APP_KEYBOARD_LAYOUT", "MONKEY_PATCH", "REDIS_URL", "DSNX"} {
         if true == matchesAny(name) {
             t.Errorf("expected the defaults to leave %s alone", name)
         }
@@ -592,5 +592,28 @@ func TestDefaultSecretNamePatterns_MarkTheShortPasswordAndPrivateKeySpellings(t 
         if true == patterns(name) {
             t.Fatalf("expected %s left unmarked", name)
         }
+    }
+}
+
+func TestConfiguration_ARuntimeSecretRefusedAfterBootLeavesNoMarkOnTheNameRegisteredAgain(t *testing.T) {
+    configuration := newSecretNameConfiguration(t, map[string]string{}, nil, nil)
+    mustResolve(t, configuration)
+
+    func() {
+        defer func() {
+            if nil == recover() {
+                t.Fatalf("expected the unresolvable runtime secret refused")
+            }
+        }()
+
+        configuration.RegisterRuntimeSecret("app.label", "%app.missing%")
+    }()
+
+    configuration.RegisterRuntime("app.label", "plain")
+    configuration.RegisterRuntime("app.other", "plain")
+    configuration.MarkPublic("app.other")
+
+    if true == configuration.MustGet("app.label").IsSecret() {
+        t.Fatalf("expected the name registered again in clear")
     }
 }

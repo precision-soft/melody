@@ -119,7 +119,7 @@ func assertExampleStaticCacheValidators(major exampleMajor) {
     }
     pass("[%s] a replayed Last-Modified is answered 304", major.label)
 
-    /* the negative that separates the precedence from a date-only implementation: the date says unchanged, the ETag says stale, and an implementation consulting the date despite the offered ETag answers 304 here */
+    /* an implementation consulting the date despite the offered ETag answers 304 here */
     precedence := client.callWithHeaderList("GET", exampleStaticAsset, "", "", map[string]string{
         "If-None-Match":     `"not-the-etag"`,
         "If-Modified-Since": lastModified,
@@ -130,14 +130,24 @@ func assertExampleStaticCacheValidators(major exampleMajor) {
     pass("[%s] the offered ETag silences If-Modified-Since, as the precedence demands", major.label)
 }
 
+/* exampleCorsPreflightHeader is the header a cross-origin client of the major sends: the api key up to the third, the bearer token from the fourth, whose example reads no api key */
+func exampleCorsPreflightHeader(major exampleMajor) string {
+    if 4 <= major.number {
+        return "Authorization"
+    }
+
+    return exampleShowcaseApiKeyHeader
+}
+
 /* assertExampleCorsPreflight asks the browser's question before a cross-origin POST: OPTIONS with the origin and the requested method and header. The route is registered for POST alone, so the 204 can only come from the cors request listener answering AHEAD of routing and of the security chain — an anonymous client, no cookie, and a path whose access control demands ROLE_EDITOR. */
 func assertExampleCorsPreflight(major exampleMajor) {
     client := newExampleClient(major)
+    requestedHeader := exampleCorsPreflightHeader(major)
 
     preflight := client.callWithHeaderList("OPTIONS", exampleProductCreateRoute, "", "", map[string]string{
         "Origin":                         exampleShowcaseAllowedOrigin,
         "Access-Control-Request-Method":  "POST",
-        "Access-Control-Request-Headers": exampleShowcaseApiKeyHeader,
+        "Access-Control-Request-Headers": requestedHeader,
     }, "")
 
     if http.StatusNoContent != preflight.statusCode {
@@ -149,8 +159,8 @@ func assertExampleCorsPreflight(major exampleMajor) {
     if false == strings.Contains(preflight.headerList.Get("Access-Control-Allow-Methods"), "POST") {
         fail("[%s] the preflight allows %q, which does not carry POST", major.label, preflight.headerList.Get("Access-Control-Allow-Methods"))
     }
-    if false == strings.Contains(strings.ToLower(preflight.headerList.Get("Access-Control-Allow-Headers")), strings.ToLower(exampleShowcaseApiKeyHeader)) {
-        fail("[%s] the preflight allows headers %q, which does not carry %s", major.label, preflight.headerList.Get("Access-Control-Allow-Headers"), exampleShowcaseApiKeyHeader)
+    if false == strings.Contains(strings.ToLower(preflight.headerList.Get("Access-Control-Allow-Headers")), strings.ToLower(requestedHeader)) {
+        fail("[%s] the preflight allows headers %q, which does not carry %s", major.label, preflight.headerList.Get("Access-Control-Allow-Headers"), requestedHeader)
     }
     pass("[%s] the cors preflight for %s is answered 204 before routing and security", major.label, exampleProductCreateRoute)
 
@@ -482,7 +492,7 @@ func assertExampleIdentityAndGrammarDoors(major exampleMajor, application *examp
     }
     pass("[%s] a rename closes the old spelling's door and opens the new one", major.label)
 
-    /* the sign-in reads the directory past the cache, so the refused old spelling above holds for another reason too; the create door reads the cache, and finds the old name free only if the rename dropped its entry */
+    /* the create door reads the cache, so it finds the renamed-away name free only if the rename dropped its entry */
     reused := admin.call(
         "POST",
         "/users/api/create/",

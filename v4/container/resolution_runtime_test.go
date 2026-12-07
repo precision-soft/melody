@@ -398,7 +398,7 @@ func TestBindRuntimeKind_TheFirstKindWinsTheSameKindAgainIsAdmittedAndAnotherIsR
 }
 
 func TestRuntime_TwoScopesRacingTheFirstCreationOfOneSingletonHandItOneContextAndKindPair(t *testing.T) {
-    for attempt := 0; attempt < 50; attempt++ {
+    for attempt := 0; attempt < 50; attempt = attempt + 1 {
         serviceContainer := NewContainer(ContainerConfig{})
 
         seen := make(chan containercontract.Runtime, 2)

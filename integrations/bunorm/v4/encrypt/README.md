@@ -200,7 +200,7 @@ For an `EncryptedDeterministicStringFor[R]` column, `encrypt.CiphertextCandidate
 | Mode        | What it does                                                                            |
 |-------------|-----------------------------------------------------------------------------------------|
 | `encrypt`   | encrypt plaintext columns (idempotent — already-encrypted values are skipped)           |
-| `reencrypt` | decrypt with whichever key wrote each value, re-encrypt under `--target-key` (rotation) |
+| `reencrypt` | decrypt with whichever key wrote each value, re-encrypt under `--target-key` (rotation); a value already under it is left as it is, so a repeated or resumed rotation changes nothing |
 | `decrypt`   | rewrite columns as plaintext                                                            |
 
 ```bash
@@ -223,11 +223,14 @@ column the spec does not list, a label outside the grammar and any binding over 
 melody melody:encrypt:database --table=customer_archive --column=iban --seal-binding=iban=customer.iban --mode=encrypt
 ```
 
-> ⚠️ A `reencrypt` onto another key keeps each value's mode, so a searchable column stays searchable
-> without the flag. Set `TableSpecification.Deterministic = true` / `--deterministic` to CONVERT a random column to
+> ⚠️ A `reencrypt` onto another key keeps each value's mode, and a value already under the target key is
+> left as it is, whatever its mode, so a searchable column stays searchable however many times the
+> rotation runs. Set `TableSpecification.Deterministic = true` / `--deterministic` to CONVERT a random column to
 > searchable while rotating; to convert a searchable column to random, run `reencrypt` onto the key it
-> already carries without the flag. Over a bound column, a `gcm1` seal under that key is first re-sealed
-> bound with its mode kept, so the conversion takes a second run.
+> already carries with `TableSpecification.Randomize = true` / `--randomize`. The two together are refused
+> as contradictory, and `--randomize` outside `--mode=reencrypt` is refused, both before the first query.
+> Over a bound column, a `gcm1` seal under that key is first re-sealed bound with its mode kept, so the
+> conversion takes a second run with `--randomize`.
 
 ### On PostgreSQL
 
@@ -293,4 +296,4 @@ The column types redact their plaintext when `fmt` calls their `Format` method, 
 
 ## Testing / dev
 
-`encrypt.NewFakeCipher()` is an identity cipher (no confidentiality) for tests and local development. The module refuses it at registration outside `MELODY_ENV=dev`, as `ModuleConfig.Cipher` or a context's `CommandContextConfig.Cipher`, naming the field, the cipher, the environment and the admitted one; a process whose kernel names no environment refuses it too.
+`encrypt.NewFakeCipher()` is an identity cipher (no confidentiality) for tests and local development. The module refuses it at registration outside `MELODY_ENV=dev`, as `ModuleConfig.Cipher` or a context's `CommandContextConfig.Cipher`, naming the field, the cipher, the environment and the admitted one; a process whose kernel names no environment refuses it too. `RegisterServices` refuses it before any cipher is installed, reading the environment through `ServiceRegistrar.Environment()`; `RegisterCliCommands` refuses it again from the kernel's environment, a guard that fires only where the kernel names another environment than the registrar answered, such as a harness registering the module through a registrar of its own, and that refusal withdraws the ciphers and bindings the module's `RegisterServices` installed, so a process that recovers the boot panic seals through no fake.

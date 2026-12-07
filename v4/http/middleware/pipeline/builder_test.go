@@ -300,16 +300,15 @@ func TestBuild_AcceptsAReferenceCoveredByTheUnionOfSameNamedDefinitions(t *testi
 
 func TestBuild_StillRefusesAReferenceTheUnionDoesNotCover(t *testing.T) {
     developmentAuth := HttpMiddlewareDefinition{Name: "auth", Groups: []string{"http"}, EnabledEnvironments: []string{"dev"}, Factory: passthroughFactory(), AllowDuplicates: true}
-    stagingAuth := HttpMiddlewareDefinition{Name: "auth", Groups: []string{"http"}, EnabledEnvironments: []string{"staging"}, Factory: passthroughFactory(), AllowDuplicates: true}
+    secondDevelopmentAuth := HttpMiddlewareDefinition{Name: "auth", Groups: []string{"http"}, EnabledEnvironments: []string{"dev"}, Factory: passthroughFactory(), AllowDuplicates: true}
     audit := HttpMiddlewareDefinition{Name: "audit", After: []string{"auth"}, Groups: []string{"http"}, Factory: passthroughFactory()}
 
-    _, _, buildErr := buildIn("dev", developmentAuth, stagingAuth, audit)
+    _, _, buildErr := buildIn("dev", developmentAuth, secondDevelopmentAuth, audit)
     if nil == buildErr {
-        t.Fatal("an always-on referrer is not covered by registrations confined to dev and staging; production carries none of them")
+        t.Fatal("an always-on referrer is not covered by registrations confined to dev; production carries none of them")
     }
 }
 
-/* a copy of what config.validateEnvironment admits: a third environment missing here would refuse a configuration that boots everywhere */
 func TestSupportedEnvironments_MatchesTheConfigurationPackage(t *testing.T) {
     fromConfiguration := []string{config.EnvironmentDevelopment, config.EnvironmentProduction}
 
@@ -755,4 +754,24 @@ func TestBuilder_DuplicatesOfOneNameWithAnotherPriority_Refused(t *testing.T) {
     if 2 != len(functionNames) {
         t.Fatalf("expected both duplicates of one priority admitted, got %v", functionNames)
     }
+}
+
+func TestBuilder_Add_RefusesAnEnvironmentNoConfigurationAdmits(t *testing.T) {
+    for _, environment := range []string{"production", "Prod", ""} {
+        var recovered any
+        func() {
+            defer func() {
+                recovered = recover()
+            }()
+
+            NewBuilder([]HttpMiddlewareDefinition{{Name: "audit", EnabledEnvironments: []string{"dev", environment}}})
+        }()
+
+        refusal, isRefusal := recovered.(*exception.Error)
+        if false == isRefusal || "HttpMiddlewareDefinition.EnabledEnvironments" != refusal.Context()["field"] || environment != refusal.Context()["environment"] {
+            t.Fatalf("expected %q refused naming the field, got %v", environment, recovered)
+        }
+    }
+
+    NewBuilder([]HttpMiddlewareDefinition{{Name: "audit", EnabledEnvironments: []string{"dev", "prod"}}})
 }

@@ -93,10 +93,6 @@ func (instance *payloadEvent) IsPropagationStopped() bool {
     return false
 }
 
-func (instance *payloadEvent) PriorFailure() error {
-    return nil
-}
-
 func captureResponseNormalizerListener(t *testing.T) eventcontract.EventListener {
     t.Helper()
 

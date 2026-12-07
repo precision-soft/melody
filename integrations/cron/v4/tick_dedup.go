@@ -684,7 +684,7 @@ func (instance *RunnerCommand) gateTick(
         return &dueSkip{
             Command:   entry.commandName,
             Schedule:  entry.schedule,
-            Arguments: argumentsOrEmpty(entry.arguments),
+            Arguments: argumentsOrEmpty(entry.reportedArguments),
             Reason:    TickSkipReasonHeldByAnotherInstance,
         }, nil, nil, false, true
     case tickVerdictCancelled:

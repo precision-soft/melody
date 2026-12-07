@@ -1172,6 +1172,10 @@ func (instance *unreadableBudgetLimiter) Reset(runtimeInstance melodycontainerco
     return nil
 }
 
+func (instance *unreadableBudgetLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
+    return nil
+}
+
 func TestLoginHandler_AnswersAnUnreadableBudgetWith503RetryAfterAndOneRecord(t *testing.T) {
     journal := &loginJournalRecordingLogger{Logger: melodylogging.NewNopLogger()}
     login := newSecondFactorLoginWith(t, secondFactorLoginOptions{

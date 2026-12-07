@@ -446,7 +446,6 @@ type NearlyScoped struct {
         t.Fatalf("expected the unknown directive to be refused")
     }
 
-    /* the refusal travels as the cause, and Error() renders only the wrapper's message */
     directiveErr := errors.Unwrap(scanErr)
     if nil == directiveErr || false == strings.Contains(directiveErr.Error(), "an unknown melody directive is not one of bind, ignore, keeps-context, service or scoped") {
         t.Fatalf("unexpected error: %v (cause %v)", scanErr, directiveErr)
@@ -794,5 +793,19 @@ type Worker struct {
 
     if worker := constructorByName(scanResult, "NewWorker"); nil == worker || false == worker.KeepsContext {
         t.Fatalf("expected the directive read, got %+v", worker)
+    }
+}
+
+func TestHasConstructorPrefix_ReadsNewAsAWord(t *testing.T) {
+    for _, name := range []string{"New", "NewService", "NewHTTPClient", "NewÉtat"} {
+        if false == hasConstructorPrefix(name) {
+            t.Fatalf("expected %q read as a constructor", name)
+        }
+    }
+
+    for _, name := range []string{"NewsFeed", "NewestOrder", "New2", "New_service", "Renew", "Newline"} {
+        if true == hasConstructorPrefix(name) {
+            t.Fatalf("expected %q not read as a constructor", name)
+        }
     }
 }

@@ -25,13 +25,29 @@ import (
     melodyvalidation "github.com/precision-soft/melody/v4/validation"
 )
 
-type apiResponse struct {
+/* ApiResponse is the envelope every api door answers */
+type ApiResponse[Payload any] struct {
     Success bool             `json:"success"`
-    Payload any              `json:"payload"`
+    Payload Payload          `json:"payload"`
     Errors  []string         `json:"errors"`
     Context map[string]any   `json:"context,omitempty"`
     Trace   []map[string]any `json:"trace,omitempty"`
 }
+
+/* RefusalPayload is the payload of a refusal that tells the client what to present next; every other refusal answers a null payload. */
+type RefusalPayload struct {
+    Factor string `json:"factor"`
+}
+
+/* DeletionPayload is the payload of every delete door. */
+type DeletionPayload struct {
+    Deleted bool `json:"deleted"`
+}
+
+const (
+    RefusalFactorTotp     = "totp"
+    RefusalFactorPassword = "password"
+)
 
 func ApiSuccess(
     runtimeInstance melodycontainercontract.Runtime,
@@ -43,7 +59,7 @@ func ApiSuccess(
         runtimeInstance,
         request,
         statusCode,
-        apiResponse{
+        ApiResponse[any]{
             Success: true,
             Payload: payload,
             Errors:  []string{},
@@ -63,7 +79,7 @@ func ApiError(
         runtimeInstance,
         request,
         statusCode,
-        apiResponse{
+        ApiResponse[any]{
             Success: false,
             Payload: nil,
             Errors:  normalizedErrors,
@@ -72,7 +88,7 @@ func ApiError(
     )
 }
 
-/* ApiRefusalOfError renders an error the kernel raised: a refusal keeps its status and public message, its cause travels under the development environment alone, an error marked as an infrastructure failure answers 503 with unavailableRetryAfter, the kernel's delay the exception event carries, anything else answers 500 and says nothing of itself. The second-factor challenge names the factor the client must present; a refusal carrying a Retry-After delay keeps it as the header. */
+/* ApiRefusalOfError renders an error the kernel raised */
 func ApiRefusalOfError(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -80,7 +96,7 @@ func ApiRefusalOfError(
     unavailableRetryAfter time.Duration,
 ) melodyhttpcontract.Response {
     if true == errors.Is(refusalErr, melodysecurity.ErrSecondFactorRequired) {
-        return ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, map[string]any{"factor": "totp"}, melodysecurity.ErrSecondFactorRequired.Error())
+        return ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, RefusalPayload{Factor: RefusalFactorTotp}, melodysecurity.ErrSecondFactorRequired.Error())
     }
 
     if true == melodyexception.AnswersUnavailable(refusalErr) {
@@ -113,14 +129,14 @@ func ApiErrorWithPayload(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
     statusCode int,
-    payload map[string]any,
+    payload RefusalPayload,
     errors ...string,
 ) melodyhttpcontract.Response {
     return buildApiResponse(
         runtimeInstance,
         request,
         statusCode,
-        apiResponse{
+        ApiResponse[any]{
             Success: false,
             Payload: payload,
             Errors:  normalizeErrors(errors),
@@ -129,7 +145,7 @@ func ApiErrorWithPayload(
     )
 }
 
-/* ApiErrorWithErr renders a refusal whose cause the handler holds. The cause travels in the body only under the development environment. A status of the server's own class is journaled here at error, because the kernel journals a returned failure and never a Response; a client's refusal below 500 is not journaled. */
+/* ApiErrorWithErr renders a refusal whose cause the handler holds */
 func ApiErrorWithErr(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -146,7 +162,7 @@ func ApiErrorWithErr(
         runtimeInstance,
         request,
         statusCode,
-        apiResponse{
+        ApiResponse[any]{
             Success: false,
             Payload: nil,
             Errors:  normalizedErrors,
@@ -156,7 +172,7 @@ func ApiErrorWithErr(
     )
 }
 
-/* journalServerError writes the one record a 500 answered as a Response leaves: the public message, the route and the cause. The cause is marked logged, so a reader that files marked errors once does not file it again, and a cause already marked, filed where it was raised, is not filed here a second time. */
+/* journalServerError writes the one record a 500 answered as a Response leaves: the public message, the route and the cause */
 func journalServerError(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -174,7 +190,7 @@ func journalServerError(
 
     logContext := refusalLogContext(request, statusCode, publicMessage, causeErr)
 
-    /* a client that left mid-request is not a server failure: the kernel files a returned context.Canceled as "request cancelled by client" at warning, and a 500 answered for the same cause is filed the same way */
+    /* a client that left mid-request is not a server failure */
     if true == errors.Is(causeErr, context.Canceled) && true == requestContextIsDone(request) {
         examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning("handler answered a server error to a client that left", logContext)
     } else {
@@ -184,7 +200,7 @@ func journalServerError(
     _ = melodyexception.MarkLogged(causeErr)
 }
 
-/* JournalRefusalCause writes the record a refusal below 500 leaves when a step of the server failed behind it: the client keeps the status it earned, and the failure is journaled at error under journalMessage with the route and the cause, marked logged. */
+/* JournalRefusalCause writes the record a refusal below 500 leaves when a step of the server failed behind it */
 func JournalRefusalCause(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -246,7 +262,7 @@ func ApiRefusalOfInvalidBody(
     return ApiRefusal(runtimeInstance, request, nethttp.StatusBadRequest, "validation failed", validationErr)
 }
 
-/* ApiJsonErrorResponder is the ErrorResponder every json door of the example hands melodyhttp.JsonHandler: it answers through ApiRefusal, so a validation failure is rendered field by field and any other refusal keeps its generic message with the decoder's diagnosis in the debug-gated context. It returns the response: a responder that answers nothing leaves the framework's own refusal standing. */
+/* ApiJsonErrorResponder is the ErrorResponder every json door of the example hands melodyhttp.JsonHandler */
 func ApiJsonErrorResponder(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -255,7 +271,7 @@ func ApiJsonErrorResponder(
     return ApiRefusal(runtimeInstance, request, refusal.Status, refusal.Message, refusal.Cause), nil
 }
 
-/* ApiRefusal renders a refusal a json-binding door made before the handler ran, the decoder's or the validator's. A validation failure is rendered field by field, one errors entry per violated field, the same public collection the framework's exception listener projects. Every other refusal keeps its generic public message with the cause in the debug-gated context, because the decoder's diagnosis names internals. */
+/* ApiRefusal renders a refusal a json-binding door made before the handler ran, the decoder's or the validator's */
 func ApiRefusal(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -271,7 +287,7 @@ func ApiRefusal(
     return ApiErrorWithErr(runtimeInstance, request, statusCode, publicMessage, causeErr)
 }
 
-/* validationErrorMessages answers one message per violation, and whether the refusal carried a collection at all, which keeps a refusal without one on the generic-message path. Each message carries only the field and its sentence. The collection is read from the http exception's context under validationErrors, or directly as the error for a door that validates by hand; an empty collection is not a validation failure. */
+/* validationErrorMessages answers one message per violation, and whether the refusal carried a collection at all, which keeps a refusal without one on the generic-message path */
 func validationErrorMessages(refusalErr error) ([]string, bool) {
     validationErrors, carriesValidation := validationErrorsOf(refusalErr)
     if false == carriesValidation {
@@ -305,7 +321,7 @@ func validationErrorsOf(refusalErr error) (melodyvalidation.ValidationErrors, bo
         return nil, false
     }
 
-    contextValue, exists := httpException.Context()["validationErrors"]
+    contextValue, exists := httpException.Context()[melodyexception.ContextKeyValidationErrors]
     if false == exists {
         return nil, false
     }
@@ -367,7 +383,7 @@ func buildApiResponse(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
     statusCode int,
-    payload apiResponse,
+    payload ApiResponse[any],
 ) melodyhttpcontract.Response {
     if nil == runtimeInstance {
         return fallbackJsonResponse(statusCode, payload)
@@ -383,7 +399,7 @@ func buildApiResponse(
     if nil == serializerManagerErr && nil != serializerManager {
         serializerInstance, err := serializerManager.ResolveByAcceptHeader(acceptHeader)
 
-        /* a header that refuses every media type is answered 406 on the success path, as the result handler answers it, while a refusal keeps the status it earned, as the framework's error renderer does: a 401 or 404 rendered as an empty 406 tells the client nothing. The flag is read off the envelope being rendered, so the two cannot disagree. */
+        /* a refusal keeps its status: a 401 or 404 rendered as an empty 406 tells the client nothing */
         if true == payload.Success && true == errors.Is(err, melodyserializer.ErrNotAcceptable) {
             return melodyhttp.EmptyResponse(nethttp.StatusNotAcceptable)
         }
@@ -474,7 +490,7 @@ func buildErrorContext(
     return context
 }
 
-/* errorContextRequestId answers the identifier the kernel minted for the request, the one the X-Request-Id response header carries. The request's own X-Request-Id header is the client's claim: echoing it put a value the caller chose in the envelope beside a response header naming another, and left the envelope empty for every client that sent none. */
+/* errorContextRequestId answers the identifier the kernel minted for the request, the one the X-Request-Id response header carries */
 func errorContextRequestId(request melodyhttpcontract.Request) string {
     requestContext := request.RequestContext()
     if nil == requestContext {

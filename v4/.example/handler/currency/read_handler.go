@@ -11,6 +11,8 @@ import (
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
+type CurrencyList []CurrencyResponse
+
 type CurrencyResponse struct {
     Id       string  `json:"id"`
     Code     string  `json:"code"`
@@ -28,7 +30,7 @@ func ApiReadAllHandler() melodyhttpcontract.Handler {
             return nil, allErr
         }
 
-        payload := MapCurrencies(currencies)
+        payload := CurrencyList(MapCurrencies(currencies))
 
         return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, payload), nil
     }

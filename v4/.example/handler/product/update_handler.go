@@ -32,7 +32,7 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
         }
 
         updateProduct := melodyhttp.JsonHandler(
-            func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateRequest) (melodyhttpcontract.Response, error) {
+            func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateProductRequest) (melodyhttpcontract.Response, error) {
                 dto = dto.trimmed()
                 if refusal := presenter.ApiRefusalOfInvalidBody(runtimeInstance, request, dto); nil != refusal {
                     return refusal, nil
@@ -49,11 +49,16 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                     dto.Price,
                     dto.CurrencyId,
                     dto.Stock,
+                    dto.Version,
                 )
                 if true == errors.Is(updateErr, repository.ErrUnknownCategory) || true == errors.Is(updateErr, repository.ErrUnknownCurrency) {
                     status, message := createRefusalStatus(updateErr)
 
                     return presenter.ApiError(runtimeInstance, request, status, message), nil
+                }
+
+                if true == errors.Is(updateErr, repository.ErrProductVersionConflict) {
+                    return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, ProductVersionConflictMessage), nil
                 }
 
                 if nil != updateErr {
@@ -73,18 +78,21 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
     }
 }
 
-type UpdateRequest struct {
+type UpdateProductRequest struct {
     Name        string `json:"name" validate:"notBlank,min=2,max=120"`
-    Description string `json:"description" validate:"notBlank,min=1,max=40"`
+    Description string `json:"description" validate:"notBlank,min=1,max=255"`
     CategoryId  string `json:"categoryId" validate:"notBlank"`
     /* the bound is repository.ProductPriceBound, spelled out because a tag holds no constant */
     Price      float64 `json:"price" validate:"greaterThan=0,lessThan=1000000000000"`
     CurrencyId string  `json:"currencyId" validate:"notBlank"`
     Stock      int64   `json:"stock" validate:"greaterThan=-1"`
+    Version    int64   `json:"version" validate:"greaterThan=0"`
 }
 
+const ProductVersionConflictMessage = "the product was saved by another editor since you opened it; reload it"
+
 /* trimmed answers the body as the door stores it, so it is validated in that spelling */
-func (instance UpdateRequest) trimmed() UpdateRequest {
+func (instance UpdateProductRequest) trimmed() UpdateProductRequest {
     instance.Name = strings.TrimSpace(instance.Name)
     instance.Description = strings.TrimSpace(instance.Description)
     instance.CategoryId = strings.TrimSpace(instance.CategoryId)

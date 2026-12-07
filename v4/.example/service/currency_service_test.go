@@ -17,9 +17,17 @@ import (
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodyclock "github.com/precision-soft/melody/v4/clock"
+    melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
+    melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 func TestCurrencyServiceUpdateRate_WritesTheQuoteAndTellsTheListeners(t *testing.T) {
@@ -434,7 +442,7 @@ func (instance *rereadRefusingCurrencyRepository) FindById(runtimeInstance melod
     return instance.CurrencyRepository.FindById(runtimeInstance, id)
 }
 
-func TestCurrencyServiceUpdate_AFailedReadBackAfterTheWriteStillDispatchesTheEvent(t *testing.T) {
+func TestCurrencyServiceUpdate_AFailedReadBackAfterTheWriteAnswersTheRenameAndDispatchesTheEvent(t *testing.T) {
     _, dispatcher, runtimeInstance := currencyServiceUnderTest(t)
 
     currencyRepository, repositoryErr := repository.NewCurrencyRepository(persistence.NewCatalogStorage(nil), &persistence.CatalogSchema{})
@@ -445,9 +453,9 @@ func TestCurrencyServiceUpdate_AFailedReadBackAfterTheWriteStillDispatchesTheEve
     refusing := &rereadRefusingCurrencyRepository{CurrencyRepository: currencyRepository}
     currencyService := NewCurrencyService(refusing, newInMemoryProductRepositoryForTest(t), newTtlRecordingCache(), dispatcher.dispatcher, &frozenClock{instant: currencyQuoteInstant})
 
-    _, found, updateErr := currencyService.Update(runtimeInstance, "cur-usd", "USD", "US dollar renamed")
-    if nil == updateErr || false == found {
-        t.Fatalf("expected the read-back failure answered over a written row, got found %v and %v", found, updateErr)
+    renamed, found, updateErr := currencyService.Update(runtimeInstance, "cur-usd", "USD", "US dollar renamed")
+    if nil != updateErr || false == found || nil == renamed || "US dollar renamed" != renamed.Name {
+        t.Fatalf("expected the stored rename answered past the failed read-back, got %+v, found %v and %v", renamed, found, updateErr)
     }
 
     if 1 != len(dispatcher.names()) || event.EventCurrencyUpdated != dispatcher.names()[0] {
@@ -619,5 +627,89 @@ func TestCurrencyService_RefusesToDeleteAPaddedIdentifierOfACurrencyAProductIsPr
 
     if _, found, _ := currencyService.currencyRepository.FindById(exampleTestRuntime(), "cur-ron"); false == found {
         t.Fatalf("a refused delete removed the currency")
+    }
+}
+
+type actorRecordingCurrencyRepository struct {
+    repository.CurrencyRepository
+    actorList []string
+}
+
+func (instance *actorRecordingCurrencyRepository) Create(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) error {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.CurrencyRepository.Create(runtimeInstance, currency)
+}
+
+func (instance *actorRecordingCurrencyRepository) Update(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (bool, error) {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.CurrencyRepository.Update(runtimeInstance, currency)
+}
+
+func (instance *actorRecordingCurrencyRepository) UpdateQuote(runtimeInstance melodycontainercontract.Runtime, id string, quote entity.RateQuote) (bool, error) {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.CurrencyRepository.UpdateQuote(runtimeInstance, id, quote)
+}
+
+func (instance *actorRecordingCurrencyRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    instance.actorList = append(instance.actorList, persistence.ActorFromContext(runtimeInstance.Context()))
+
+    return instance.CurrencyRepository.DeleteById(runtimeInstance, id)
+}
+
+func TestCurrencyService_WritesUnderTheWriteContext(t *testing.T) {
+    currencyRepository, currencyErr := repository.NewCurrencyRepository(persistence.NewCatalogStorage(nil), &persistence.CatalogSchema{})
+    if nil != currencyErr {
+        t.Fatalf("build the currency repository: %v", currencyErr)
+    }
+
+    recording := &actorRecordingCurrencyRepository{CurrencyRepository: currencyRepository}
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodylogging.ServiceLogger,
+        func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+            return melodylogging.NewNopLogger(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+    melodysecurity.SecurityContextSetOnRuntime(
+        runtimeInstance,
+        melodysecurity.NewSecurityContext(
+            melodysecurity.NewCompiledFirewall(melodysecurity.CompiledFirewallConfig{TokenSource: melodysecurity.NewResolverTokenSource(func(melodycontainercontract.Runtime, melodyhttpcontract.Request) (melodysecuritycontract.Token, error) { return melodysecurity.NewAnonymousToken(), nil }, melodysecurity.ResolverTokenSourceConfig{}), Name: "main", Matcher: melodysecurity.NewPathPrefixMatcher("/"), MatcherDescription: "prefix /"}),
+            melodysecurity.NewAuthenticatedToken("editor-7", []string{entity.RoleEditor}, nil),
+        ),
+    )
+
+    clockInstance := &frozenClock{instant: currencyQuoteInstant}
+    currencyService := NewCurrencyService(recording, newInMemoryProductRepositoryForTest(t), newTtlRecordingCache(), melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}), clockInstance)
+
+    if _, createErr := currencyService.Create(runtimeInstance, "cur-actor", "ACT", "Actor", 2); nil != createErr {
+        t.Fatalf("create: %v", createErr)
+    }
+    if _, _, updateErr := currencyService.Update(runtimeInstance, "cur-actor", "ACR", "Renamed"); nil != updateErr {
+        t.Fatalf("update: %v", updateErr)
+    }
+    if _, _, rateErr := currencyService.UpdateRate(runtimeInstance, "cur-actor", entity.NewRateQuote(2.5, currencyQuoteInstant.Add(time.Hour), currencyQuoteInstant.Add(time.Hour))); nil != rateErr {
+        t.Fatalf("update rate: %v", rateErr)
+    }
+    if _, deleteErr := currencyService.DeleteById(runtimeInstance, "cur-actor"); nil != deleteErr {
+        t.Fatalf("delete: %v", deleteErr)
+    }
+
+    if 4 != len(recording.actorList) {
+        t.Fatalf("expected the four writes recorded, got %v", recording.actorList)
+    }
+
+    for index, actor := range recording.actorList {
+        if "editor-7" != actor {
+            t.Fatalf("expected write %d under the signed-in actor, got %q", index, actor)
+        }
     }
 }

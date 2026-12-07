@@ -75,14 +75,28 @@ func TestJwtIssuer_ATokenItIssuesValidatesUnderTheFrameworksValidator(t *testing
             ring := NewJwtKeyRing(JwtKeyRingConfig{Keys: keys, CurrentKeyId: current.KeyId})
             issuer := NewJwtIssuer(ring, JwtIssuerConfig{Issuer: "melody", Audience: []string{"api", "admin"}})
 
-            tokenString, issueErr := issuer.Issue(testRuntime(), JwtIssueOptions{Subject: "user-7", Claims: map[string]any{"roles": []string{"ROLE_USER"}}})
+            store := &revocationGenerationStoreStub{}
+            store.RevokeAll(nil, "user-7", securitycontract.RevocationOptions{})
+            generation, _ := store.RevocationGeneration(nil, "user-7", securitycontract.RevocationOptions{})
+
+            tokenString, issueErr := issuer.Issue(testRuntime(), JwtIssueOptions{Subject: "user-7", Claims: map[string]any{"roles": []string{"ROLE_USER"}}, RevocationGeneration: &generation})
             if nil != issueErr {
                 t.Fatalf("issue: %v", issueErr)
             }
 
-            claims, validateErr := NewJwtTokenValidator(ring, JwtConfig{Issuer: "melody", Audience: "admin", RevocationEpochStore: &revocationEpochStoreStub{}}).Validate(testRuntime(), tokenString)
+            validator := NewJwtTokenValidator(ring, JwtConfig{Issuer: "melody", Audience: "admin", RevocationGenerationStore: store})
+            claims, validateErr := validator.Validate(testRuntime(), tokenString)
             if nil != validateErr {
                 t.Fatalf("validate: %v", validateErr)
+            }
+
+            if revocationClaim, isObject := decodeJwtSegment(t, tokenString, 1)[JwtClaimRevocationGeneration].(map[string]any); false == isObject || float64(1) != revocationClaim["user"] || float64(0) != revocationClaim["device"] {
+                t.Fatalf("expected the generation written under %s, got %v", JwtClaimRevocationGeneration, decodeJwtSegment(t, tokenString, 1))
+            }
+
+            store.RevokeAll(nil, "user-7", securitycontract.RevocationOptions{})
+            if _, revokedErr := validator.Validate(testRuntime(), tokenString); nil == revokedErr {
+                t.Fatalf("expected the issued token revoked by a later revoke-all")
             }
 
             if "user-7" != claims.UserIdentifier || 1 != len(claims.Roles) || "ROLE_USER" != claims.Roles[0] || true == claims.IssuedAt.IsZero() {
@@ -109,7 +123,7 @@ func TestJwtIssuer_CarriesTheCurrentKeyIdInItsHeader(t *testing.T) {
 func TestJwtIssuer_RefusesACallerClaimNamedAsARegisteredOne(t *testing.T) {
     issuer := NewJwtIssuer(jwtIssuerTestRing(t), JwtIssuerConfig{})
 
-    for _, claim := range []string{"iat", "nbf", "exp", "iss", "aud", "sub"} {
+    for _, claim := range []string{"iat", "nbf", "exp", "iss", "aud", "sub", JwtClaimRevocationGeneration} {
         _, issueErr := issuer.Issue(testRuntime(), JwtIssueOptions{Subject: "user-7", Claims: map[string]any{claim: 1}})
 
         var refusal *exception.Error

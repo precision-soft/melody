@@ -26,8 +26,15 @@ func outboxTestStore(t *testing.T) *Store {
     return outboxTestStoreWith(t, StoreConfig{})
 }
 
+/* a table of this suite's own, so the third major's suite, which owns DefaultTableName in the same database, can run beside it */
+const outboxTestTableName = "melody_outbox_v4_test"
+
 func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
     t.Helper()
+
+    if "" == config.TableName {
+        config.TableName = outboxTestTableName
+    }
 
     dsn := os.Getenv("POSTGRES_DSN")
     if "" == dsn {
@@ -45,7 +52,7 @@ func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
 
     ctx := context.Background()
 
-    /* the third major's suite shares the database with a table lacking this major's columns */
+    /* a table an earlier build of this suite left may lack this major's columns */
     if _, dropErr := database.NewDropTable().ModelTableExpr(bareTableExpression, bun.Ident(store.TableName())).IfExists().Exec(ctx); nil != dropErr {
         t.Fatalf("drop table: %v", dropErr)
     }
@@ -103,7 +110,7 @@ func TestStore_ClaimSkipsRowLockedByAnotherTransaction(t *testing.T) {
     enqueueOutboxRows(t, store, rowCount)
 
     var lowest Message
-    if scanErr := store.database.NewSelect().Model(&lowest).Order("id ASC").Limit(1).Scan(ctx); nil != scanErr {
+    if scanErr := store.database.NewSelect().Model(&lowest).ModelTableExpr(aliasedTableExpression, store.table).Order("id ASC").Limit(1).Scan(ctx); nil != scanErr {
         t.Fatalf("find lowest id: %v", scanErr)
     }
 
@@ -114,11 +121,10 @@ func TestStore_ClaimSkipsRowLockedByAnotherTransaction(t *testing.T) {
     defer holdTx.Rollback()
 
     var held Message
-    if lockErr := holdTx.NewSelect().Model(&held).Where("id = ?", lowest.Id).For("UPDATE").Scan(ctx); nil != lockErr {
+    if lockErr := holdTx.NewSelect().Model(&held).ModelTableExpr(aliasedTableExpression, store.table).Where("id = ?", lowest.Id).For("UPDATE").Scan(ctx); nil != lockErr {
         t.Fatalf("lock row: %v", lockErr)
     }
 
-    /* bounded so a blocking implementation fails on the deadline instead of hanging */
     claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
     defer cancel()
 
@@ -156,7 +162,7 @@ func TestStore_AClaimWhoseCandidatesAnotherClaimHoldsReadsPastThem(t *testing.T)
     defer holdTx.Rollback()
 
     held := make([]Message, 0)
-    if lockErr := holdTx.NewSelect().Model(&held).Where("id IN (?)", bun.In(ids[:3])).For("UPDATE").Scan(ctx); nil != lockErr || 3 != len(held) {
+    if lockErr := holdTx.NewSelect().Model(&held).ModelTableExpr(aliasedTableExpression, store.table).Where("id IN (?)", bun.In(ids[:3])).For("UPDATE").Scan(ctx); nil != lockErr || 3 != len(held) {
         t.Fatalf("lock the first batch: %v", lockErr)
     }
 
@@ -194,7 +200,7 @@ func TestStore_StaleResolveDoesNotClobberResolvedRow(t *testing.T) {
     }
 
     var row Message
-    if scanErr := store.database.NewSelect().Model(&row).Where("id = ?", id).Scan(ctx); nil != scanErr {
+    if scanErr := store.database.NewSelect().Model(&row).ModelTableExpr(aliasedTableExpression, store.table).Where("id = ?", id).Scan(ctx); nil != scanErr {
         t.Fatalf("reload row: %v", scanErr)
     }
 
@@ -329,7 +335,6 @@ func TestStore_InFlightRowResurfacesAfterVisibility(t *testing.T) {
     }
 }
 
-/* bun writes no LIMIT clause for a non-positive limit and narrows the value to int32 first */
 func TestClaimLimit_RefusesANonPositiveLimitAndOneAboveTheMaximum(t *testing.T) {
     for _, refused := range []int{0, -1, math.MinInt, maximumBatchSize + 1, 1 << 40, math.MaxInt} {
         if _, limitErr := claimLimit(refused); nil == limitErr {
@@ -348,7 +353,6 @@ func TestClaimLimit_RefusesANonPositiveLimitAndOneAboveTheMaximum(t *testing.T) 
     }
 }
 
-/* built over a connector nothing can reach, so a query would fail with a dial error, not the refusal */
 func TestStore_ClaimDueMessagesRefusesANonPositiveLimitBeforeAnyQuery(t *testing.T) {
     sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN("postgres://nobody:nothing@127.0.0.1:1/nowhere?sslmode=disable")))
     t.Cleanup(func() {
@@ -478,7 +482,7 @@ func reloadOutboxRow(t *testing.T, store *Store, id int64) Message {
     t.Helper()
 
     var row Message
-    if scanErr := store.database.NewSelect().Model(&row).Where("id = ?", id).Scan(context.Background()); nil != scanErr {
+    if scanErr := store.database.NewSelect().Model(&row).ModelTableExpr(aliasedTableExpression, store.table).Where("id = ?", id).Scan(context.Background()); nil != scanErr {
         t.Fatalf("reload row %d: %v", id, scanErr)
     }
 
@@ -623,16 +627,16 @@ func TestStore_PruneSentDeletesOnlyRowsSentBeforeTheCutOff(t *testing.T) {
     }
 
     old := time.Now().Add(-48 * time.Hour)
-    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("sent_at = ?", old).Where("id = ?", claimed[0].Id).Exec(context.Background()); nil != updateErr {
+    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("sent_at = ?", old).Where("id = ?", claimed[0].Id).Exec(context.Background()); nil != updateErr {
         t.Fatalf("age the send: %v", updateErr)
     }
 
-    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("created_at = ?", old).Where("id IN (?)", bun.In([]int64{claimed[1].Id, claimed[2].Id})).Exec(context.Background()); nil != updateErr {
+    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("created_at = ?", old).Where("id IN (?)", bun.In([]int64{claimed[1].Id, claimed[2].Id})).Exec(context.Background()); nil != updateErr {
         t.Fatalf("age rows: %v", updateErr)
     }
 
     dead := markOutboxRowsDead(t, store, 1)
-    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("created_at = ?", old).Where("id = ?", dead[0]).Exec(context.Background()); nil != updateErr {
+    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("created_at = ?", old).Where("id = ?", dead[0]).Exec(context.Background()); nil != updateErr {
         t.Fatalf("age dead row: %v", updateErr)
     }
 
@@ -642,13 +646,13 @@ func TestStore_PruneSentDeletesOnlyRowsSentBeforeTheCutOff(t *testing.T) {
     }
 
     remaining := 0
-    countErr := store.database.NewSelect().Model((*Message)(nil)).ColumnExpr("count(*)").Where("id IN (?)", bun.In([]int64{claimed[0].Id, claimed[1].Id, claimed[2].Id, dead[0]})).Scan(context.Background(), &remaining)
+    countErr := store.database.NewSelect().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).ColumnExpr("count(*)").Where("id IN (?)", bun.In([]int64{claimed[0].Id, claimed[1].Id, claimed[2].Id, dead[0]})).Scan(context.Background(), &remaining)
     if nil != countErr || 3 != remaining {
         t.Fatalf("expected the row enqueued long ago and sent now, the old in-flight row and the old dead row kept, got %d: %v", remaining, countErr)
     }
 
     prunedRows := 0
-    if prunedErr := store.database.NewSelect().Model((*Message)(nil)).ColumnExpr("count(*)").Where("id = ?", claimed[0].Id).Scan(context.Background(), &prunedRows); nil != prunedErr || 0 != prunedRows {
+    if prunedErr := store.database.NewSelect().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).ColumnExpr("count(*)").Where("id = ?", claimed[0].Id).Scan(context.Background(), &prunedRows); nil != prunedErr || 0 != prunedRows {
         t.Fatalf("expected the row sent long ago to be the one pruned, got %d: %v", prunedRows, prunedErr)
     }
 
@@ -701,7 +705,7 @@ func TestStore_RequeueDeadPassVisitsARowThatDiesAgainBehindItsCursorOnlyOnce(t *
 
     store.maintenanceBatchDone = func() {
         store.maintenanceBatchDone = nil
-        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id IN (?)", bun.In([]int64{dead[0], dead[1]})).Exec(context.Background()); nil != updateErr {
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("status = ?", StatusDead).Where("id IN (?)", bun.In([]int64{dead[0], dead[1]})).Exec(context.Background()); nil != updateErr {
             t.Fatalf("kill the rows again: %v", updateErr)
         }
     }
@@ -728,11 +732,11 @@ func TestStore_RequeueDeadPassLeavesARowThatDiesAfterItsStartAboveTheCeiling(t *
     store.maintenanceBatchDone = func() {
         store.maintenanceBatchDone = nil
         enqueueOutboxRows(t, store, 1)
-        if scanErr := store.database.NewSelect().Model((*Message)(nil)).ColumnExpr("MAX(id)").Scan(context.Background(), &later); nil != scanErr {
+        if scanErr := store.database.NewSelect().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).ColumnExpr("MAX(id)").Scan(context.Background(), &later); nil != scanErr {
             t.Fatalf("read the new row: %v", scanErr)
         }
 
-        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id = ?", later).Exec(context.Background()); nil != updateErr {
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("status = ?", StatusDead).Where("id = ?", later).Exec(context.Background()); nil != updateErr {
             t.Fatalf("kill the new row: %v", updateErr)
         }
     }
@@ -754,17 +758,17 @@ func TestStore_RequeueDeadPassRequeuesARowThatDiesAheadOfItsCursorBelowTheCeilin
     enqueueOutboxRows(t, store, 5)
 
     ids := make([]int64, 0)
-    if scanErr := store.database.NewSelect().Model((*Message)(nil)).Column("id").Order("id ASC").Scan(context.Background(), &ids); nil != scanErr || 5 != len(ids) {
+    if scanErr := store.database.NewSelect().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Column("id").Order("id ASC").Scan(context.Background(), &ids); nil != scanErr || 5 != len(ids) {
         t.Fatalf("read the rows: %v", scanErr)
     }
 
-    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id IN (?)", bun.In([]int64{ids[0], ids[1], ids[2], ids[4]})).Exec(context.Background()); nil != updateErr {
+    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("status = ?", StatusDead).Where("id IN (?)", bun.In([]int64{ids[0], ids[1], ids[2], ids[4]})).Exec(context.Background()); nil != updateErr {
         t.Fatalf("kill the rows: %v", updateErr)
     }
 
     store.maintenanceBatchDone = func() {
         store.maintenanceBatchDone = nil
-        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusDead).Where("id = ?", ids[3]).Exec(context.Background()); nil != updateErr {
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("status = ?", StatusDead).Where("id = ?", ids[3]).Exec(context.Background()); nil != updateErr {
             t.Fatalf("kill the row ahead of the cursor: %v", updateErr)
         }
     }
@@ -847,7 +851,7 @@ func TestStore_RequeueDeadPassEndsCompleteAfterAShortBatchBelowTheCeiling(t *tes
 
     store.maintenanceBatchDone = func() {
         store.maintenanceBatchDone = nil
-        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("status = ?", StatusPending).Where("id = ?", dead[3]).Exec(context.Background()); nil != updateErr {
+        if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("status = ?", StatusPending).Where("id = ?", dead[3]).Exec(context.Background()); nil != updateErr {
             t.Fatalf("requeue the highest row elsewhere: %v", updateErr)
         }
 
@@ -990,7 +994,7 @@ func TestStore_MarkSentRecordsTheSendTimeAndARowWithNoSendTimeIsNeverPruned(t *t
     }
 
     row := new(Message)
-    if selectErr := store.database.NewSelect().Model(row).Where("id = ?", claimed[0].Id).Scan(context.Background()); nil != selectErr {
+    if selectErr := store.database.NewSelect().Model(row).ModelTableExpr(aliasedTableExpression, store.table).Where("id = ?", claimed[0].Id).Scan(context.Background()); nil != selectErr {
         t.Fatalf("select: %v", selectErr)
     }
 
@@ -998,7 +1002,7 @@ func TestStore_MarkSentRecordsTheSendTimeAndARowWithNoSendTimeIsNeverPruned(t *t
         t.Fatalf("expected the send time recorded now, got %v", row.SentAt)
     }
 
-    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).Set("sent_at = NULL").Where("id = ?", claimed[1].Id).Exec(context.Background()); nil != updateErr {
+    if _, updateErr := store.database.NewUpdate().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, store.table).Set("sent_at = NULL").Where("id = ?", claimed[1].Id).Exec(context.Background()); nil != updateErr {
         t.Fatalf("clear the send time: %v", updateErr)
     }
 
@@ -1078,8 +1082,8 @@ func TestStore_TheTableNameIsTheConfigs(t *testing.T) {
         t.Fatalf("expected four rows left in orders_outbox, got %d", outboxTableRowCount(t, store, "orders_outbox"))
     }
 
-    if 1 != outboxTableRowCount(t, store, DefaultTableName) {
-        t.Fatalf("expected melody_outbox untouched, got %d rows", outboxTableRowCount(t, store, DefaultTableName))
+    if 1 != outboxTableRowCount(t, store, outboxTestTableName) {
+        t.Fatalf("expected %s untouched, got %d rows", outboxTestTableName, outboxTableRowCount(t, store, outboxTestTableName))
     }
 }
 
@@ -1120,7 +1124,7 @@ func TestStore_EnqueueStoresHeadersAndTransportAndTheClaimReturnsThem(t *testing
     }
 
     nullColumns := 0
-    if scanErr := store.database.NewRaw("SELECT count(*) FROM melody_outbox WHERE headers IS NULL AND transport IS NULL").Scan(ctx, &nullColumns); nil != scanErr || 1 != nullColumns {
+    if scanErr := store.database.NewRaw("SELECT count(*) FROM melody_outbox_v4_test WHERE headers IS NULL AND transport IS NULL").Scan(ctx, &nullColumns); nil != scanErr || 1 != nullColumns {
         t.Fatalf("expected NULL for both columns left out, got %d: %v", nullColumns, scanErr)
     }
 
@@ -1178,7 +1182,7 @@ func TestStore_EnqueueAndClaimRefuseAMalformedTransportOrHeaders(t *testing.T) {
     _, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 1, time.Hour, ClaimOptions{Transport: "a b"})
     expectErrorNamingField(t, claimErr, "ClaimOptions.Transport")
 
-    if 0 != outboxTableRowCount(t, store, DefaultTableName) {
+    if 0 != outboxTableRowCount(t, store, outboxTestTableName) {
         t.Fatalf("expected no row written by a refused enqueue")
     }
 }
@@ -1187,7 +1191,7 @@ func TestStore_EnsureSchemaLeavesAnExistingTableAsItIs(t *testing.T) {
     store := outboxTestStore(t)
     ctx := context.Background()
 
-    if _, dropErr := store.database.NewRaw("ALTER TABLE melody_outbox DROP COLUMN headers").Exec(ctx); nil != dropErr {
+    if _, dropErr := store.database.NewRaw("ALTER TABLE melody_outbox_v4_test DROP COLUMN headers").Exec(ctx); nil != dropErr {
         t.Fatalf("drop the column: %v", dropErr)
     }
 
@@ -1196,7 +1200,7 @@ func TestStore_EnsureSchemaLeavesAnExistingTableAsItIs(t *testing.T) {
     }
 
     columns := 0
-    if scanErr := store.database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'melody_outbox' AND column_name = 'headers'").Scan(ctx, &columns); nil != scanErr || 0 != columns {
+    if scanErr := store.database.NewRaw("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'melody_outbox_v4_test' AND column_name = 'headers'").Scan(ctx, &columns); nil != scanErr || 0 != columns {
         t.Fatalf("expected the existing table left without the column, got %d: %v", columns, scanErr)
     }
 

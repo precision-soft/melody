@@ -12,8 +12,6 @@ import (
     "testing"
     "time"
 
-    melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
-
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/persistence"
@@ -22,6 +20,7 @@ import (
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycache "github.com/precision-soft/melody/v4/cache"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
+    melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -199,7 +198,6 @@ func primeListing(t *testing.T, cacheInstance melodycachecontract.Cache, cacheKe
     }
 }
 
-/* with the engine's inferred base --limit=010 would read as eight and --limit=08 would be refused */
 func TestProductListCommand_IntegerFlagsParseInBaseTen(t *testing.T) {
     for _, flagName := range []string{"limit"} {
         for spelling, expected := range map[string]int{"010": 10, "08": 8} {
@@ -457,7 +455,7 @@ func TestProductListCommand_EscapesControlCharactersInTheRows(t *testing.T) {
 
     forged := *products[0]
     forged.Name = "a\x1b[31mb"
-    if _, updateErr := stores.products.Update(exampleTestRuntime(), &forged); nil != updateErr {
+    if _, updateErr := stores.products.Update(exampleTestRuntime(), &forged, forged.Version); nil != updateErr {
         t.Fatalf("update: %v", updateErr)
     }
 

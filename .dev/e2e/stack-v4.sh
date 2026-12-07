@@ -14,12 +14,15 @@
 #   - V4 ROLE GRANT      example:grant:role widens the row through the atomic door, audited under the run's process
 #                        id; a session opened before carries the role, and a password changed behind it closes it
 #   - V4 DATABASE RESET  example:db:reset refuses without --force, and with it restores the eight tables, the trail
-#                        as one transaction of the run, the four nomenclatures and the role the grant widened
+#                        as one transaction of the run, the four nomenclatures and the role the grant widened, and
+#                        a bearer jwt minted before it is refused after it
 #   - V4 TWO-FACTOR      the active and the pending enrollment each cascade with their account, read out of
 #     RELEASE            information_schema on the schema the reset applied
 #   - V4 DEBUG           the dev-registered family answers from the v4 example: the stamped versions, the described
 #                        container and pipeline, a --build sweep with no failure, the teardown edge of the hub and
 #                        the logger, the router's flags, the route manifest by zone and the static exclusions
+#   - V4 STATIC RANGE    the built-in file server answers a single range, a multipart set, a 416 and If-Range, and a
+#                        range over a precompressed .gz sibling is a range of the sibling's bytes
 #   - V4 BOOT            a built binary beside its own .env: the runtime mode flag, the .env artifacts and their
 #                        grammar, the committed secrets refused outside development, the refused MELODY_HTTP_ADDRESS,
 #                        the short jwt secret, the public-metrics warning, the journal and the session file
@@ -52,7 +55,7 @@ e2e_require_dev_service
 
 # the number of checks a complete run executes, asserted by finish_checks at the end: deleting a check block
 # otherwise still ends green, with the run doing less
-EXPECTED_CHECK_COUNT_INTEGER=207
+EXPECTED_CHECK_COUNT_INTEGER=210
 readonly EXPECTED_CHECK_COUNT_INTEGER
 
 V4_EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 4)"
@@ -104,6 +107,37 @@ if [[ "" != "${V4_LOGIN_FAILURE_JOURNAL_LINE_STRING}" ]] \
     check_pass "the journal line names the sign-in path and neither credential that was tried"
 else
     check_fail "the journal line does not name the sign-in path or names a credential (${V4_LOGIN_FAILURE_JOURNAL_LINE_STRING:-<none>})"
+fi
+
+# the per-account sign-in budget on redis is given back by an accepted password: nine refused passwords and the right
+# one leave the account ten refused passwords answered 401 again, where a budget kept would answer the tenth 429. The
+# example's counters are cleared on the way in and out, so the address budget other sections count starts whole
+clear_v4_rate_limit_counters() {
+    docker_compose_no_log exec -T redis sh -c "redis-cli --scan --pattern 'melody-example-v4:rate_limit:*' | xargs -r redis-cli DEL >/dev/null" </dev/null >/dev/null 2>&1 || true
+}
+
+clear_v4_rate_limit_counters
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "sign_in_status() {
+        wget -q -S -O /dev/null --header='Content-Type: application/json' --post-data=\"{\\\"username\\\":\\\"\$1\\\",\\\"password\\\":\\\"\$2\\\"}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/login/check/\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1
+    }
+    BEFORE_COUNT=0
+    for _ in \$(seq 1 9); do
+        if [ \"401\" = \"\$(sign_in_status user wrong)\" ]; then BEFORE_COUNT=\$((BEFORE_COUNT + 1)); fi
+    done
+    echo \"budget_refused_before=\${BEFORE_COUNT}\"
+    echo \"budget_accepted=\$(sign_in_status user user)\"
+    AFTER_COUNT=0
+    for _ in \$(seq 1 10); do
+        if [ \"401\" = \"\$(sign_in_status user wrong)\" ]; then AFTER_COUNT=\$((AFTER_COUNT + 1)); fi
+    done
+    echo \"budget_refused_after=\${AFTER_COUNT}\""
+V4_BUDGET_GIVE_BACK_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+clear_v4_rate_limit_counters
+
+if grep -qx 'budget_refused_before=9' <<<"${V4_BUDGET_GIVE_BACK_STRING}" && grep -qx 'budget_accepted=200' <<<"${V4_BUDGET_GIVE_BACK_STRING}" && grep -qx 'budget_refused_after=10' <<<"${V4_BUDGET_GIVE_BACK_STRING}"; then
+    check_pass "on redis an accepted password gives the account's sign-in budget back: nine refused, the right one 200, then ten more refused 401"
+else
+    check_fail "the accepted password did not give the redis sign-in budget back: ${V4_BUDGET_GIVE_BACK_STRING:0:400}"
 fi
 
 check_section_end "V4 LOGIN FAILURE JOURNAL" "${TAG_VALIDATE}" "e2e"
@@ -264,6 +298,14 @@ check_section_start "V4 DATABASE RESET" "${TAG_VALIDATE}" "e2e"
 # leaves the database as a fresh volume holds it. What the checks read is the database itself
 V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending')"
 
+# a bearer jwt minted before the reset carries the incarnation of the generation hash the reset clears: the hash
+# a later read creates comes back under another one, so the token is refused though its counters match again
+V4_JWT_STATUS_SNIPPET_STRING="wget -q -S -O /dev/null --header=\"Authorization: Bearer \${TOKEN}\" \"\${EXAMPLE_V4_BASE_URL}/secure/me/\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | head -1"
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . auth:token --user user-1 --role ROLE_USER 2>/dev/null | grep -oE '[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]+' | tail -1"
+V4_PRE_RESET_JWT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "TOKEN='${V4_PRE_RESET_JWT_STRING}'; ${V4_JWT_STATUS_SNIPPET_STRING}"
+V4_PRE_RESET_JWT_STATUS_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . example:db:reset 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 V4_RESET_REFUSAL_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V4_TABLE_COUNT_AFTER_REFUSAL_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
@@ -309,6 +351,14 @@ if [[ "${V4_SEEDED_COUNT_STRING}" =~ ^[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*/[1-9][
     check_pass "the v4 reset reseeded all four nomenclatures (categories/currencies/products/accounts = ${V4_SEEDED_COUNT_STRING}) and gave the granted role back"
 else
     check_fail "the v4 reset left categories/currencies/products/accounts = ${V4_SEEDED_COUNT_STRING:-<no answer>}, the granted account holding ${V4_RESTORED_ROLES_STRING:-<no answer>}"
+fi
+
+run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "TOKEN='${V4_PRE_RESET_JWT_STRING}'; ${V4_JWT_STATUS_SNIPPET_STRING}"
+V4_POST_RESET_JWT_STATUS_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+if [[ "200" = "${V4_PRE_RESET_JWT_STATUS_STRING}" ]] && [[ "401" = "${V4_POST_RESET_JWT_STATUS_STRING}" ]]; then
+    check_pass "a bearer jwt minted before the v4 reset is refused after it (200 before, 401 after): the cleared generation hash comes back under another incarnation"
+else
+    check_fail "the bearer jwt minted before the v4 reset answered ${V4_PRE_RESET_JWT_STATUS_STRING:-<no answer>} before and ${V4_POST_RESET_JWT_STATUS_STRING:-<no answer>} after, wanted 200 then 401"
 fi
 
 check_section_end "V4 DATABASE RESET" "${TAG_VALIDATE}" "e2e"
@@ -637,6 +687,116 @@ fi
 check_section_end "V4 DEBUG COMMANDS" "${TAG_VALIDATE}" "e2e"
 
 # ---------------------------------------------------------------------------------------------------
+# V4 STATIC RANGE — the built-in file server of the supervised v4 example answers Range: one range, a multipart set,
+# an unsatisfiable set, If-Range, and a range over a precompressed sibling. busybox wget refuses a 206 it did not ask
+# for, so the requests go through bash's /dev/tcp as raw_status does, and every slice is compared with the bytes the
+# same run downloaded whole, never with the file on disk
+# ---------------------------------------------------------------------------------------------------
+
+check_section_start "V4 STATIC RANGE" "${TAG_VALIDATE}" "e2e"
+
+read -r -d '' V4_STATIC_RANGE_SCRIPT <<'SNIPPET' || true
+    RANGE_WORK=$(mktemp -d)
+    PROBE_PATH="public/assets/e2e-range-probe.txt"
+    trap 'rm -rf "${RANGE_WORK}"; rm -f "${PROBE_PATH}" "${PROBE_PATH}.gz"' EXIT
+    RANGE_HOST_PORT="${EXAMPLE_V4_BASE_URL#http://}"
+    # raw_exchange sends one HTTP/1.0 request for $1 with the extra header lines $2 and splits the reply into
+    # $3.head and $3.body
+    raw_exchange() {
+        exec 3<>"/dev/tcp/${RANGE_HOST_PORT%:*}/${RANGE_HOST_PORT#*:}" || return 1
+        printf 'GET %s HTTP/1.0\r\nHost: %s\r\n%bConnection: close\r\n\r\n' "$1" "${RANGE_HOST_PORT}" "$2" >&3
+        timeout 10 cat <&3 > "$3.raw" || true
+        exec 3<&- 3>&-
+        HEAD_BYTES=$(LC_ALL=C awk 'BEGIN { RS = "\r\n\r\n" } NR == 1 { print length($0) + 4; exit }' "$3.raw")
+        head -c "${HEAD_BYTES}" "$3.raw" | tr -d '\r' > "$3.head"
+        tail -c +"$((HEAD_BYTES + 1))" "$3.raw" > "$3.body"
+    }
+    status_of() { sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$1.head"; }
+    header_of() { grep -i "^$2:" "$1.head" | head -1 | cut -d: -f2- | sed 's/^ //'; }
+
+    raw_exchange /assets/app.js '' "${RANGE_WORK}/whole"
+    SIZE=$(wc -c < "${RANGE_WORK}/whole.body" | tr -d ' ')
+    ETAG=$(header_of "${RANGE_WORK}/whole" ETag)
+    echo "whole_status=$(status_of "${RANGE_WORK}/whole")"
+    echo "accept_ranges=$(header_of "${RANGE_WORK}/whole" Accept-Ranges)"
+
+    raw_exchange /assets/app.js 'Range: bytes=10-19\r\n' "${RANGE_WORK}/single"
+    tail -c +11 "${RANGE_WORK}/whole.body" | head -c 10 > "${RANGE_WORK}/single.expected"
+    echo "single_status=$(status_of "${RANGE_WORK}/single")"
+    echo "single_range_ok=$([ "bytes 10-19/${SIZE}" = "$(header_of "${RANGE_WORK}/single" Content-Range)" ] && echo 1 || echo 0)"
+    echo "single_bytes_ok=$(cmp -s "${RANGE_WORK}/single.body" "${RANGE_WORK}/single.expected" && echo 1 || echo 0)"
+
+    raw_exchange /assets/app.js 'Range: bytes=0-4,1000-1004\r\n' "${RANGE_WORK}/multi"
+    echo "multi_status=$(status_of "${RANGE_WORK}/multi")"
+    echo "multi_type_ok=$(header_of "${RANGE_WORK}/multi" Content-Type | grep -q '^multipart/byteranges; boundary=' && echo 1 || echo 0)"
+    echo "multi_parts=$(tr -d '\r' < "${RANGE_WORK}/multi.body" | grep -ac "^Content-Range: bytes [0-9]*-[0-9]*/${SIZE}$")"
+
+    raw_exchange /assets/app.js "Range: bytes=${SIZE}-\r\n" "${RANGE_WORK}/unsatisfiable"
+    echo "unsatisfiable_status=$(status_of "${RANGE_WORK}/unsatisfiable")"
+    echo "unsatisfiable_range_ok=$([ "bytes */${SIZE}" = "$(header_of "${RANGE_WORK}/unsatisfiable" Content-Range)" ] && echo 1 || echo 0)"
+
+    raw_exchange /assets/app.js 'Range: bytes=0-9\r\nIf-Range: "stale"\r\n' "${RANGE_WORK}/stale"
+    raw_exchange /assets/app.js "Range: bytes=0-9\r\nIf-Range: ${ETAG}\r\n" "${RANGE_WORK}/fresh"
+    echo "stale_status=$(status_of "${RANGE_WORK}/stale")"
+    echo "stale_length_ok=$([ "${SIZE}" = "$(header_of "${RANGE_WORK}/stale" Content-Length)" ] && echo 1 || echo 0)"
+    echo "fresh_status=$(status_of "${RANGE_WORK}/fresh")"
+
+    for index in $(seq 1 120); do echo "melody static range probe line ${index}"; done > "${PROBE_PATH}"
+    gzip -9 -n -c "${PROBE_PATH}" > "${PROBE_PATH}.gz"
+    raw_exchange /assets/e2e-range-probe.txt 'Accept-Encoding: gzip\r\nRange: bytes=0-15\r\n' "${RANGE_WORK}/coded"
+    raw_exchange /assets/e2e-range-probe.txt 'Range: bytes=0-15\r\n' "${RANGE_WORK}/identity"
+    echo "coded_status=$(status_of "${RANGE_WORK}/coded")"
+    echo "coded_encoding=$(header_of "${RANGE_WORK}/coded" Content-Encoding)"
+    echo "coded_etag_ok=$(header_of "${RANGE_WORK}/coded" ETag | grep -q -- '-gzip"$' && echo 1 || echo 0)"
+    echo "coded_bytes_ok=$(head -c 16 "${PROBE_PATH}.gz" | cmp -s - "${RANGE_WORK}/coded.body" && echo 1 || echo 0)"
+    echo "identity_bytes_ok=$(head -c 16 "${PROBE_PATH}" | cmp -s - "${RANGE_WORK}/identity.body" && echo 1 || echo 0)"
+    echo "identity_encoding=$(header_of "${RANGE_WORK}/identity" Content-Encoding)"
+SNIPPET
+
+# every section of this stack drives the supervised example, so an empty base url fails the five checks naming
+# the key rather than reading the output the previous section left
+if [[ -n "${EXAMPLE_V4_BASE_URL}" ]]; then
+    run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${V4_STATIC_RANGE_SCRIPT}"
+    V4_STATIC_RANGE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+else
+    V4_STATIC_RANGE_STRING="not run: EXAMPLE_V4_BASE_URL is empty"
+fi
+
+if grep -qx 'whole_status=200' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'accept_ranges=bytes' <<<"${V4_STATIC_RANGE_STRING}" \
+    && grep -qx 'single_status=206' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'single_range_ok=1' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'single_bytes_ok=1' <<<"${V4_STATIC_RANGE_STRING}"; then
+    check_pass "Range: bytes=10-19 on /assets/app.js answers 206 with its Content-Range and the ten bytes of the whole download"
+else
+    check_fail "the single range on /assets/app.js was not answered 206 with the downloaded bytes: ${V4_STATIC_RANGE_STRING:0:600}"
+fi
+
+if grep -qx 'multi_status=206' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'multi_type_ok=1' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'multi_parts=2' <<<"${V4_STATIC_RANGE_STRING}"; then
+    check_pass "Range: bytes=0-4,1000-1004 answers a multipart/byteranges 206 carrying two Content-Range parts"
+else
+    check_fail "the two-range request was not answered as multipart/byteranges with two parts: ${V4_STATIC_RANGE_STRING:0:600}"
+fi
+
+if grep -qx 'unsatisfiable_status=416' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'unsatisfiable_range_ok=1' <<<"${V4_STATIC_RANGE_STRING}"; then
+    check_pass "a range starting at the file's size answers 416 with Content-Range: bytes */<size>"
+else
+    check_fail "the unsatisfiable range was not answered 416 naming the size: ${V4_STATIC_RANGE_STRING:0:600}"
+fi
+
+if grep -qx 'stale_status=200' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'stale_length_ok=1' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'fresh_status=206' <<<"${V4_STATIC_RANGE_STRING}"; then
+    check_pass "a stale If-Range answers the whole file and the entity tag just read admits the range"
+else
+    check_fail "If-Range was not compared against the sent entity tag: ${V4_STATIC_RANGE_STRING:0:600}"
+fi
+
+if grep -qx 'coded_status=206' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'coded_encoding=gzip' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'coded_etag_ok=1' <<<"${V4_STATIC_RANGE_STRING}" \
+    && grep -qx 'coded_bytes_ok=1' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'identity_bytes_ok=1' <<<"${V4_STATIC_RANGE_STRING}" && grep -qx 'identity_encoding=' <<<"${V4_STATIC_RANGE_STRING}"; then
+    check_pass "a range over a precompressed .gz sibling answers the sibling's first bytes under Content-Encoding gzip and a -gzip entity tag, and the identity bytes without Accept-Encoding"
+else
+    check_fail "the range over the precompressed sibling was not the sibling's bytes: ${V4_STATIC_RANGE_STRING:0:600}"
+fi
+
+check_section_end "V4 STATIC RANGE" "${TAG_VALIDATE}" "e2e"
+
+# ---------------------------------------------------------------------------------------------------
 # V4 BOOT CONFIGURATION — the runtime mode flag, the .env artifacts and their grammar, read from a built binary
 # ---------------------------------------------------------------------------------------------------
 
@@ -830,10 +990,20 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
         sleep 0.2
     done
     echo \"no_redis_ready=\${READY}\"
+    sign_in_status() {
+        wget -q -S -O /dev/null --header='Content-Type: application/json' --post-data=\"{\\\"username\\\":\\\"\$1\\\",\\\"password\\\":\\\"\$2\\\"}\" --header='Accept: application/json' http://127.0.0.1:18095/login/check/ 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1
+    }
+    ACCOUNT_REFUSED_COUNT=0
+    for _ in \$(seq 1 10); do
+        if [ \"401\" = \"\$(sign_in_status user wrong)\" ]; then ACCOUNT_REFUSED_COUNT=\$((ACCOUNT_REFUSED_COUNT + 1)); fi
+    done
+    echo \"no_redis_account_refused=\${ACCOUNT_REFUSED_COUNT}\"
+    echo \"no_redis_account_right_password=\$(sign_in_status user user)\"
+    echo \"no_redis_other_account=\$(sign_in_status editor wrong)\"
     REFUSED_COUNT=0
     LAST_STATUS=none
-    for _ in \$(seq 1 31); do
-        LAST_STATUS=\$(wget -q -S -O /dev/null --header='Content-Type: application/json' --post-data='{\"username\":\"user\",\"password\":\"wrong\"}' --header='Accept: application/json' http://127.0.0.1:18095/login/check/ 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1)
+    for ATTEMPT in \$(seq 1 19); do
+        LAST_STATUS=\$(sign_in_status \"throttle-probe-\${ATTEMPT}\" wrong)
         if [ \"401\" = \"\${LAST_STATUS}\" ]; then REFUSED_COUNT=\$((REFUSED_COUNT + 1)); fi
     done
     echo \"no_redis_login_refused=\${REFUSED_COUNT}\"
@@ -1049,12 +1219,20 @@ else
         check_fail "the session file does not carry the day's expiry ($(v4_boot_output_value session_seconds_left) $(v4_boot_output_value unbounded_ttl_warnings))"
     fi
 
-    # without redis the write budget is counted in the process itself: thirty refused sign-ins from one address
-    # are answered 401 and the thirty-first 429, where the budget used to be absent and every guess reached the door
-    if v4_boot_output_has 'no_redis_ready=1' && v4_boot_output_has 'no_redis_login_refused=30' && v4_boot_output_has 'no_redis_login_last=429'; then
-        check_pass "without redis the sign-in is throttled in process: thirty wrong passwords answered 401 and the thirty-first 429"
+    # without redis both sign-in budgets are counted in the process itself: one account answers ten refused passwords
+    # 401 and then 429 even to its right password, another account keeps its own budget
+    if v4_boot_output_has 'no_redis_ready=1' && v4_boot_output_has 'no_redis_account_refused=10' && v4_boot_output_has 'no_redis_account_right_password=429' && v4_boot_output_has 'no_redis_other_account=401'; then
+        check_pass "without redis the sign-in is throttled per account in process: ten wrong passwords answered 401, the right one next 429, another account 401"
     else
-        check_fail "the sign-in is not throttled without redis ($(v4_boot_output_value no_redis_ready) $(v4_boot_output_value no_redis_login_refused) $(v4_boot_output_value no_redis_login_last))"
+        check_fail "the sign-in is not throttled per account without redis ($(v4_boot_output_value no_redis_ready) $(v4_boot_output_value no_redis_account_refused) $(v4_boot_output_value no_redis_account_right_password) $(v4_boot_output_value no_redis_other_account))"
+    fi
+
+    # and per address: the twelve attempts above spent twelve of the address's thirty a minute, so eighteen refused
+    # sign-ins on accounts of their own answer 401 and the nineteenth 429
+    if v4_boot_output_has 'no_redis_ready=1' && v4_boot_output_has 'no_redis_login_refused=18' && v4_boot_output_has 'no_redis_login_last=429'; then
+        check_pass "without redis the sign-in is throttled per address in process: thirty attempts answered and the thirty-first 429"
+    else
+        check_fail "the sign-in is not throttled per address without redis ($(v4_boot_output_value no_redis_ready) $(v4_boot_output_value no_redis_login_refused) $(v4_boot_output_value no_redis_login_last))"
     fi
 fi
 
@@ -1062,97 +1240,37 @@ check_section_end "V4 BOOT CONFIGURATION" "${TAG_VALIDATE}" "e2e"
 
 
 # ---------------------------------------------------------------------------------------------------
-# EXCLUSIVE COMMAND — two instances, one run
+# EXCLUSIVE COMMAND — the rate refresh runs on one instance at a time
 # ---------------------------------------------------------------------------------------------------
 
-check_section_start "V4 EXCLUSIVE COMMAND ACROSS TWO INSTANCES" "${TAG_VALIDATE}" "e2e"
+check_section_start "V4 EXCLUSIVE RATE REFRESH" "${TAG_VALIDATE}" "e2e"
 
-run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "rm -f /tmp/exclusive-first.log /tmp/exclusive-second.log
-    go run . example:exclusive:tick --hold 4s > /tmp/exclusive-first.log 2>&1 &
-    FIRST_PID=\$!
-    # wait for the holder to be demonstrably inside the command body: a fixed sleep races the go build cache, and a
-    # contender that starts after the holder already released proves nothing about mutual exclusion. On a COLD build
-    # cache the first 'go run .' compiles the whole framework, so the budget has to cover that; if the marker still
-    # never appears we must say so distinctly and NOT launch the contender — otherwise a build delay is misreported
-    # as a mutual-exclusion violation the lock never committed
-    HOLDER_MARKER_SEEN=0
-    for _ in \$(seq 1 900); do
-        if grep -q 'exclusive tick: started' /tmp/exclusive-first.log 2>/dev/null; then
-            HOLDER_MARKER_SEEN=1
-            break
-        fi
-        sleep 0.2
-    done
-    if [ \"\${HOLDER_MARKER_SEEN}\" -ne 1 ]; then
-        echo 'holder_marker_timeout=1'
-        echo '--- first ---'
-        cat /tmp/exclusive-first.log
-        kill \${FIRST_PID} 2>/dev/null || true
-        wait \${FIRST_PID} 2>/dev/null || true
-        exit 0
+# another instance holds the refresh's lock: its key is set in redis the way the locker sets it, under the
+# namespace's lock prefix and the command lock's name, and a run on this instance skips with a zero exit,
+# reading no provider and printing no table
+V4_EXCLUSIVE_REFRESH_LOCK_KEY_STRING="melody-example-v4:lock:melody-example-v4:command:example:currency:refresh-rates"
+
+if [[ "OK" = "$(docker_compose_no_log exec -T redis redis-cli SET "${V4_EXCLUSIVE_REFRESH_LOCK_KEY_STRING}" e2e-held NX PX 60000 </dev/null 2>/dev/null | tr -d '\r')" ]]; then
+    run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . example:currency:refresh-rates > /tmp/exclusive-refresh.log 2>&1
+    echo \"held_status=\$?\"
+    echo \"held_table=\$(grep -c 'UPDATED' /tmp/exclusive-refresh.log 2>/dev/null || true)\"
+    echo \"held_unconfigured=\$(grep -c 'no rate provider is configured' /tmp/exclusive-refresh.log 2>/dev/null || true)\"
+    echo '--- held ---'
+    cat /tmp/exclusive-refresh.log"
+    EXCLUSIVE_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
+    docker_compose_no_log exec -T redis redis-cli DEL "${V4_EXCLUSIVE_REFRESH_LOCK_KEY_STRING}" </dev/null >/dev/null 2>&1 || true
+
+    if grep -q 'held_status=0' <<<"${EXCLUSIVE_OUTPUT_STRING}" && grep -q 'held_table=0' <<<"${EXCLUSIVE_OUTPUT_STRING}" && grep -q 'held_unconfigured=0' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
+        check_pass "example:currency:refresh-rates skipped with a zero exit while another instance held its lock (a cron fleet stays green)"
+    else
+        check_fail "the rate refresh ran or failed while another instance held its lock (${EXCLUSIVE_OUTPUT_STRING:-<empty>})"
     fi
-    go run . example:exclusive:tick --hold 1s > /tmp/exclusive-second.log 2>&1
-    SECOND_STATUS=\$?
-    wait \${FIRST_PID}
-    FIRST_STATUS=\$?
-    echo \"first_status=\${FIRST_STATUS}\"
-    echo \"second_status=\${SECOND_STATUS}\"
-    echo \"first_started=\$(grep -c 'exclusive tick: started' /tmp/exclusive-first.log 2>/dev/null || true)\"
-    echo \"second_started=\$(grep -c 'exclusive tick: started' /tmp/exclusive-second.log 2>/dev/null || true)\"
-    echo '--- first ---'
-    cat /tmp/exclusive-first.log
-    echo '--- second ---'
-    cat /tmp/exclusive-second.log"
-EXCLUSIVE_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
-
-printf '%s\n' "${EXCLUSIVE_OUTPUT_STRING}"
-
-# the holder never printed the start marker within the wait budget (a cold go build cache still compiling): the
-# contender was NOT launched, so nothing about mutual exclusion was exercised. Fail with a distinct diagnostic
-# instead of letting the empty output trip the exclusivity assertions below and blame the lock primitive
-if grep -q 'holder_marker_timeout=1' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
-    check_fail "the holder never printed the start marker within the wait budget (cold build cache still compiling?) — mutual exclusion was not exercised, this is not a lock failure"
-    check_section_end "V4 EXCLUSIVE COMMAND ACROSS TWO INSTANCES" "${TAG_VALIDATE}" "e2e"
 else
-
-STARTED_COUNT_INTEGER="$(printf '%s' "${EXCLUSIVE_OUTPUT_STRING}" | grep -c 'exclusive tick: started' || true)"
-
-if [[ "1" = "${STARTED_COUNT_INTEGER}" ]]; then
-    check_pass "exactly one of two concurrent instances ran the command body"
-else
-    check_fail "expected exactly one instance to run the body, ${STARTED_COUNT_INTEGER} did"
+    check_fail "the rate refresh's lock key could not be taken in redis to stand for another instance"
 fi
 
-if grep -q 'second_status=0' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
-    check_pass "the instance that lost the lock exited zero (a cron fleet stays green)"
-else
-    check_fail "the instance that lost the lock did not exit zero"
-fi
+check_section_end "V4 EXCLUSIVE RATE REFRESH" "${TAG_VALIDATE}" "e2e"
 
-# without these the section goes green when the HOLDER never ran: the contender alone would account for the single
-# "started" line, and mutual exclusion would never have been exercised at all
-if grep -q 'first_status=0' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
-    check_pass "the instance that held the lock exited zero"
-else
-    check_fail "the instance that held the lock did not exit zero"
-fi
-
-if grep -q 'first_started=1' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
-    check_pass "the holder is the instance that ran the body"
-else
-    check_fail "the holder never entered the command body, so exclusivity was never exercised"
-fi
-
-if grep -q 'second_started=0' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
-    check_pass "the contender was turned away while the holder was inside the body"
-else
-    check_fail "the contender entered the command body while the holder held the lock"
-fi
-
-check_section_end "V4 EXCLUSIVE COMMAND ACROSS TWO INSTANCES" "${TAG_VALIDATE}" "e2e"
-
-
-fi
 
 # ---------------------------------------------------------------------------------------------------
 # PROCESS ROLE — default, flag, .env, precedence, validation
@@ -1160,16 +1278,28 @@ fi
 
 check_section_start "V4 PROCESS ROLE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 
+# the example's .env.local belongs to the developer: the check moves it aside under a backup name and puts it
+# back, and removes only a file that carries the harness's own marker line; a run killed before its trap leaves
+# the marked file and the backup, which the next run's restore settles the same way
+EXAMPLE_ENV_LOCAL_MARKER_STRING="# written by the e2e process-role check"
+
+backup_example_env_local() {
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ ! -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ]; then mv '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup'; fi" </dev/null
+}
+
 restore_example_env_local() {
-    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" rm -f "${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null || true
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' = \"\$(head -n 1 '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}')\" ]; then rm -f '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi; if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ] && [ ! -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then mv '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi" </dev/null || true
 }
 
 trap 'restore_example_env_local; e2e_release_v4_journal_rotation' EXIT
 
 # a prior run killed before its EXIT trap ran (SIGKILL, host/terminal death, or a docker failure the trap
 # swallows with || true) can leave MELODY_PROCESS_ROLE=web behind in .env.local on the repo bind mount, which
-# would poison the default-role check below. Clear it first — the same rm -f hygiene the other sections use
+# would poison the default-role check below. Settle it first, then move the developer's own file aside
 restore_example_env_local
+if ! backup_example_env_local; then
+    check_fail "the example's .env.local could not be moved aside; the process-role checks would read it"
+fi
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . app:info 2>/dev/null | grep '^process_role:'"
 DEFAULT_ROLE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -1190,7 +1320,7 @@ fi
 # melody resolves config from .env files, never from the process environment, so the env value under test
 # has to land in .env.local (which overrides .env and is git-ignored)
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf 'MELODY_PROCESS_ROLE=web\n' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+    bash -c "printf '%s\nMELODY_PROCESS_ROLE=web\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . app:info 2>/dev/null | grep '^process_role:'"
 ENV_ROLE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -1558,24 +1688,15 @@ check_section_end "V4 COMMAND-OWNED ROLE FLAG" "${TAG_VALIDATE}" "e2e"
 
 check_section_start "V4 LAZY SERVICE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 
-# one invocation on purpose: the lazy-resolution marker and the grant line must come from the SAME run,
-# proving the handle resolved inside the command body and the command still completed its work afterwards
+# the handle resolves the user service inside the command body: the lookup that refuses the unknown account is
+# the one the lazily resolved service performs, at the first run and not at boot
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . example:grant:role --role ROLE_ADMIN ada 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 LAZY_GRANT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
-if grep -q 'user service resolved lazily: user "ada" known=false' <<<"${LAZY_GRANT_OUTPUT_STRING}"; then
-    check_pass "the user service resolved lazily inside the command body (unknown user reported)"
-else
-    check_fail "the lazy-resolution marker did not print (${LAZY_GRANT_OUTPUT_STRING:-<empty>})"
-fi
-
-# the command used to announce the grant here too, for an account it had just reported unknown. It refuses
-# now, and the refusal is the second half of the same proof: the lookup that answered known=false is the one
-# the lazily resolved service performed.
 if grep -q 'user "ada" does not exist' <<<"${LAZY_GRANT_OUTPUT_STRING}"; then
-    check_pass "the same invocation refused the unknown account the lazy resolve had just reported"
+    check_pass "the lazily resolved user service refused the unknown account inside the command body"
 else
-    check_fail "the refusal did not follow the lazy resolution (${LAZY_GRANT_OUTPUT_STRING:-<empty>})"
+    check_fail "the lazily resolved user service did not refuse the unknown account (${LAZY_GRANT_OUTPUT_STRING:-<empty>})"
 fi
 
 check_section_end "V4 LAZY SERVICE RESOLUTION" "${TAG_VALIDATE}" "e2e"
@@ -2752,22 +2873,23 @@ check_section_end "V4 PLATFORM CHECK" "${TAG_VALIDATE}" "e2e"
 
 
 # ---------------------------------------------------------------------------------------------------
-# V4 MAILER SEND — the console door hands one message to the smtp relay, read back out of mailpit
+# V4 MAILER DELIVERY — the welcome email sent again hands one message to the smtp relay, read back out of mailpit
 # ---------------------------------------------------------------------------------------------------
 
-check_section_start "V4 MAILER SEND" "${TAG_VALIDATE}" "e2e"
+check_section_start "V4 MAILER DELIVERY" "${TAG_VALIDATE}" "e2e"
 
-# the command's own exit is not the evidence: the relay's inbox is, read over mailpit's api by a subject carrying a
-# nonce, so a message another run left cannot answer for this one. The parsed message carries both bodies, decoded,
-# and the raw source their structure: the two alternatives under the related part that holds the inline logo. The
-# message is deleted after, so the inbox is left as it was found
+# the command's own exit is not the evidence: the relay's inbox is, read over mailpit's api by the welcome
+# email's recipient and subject, every earlier match deleted first, so a message another run left cannot answer
+# for this one. The parsed message carries both bodies, decoded, and the raw source their structure. The message
+# is deleted after, so the inbox is left as it was found
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${RAW_STATUS_SNIPPET}
-    NONCE=\$(date +%s%N)
-    go run . mailer:send --to ada@example.com --subject e2e-mailer-\${NONCE} --text hello-\${NONCE} >/tmp/mailer-send.log 2>&1
+    QUERY='to:user@example.test%20subject:%22Welcome%20to%20the%20Melody%20shop%22'
+    echo \"mail_cleared=\$(raw_status mailpit:8025 'DELETE /api/v1/search?query=%s HTTP/1.1\r\nHost: mailpit\r\nConnection: close\r\n\r\n' \"\${QUERY}\")\"
+    go run . example:welcome:resend --timeout 20s user-1 >/tmp/mailer-send.log 2>&1
     echo \"send_exit=\$?\"
     SEARCH=''
     for _ in \$(seq 1 25); do
-        SEARCH=\$(wget -q -O - \"\${MAILPIT_API_URL}/api/v1/search?query=subject:e2e-mailer-\${NONCE}\" 2>/dev/null)
+        SEARCH=\$(wget -q -O - \"\${MAILPIT_API_URL}/api/v1/search?query=\${QUERY}\" 2>/dev/null)
         if printf '%s' \"\${SEARCH}\" | grep -q '\"messages_count\":1'; then
             break
         fi
@@ -2776,8 +2898,8 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${RAW_STATUS_SNIPPET}
     printf '%s' \"\${SEARCH}\" | grep -o '\"messages_count\":[0-9]*' | sed 's/^\"messages_count\":/received=/'
     ID=\$(printf '%s' \"\${SEARCH}\" | grep -o '\"ID\":\"[^\"]*\"' | head -1 | cut -d'\"' -f4)
     MESSAGE=\$(wget -q -O - \"\${MAILPIT_API_URL}/api/v1/message/\${ID}\" 2>/dev/null)
-    if printf '%s' \"\${MESSAGE}\" | grep -q \"\\\"Text\\\":\\\"hello-\${NONCE}\"; then echo text_body=1; else echo text_body=0; fi
-    if printf '%s' \"\${MESSAGE}\" | sed -n 's/.*\"HTML\":\"\(.*\)\",\"Size\".*/\1/p' | grep -q \"hello-\${NONCE}\"; then echo html_body=1; else echo html_body=0; fi
+    if printf '%s' \"\${MESSAGE}\" | grep -q '\"Text\":\"Hello user,'; then echo text_body=1; else echo text_body=0; fi
+    if printf '%s' \"\${MESSAGE}\" | sed -n 's/.*\"HTML\":\"\(.*\)\",\"Size\".*/\1/p' | grep -q 'Hello user,'; then echo html_body=1; else echo html_body=0; fi
     RAW=\$(wget -q -O - \"\${MAILPIT_API_URL}/api/v1/message/\${ID}/raw\" 2>/dev/null)
     printf '%s\n' \"\${RAW}\" | grep -i '^Content-Type:' | sed 's/;.*//' | tr -d '\r' | tr '\n' ',' | sed 's/^/structure=/'
     echo
@@ -2789,9 +2911,9 @@ printf '%s\n' "${V4_MAILER_OUTPUT_STRING}"
 
 if grep -qx 'send_exit=0' <<<"${V4_MAILER_OUTPUT_STRING}" && grep -qx 'received=1' <<<"${V4_MAILER_OUTPUT_STRING}" \
     && grep -qx 'text_body=1' <<<"${V4_MAILER_OUTPUT_STRING}" && grep -qx 'html_body=1' <<<"${V4_MAILER_OUTPUT_STRING}"; then
-    check_pass "mailer:send delivered one message to the relay, carrying the text in both its plain and html bodies (read out of mailpit)"
+    check_pass "example:welcome:resend delivered one welcome email to the relay, greeting the account in both its plain and html bodies (read out of mailpit)"
 else
-    check_fail "mailer:send did not deliver the message it was given ($(printf '%s' "${V4_MAILER_OUTPUT_STRING}" | grep -o '^\(send_exit\|received\|text_body\|html_body\)=.*' | tr '\n' ' '))"
+    check_fail "example:welcome:resend did not deliver the welcome email ($(printf '%s' "${V4_MAILER_OUTPUT_STRING}" | grep -o '^\(send_exit\|received\|text_body\|html_body\)=.*' | tr '\n' ' '))"
 fi
 
 # the message is removed with the connection held open until mailpit answers, so the removal is read, not assumed
@@ -2807,7 +2929,7 @@ else
     check_fail "the message is not a plain and an html alternative ($(printf '%s' "${V4_MAILER_OUTPUT_STRING}" | grep -o '^structure=.*'))"
 fi
 
-check_section_end "V4 MAILER SEND" "${TAG_VALIDATE}" "e2e"
+check_section_end "V4 MAILER DELIVERY" "${TAG_VALIDATE}" "e2e"
 
 
 # ---------------------------------------------------------------------------------------------------

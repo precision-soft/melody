@@ -3,7 +3,6 @@ package container
 import (
     "context"
     "errors"
-    "reflect"
     "runtime"
     "strings"
     "sync"
@@ -1246,7 +1245,7 @@ func TestCreationGuard_AWaiterCoalescedBehindAScopedCreationWhoseScopeClosesIsRe
     const waiters = 8
 
     refusals := 0
-    for round := 0; round < 200; round++ {
+    for round := 0; round < 200; round = round + 1 {
         serviceContainer := NewContainer(ContainerConfig{})
         release := make(chan struct{})
 
@@ -1269,7 +1268,7 @@ func TestCreationGuard_AWaiterCoalescedBehindAScopedCreationWhoseScopeClosesIsRe
             results <- getErr
         }()
 
-        for waiter := 0; waiter < waiters; waiter++ {
+        for waiter := 0; waiter < waiters; waiter = waiter + 1 {
             group.Add(1)
             go func() {
                 defer group.Done()
@@ -1535,76 +1534,6 @@ func TestCreationGuard_ScopeCloseReleasesAWaiterParkedOnTheScopesCreation(t *tes
 }
 
 type scopedTypeReleaseUnit struct{}
-
-func TestCreationGuard_ScopeCloseReleasesAWaiterParkedOnTheScopesTypeKeyedCreation(t *testing.T) {
-    serviceContainer := NewContainer(ContainerConfig{}).(*container)
-    scopeInstance := serviceContainer.NewScope().(*scope)
-    serviceType := reflect.TypeFor[*scopedTypeReleaseUnit]()
-
-    providerEntered := make(chan struct{})
-    releaseProvider := make(chan struct{})
-
-    provider := providerAny(func(resolver containercontract.Resolver) (any, error) {
-        close(providerEntered)
-        <-releaseProvider
-
-        return &scopedTypeReleaseUnit{}, nil
-    })
-
-    resolveByType := func(done chan error) {
-        resolver := newScopeResolverContext(serviceContainer, scopeInstance)
-
-        serviceContainer.mutex.Lock()
-        _, resolveErr := resolver.scopedServiceByType(context.Background(), scopeInstance, "scoped.type.release", serviceType, provider)
-        serviceContainer.mutex.Unlock()
-
-        done <- resolveErr
-    }
-
-    ownerDone := make(chan error, 1)
-    go resolveByType(ownerDone)
-
-    <-providerEntered
-
-    waiterDone := make(chan error, 1)
-    go resolveByType(waiterDone)
-
-    deadline := time.Now().Add(creationWaiterBudget)
-    for {
-        serviceContainer.mutex.RLock()
-        registered := 0
-        if state, exists := scopeInstance.creatingByType["scoped.type.release"]; true == exists {
-            registered = len(state.waiterContextIds)
-        }
-        serviceContainer.mutex.RUnlock()
-
-        if 1 <= registered {
-            break
-        }
-
-        if true == time.Now().After(deadline) {
-            t.Fatalf("expected a waiter on the scoped type creation within %s", creationWaiterBudget)
-        }
-
-        time.Sleep(time.Millisecond)
-    }
-
-    if closeErr := scopeInstance.CloseWithContext(context.Background()); nil != closeErr {
-        t.Fatalf("unexpected scope close error: %v", closeErr)
-    }
-
-    select {
-    case waiterErr := <-waiterDone:
-        if false == errors.Is(waiterErr, ErrScopeClosed) {
-            t.Fatalf("expected the released waiter to answer ErrScopeClosed, got %v", waiterErr)
-        }
-    case <-time.After(creationWaiterBudget):
-        t.Fatalf("expected the scope's Close to release the waiter parked on its type-keyed creation")
-    }
-
-    close(releaseProvider)
-    <-ownerDone
-}
 
 func TestCreationGuard_ScopeCloseLeavesAWaiterOnAContainerCreationParked(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{}).(*container)
@@ -1914,7 +1843,7 @@ func TestCreationGuard_AnUnlimitedWaiterBoundAdmitsEveryWaiter(t *testing.T) {
     awaitCreationStarted(t, serviceContainer, "app.unbounded")
 
     results := make([]chan guardResult, 0, waiters)
-    for waiter := 0; waiter < waiters; waiter++ {
+    for waiter := 0; waiter < waiters; waiter = waiter + 1 {
         results = append(results, runGuard(serviceContainer, releasableCreation(serviceContainer, "app.unbounded", providerGate, nil), newResolverContext(serviceContainer)))
     }
 
@@ -2471,5 +2400,100 @@ func TestCreationGuard_AProviderPanicIsCutByTheCloseFailureStackBytes(t *testing
         if "" == detail || 64+128 < len(detail) {
             t.Fatalf("expected %s cut near 64 bytes, got %d bytes", key, len(detail))
         }
+    }
+}
+
+type goexitEdgeFirst struct{}
+
+type goexitEdgeSecond struct{}
+
+func TestContainerResolve_AProviderLeavingThroughGoexitLeavesNoDependencyEdgeBehind(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    firstCalls := 0
+    MustRegister[*goexitEdgeFirst](serviceContainer, "app.goexit.first", func(resolver containercontract.Resolver) (*goexitEdgeFirst, error) {
+        firstCalls = firstCalls + 1
+        if 1 == firstCalls {
+            if _, getErr := resolver.Get(t.Context(), "app.goexit.second"); nil != getErr {
+                return nil, getErr
+            }
+        }
+
+        return &goexitEdgeFirst{}, nil
+    }, RegisterOptions{})
+
+    secondCalls := 0
+    MustRegister[*goexitEdgeSecond](serviceContainer, "app.goexit.second", func(resolver containercontract.Resolver) (*goexitEdgeSecond, error) {
+        secondCalls = secondCalls + 1
+        if 1 == secondCalls {
+            runtime.Goexit()
+        }
+
+        if _, getErr := resolver.Get(t.Context(), "app.goexit.first"); nil != getErr {
+            return nil, getErr
+        }
+
+        return &goexitEdgeSecond{}, nil
+    }, RegisterOptions{})
+
+    goneChannel := make(chan struct{})
+    go func() {
+        defer close(goneChannel)
+        _, _ = serviceContainer.Get(t.Context(), "app.goexit.first")
+    }()
+    <-goneChannel
+
+    if _, getErr := serviceContainer.Get(t.Context(), "app.goexit.second"); nil != getErr {
+        t.Fatalf("expected the resolution in the other direction to succeed once the Goexit left no edge, got %v", getErr)
+    }
+}
+
+type waiterCapRingProbe struct{}
+
+func TestCreationGuard_ARingIsAnsweredAsCircularEvenWithTheWaiterCapReached(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{CreationWaiters: bound.Of(1)}).(*container)
+
+    entered := make(chan struct{})
+    proceed := make(chan struct{})
+    var ringErr error
+
+    MustRegister[*waiterCapRingProbe](serviceContainer, "app.waiter.cap.ring", func(resolver containercontract.Resolver) (*waiterCapRingProbe, error) {
+        close(entered)
+        <-proceed
+
+        goroutineResolver := resolver.(interface {
+            ForGoroutine() containercontract.Resolver
+        }).ForGoroutine()
+
+        done := make(chan struct{})
+        go func() {
+            defer close(done)
+            _, ringErr = goroutineResolver.Get(context.Background(), "app.waiter.cap.ring")
+        }()
+        <-done
+
+        return &waiterCapRingProbe{}, nil
+    }, RegisterOptions{})
+
+    ownerDone := make(chan error, 1)
+    go func() {
+        _, ownerErr := serviceContainer.Get(t.Context(), "app.waiter.cap.ring")
+        ownerDone <- ownerErr
+    }()
+
+    <-entered
+
+    serviceContainer.mutex.Lock()
+    serviceContainer.creatingByName["app.waiter.cap.ring"].waiterContextIds[987700] = struct{}{}
+    serviceContainer.mutex.Unlock()
+
+    close(proceed)
+
+    if ownerErr := <-ownerDone; nil != ownerErr {
+        t.Fatalf("unexpected owner error: %v", ownerErr)
+    }
+
+    if false == errors.Is(ringErr, ErrCircularDependency) || true == errors.Is(ringErr, ErrCreationWaitersExceeded) {
+        t.Fatalf("expected the ring answered as circular with the cap reached, got %v", ringErr)
     }
 }

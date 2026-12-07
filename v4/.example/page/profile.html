@@ -24,7 +24,7 @@
     <div class="alert alert-info py-2" id="status">Loading...</div>
 
     <div class="row g-3">
-        <div class="col-lg-6">
+        <div class="col-lg-8">
             <div class="card shadow-sm">
                 <div class="card-body">
                     <div class="mb-3" id="userIdRow">
@@ -71,14 +71,6 @@
             </div>
         </div>
 
-        <div class="col-lg-6">
-            <div class="card shadow-sm">
-                <div class="card-header"><i class="fa-solid fa-bug me-2"></i>Debug payload</div>
-                <div class="card-body">
-                    <pre class="mb-0" id="debug" style="white-space: pre-wrap"></pre>
-                </div>
-            </div>
-        </div>
     </div>
 </div>
 
@@ -112,7 +104,6 @@
         const passwordInput = $('#password');
         const rolesSelect = $('#roles');
         const deleteButton = $('#deleteButton');
-        const debug = $('#debug');
 
         const setSelectedRoles = (roles) => {
             const set = {};
@@ -185,7 +176,6 @@
                 setSelectedRoles(user.roles ?? []);
 
                 deleteButton.removeClass('d-none');
-                debug.text(JSON.stringify(result, null, 2));
                 loaded = true;
                 saveButton.prop('disabled', false);
                 window.melodyExample.ui.setStatus('');
@@ -214,7 +204,6 @@
                         dto
                     );
 
-                    debug.text(JSON.stringify(createResult, null, 2));
                     window.melodyExample.ui.setStatus('Created.');
 
                     const createdId = String(createResult?.payload?.id ?? '').trim();
@@ -230,7 +219,6 @@
                     dto
                 );
 
-                debug.text(JSON.stringify(updateResult, null, 2));
                 window.melodyExample.ui.setStatus('Saved.');
             } catch (err) {
                 window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
@@ -252,7 +240,6 @@
                     window.melodyExample.routing.route('example.users.api.delete', {id: userId})
                 );
 
-                debug.text(JSON.stringify(deleteResult, null, 2));
                 window.melodyExample.ui.setStatus('Deleted.');
                 window.location.href = window.melodyExample.routing.route('example.users.list.page');
             } catch (err) {

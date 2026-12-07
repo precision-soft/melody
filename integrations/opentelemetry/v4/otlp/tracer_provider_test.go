@@ -2,12 +2,21 @@ package otlp
 
 import (
     "context"
+    "crypto/ecdsa"
+    "crypto/elliptic"
+    "crypto/rand"
+    "crypto/x509"
+    "crypto/x509/pkix"
+    "encoding/pem"
     "errors"
     "fmt"
     "math"
+    "math/big"
     "net"
     "net/http"
     "net/http/httptest"
+    "os"
+    "path/filepath"
     "strings"
     "sync"
     "testing"
@@ -44,7 +53,6 @@ func TestNewTracerProvider_RejectsUnsupportedProtocol(t *testing.T) {
     }
 }
 
-/* otlptracegrpc connects lazily, so no collector is dialed */
 func TestNewTracerProvider_BuildsWithDefaultProtocol(t *testing.T) {
     provider, err := NewTracerProvider(tracerTestRuntime(), "collector:4317", Config{Insecure: true})
     if nil != err {
@@ -119,7 +127,6 @@ func TestNewTracerProvider_SampleNoneSamplesNoRootSpan(t *testing.T) {
     if nil != everyErr {
         t.Fatalf("unexpected error: %v", everyErr)
     }
-    /* the sampled span would be exported to a collector that does not exist, so the shutdown is bounded */
     defer func() {
         shutdownContext, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
         defer cancel()
@@ -293,5 +300,64 @@ func TestNewTracerProvider_TheGrpcTransportAndHeadersComeFromConfigWhateverTheEn
 
     if 0 == len(received) || 0 != len(received[0].Get("authorization")) {
         t.Fatalf("expected the plaintext export without the environment's header, got %v", received)
+    }
+}
+
+func writeSelfSignedCertificate(t *testing.T) string {
+    t.Helper()
+
+    key, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+    if nil != keyErr {
+        t.Fatalf("key: %v", keyErr)
+    }
+
+    template := &x509.Certificate{
+        SerialNumber: big.NewInt(1),
+        Subject:      pkix.Name{CommonName: "collector.test"},
+        NotBefore:    time.Now().Add(-time.Hour),
+        NotAfter:     time.Now().Add(time.Hour),
+    }
+
+    certificate, certificateErr := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+    if nil != certificateErr {
+        t.Fatalf("certificate: %v", certificateErr)
+    }
+
+    path := filepath.Join(t.TempDir(), "collector.pem")
+    if writeErr := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate}), 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    return path
+}
+
+func TestNewTracerProvider_AnInsecureGrpcExportStaysPlainTextBesideAnEnvironmentCertificate(t *testing.T) {
+    var mutex sync.Mutex
+    received := 0
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+
+    collector := grpc.NewServer(grpc.UnknownServiceHandler(func(server any, stream grpc.ServerStream) error {
+        mutex.Lock()
+        received++
+        mutex.Unlock()
+
+        return nil
+    }))
+    go func() { _ = collector.Serve(listener) }()
+    defer collector.Stop()
+
+    t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", writeSelfSignedCertificate(t))
+
+    exportOneSpan(t, listener.Addr().String(), Config{Protocol: ProtocolGrpc, Insecure: true})
+
+    mutex.Lock()
+    defer mutex.Unlock()
+
+    if 0 == received {
+        t.Fatal("expected the insecure export to reach the plain-text collector though the environment names a certificate")
     }
 }

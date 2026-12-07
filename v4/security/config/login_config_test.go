@@ -310,6 +310,10 @@ func (instance *keyRecordingLimiter) Reset(runtimeInstance containercontract.Run
     return nil
 }
 
+func (instance *keyRecordingLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+    return nil
+}
+
 type productionEnvironmentSource struct{}
 
 func (instance *productionEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {

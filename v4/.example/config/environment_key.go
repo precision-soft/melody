@@ -75,6 +75,7 @@ const (
     parameterDeviceIdentifierMaxBytes = "app.device_identifier.max_bytes"
     parameterLocalStorageDirectory    = "app.local_storage.directory"
     parameterOtelExporterEndpoint     = "app.otel.exporter_endpoint"
+    parameterOtelExporterInsecure     = "app.otel.exporter_insecure"
 
     parameterCorsAllowOrigins     = "app.cors.allow_origins"
     parameterRequestBudgetPerHour = "app.request_budget.per_hour"
@@ -160,6 +161,7 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
         exampleKey(environmentKeyDeviceIdentifierMaxBytes, parameterDeviceIdentifierMaxBytes, strconv.Itoa(defaultDeviceIdentifierMaximumBytes), false, melodyconfig.LimitKeyRule(deviceIdentifierMaximumBytesRule)),
         exampleKey(environmentKeyLocalStorageDirectory, parameterLocalStorageDirectory, "", false, nil),
         exampleKey(environmentKeyOtelExporterEndpoint, parameterOtelExporterEndpoint, "", false, nil),
+        exampleKey(environmentKeyOtelExporterInsecure, parameterOtelExporterInsecure, "", false, switchRule),
 
         exampleKey(environmentKeyCorsAllowOrigins, parameterCorsAllowOrigins, "", false, nil),
         exampleKey(environmentKeyRequestBudgetPerHour, parameterRequestBudgetPerHour, "", false, melodyconfig.LimitKeyRule(requestBudgetPerHourRule)),

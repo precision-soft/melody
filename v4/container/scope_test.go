@@ -26,7 +26,7 @@ func TestScope_GetDelegatesToContainerAndCachesPerScope(t *testing.T) {
     err := serviceContainer.Register(
         "service.test",
         func(resolver containercontract.Resolver) (*scopeTestService, error) {
-            calls++
+            calls = calls + 1
             return &scopeTestService{value: "ok"}, nil
         },
         RegisterOptions{},
@@ -195,7 +195,6 @@ func TestScope_CloseReturnsErrorOnGet(t *testing.T) {
 func TestScope_CloseKeepsMustGetPanicking(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
-    /* registered so a live scope answers: on an empty container MustGet panics whatever the scope's state */
     registerErr := serviceContainer.Register(
         "service.test",
         func(resolver containercontract.Resolver) (*scopeTestService, error) {
@@ -319,7 +318,6 @@ func TestScope_OverrideAfterCloseKeepsMustPanicking(t *testing.T) {
             t.Fatalf("expected panic from MustOverrideProtectedInstance on a closed scope")
         }
 
-        /* an unqualified recover accepts any panic, so the cause names the guard under test */
         recoveredErr, isError := recovered.(error)
         if false == isError || false == errors.Is(recoveredErr, ErrScopeClosed) {
             t.Fatalf("expected the panic to carry the closed-scope refusal, got %#v", recovered)
@@ -374,7 +372,6 @@ func TestScope_GetByTypeAfterCloseKeepsMustPanicking(t *testing.T) {
         }
     }()
 
-    /* registered so a live scope answers: on an empty container the by-type read panics whatever the scope's state */
     _ = scopeInstance.MustGetByType(t.Context(), reflect.TypeOf((*scopeTestService)(nil)))
 }
 
@@ -428,7 +425,7 @@ func TestScope_ConcurrentGetAndClose(t *testing.T) {
     readerCount := 32
     panics := atomic.Int64{}
 
-    for readerIndex := 0; readerIndex < readerCount; readerIndex++ {
+    for readerIndex := 0; readerIndex < readerCount; readerIndex = readerIndex + 1 {
         waitGroup.Add(1)
         go func() {
             defer waitGroup.Done()
@@ -438,7 +435,7 @@ func TestScope_ConcurrentGetAndClose(t *testing.T) {
                 }
             }()
 
-            for iteration := 0; iteration < 200; iteration++ {
+            for iteration := 0; iteration < 200; iteration = iteration + 1 {
                 _, getErr := scopeInstance.Get(t.Context(), "service.concurrent")
                 if nil != getErr {
                     return
@@ -490,11 +487,11 @@ func TestScope_ConcurrentOverrideAndGet(t *testing.T) {
 
     var waitGroup sync.WaitGroup
 
-    for writerIndex := 0; writerIndex < 8; writerIndex++ {
+    for writerIndex := 0; writerIndex < 8; writerIndex = writerIndex + 1 {
         waitGroup.Add(1)
         go func() {
             defer waitGroup.Done()
-            for iteration := 0; iteration < 200; iteration++ {
+            for iteration := 0; iteration < 200; iteration = iteration + 1 {
                 _ = scopeInstance.OverrideProtectedInstance(
                     "service.mutable",
                     &scopeTestService{value: "override"},
@@ -504,11 +501,11 @@ func TestScope_ConcurrentOverrideAndGet(t *testing.T) {
         }()
     }
 
-    for readerIndex := 0; readerIndex < 8; readerIndex++ {
+    for readerIndex := 0; readerIndex < 8; readerIndex = readerIndex + 1 {
         waitGroup.Add(1)
         go func() {
             defer waitGroup.Done()
-            for iteration := 0; iteration < 200; iteration++ {
+            for iteration := 0; iteration < 200; iteration = iteration + 1 {
                 _, _ = scopeInstance.Get(t.Context(), "service.mutable")
                 _ = scopeInstance.Has("service.mutable")
             }
@@ -527,11 +524,11 @@ func TestScope_ConcurrentHasAndClose(t *testing.T) {
     var closeOnce sync.Once
     closeSignal := make(chan struct{})
 
-    for readerIndex := 0; readerIndex < 16; readerIndex++ {
+    for readerIndex := 0; readerIndex < 16; readerIndex = readerIndex + 1 {
         waitGroup.Add(1)
         go func() {
             defer waitGroup.Done()
-            for iteration := 0; iteration < 500; iteration++ {
+            for iteration := 0; iteration < 500; iteration = iteration + 1 {
                 _ = scopeInstance.Has("service.any")
                 _ = scopeInstance.HasType(reflect.TypeOf((*scopeTestService)(nil)))
 
@@ -1346,7 +1343,7 @@ func TestNewScope_ANilPlanBecomesAnEmptyPlanRatherThanANilDereference(t *testing
         t.Fatalf("expected the nil plan to be replaced by an empty one")
     }
 
-    if 0 != len(scopeInstance.plan.providers) || 0 != len(scopeInstance.plan.typeProviders) || 0 != len(scopeInstance.plan.typeRegistrationNamesByType) {
+    if 0 != len(scopeInstance.plan.providers) || 0 != len(scopeInstance.plan.typeRegistrationNamesByType) {
         t.Fatalf("expected the fallback plan to declare nothing")
     }
 
@@ -2811,7 +2808,6 @@ func TestScope_CloseReturnsAtTheTimeoutAndReportsTheServiceThatDidNotFinish(t *t
         closed <- scopeInstance.CloseWithContext(context.Background())
     }()
 
-    /* under the 3s default, so a close running on the default instead of the configured term is caught */
     select {
     case closeErr := <-closed:
         if nil == closeErr {
@@ -2898,7 +2894,7 @@ func TestScope_CloseReleasesTheRegistrationsMadeOnTheScope(t *testing.T) {
     }
 
     scopeInstance.mutex.RLock()
-    retained := len(scopeInstance.ownProviders) + len(scopeInstance.ownTypeProviders) + len(scopeInstance.ownTypeRegistrationNamesByType) + len(scopeInstance.ownCollectionPriorityByName)
+    retained := len(scopeInstance.ownProviders) + len(scopeInstance.ownTypeRegistrationNamesByType) + len(scopeInstance.ownCollectionPriorityByName)
     scopeInstance.mutex.RUnlock()
 
     if 0 != retained {
@@ -2954,5 +2950,153 @@ func TestScope_MustDoorsPanicWithTheFailureWholeAsTheContainerDoes(t *testing.T)
 
             door()
         }()
+    }
+}
+
+func TestScope_TwoOverridesOfOneUnclaimedTypeUnderTwoNamesMakeAByTypeResolutionAmbiguous(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    scopeInstance := serviceContainer.NewScope()
+
+    scopeInstance.MustOverrideInstance("app.request.first", &scopeTestService{value: "first"}, OverrideOptions{})
+
+    value, firstErr := scopeInstance.GetByType(t.Context(), reflect.TypeOf(&scopeTestService{}))
+    if nil != firstErr || "first" != value.(*scopeTestService).value {
+        t.Fatalf("expected the one override answered by type, got %v, %v", value, firstErr)
+    }
+
+    scopeInstance.MustOverrideInstance("app.request.second", &scopeTestService{value: "second"}, OverrideOptions{})
+    scopeInstance.MustOverrideInstance("app.request.second", &scopeTestService{value: "second again"}, OverrideOptions{})
+
+    value, secondErr := scopeInstance.GetByType(t.Context(), reflect.TypeOf(&scopeTestService{}))
+    if nil != value || false == errors.Is(secondErr, ErrServiceTypeAmbiguous) {
+        t.Fatalf("expected the by-type resolution refused as ambiguous, got %v, %v", value, secondErr)
+    }
+
+    if named, namedErr := scopeInstance.Get(t.Context(), "app.request.second"); nil != namedErr || "second again" != named.(*scopeTestService).value {
+        t.Fatalf("expected the name still answered, got %v, %v", named, namedErr)
+    }
+}
+
+func TestScope_ASecondCloseWaitsForTheFirstToFinish(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    closer := &blockingCloser{release: make(chan struct{}), observed: make(chan struct{}, 1)}
+
+    serviceContainer.MustRegisterScoped("app.blocking", func(resolver containercontract.Resolver) (*blockingCloser, error) {
+        return closer, nil
+    }, RegisterOptions{})
+
+    scopeInstance := serviceContainer.NewScope()
+    if _, getErr := scopeInstance.Get(t.Context(), "app.blocking"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    firstDone := make(chan error, 1)
+    go func() {
+        firstDone <- scopeInstance.CloseWithContext(context.Background())
+    }()
+    <-closer.observed
+
+    secondDone := make(chan error, 1)
+    go func() {
+        secondDone <- scopeInstance.CloseWithContext(context.Background())
+    }()
+
+    select {
+    case secondErr := <-secondDone:
+        t.Fatalf("expected the second close to wait for the first, it answered %v", secondErr)
+    case <-time.After(50 * time.Millisecond):
+    }
+
+    close(closer.release)
+
+    if firstErr := <-firstDone; nil == firstErr {
+        t.Fatalf("expected the first close to carry the service's failure, got %v", firstErr)
+    }
+
+    if secondErr := <-secondDone; nil != secondErr {
+        t.Fatalf("expected the second close to answer nil once the first finished, got %v", secondErr)
+    }
+
+    expiredContext, cancel := context.WithCancel(context.Background())
+    cancel()
+    if thirdErr := scopeInstance.CloseWithContext(expiredContext); nil != thirdErr {
+        t.Fatalf("expected a close after the first finished to answer nil, got %v", thirdErr)
+    }
+}
+
+type reentrantScopeCloser struct {
+    scopeInstance  containercontract.Scope
+    onOwnGoroutine bool
+    answered       chan error
+}
+
+func (instance *reentrantScopeCloser) CloseWithContext(closeContext context.Context) error {
+    if true == instance.onOwnGoroutine {
+        instance.answered <- instance.scopeInstance.CloseWithContext(context.Background())
+
+        return nil
+    }
+
+    /* another goroutine closes the scope through the teardown context while the service waits on it */
+    relayed := make(chan error, 1)
+    go func() {
+        relayed <- instance.scopeInstance.CloseWithContext(closeContext)
+    }()
+
+    instance.answered <- <-relayed
+
+    return nil
+}
+
+func TestScope_ACloseReachedFromAClosingServiceAnswersAtOnce(t *testing.T) {
+    for name, onOwnGoroutine := range map[string]bool{"on the teardown goroutine": true, "through the teardown context": false} {
+        t.Run(name, func(t *testing.T) {
+            serviceContainer := NewContainer(ContainerConfig{ScopeTeardownTimeout: bound.UnlimitedDuration()})
+            closer := &reentrantScopeCloser{onOwnGoroutine: onOwnGoroutine, answered: make(chan error, 1)}
+
+            serviceContainer.MustRegisterScoped("app.reentrant", func(resolver containercontract.Resolver) (*reentrantScopeCloser, error) {
+                return closer, nil
+            }, RegisterOptions{})
+
+            scopeInstance := serviceContainer.NewScope()
+            closer.scopeInstance = scopeInstance
+            if _, getErr := scopeInstance.Get(t.Context(), "app.reentrant"); nil != getErr {
+                t.Fatalf("unexpected get error: %v", getErr)
+            }
+
+            closeDone := make(chan error, 1)
+            go func() {
+                closeDone <- scopeInstance.CloseWithContext(context.Background())
+            }()
+
+            select {
+            case closeErr := <-closeDone:
+                if nil != closeErr {
+                    t.Fatalf("expected the close to succeed, got %v", closeErr)
+                }
+            case <-time.After(2 * time.Second):
+                t.Fatalf("the close reached from the closing service waited on itself")
+            }
+
+            if reentrantErr := <-closer.answered; nil != reentrantErr {
+                t.Fatalf("expected the re-entrant close to answer nil, got %v", reentrantErr)
+            }
+        })
+    }
+}
+
+type scopeOtherTestService struct{}
+
+func TestScope_ANameOverriddenAgainUnderAnotherTypeLeavesTheTypeItHeld(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    scopeInstance := serviceContainer.NewScope()
+
+    scopeInstance.MustOverrideInstance("app.request.first", &scopeTestService{value: "first"}, OverrideOptions{})
+    scopeInstance.MustOverrideInstance("app.request.first", &scopeOtherTestService{}, OverrideOptions{})
+    scopeInstance.MustOverrideInstance("app.request.second", &scopeTestService{value: "second"}, OverrideOptions{})
+
+    value, getErr := scopeInstance.GetByType(t.Context(), reflect.TypeOf(&scopeTestService{}))
+    if nil != getErr || "second" != value.(*scopeTestService).value {
+        t.Fatalf("expected the one name still holding the type answered by type, got %v, %v", value, getErr)
     }
 }

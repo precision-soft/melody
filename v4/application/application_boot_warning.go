@@ -243,3 +243,16 @@ func (instance *Application) collectTotpInMemoryReplayGuardOutsideDevelopment() 
         Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "authenticators": internal.InMemoryTotpReplayGuardsBuilt()},
     })
 }
+
+/* a single replica may mean the in-process guard, so it is a warning, not a refusal */
+func (instance *Application) collectHmacInMemoryNonceGuardOutsideDevelopment() {
+    if 0 == internal.InMemoryHmacNonceGuardsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
+        return
+    }
+
+    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+        Name:    internal.BootWarningNameHmacInMemoryNonceGuard,
+        Message: "an hmac token source was built on its default in-process nonce guard: an envelope accepted by one replica can be replayed once on every other within its validity window; set HmacTokenSourceConfig.NonceGuard to a shared guard, or silence the code where one replica serves",
+        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "sources": internal.InMemoryHmacNonceGuardsBuilt()},
+    })
+}

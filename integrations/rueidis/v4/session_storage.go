@@ -5,6 +5,7 @@ import (
     "crypto/sha256"
     "encoding/hex"
     "errors"
+    "math/rand/v2"
     "slices"
     "strconv"
     "strings"
@@ -352,7 +353,7 @@ end
 return 1
 `)
 
-/* the store holds no id the manager could fence, so an evicted entry is fenced here */
+/* the store holds no id the manager could fence, so an evicted entry is fenced here; an uncapped admission drops the gone members of one batch of the index, starting at a rank the caller draws at random, so the batches cover the whole index whatever order its members lapse in, and an account signing in again and again keeps an index near the size of its live sessions */
 var sessionAdmitScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
 local liveKey = ""
 if ARGV[8] ~= "0" then
@@ -373,6 +374,23 @@ redis.call("hset", KEYS[1], "account", ARGV[2])
 enterIndex(KEYS[2], ARGV[2], ARGV[1], ARGV[5])
 local limit = tonumber(ARGV[3])
 if limit == 0 then
+    local batch = tonumber(ARGV[9])
+    local count = redis.call("zcard", KEYS[2])
+    local first = 0
+    if count > batch then
+        first = tonumber(ARGV[10]) % count
+    end
+    local members = redis.call("zrange", KEYS[2], first, first + batch - 1)
+    if first + batch > count and first > 0 then
+        for _, member in ipairs(redis.call("zrange", KEYS[2], 0, first + batch - count - 1)) do
+            table.insert(members, member)
+        end
+    end
+    for _, member in ipairs(members) do
+        if member ~= ARGV[1] and redis.call("hget", ARGV[5] .. member, "account") ~= ARGV[2] then
+            redis.call("zrem", KEYS[2], member)
+        end
+    end
     return {1, 0}
 end
 local live = {}
@@ -957,6 +975,8 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
             instance.accountKeyPrefix(),
             instance.tombstoneKeyPrefix(),
             instance.capArgument(),
+            strconv.Itoa(sessionLiveAuditBatch),
+            strconv.FormatUint(rand.Uint64N(1<<53), 10),
         },
     ).ToArray()
     if nil != admitErr {

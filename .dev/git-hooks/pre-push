@@ -87,7 +87,7 @@ fi
 refuse_and_start_validation() {
     local REASON_STRING="${1:?}"
 
-    if pgrep -f '\.dev/validate/all\.sh' >/dev/null 2>&1; then
+    if [[ -n "$(checkout_gate_pid_list "${REPOSITORY_ROOT_DIRECTORY_STRING}")" ]]; then
         # a progress snapshot from the run's log, so the refusal answers "how far along" instead of only
         # "wait" — but only when the log is demonstrably the RUNNING gate's (written in the last two
         # minutes): a hand-started run logs to its own terminal, and quoting a stale file as its progress

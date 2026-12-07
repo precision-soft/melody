@@ -33,7 +33,7 @@ func ApiReadAllHandler() melodyhttpcontract.Handler {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to list products", listErr), nil
         }
 
-        payload := make(readAllResponse, 0, len(products))
+        payload := make(ProductList, 0, len(products))
 
         for _, product := range products {
             if nil == product {
@@ -82,7 +82,7 @@ func ApiReadHandler() melodyhttpcontract.Handler {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to load currencies", currenciesErr), nil
         }
 
-        response := readResponse{
+        response := ReadResponse{
             Product:    mapProduct(product),
             Categories: category.MapCategories(categories),
             Currencies: currency.MapCurrencies(currencies),
@@ -105,7 +105,6 @@ func ApiReadHandler() melodyhttpcontract.Handler {
     }
 }
 
-/* bound by the openapi descriptor in config; keep it exported */
 type ProductResponse struct {
     Id          string  `json:"id"`
     Name        string  `json:"name"`
@@ -115,13 +114,14 @@ type ProductResponse struct {
     CurrencyId  string  `json:"currencyId"`
     Stock       int64   `json:"stock"`
     HasPicture  bool    `json:"hasPicture"`
+    Version     int64   `json:"version"`
     CreatedAt   string  `json:"createdAt"`
     UpdatedAt   string  `json:"updatedAt"`
 }
 
-type readAllResponse []ProductResponse
+type ProductList []ProductResponse
 
-type readResponse struct {
+type ReadResponse struct {
     Product    ProductResponse             `json:"product"`
     Categories []category.CategoryResponse `json:"categories"`
     Currencies []currency.CurrencyResponse `json:"currencies"`
@@ -186,7 +186,7 @@ func convertedPriceFor(
         return nil, fmt.Errorf("unknown currency code %q", requestedCode)
     }
 
-    /* the two refusals below are the server's: the caller sent a code the catalogue carries, and the product's own row is quoted in a currency the catalogue lacks or against an unusable rate, so they are answered as a 500 with the cause journaled */
+    /* the caller's code is valid, so a currency the catalogue lacks for the product's own row is the server's 500 */
     source, sourceFound := currencyById(currencies, product.CurrencyId)
     if false == sourceFound {
         return nil, &conversionRefusal{cause: fmt.Errorf("the product is quoted in a currency the catalogue does not carry (%q)", product.CurrencyId)}
@@ -249,6 +249,7 @@ func mapProduct(product *entity.Product) ProductResponse {
         CurrencyId:  product.CurrencyId,
         Stock:       product.Stock,
         HasPicture:  "" != product.PictureKey,
+        Version:     product.Version,
         /* http.TimeFormat spells a literal GMT suffix, so the instant is converted to UTC first */
         CreatedAt: product.CreatedAt.UTC().Format(nethttp.TimeFormat),
         UpdatedAt: product.UpdatedAt.UTC().Format(nethttp.TimeFormat),

@@ -35,7 +35,6 @@ func TestPreprocessDotEnvContent_KeepsMultilineQuotedValues(t *testing.T) {
         t.Fatalf("the quoted value lost its tail: %q", processed)
     }
 
-    /* the trailing comment stays in the produced line on purpose: godotenv performs its own countback on it, and cutting here as well would cut twice */
     source := writeDotEnvFiles(t, map[string]string{
         ".env": "OTHER=plain # trailing comment\n",
     })
@@ -101,7 +100,7 @@ func TestLoadExistingDotEnvFile_PreservesQuotedWhitespace(t *testing.T) {
         t.Fatalf("write env file: %s", writeErr.Error())
     }
 
-    source := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory)})
+    source := NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{})
     values := make(map[string]string)
 
     if loadErr := source.loadExistingDotEnvFile(values, ".env"); nil != loadErr {
@@ -122,7 +121,7 @@ func TestLoadExistingDotEnvFile_RefusesASeparatorlessLastLine(t *testing.T) {
             t.Fatalf("write env file: %s", writeErr.Error())
         }
 
-        source := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory)})
+        source := NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{})
         values := make(map[string]string)
 
         if loadErr := source.loadExistingDotEnvFile(values, ".env"); nil == loadErr {
@@ -524,7 +523,7 @@ func writeDotEnvFiles(t *testing.T, files map[string]string) *EnvironmentSource 
         }
     }
 
-    return NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory)})
+    return NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{})
 }
 
 func TestEnvironmentSource_ResolvesReferenceAcrossFiles(t *testing.T) {
@@ -815,7 +814,7 @@ func TestNewEnvironmentSource_EmptyBaseDirectoryReadsTheRootAndBaseDirectoryName
     }
 
     for baseDirectory, expected := range map[string]string{"": "root", ".": "root", "nested": "nested"} {
-        values, loadErr := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory), BaseDirectory: baseDirectory}).Load(context.Background())
+        values, loadErr := NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{BaseDirectory: baseDirectory}).Load(context.Background())
         if nil != loadErr {
             t.Fatalf("base dir %q: load: %s", baseDirectory, loadErr.Error())
         }
@@ -868,7 +867,7 @@ func (instance *cyclicOpenFileSystem) Open(name string) (fs.File, error) {
 }
 
 func TestLoadOptionalDotEnvFile_ReturnsOnACyclicChainFromTheFileSystem(t *testing.T) {
-    source := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: &cyclicOpenFileSystem{}, BaseDirectory: "."})
+    source := NewEnvironmentSource(&cyclicOpenFileSystem{}, EnvironmentSourceConfig{BaseDirectory: "."})
 
     var loadErr error
     assertReturnsOnACyclicChain(t, func() {
@@ -886,7 +885,7 @@ func TestEnvironmentSource_ALineOverTheCapIsRefusedNamingTheFieldAndTheLimit(t *
         t.Fatalf("write error: %v", writeErr)
     }
 
-    _, loadErr := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory)}).Load(context.Background())
+    _, loadErr := NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{}).Load(context.Background())
     refusal := environmentSourceLineRefusal(loadErr)
     if nil == refusal || "EnvironmentSourceConfig.MaxLineBytes" != refusal.Context()["field"] || 1024*1024 != refusal.Context()["limit"] {
         t.Fatalf("expected the refusal to name the field and the limit, got %v", loadErr)
@@ -909,12 +908,12 @@ func TestEnvironmentSource_MaxLineBytesBoundsALineAndIsJudgedAtConstruction(t *t
         t.Fatalf("write error: %v", writeErr)
     }
 
-    _, loadErr := NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory), MaxLineBytes: bound.Of(16)}).Load(context.Background())
+    _, loadErr := NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{MaxLineBytes: bound.Of(16)}).Load(context.Background())
     if refusal := environmentSourceLineRefusal(loadErr); nil == refusal || 16 != refusal.Context()["limit"] {
         t.Fatalf("expected the line refused at the configured limit, got %v", loadErr)
     }
 
-    if _, loadErr = NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory), MaxLineBytes: bound.Of(64)}).Load(context.Background()); nil != loadErr {
+    if _, loadErr = NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{MaxLineBytes: bound.Of(64)}).Load(context.Background()); nil != loadErr {
         t.Fatalf("expected the line read under a larger limit, got %v", loadErr)
     }
 
@@ -927,7 +926,23 @@ func TestEnvironmentSource_MaxLineBytesBoundsALineAndIsJudgedAtConstruction(t *t
                 }
             }()
 
-            NewEnvironmentSource(EnvironmentSourceConfig{FileSystem: os.DirFS(directory), MaxLineBytes: maxLineBytes})
+            NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{MaxLineBytes: maxLineBytes})
         }()
+    }
+}
+
+func TestNewEnvironmentSource_ANilFileSystemIsRefusedAtConstructionNamingTheArgument(t *testing.T) {
+    var recovered any
+    func() {
+        defer func() {
+            recovered = recover()
+        }()
+
+        NewEnvironmentSource(nil, EnvironmentSourceConfig{})
+    }()
+
+    refusal, isRefusal := recovered.(*exception.Error)
+    if false == isRefusal || "fileSystem" != refusal.Context()["argument"] {
+        t.Fatalf("expected a refusal naming the argument, got %v", recovered)
     }
 }

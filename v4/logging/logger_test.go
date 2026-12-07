@@ -5,6 +5,7 @@ import (
     "errors"
     "fmt"
     "log"
+    "net/url"
     "strings"
     "testing"
 
@@ -621,5 +622,41 @@ func TestLogError_NilLogger_RendersACyclicWrappedContextWithTheCycleMarker(t *te
 
     if false == strings.Contains(buffer.String(), "k:map[self:<cycle>]") || false == strings.Contains(buffer.String(), "context=map[") {
         t.Fatalf("expected the wrapped error's context rendered with the cycle marker, got %q", buffer.String())
+    }
+}
+
+func TestLogError_TheJournalRedactsTheUrlUserInformationOfTheMessageTheCauseChainAndTheContext(t *testing.T) {
+    _, parseErr := url.Parse("postgres://app:50%off@db/app")
+    wrappedErr := fmt.Errorf("open the database: %w", parseErr)
+
+    rows := map[string]func(logger loggingcontract.Logger){
+        "a foreign error": func(logger loggingcontract.Logger) {
+            LogError(logger, wrappedErr)
+        },
+        "a framework error with a dsn in its context": func(logger loggingcontract.Logger) {
+            LogError(logger, exception.NewError("boot failed", map[string]any{"connection": map[string]any{"dsn": "mysql://root:p@ss@db/app"}}, wrappedErr))
+        },
+        "a log context written directly": func(logger loggingcontract.Logger) {
+            logger.Error("the transport dropped a delivery", exception.LogContext(wrappedErr, exception.LogContextOptions{}))
+        },
+    }
+
+    for name, write := range rows {
+        t.Run(name, func(t *testing.T) {
+            var buffer bytes.Buffer
+            write(NewJsonLogger(&buffer, JsonLoggerConfig{}))
+
+            var textBuffer bytes.Buffer
+            originalWriter := log.Writer()
+            log.SetOutput(&textBuffer)
+            write(NewDefaultLogger(DefaultLoggerConfig{}))
+            log.SetOutput(originalWriter)
+
+            for _, output := range []string{buffer.String(), textBuffer.String()} {
+                if true == strings.Contains(output, "50%off") || true == strings.Contains(output, "p@ss") || false == strings.Contains(output, "xxxxx@db") {
+                    t.Fatalf("expected the record redacted, got %s", output)
+                }
+            }
+        })
     }
 }

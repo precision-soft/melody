@@ -18,10 +18,10 @@ import (
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    bun "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect/mysqldialect"
     melodylockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/redis/rueidis"
+    bun "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
 func exampleTestRuntime() melodycontainercontract.Runtime {
@@ -97,6 +97,10 @@ func newUndialedDatabase() *bun.DB {
 
 type containerRegistrar struct {
     melodycontainercontract.Container
+}
+
+func (instance containerRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance containerRegistrar) RegisterService(

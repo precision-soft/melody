@@ -2,6 +2,7 @@ package event
 
 import (
     nethttp "net/http"
+    "strings"
 
     "github.com/precision-soft/melody/v4/.example/message"
     "github.com/precision-soft/melody/v4/.example/presenter"
@@ -10,6 +11,9 @@ import (
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
+
+/* PublishTextParameter names the query parameter that carries the notice's text */
+const PublishTextParameter = "text"
 
 func PublishHandler(bus melodymessagebuscontract.Bus) melodyhttpcontract.Handler {
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
@@ -20,26 +24,22 @@ func PublishHandler(bus melodymessagebuscontract.Bus) melodyhttpcontract.Handler
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusForbidden, "not allowed to publish onto this topic"), nil
         }
 
-        text := queryStringOr(request, "text", "hello")
+        text := strings.TrimSpace(melodybag.StringOrDefault(request.Query(), PublishTextParameter, ""))
+        if "" == text {
+            return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "the notice's text is required"), nil
+        }
 
         _, dispatchErr := bus.Dispatch(runtimeInstance, message.Notification{Topic: topic, Text: text}, melodymessagebuscontract.DispatchOptions{})
         if nil != dispatchErr {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not publish notification", dispatchErr), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusAccepted, map[string]any{
-            "published": true,
-            "topic":     topic,
-        }), nil
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusAccepted, PublishResponse{Published: true, Topic: topic}), nil
     }
 }
 
-/* queryStringOr falls back on a present but empty value too, where StringOrDefault answers the empty string. */
-func queryStringOr(request melodyhttpcontract.Request, name string, fallback string) string {
-    value := melodybag.StringOrDefault(request.Query(), name, fallback)
-    if "" == value {
-        return fallback
-    }
-
-    return value
+type PublishResponse struct {
+    Published bool   `json:"published"`
+    Topic     string `json:"topic"`
 }
+

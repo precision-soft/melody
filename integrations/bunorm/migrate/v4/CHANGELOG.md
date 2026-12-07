@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** — `command_create.go`: `NewCreateGoCommand` is renamed `NewCreateCommand`, after the `*CreateCommand` it returns, as every other constructor of the family is named after its type.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `db:create` finishes its file through the framework's `atomicfile.Write`, its directory-sync warning reading `atomicfile.ErrDirectorySync`, and the typed-nil checks read `exception.IsNil`; the behaviour is unchanged.
 - `parameter.go`: a parameter is read through `Parameter.Text`, the framework's `Parameter.String` being removed.
@@ -42,6 +43,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `context.go`: a migration context inherits `CommandConfig.CreateTemplatePath` from the base config handed to `RegisterContextCommands` unless it sets its own, as it inherits `UnlockTimeout`, where its `db:<name>:create` wrote bun's template.
+- `base_command.go`: every command constructor, `NewInitializeCommand`, `NewMigrateCommand`, `NewRollbackCommand`, `NewStatusCommand`, `NewUnlockCommand` and `NewCreateCommand`, refuses a nil migration set with a panic at construction, as `RegisterCommands` does, where the command failed only at its invocation.
+- `README.md`: the stable json keys list `data.migrations.rolledBackStillRecorded` and `data.migrations.rollbackGroup`, and say a block with no entry is absent rather than `[]`.
 - `migrate.go`: a migration statement the server refuses is reported by `RunQueries`, `Up` and `Down` with its error number and SQLSTATE and without the server's message, `the server's message is withheld: it may quote the statement` in its place, on the output, in the returned error and so in the journal and the json output, a PostgreSQL error read through its `SQLState()` or its fields, a MySQL one through the `Error <number> (<SQLSTATE>):` its text opens with, where the server's message, which may quote the statement and a credential in it, was printed and returned; any other failure is reported as it is.
 - `command_migrate.go`: a refused migration lock reads as held only from bun's row for its own migrations table, where a marker or another set's lock row named the unlock command; a locks table that cannot be read names `db:init`.
 - `output.go`: the name column of a migrations listing follows the longest name, counted in runes, bounded by `Options.TableMaxWidth`, a longer name wrapping onto continuation rows, where every name was cut at 46 characters and two names sharing their first 46 printed alike.

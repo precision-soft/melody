@@ -197,8 +197,13 @@ func (instance *manualTimer) Reset(duration time.Duration) bool {
     return true
 }
 
-func dispatchCommandContext(command *MessageBusDispatchCommand, arguments []string, writer io.Writer) *melodyclicontract.CommandContext {
-    commandContext, parseErr := parseCommandFlags(command, arguments, writer)
+func everyAccountKnown(runtimeInstance melodycontainercontract.Runtime, userId string) (bool, error) {
+    return true, nil
+}
+
+/* dispatchCommandContext names the three accounts after the flags */
+func dispatchCommandContext(command *WelcomeResendCommand, arguments []string, writer io.Writer) *melodyclicontract.CommandContext {
+    commandContext, parseErr := parseCommandFlags(command, append(append([]string{}, arguments...), "user-1", "user-2", "user-3"), writer)
     if nil != parseErr {
         panic(parseErr)
     }
@@ -217,13 +222,13 @@ const dispatchedLines = "dispatched welcome email for user: user-1\n" +
     "dispatched welcome email for user: user-2\n" +
     "dispatched welcome email for user: user-3\n"
 
-func TestMessageBusDispatchCommandReportsOnTheCommandWriter(t *testing.T) {
+func TestWelcomeResendCommandReportsOnTheCommandWriter(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     clockInstance := newManualClock()
     captured := &bytes.Buffer{}
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, clockInstance)
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, clockInstance, everyAccountKnown)
     runErr := command.Run(fixture.runtime, dispatchCommandContext(command, nil, captured))
     if nil != runErr {
         t.Fatalf("expected the messages to be dispatched and consumed, got %v", runErr)
@@ -239,11 +244,11 @@ func TestMessageBusDispatchCommandReportsOnTheCommandWriter(t *testing.T) {
     }
 }
 
-func TestMessageBusDispatchCommand_EndsItsSubscriptionWhenTheRunReturns(t *testing.T) {
+func TestWelcomeResendCommand_EndsItsSubscriptionWhenTheRunReturns(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, newManualClock())
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, newManualClock(), everyAccountKnown)
     if runErr := command.Run(fixture.runtime, dispatchCommandContext(command, nil, &bytes.Buffer{})); nil != runErr {
         t.Fatalf("expected the messages to be dispatched and consumed, got %v", runErr)
     }
@@ -261,7 +266,7 @@ func TestMessageBusDispatchCommand_EndsItsSubscriptionWhenTheRunReturns(t *testi
     }
 }
 
-func TestMessageBusDispatchCommand_CountsOnlyItsOwnEnvelopes(t *testing.T) {
+func TestWelcomeResendCommand_CountsOnlyItsOwnEnvelopes(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     captured := &bytes.Buffer{}
@@ -272,7 +277,7 @@ func TestMessageBusDispatchCommand_CountsOnlyItsOwnEnvelopes(t *testing.T) {
         }
     }
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, newManualClock())
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, newManualClock(), everyAccountKnown)
     runErr := command.Run(fixture.runtime, dispatchCommandContext(command, nil, captured))
     if nil != runErr {
         t.Fatalf("expected the run to end once its own three were consumed, got %v", runErr)
@@ -291,14 +296,14 @@ func TestMessageBusDispatchCommand_CountsOnlyItsOwnEnvelopes(t *testing.T) {
     }
 }
 
-func TestMessageBusDispatchCommand_CountsARedeliveryOfItsOwnOnce(t *testing.T) {
+func TestWelcomeResendCommand_CountsARedeliveryOfItsOwnOnce(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     clockInstance := newManualClock()
     consumeBus := &acceptingBus{handled: make(chan melodymessagebuscontract.Envelope, 8)}
     captured := &bytes.Buffer{}
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport, skip: map[int]bool{3: true}, twice: true}, consumeBus, transport, clockInstance)
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport, skip: map[int]bool{3: true}, twice: true}, consumeBus, transport, clockInstance, everyAccountKnown)
     commandContext := dispatchCommandContext(command, nil, captured)
 
     runDone := make(chan error, 1)
@@ -334,14 +339,14 @@ func TestMessageBusDispatchCommand_CountsARedeliveryOfItsOwnOnce(t *testing.T) {
     }
 }
 
-func TestMessageBusDispatchCommand_EndsAtTheTimeoutWhenAnotherConsumerTookItsEnvelopes(t *testing.T) {
+func TestWelcomeResendCommand_EndsAtTheTimeoutWhenAnotherConsumerTookItsEnvelopes(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     clockInstance := newManualClock()
     consumeBus := &acceptingBus{handled: make(chan melodymessagebuscontract.Envelope, 8)}
     captured := &bytes.Buffer{}
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport, skip: map[int]bool{2: true, 3: true}}, consumeBus, transport, clockInstance)
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport, skip: map[int]bool{2: true, 3: true}}, consumeBus, transport, clockInstance, everyAccountKnown)
     commandContext := dispatchCommandContext(command, []string{"--timeout", "5s"}, captured)
 
     runDone := make(chan error, 1)
@@ -378,12 +383,12 @@ func TestMessageBusDispatchCommand_EndsAtTheTimeoutWhenAnotherConsumerTookItsEnv
     }
 }
 
-func TestMessageBusDispatchCommand_NacksWithoutRequeueWhenTheHandleFails(t *testing.T) {
+func TestWelcomeResendCommand_NacksWithoutRequeueWhenTheHandleFails(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     handleErr := errors.New("the welcome email handler refused")
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport}, &acceptingBus{handleErr: handleErr}, transport, newManualClock())
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &acceptingBus{handleErr: handleErr}, transport, newManualClock(), everyAccountKnown)
     runErr := command.Run(fixture.runtime, dispatchCommandContext(command, nil, io.Discard))
     if false == errors.Is(runErr, handleErr) {
         t.Fatalf("expected the handle error answered, got %v", runErr)
@@ -400,21 +405,21 @@ func TestMessageBusDispatchCommand_NacksWithoutRequeueWhenTheHandleFails(t *test
     nackErr := errors.New("the transport refused the nack")
     failingNack := newRecordingTransport(t)
     failingNack.nackErr = nackErr
-    command = NewMessageBusDispatchCommand(&sendingBus{transport: failingNack}, &acceptingBus{handleErr: handleErr}, failingNack, newManualClock())
+    command = NewWelcomeResendCommand(&sendingBus{transport: failingNack}, &acceptingBus{handleErr: handleErr}, failingNack, newManualClock(), everyAccountKnown)
     runErr = command.Run(fixture.runtime, dispatchCommandContext(command, nil, io.Discard))
     if false == errors.Is(runErr, handleErr) || false == errors.Is(runErr, nackErr) {
         t.Fatalf("expected the handle error joined with the nack's, got %v", runErr)
     }
 }
 
-func TestMessageBusDispatchCommand_EndsWithTheRunsContext(t *testing.T) {
+func TestWelcomeResendCommand_EndsWithTheRunsContext(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     consumeBus := &acceptingBus{handled: make(chan melodymessagebuscontract.Envelope, 8)}
     runContext, cancelRun := context.WithCancel(context.Background())
     defer cancelRun()
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport, skip: map[int]bool{3: true}}, consumeBus, transport, newManualClock())
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport, skip: map[int]bool{3: true}}, consumeBus, transport, newManualClock(), everyAccountKnown)
     commandContext := dispatchCommandContext(command, nil, io.Discard)
 
     runDone := make(chan error, 1)
@@ -442,11 +447,11 @@ func TestMessageBusDispatchCommand_EndsWithTheRunsContext(t *testing.T) {
     }
 }
 
-func TestMessageBusDispatchCommand_StampsEachMessageWithADistinctIdOfTheRun(t *testing.T) {
+func TestWelcomeResendCommand_StampsEachMessageWithADistinctIdOfTheRun(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     dispatchBus := &sendingBus{transport: transport, skip: map[int]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true}}
-    command := NewMessageBusDispatchCommand(dispatchBus, &acceptingBus{}, transport, newManualClock())
+    command := NewWelcomeResendCommand(dispatchBus, &acceptingBus{}, transport, newManualClock(), everyAccountKnown)
 
     for run := 0; run < 2; run++ {
         if runErr := command.Run(fixture.runtime, dispatchCommandContext(command, []string{"--no-consume"}, io.Discard)); nil != runErr {
@@ -486,13 +491,13 @@ func TestMessageBusDispatchCommand_StampsEachMessageWithADistinctIdOfTheRun(t *t
     }
 }
 
-func TestMessageBusDispatchCommand_NoConsumeDispatchesAndNeverReceives(t *testing.T) {
+func TestWelcomeResendCommand_NoConsumeDispatchesAndNeverReceives(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     clockInstance := newManualClock()
     captured := &bytes.Buffer{}
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, clockInstance)
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, clockInstance, everyAccountKnown)
     runErr := command.Run(fixture.runtime, dispatchCommandContext(command, []string{"--no-consume"}, captured))
     if nil != runErr {
         t.Fatalf("expected the dispatch to succeed, got %v", runErr)
@@ -507,10 +512,10 @@ func TestMessageBusDispatchCommand_NoConsumeDispatchesAndNeverReceives(t *testin
     }
 }
 
-func TestMessageBusDispatchCommand_RefusesATimeoutUnderOneSecond(t *testing.T) {
+func TestWelcomeResendCommand_RefusesATimeoutUnderOneSecond(t *testing.T) {
     for _, value := range []string{"999ms", "0s", "-1s"} {
         t.Run(value, func(t *testing.T) {
-            _, parseErr := parseCommandFlags(NewMessageBusDispatchCommand(nil, nil, nil, newManualClock()), []string{"--timeout", value}, io.Discard)
+            _, parseErr := parseCommandFlags(NewWelcomeResendCommand(nil, nil, nil, newManualClock(), everyAccountKnown), []string{"--timeout", value}, io.Discard)
             if nil == parseErr || false == strings.Contains(parseErr.Error(), "--timeout") || false == strings.Contains(parseErr.Error(), "minimum of 1s") {
                 t.Fatalf("expected the timeout %q refused by the flag's validator before the run, got %v", value, parseErr)
             }
@@ -519,7 +524,7 @@ func TestMessageBusDispatchCommand_RefusesATimeoutUnderOneSecond(t *testing.T) {
 
     for _, value := range []string{"thirty seconds", "", " 1s "} {
         t.Run(value, func(t *testing.T) {
-            _, parseErr := parseCommandFlags(NewMessageBusDispatchCommand(nil, nil, nil, newManualClock()), []string{"--timeout", value}, io.Discard)
+            _, parseErr := parseCommandFlags(NewWelcomeResendCommand(nil, nil, nil, newManualClock(), everyAccountKnown), []string{"--timeout", value}, io.Discard)
             if nil == parseErr || false == strings.Contains(parseErr.Error(), "for flag -timeout") {
                 t.Fatalf("expected the timeout %q refused by the flag's parse before the run, got %v", value, parseErr)
             }
@@ -529,7 +534,7 @@ func TestMessageBusDispatchCommand_RefusesATimeoutUnderOneSecond(t *testing.T) {
     fixture := newCommandFixture(t)
     transport := newRecordingTransport(t)
     clockInstance := newManualClock()
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, clockInstance)
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, clockInstance, everyAccountKnown)
     if runErr := command.Run(fixture.runtime, dispatchCommandContext(command, []string{"--timeout", "1s"}, io.Discard)); nil != runErr {
         t.Fatalf("expected a timeout of exactly 1s accepted, got %v", runErr)
     }
@@ -538,18 +543,18 @@ func TestMessageBusDispatchCommand_RefusesATimeoutUnderOneSecond(t *testing.T) {
     }
 }
 
-func TestMessageBusDispatchCommand_DeclaresADefaultItsOwnValidatorAccepts(t *testing.T) {
-    if validateErr := messageBusDispatchTimeout(messageBusDispatchDefaultTimeout); nil != validateErr {
+func TestWelcomeResendCommand_DeclaresADefaultItsOwnValidatorAccepts(t *testing.T) {
+    if validateErr := welcomeResendTimeout(welcomeResendDefaultTimeout); nil != validateErr {
         t.Fatalf("expected the declared default accepted by the validator, got %v", validateErr)
     }
 
-    timeoutFlag, isDuration := NewMessageBusDispatchCommand(nil, nil, nil, newManualClock()).Flags()[0].(*melodyclicontract.DurationFlag)
-    if false == isDuration || messageBusDispatchFlagTimeout != timeoutFlag.Name || false == timeoutFlag.ValidateDefaults || nil == timeoutFlag.Validator {
-        t.Fatalf("expected the --timeout flag a DurationFlag checking its default with its validator, got %#v", NewMessageBusDispatchCommand(nil, nil, nil, newManualClock()).Flags()[0])
+    timeoutFlag, isDuration := NewWelcomeResendCommand(nil, nil, nil, newManualClock(), everyAccountKnown).Flags()[0].(*melodyclicontract.DurationFlag)
+    if false == isDuration || welcomeResendFlagTimeout != timeoutFlag.Name || false == timeoutFlag.ValidateDefaults || nil == timeoutFlag.Validator {
+        t.Fatalf("expected the --timeout flag a DurationFlag checking its default with its validator, got %#v", NewWelcomeResendCommand(nil, nil, nil, newManualClock(), everyAccountKnown).Flags()[0])
     }
 }
 
-func TestMessageBusDispatchCommand_AnswersTheStreamsErrorOnAClosedQueue(t *testing.T) {
+func TestWelcomeResendCommand_AnswersTheStreamsErrorOnAClosedQueue(t *testing.T) {
     streamErr := errors.New("the broker closed the channel")
 
     fixture := newCommandFixture(t)
@@ -557,7 +562,7 @@ func TestMessageBusDispatchCommand_AnswersTheStreamsErrorOnAClosedQueue(t *testi
     transport.closed = true
     transport.closedStreamErr = streamErr
 
-    command := NewMessageBusDispatchCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, newManualClock())
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &acceptingBus{}, transport, newManualClock(), everyAccountKnown)
     runErr := command.Run(fixture.runtime, dispatchCommandContext(command, nil, io.Discard))
     if false == errors.Is(runErr, streamErr) {
         t.Fatalf("expected the stream's error answered, got %v", runErr)
@@ -567,5 +572,37 @@ func TestMessageBusDispatchCommand_AnswersTheStreamsErrorOnAClosedQueue(t *testi
     runErr = command.Run(fixture.runtime, dispatchCommandContext(command, nil, io.Discard))
     if nil == runErr || false == strings.Contains(runErr.Error(), "closed its stream") {
         t.Fatalf("expected a stream closed without a reason answered as a named error, got %v", runErr)
+    }
+}
+
+func TestWelcomeResendCommand_RefusesARunNamingNoAccountOrAnUnknownOneBeforeDispatching(t *testing.T) {
+    fixture := newCommandFixture(t)
+    transport := newRecordingTransport(t)
+    dispatchBus := &sendingBus{transport: transport}
+
+    knownAccount := func(runtimeInstance melodycontainercontract.Runtime, userId string) (bool, error) {
+        return "user-1" == userId, nil
+    }
+
+    command := NewWelcomeResendCommand(dispatchBus, &acceptingBus{}, transport, newManualClock(), knownAccount)
+
+    noAccount, parseErr := parseCommandFlags(command, []string{}, &bytes.Buffer{})
+    if nil != parseErr {
+        t.Fatalf("parse: %v", parseErr)
+    }
+    if runErr := command.Run(fixture.runtime, noAccount); nil == runErr || false == strings.Contains(runErr.Error(), "name the accounts") {
+        t.Fatalf("expected a run naming no account refused, got %v", runErr)
+    }
+
+    unknownAccount, parseErr := parseCommandFlags(command, []string{"user-1", "user-404"}, &bytes.Buffer{})
+    if nil != parseErr {
+        t.Fatalf("parse: %v", parseErr)
+    }
+    if runErr := command.Run(fixture.runtime, unknownAccount); nil == runErr || false == strings.Contains(runErr.Error(), "the account does not exist") {
+        t.Fatalf("expected an unknown account refused, got %v", runErr)
+    }
+
+    if 0 != len(dispatchBus.dispatched) {
+        t.Fatalf("expected nothing dispatched before the accounts were all known, got %d", len(dispatchBus.dispatched))
     }
 }

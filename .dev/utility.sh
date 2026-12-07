@@ -553,6 +553,36 @@ staged_files() {
 # would make a second open file description that waits on its own parent for good.
 VALIDATION_LOCK_FILE_PATH="${ROOT_DIR}/.temp/validate.lock"
 
+# checkout_gate_pid_list prints the pids of the full gates running in this checkout: the script a gate's command line
+# names, resolved against the gate's working directory when relative, is this checkout's all.sh, so a gate started
+# by absolute path from outside the checkout is found and one started in another checkout is not
+checkout_gate_pid_list() {
+    local CHECKOUT_DIRECTORY_STRING
+    CHECKOUT_DIRECTORY_STRING="$(readlink -f "${1:?}")"
+
+    local GATE_PID_STRING
+    for GATE_PID_STRING in $(pgrep -f '\.dev/validate/all\.sh' 2>/dev/null); do
+        local GATE_DIRECTORY_STRING
+        GATE_DIRECTORY_STRING="$(readlink -f "/proc/${GATE_PID_STRING}/cwd" 2>/dev/null)" || continue
+
+        local ARGUMENT_STRING
+        while IFS= read -r -d '' ARGUMENT_STRING; do
+            if [[ "${ARGUMENT_STRING}" != *".dev/validate/all.sh" ]]; then
+                continue
+            fi
+
+            if [[ "${ARGUMENT_STRING}" != /* ]]; then
+                ARGUMENT_STRING="${GATE_DIRECTORY_STRING}/${ARGUMENT_STRING}"
+            fi
+
+            if [[ "$(readlink -f "${ARGUMENT_STRING}" 2>/dev/null)" = "${CHECKOUT_DIRECTORY_STRING}/.dev/validate/all.sh" ]]; then
+                printf '%s\n' "${GATE_PID_STRING}"
+                break
+            fi
+        done < "/proc/${GATE_PID_STRING}/cmdline" 2>/dev/null
+    done
+}
+
 acquire_validation_lock() {
     if [[ "${VALIDATION_LOCK_FILE_PATH}" = "${MELODY_VALIDATION_LOCK_HELD-}" ]]; then
         return 0

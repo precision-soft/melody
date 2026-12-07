@@ -1,8 +1,6 @@
 package product
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "bytes"
     "context"
     "encoding/json"
@@ -23,7 +21,9 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     melodyserializer "github.com/precision-soft/melody/v4/serializer"
     melodyserializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     melodyvalidation "github.com/precision-soft/melody/v4/validation"
@@ -262,7 +262,7 @@ func TestApiCreateDoor_RefusesAPriceAtTheBound(t *testing.T) {
 }
 
 func TestApiCreateDoor_TagSpellsTheRepositoryBound(t *testing.T) {
-    for _, dto := range []any{CreateRequest{}, UpdateRequest{}} {
+    for _, dto := range []any{CreateProductRequest{}, UpdateProductRequest{}} {
         field, _ := reflect.TypeOf(dto).FieldByName("Price")
         if wanted := fmt.Sprintf("lessThan=%d", int64(repository.ProductPriceBound)); false == strings.Contains(field.Tag.Get("validate"), wanted) {
             t.Fatalf("%T: expected the price tag to spell %s, got %q", dto, wanted, field.Tag.Get("validate"))

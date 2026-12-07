@@ -20,10 +20,10 @@ var _ interface {
     Delete(tokenString string) error
     DeleteByUser(userIdentifier string) (int, error)
     PurgeExpired() (int, error)
-    RevokeBefore(userIdentifier string, instant time.Time, options securitycontract.RevocationOptions) error
-    RevocationEpoch(userIdentifier string, options securitycontract.RevocationOptions) (time.Time, error)
+    RevokeAll(userIdentifier string, options securitycontract.RevocationOptions) (securitycontract.RevocationGeneration, error)
+    RevocationGeneration(userIdentifier string, options securitycontract.RevocationOptions) (securitycontract.RevocationGeneration, error)
     Runtime() containercontract.Runtime
-    TokenStore() securitycontract.EpochRevocableTokenStore
+    TokenStore() securitycontract.GenerationRevocableTokenStore
 } = BoundTokenStore{}
 
 func boundTokenStoreDoorNames(t *testing.T, contractType reflect.Type) map[string]bool {
@@ -68,10 +68,10 @@ func boundTokenStoreDoorNames(t *testing.T, contractType reflect.Type) map[strin
 }
 
 func TestBoundTokenStore_ForwardsEveryRuntimeDoorOfTheContract(t *testing.T) {
-    composedDoors := boundTokenStoreDoorNames(t, reflect.TypeFor[securitycontract.EpochRevocableTokenStore]())
+    composedDoors := boundTokenStoreDoorNames(t, reflect.TypeFor[securitycontract.GenerationRevocableTokenStore]())
 
     unionDoors := map[string]bool{}
-    for _, halfType := range []reflect.Type{reflect.TypeFor[securitycontract.RevocableTokenStore](), reflect.TypeFor[securitycontract.RevocationEpochStore]()} {
+    for _, halfType := range []reflect.Type{reflect.TypeFor[securitycontract.RevocableTokenStore](), reflect.TypeFor[securitycontract.RevocationGenerationStore]()} {
         for doorName := range boundTokenStoreDoorNames(t, halfType) {
             unionDoors[doorName] = true
         }
@@ -144,16 +144,16 @@ func (instance *boundRecordingTokenStore) PurgeExpired(runtimeInstance container
     return 5, boundTokenStoreRecordedErr
 }
 
-func (instance *boundRecordingTokenStore) RevokeBefore(runtimeInstance containercontract.Runtime, userIdentifier string, instant time.Time, options securitycontract.RevocationOptions) error {
-    instance.record("RevokeBefore", runtimeInstance, userIdentifier, instant, options)
+func (instance *boundRecordingTokenStore) RevokeAll(runtimeInstance containercontract.Runtime, userIdentifier string, options securitycontract.RevocationOptions) (securitycontract.RevocationGeneration, error) {
+    instance.record("RevokeAll", runtimeInstance, userIdentifier, options)
 
-    return boundTokenStoreRecordedErr
+    return securitycontract.RevocationGeneration{User: 7, Device: 2}, boundTokenStoreRecordedErr
 }
 
-func (instance *boundRecordingTokenStore) RevocationEpoch(runtimeInstance containercontract.Runtime, userIdentifier string, options securitycontract.RevocationOptions) (time.Time, error) {
-    instance.record("RevocationEpoch", runtimeInstance, userIdentifier, options)
+func (instance *boundRecordingTokenStore) RevocationGeneration(runtimeInstance containercontract.Runtime, userIdentifier string, options securitycontract.RevocationOptions) (securitycontract.RevocationGeneration, error) {
+    instance.record("RevocationGeneration", runtimeInstance, userIdentifier, options)
 
-    return time.Unix(1700000000, 0).UTC(), boundTokenStoreRecordedErr
+    return securitycontract.RevocationGeneration{User: 4, Device: 9}, boundTokenStoreRecordedErr
 }
 
 /* every field set, so a view that drops or rebuilds a part of the claims is seen in either direction */
@@ -179,15 +179,13 @@ func TestBoundTokenStore_EveryMethodReachesItsDoorWithTheBoundRuntimeAndAnswersW
     boundStore := TokenStoreFor(runtimeInstance, recordingStore)
 
     ttl := bound.Of(90 * time.Second)
-    instant := time.Unix(1600000000, 0).UTC()
-
     claims, found, lookupErr := boundStore.Lookup("looked-up-token")
     putErr := boundStore.Put("put-token", boundTokenStoreClaims("put"), ttl)
     deleteErr := boundStore.Delete("deleted-token")
     deletedCount, deleteByUserErr := boundStore.DeleteByUser("deleted-user")
     purgedCount, purgeErr := boundStore.PurgeExpired()
-    revokeErr := boundStore.RevokeBefore("revoked-user", instant, securitycontract.RevocationOptions{DeviceIdentifier: "revoked-device"})
-    epoch, epochErr := boundStore.RevocationEpoch("epoch-user", securitycontract.RevocationOptions{DeviceIdentifier: "epoch-device"})
+    revoked, revokeErr := boundStore.RevokeAll("revoked-user", securitycontract.RevocationOptions{DeviceIdentifier: "revoked-device"})
+    generation, generationErr := boundStore.RevocationGeneration("generation-user", securitycontract.RevocationOptions{DeviceIdentifier: "generation-device"})
 
     expected := []boundTokenStoreRecordedCall{
         {door: "Lookup", arguments: []any{"looked-up-token"}},
@@ -195,8 +193,8 @@ func TestBoundTokenStore_EveryMethodReachesItsDoorWithTheBoundRuntimeAndAnswersW
         {door: "Delete", arguments: []any{"deleted-token"}},
         {door: "DeleteByUser", arguments: []any{"deleted-user"}},
         {door: "PurgeExpired", arguments: nil},
-        {door: "RevokeBefore", arguments: []any{"revoked-user", instant, securitycontract.RevocationOptions{DeviceIdentifier: "revoked-device"}}},
-        {door: "RevocationEpoch", arguments: []any{"epoch-user", securitycontract.RevocationOptions{DeviceIdentifier: "epoch-device"}}},
+        {door: "RevokeAll", arguments: []any{"revoked-user", securitycontract.RevocationOptions{DeviceIdentifier: "revoked-device"}}},
+        {door: "RevocationGeneration", arguments: []any{"generation-user", securitycontract.RevocationOptions{DeviceIdentifier: "generation-device"}}},
     }
 
     if len(expected) != len(recordingStore.callList) {
@@ -214,7 +212,7 @@ func TestBoundTokenStore_EveryMethodReachesItsDoorWithTheBoundRuntimeAndAnswersW
         t.Fatalf("expected Lookup to answer the store's claims, found and its error, got %v %v %v", claims, found, lookupErr)
     }
 
-    for doorName, doorErr := range map[string]error{"Put": putErr, "Delete": deleteErr, "RevokeBefore": revokeErr} {
+    for doorName, doorErr := range map[string]error{"Put": putErr, "Delete": deleteErr} {
         if boundTokenStoreRecordedErr != doorErr {
             t.Fatalf("%s: expected the store's error, got %v", doorName, doorErr)
         }
@@ -228,11 +226,15 @@ func TestBoundTokenStore_EveryMethodReachesItsDoorWithTheBoundRuntimeAndAnswersW
         t.Fatalf("expected PurgeExpired to answer 5 beside the store's error, got %d %v", purgedCount, purgeErr)
     }
 
-    if false == time.Unix(1700000000, 0).UTC().Equal(epoch) || boundTokenStoreRecordedErr != epochErr {
-        t.Fatalf("expected RevocationEpoch to answer the store's epoch and error, got %v %v", epoch, epochErr)
+    if (securitycontract.RevocationGeneration{User: 7, Device: 2}) != revoked || boundTokenStoreRecordedErr != revokeErr {
+        t.Fatalf("expected RevokeAll to answer the store's generation and error, got %+v %v", revoked, revokeErr)
     }
 
-    if runtimeInstance != boundStore.Runtime() || securitycontract.EpochRevocableTokenStore(recordingStore) != boundStore.TokenStore() {
+    if (securitycontract.RevocationGeneration{User: 4, Device: 9}) != generation || boundTokenStoreRecordedErr != generationErr {
+        t.Fatalf("expected RevocationGeneration to answer the store's generation and error, got %+v %v", generation, generationErr)
+    }
+
+    if runtimeInstance != boundStore.Runtime() || securitycontract.GenerationRevocableTokenStore(recordingStore) != boundStore.TokenStore() {
         t.Fatalf("expected the halves to answer what the view was bound over")
     }
 }
@@ -246,23 +248,23 @@ func TestBoundTokenStore_AViewOverNoStoreRefusesEveryDoor(t *testing.T) {
         deleteErr := boundStore.Delete("token")
         deletedCount, deleteByUserErr := boundStore.DeleteByUser("user")
         purgedCount, purgeErr := boundStore.PurgeExpired()
-        revokeErr := boundStore.RevokeBefore("user", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "device"})
-        epoch, epochErr := boundStore.RevocationEpoch("user", securitycontract.RevocationOptions{DeviceIdentifier: "device"})
+        revoked, revokeErr := boundStore.RevokeAll("user", securitycontract.RevocationOptions{DeviceIdentifier: "device"})
+        generation, generationErr := boundStore.RevocationGeneration("user", securitycontract.RevocationOptions{DeviceIdentifier: "device"})
 
-        for doorName, doorErr := range map[string]error{"Lookup": lookupErr, "Put": putErr, "Delete": deleteErr, "DeleteByUser": deleteByUserErr, "PurgeExpired": purgeErr, "RevokeBefore": revokeErr, "RevocationEpoch": epochErr} {
+        for doorName, doorErr := range map[string]error{"Lookup": lookupErr, "Put": putErr, "Delete": deleteErr, "DeleteByUser": deleteByUserErr, "PurgeExpired": purgeErr, "RevokeAll": revokeErr, "RevocationGeneration": generationErr} {
             if nil == doorErr || "token store instance is nil" != doorErr.Error() {
                 t.Fatalf("%s: expected the absent store refused, got %v", doorName, doorErr)
             }
         }
 
-        if "" != claims.UserIdentifier || true == found || 0 != deletedCount || 0 != purgedCount || false == epoch.IsZero() {
-            t.Fatalf("expected the refused doors to answer zero values, got %v %v %d %d %v", claims, found, deletedCount, purgedCount, epoch)
+        if "" != claims.UserIdentifier || true == found || 0 != deletedCount || 0 != purgedCount || (securitycontract.RevocationGeneration{}) != revoked || (securitycontract.RevocationGeneration{}) != generation {
+            t.Fatalf("expected the refused doors to answer zero values, got %v %v %d %d %+v %+v", claims, found, deletedCount, purgedCount, revoked, generation)
         }
     }
 }
 
 /* a package variable, so the direct call is made through the contract as the view makes it, never devirtualized */
-var boundAllocationTokenStore securitycontract.EpochRevocableTokenStore
+var boundAllocationTokenStore securitycontract.GenerationRevocableTokenStore
 
 func TestBoundTokenStore_BindingAddsNoAllocationToTheContractsCall(t *testing.T) {
     runtimeInstance := testRuntime()
@@ -315,12 +317,12 @@ func TestTokenStoreFromRuntime_BindsTheStoreRegisteredUnderTheApplicationsName(t
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 
     firstBound, firstErr := TokenStoreFromRuntime(runtimeInstance, "app.first.token_store")
-    if nil != firstErr || securitycontract.EpochRevocableTokenStore(firstStore) != firstBound.TokenStore() || runtimeInstance != firstBound.Runtime() {
+    if nil != firstErr || securitycontract.GenerationRevocableTokenStore(firstStore) != firstBound.TokenStore() || runtimeInstance != firstBound.Runtime() {
         t.Fatalf("expected the first registered store bound to the runtime, got %v", firstErr)
     }
 
     secondBound := TokenStoreMustFromRuntime(runtimeInstance, "app.second.token_store")
-    if securitycontract.EpochRevocableTokenStore(secondStore) != secondBound.TokenStore() || runtimeInstance != secondBound.Runtime() {
+    if securitycontract.GenerationRevocableTokenStore(secondStore) != secondBound.TokenStore() || runtimeInstance != secondBound.Runtime() {
         t.Fatalf("expected each name to bind its own store")
     }
 

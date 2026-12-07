@@ -1074,6 +1074,52 @@ func TestConsumeRecovered_ATypedNilPanicOutsideTheHandlerIsLoggedWithoutACause(t
     }
 }
 
+/* stampsPanickingOnceEnvelope panics on its first Stamps read, the one the message scope's setup makes, and answers its stamps after */
+type stampsPanickingOnceEnvelope struct {
+    messagebuscontract.Envelope
+    reads int
+}
+
+func (instance *stampsPanickingOnceEnvelope) Stamps() []messagebuscontract.Stamp {
+    instance.reads = instance.reads + 1
+    if 1 == instance.reads {
+        panic("the scope setup failed")
+    }
+
+    return instance.Envelope.Stamps()
+}
+
+func TestConsumeRecovered_APanicBeforeTheSettlementRequeuesTheDeliveryWithItsRedeliveryCounted(t *testing.T) {
+    runtimeInstance, _ := newTestRuntimeWithRecordingLogger()
+
+    handled := 0
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message consumeTestMessage, envelope messagebuscontract.Envelope) error {
+        handled = handled + 1
+        return nil
+    })
+
+    command := newConsumeCommandOver(
+        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}),
+        ConsumeCommandConfig{},
+    )
+
+    transport := &recordingNackTransport{}
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, transport, &stampsPanickingOnceEnvelope{Envelope: NewEnvelope(consumeTestMessage{Value: 1}, nil)})
+
+    if 0 != handled {
+        t.Fatalf("expected no handler run before the panic, got %d", handled)
+    }
+
+    if 1 != transport.nackCount || false == transport.nackRequeue {
+        t.Fatalf("expected the delivery requeued once, got %d nacks, requeue %v", transport.nackCount, transport.nackRequeue)
+    }
+
+    if 1 != RedeliveryCount(transport.nackEnvelope) {
+        t.Fatalf("expected the redelivery counted, got %d", RedeliveryCount(transport.nackEnvelope))
+    }
+}
+
 func TestConsume_MessagesGetIsolatedScopes(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())

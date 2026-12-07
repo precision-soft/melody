@@ -2,6 +2,7 @@ package subscriber
 
 import (
     "context"
+
     "github.com/precision-soft/melody/v4/.example/event"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/service"
@@ -117,7 +118,7 @@ func (instance *UserEventSubscriber) onUserUpdated() melodyeventcontract.EventLi
             }
         }
 
-        /* a rename leaves the by-username entry keyed on the spelling before the rename, so it is cleared under that name too: otherwise the pre-rename credentials would keep authenticating and that name could not be registered again */
+        /* the entry is keyed on the previous spelling too, or the replaced credentials keep authenticating */
         previousUsernameCacheKey := userUsernameCacheKey(payloadInstance.PreviousUsername())
         if "" != previousUsernameCacheKey && previousUsernameCacheKey != usernameCacheKey {
             previousUsernameDeleteErr := detachedCache.Delete(previousUsernameCacheKey)
@@ -176,7 +177,7 @@ func (instance *UserEventSubscriber) onUserDeleted() melodyeventcontract.EventLi
         }
 
         /* the deletion declares the cache tag this listener carries, so it runs behind a failed release too, and the record says so */
-        if nil != eventValue.PriorFailure() {
+        if nil != melodyevent.PriorFailureOf(runtimeInstance) {
             melodylogging.LoggerMustFromRuntime(runtimeInstance).Info(
                 "the deleted account's cache keys were dropped after a failed release",
                 melodyloggingcontract.Context{

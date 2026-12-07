@@ -174,7 +174,6 @@ func NewContainer(config ContainerConfig) containercontract.Container {
         creationOrderByNodeKey:      make(map[string]int),
 
         scopedProviders:                   make(map[string]providerAny),
-        scopedTypeProviders:               make(map[reflect.Type]providerAny),
         scopedTypeRegistrationNamesByType: make(map[reflect.Type][]string),
         scopedCollectionPriorityByName:    make(map[string]int),
         scopedReplacesContainerService:    make(map[string]bool),
@@ -218,7 +217,6 @@ type container struct {
     creationOrderCounter   int
     /* the providers the scopes own, never reachable from a resolution against the container */
     scopedProviders                   map[string]providerAny
-    scopedTypeProviders               map[reflect.Type]providerAny
     scopedTypeRegistrationNamesByType map[reflect.Type][]string
     scopedCollectionPriorityByName    map[string]int
     scopedReplacesContainerService    map[string]bool
@@ -245,6 +243,8 @@ type container struct {
     /* reflectionSkippedNodeKeys are the nodes registered with TeardownReflectionDisabled; opaqueIdentities are their filed values, which a walk records and never enters, kept alive so an address is not reused under them */
     reflectionSkippedNodeKeys map[string]struct{}
     opaqueIdentities          map[pointerIdentity]any
+    /* the opaque identity each skipped node filed last, so a value an override replaced stops being kept */
+    opaqueIdentityByNodeKey map[string]pointerIdentity
     /* opaqueTypes are the concrete pointer types registered with TeardownReflectionDisabled: a walk records a value of such a type and never enters it, filed or not, so a holder walked before the service it captured cannot read it */
     opaqueTypes map[reflect.Type]struct{}
     /* teardownWalk bounds the walk recordHeldIdentitiesLocked runs; teardownWalkBudgetEndedNodeKeys are the nodes whose walk the node budget ended */
@@ -263,6 +263,9 @@ type container struct {
     lazyHandleMutex     sync.Mutex
     lazyHandles         map[lazyHandleRecord]struct{}
     lazyHandlesVerified bool
+    /* serializes VerifyLazyNames, never taken by a recording, so a provider holding mutex never waits on it; lazyHandlesRefusal is the first verification's refusal, read and written under it, answered again by every later call */
+    lazyVerificationMutex sync.Mutex
+    lazyHandlesRefusal    error
 }
 
 /* declaredTeardownEdge is one hand-written ordering: the declaring service, the node it named and the spelling it used. declaredNameEdge and declaredTypeEdge build the two spellings. */
@@ -1219,7 +1222,7 @@ func (instance *container) register(
         }
     }
 
-    /* the declared edges are written last, once the registration cannot fail, since a declared edge is never taken back. A name edge goes into the resolution graph; a type edge is kept beside it and expanded per plan */
+    /* a declared edge is never taken back, so the edges are written once the registration cannot fail */
     for _, declaredEdge := range declaredEdges {
         instance.recordDeclaredTeardownEdgeLocked(declaredEdge)
     }

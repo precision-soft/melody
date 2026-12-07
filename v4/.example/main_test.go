@@ -15,7 +15,6 @@ import (
     melodyamqp "github.com/precision-soft/melody/integrations/amqp/v4"
     melodycron "github.com/precision-soft/melody/integrations/cron/v4"
     "github.com/precision-soft/melody/v4/.example/config"
-
     "github.com/precision-soft/melody/v4/application"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -120,7 +119,6 @@ func TestFrameworkDoors_RefuseATokenTheFrameworkDidNotBuild(t *testing.T) {
         invokeNewKernel(kernel.NewKernel)
     })
 
-    /* the .env carries the cron keys, which only a registered cron module declares */
     applicationInstance.RegisterModule(melodycron.NewModule(melodycron.ModuleConfig{}))
 
     kernelInstance := applicationInstance.Boot()
@@ -249,7 +247,6 @@ func requireEveryDoorExcludedFromStaticFiles(t *testing.T, definitions []httpcon
 }
 
 func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testing.T) {
-    /* the test binary's own flags would read as a cli command; without them the process runs the .env's default mode, http */
     originalArguments := os.Args
     os.Args = []string{originalArguments[0]}
     defer func() { os.Args = originalArguments }()
@@ -285,7 +282,6 @@ func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testin
         t.Fatalf("expected the amqp module registered exactly beside AMQP_DSN, the dsn %q", amqpDsn)
     }
 
-    /* identifiers whose names end in _key, made public by Configure, beside a credential the same pattern marks */
     for parameterName, isSecret := range map[string]bool{"app.encrypt.current_key": false, "app.s3.access_key": false, "app.s3.secret_key": true} {
         if isSecret != applicationInstance.Configuration().MustGet(parameterName).IsSecret() {
             t.Fatalf("expected %s secret %v after Configure", parameterName, isSecret)

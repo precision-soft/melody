@@ -5,6 +5,7 @@ import (
     "testing"
     "testing/fstest"
 
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
 )
@@ -110,4 +111,58 @@ func TestConfig_AStripPrefixWithoutItsLeadingSlashIsRefused(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
         newTestEmbeddedServer(Config{StripPrefix: "static"})
     }, "the static strip prefix must start with a slash")
+}
+
+func TestConfig_TheRangeAndPrecompressedRefusalsNameTheirField(t *testing.T) {
+    embedded := func(configure func(config *Config)) Config {
+        config := Config{Mode: ModeEmbedded, FileSystem: fstest.MapFS{"a.txt": &fstest.MapFile{Data: []byte("a")}}}
+        configure(&config)
+
+        return config
+    }
+
+    cases := []struct {
+        configure func(config *Config)
+        message   string
+        field     string
+    }{
+        {func(config *Config) { config.Range.MaxRanges = bound.Of(0) }, "the limit is below its minimum", "RangeConfig.MaxRanges"},
+        {func(config *Config) { config.Range.MaxRanges = bound.UnlimitedCount() }, "the limit does not admit unlimited", "RangeConfig.MaxRanges"},
+        {func(config *Config) { config.Range.CoalesceGap = bound.Of(-1) }, "the limit is below its minimum", "RangeConfig.CoalesceGap"},
+        {func(config *Config) { config.Range.CoalesceGap = bound.UnlimitedCount() }, "the limit does not admit unlimited", "RangeConfig.CoalesceGap"},
+        {func(config *Config) { config.Precompressed.EncodingList = []Encoding{"deflate"} }, "the precompressed encoding is unknown", "Config.Precompressed.EncodingList"},
+        {func(config *Config) { config.Precompressed.EncodingList = []Encoding{EncodingGzip, EncodingGzip} }, "the precompressed encoding is listed twice", "Config.Precompressed.EncodingList"},
+        {func(config *Config) { config.Precompressed.EncodingList = []Encoding{} }, "the precompressed encoding list is empty", "Config.Precompressed.EncodingList"},
+    }
+
+    for _, testCase := range cases {
+        assertRefusedNamingField(t, embedded(testCase.configure), testCase.message, testCase.field)
+    }
+}
+
+func TestConfig_TheRangeAndPrecompressedDefaults(t *testing.T) {
+    server := newTestEmbeddedServer(Config{})
+
+    if 64 != server.config.maxRanges || 128 != server.config.coalesceGap || false == server.config.rangeEnabled {
+        t.Fatalf("expected 64 ranges, a 128-byte gap and ranges on, got %+v", server.config)
+    }
+
+    if 2 != len(server.config.encodingList) || EncodingBrotli != server.config.encodingList[0] || EncodingGzip != server.config.encodingList[1] {
+        t.Fatalf("expected [br gzip], got %v", server.config.encodingList)
+    }
+
+    if nil != newTestEmbeddedServer(Config{Precompressed: PrecompressedConfig{Disabled: true}}).config.encodingList || nil != server.compressedCache {
+        t.Fatalf("expected no coding looked for under the door and no cache by default")
+    }
+}
+
+func TestConfig_TheEncodingListIsCopied(t *testing.T) {
+    encodingList := []Encoding{EncodingGzip, EncodingZstandard}
+    server := newTestEmbeddedServer(Config{Precompressed: PrecompressedConfig{EncodingList: encodingList}})
+
+    encodingList[0] = EncodingBrotli
+
+    if EncodingGzip != server.config.encodingList[0] {
+        t.Fatalf("expected the server to keep its own copy, got %v", server.config.encodingList)
+    }
 }

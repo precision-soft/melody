@@ -28,15 +28,18 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
+    melodylockcontract "github.com/precision-soft/melody/v4/lock/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodystorage "github.com/precision-soft/melody/v4/storage"
     melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
-    melodylockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
 
 const testUserServiceName = "service.test.user"
@@ -46,6 +49,26 @@ type commandFixture struct {
     runtime        melodycontainercontract.Runtime
     userService    *service.UserService
     userRepository repository.UserRepository
+    journal        *lockedBuffer
+}
+
+type lockedBuffer struct {
+    mutex  sync.Mutex
+    buffer bytes.Buffer
+}
+
+func (instance *lockedBuffer) Write(payload []byte) (int, error) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return instance.buffer.Write(payload)
+}
+
+func (instance *lockedBuffer) String() string {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return instance.buffer.String()
 }
 
 func newCommandFixture(t *testing.T) *commandFixture {
@@ -133,11 +156,13 @@ func newCommandFixtureOverUsers(t *testing.T, dispatcherOf func(melodyeventcontr
         melodycontainer.RegisterOptions{},
     )
 
+    journal := &lockedBuffer{}
+
     melodycontainer.MustRegister(
         containerInstance,
         melodylogging.ServiceLogger,
         func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
-            return melodylogging.NewNopLogger(), nil
+            return melodylogging.NewJsonLogger(journal, melodylogging.JsonLoggerConfig{}), nil
         },
         melodycontainer.RegisterOptions{},
     )
@@ -165,6 +190,7 @@ func newCommandFixtureOverUsers(t *testing.T, dispatcherOf func(melodyeventcontr
         runtime:        melodyruntime.NewRun(context.Background(), containerInstance.NewScope()),
         userService:    userService,
         userRepository: userRepository,
+        journal:        journal,
     }
 }
 
@@ -557,8 +583,22 @@ func exampleTestRuntime() melodycontainercontract.Runtime {
     return exampleTestRuntimeUnder(context.Background())
 }
 
+/* sharedTestTokenStore stands in for the redis store the mint command needs: a store that is not the process's own */
+type sharedTestTokenStore struct {
+    melodysecuritycontract.GenerationRevocableTokenStore
+}
+
 func exampleTestRuntimeUnder(ctx context.Context) melodycontainercontract.Runtime {
-    return melodyruntime.NewRun(ctx, melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+    return exampleTestRuntimeOver(ctx, &sharedTestTokenStore{GenerationRevocableTokenStore: melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})})
+}
+
+func exampleTestRuntimeOver(ctx context.Context, tokenStore melodysecuritycontract.GenerationRevocableTokenStore) melodycontainercontract.Runtime {
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.GenerationRevocableTokenStore, error) {
+        return tokenStore, nil
+    }, melodycontainer.RegisterOptions{})
+
+    return melodyruntime.NewRun(ctx, containerInstance.NewScope())
 }
 
 func mustCreateLock(lock melodylockcontract.Lock, createErr error) melodylockcontract.Lock {

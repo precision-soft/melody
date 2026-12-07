@@ -4,6 +4,7 @@ import (
     "bufio"
     "context"
     "errors"
+    "fmt"
     "io"
     "net"
     nethttp "net/http"
@@ -2626,11 +2627,15 @@ func TestApplicationHttpHandler_AnswersTheSameHandlerOnEveryCall(t *testing.T) {
 }
 
 func TestApplicationHttpHandler_ReturnsThePreServeRefusal_AndMemoizesIt(t *testing.T) {
-    applicationInstance, _, _ := bootHandlerTestApplication(t, config.ScopeTeardownTimeoutKey+"=10s\n"+config.HttpShutdownTimeoutKey+"=5s\n", nil)
+    applicationInstance := newServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, config.ScopeTeardownTimeoutKey+"=10s\n"+config.HttpShutdownTimeoutKey+"=5s\n", ApplicationConfig{}, nil)
 
     handler, firstErr := applicationInstance.HttpHandler()
     if nil != handler || nil == firstErr {
         t.Fatalf("expected the scope teardown outlasting the shutdown refused, got %v %v", handler, firstErr)
+    }
+
+    if true == applicationInstance.booted {
+        t.Fatalf("expected the scope teardown outlasting the shutdown refused at boot, not after it")
     }
 
     if "the scope teardown timeout must stay under the http shutdown timeout" != firstErr.Error() {
@@ -3184,7 +3189,7 @@ func TestApplicationHttpHandler_HandingNothingOut_LeavesTheApplicationUnclaimed(
     })
 
     t.Run("a refused build", func(t *testing.T) {
-        applicationInstance, _, _ := bootHandlerTestApplication(t, config.ScopeTeardownTimeoutKey+"=10s\n"+config.HttpShutdownTimeoutKey+"=5s\n", nil)
+        applicationInstance := newServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, config.ScopeTeardownTimeoutKey+"=10s\n"+config.HttpShutdownTimeoutKey+"=5s\n", ApplicationConfig{}, nil)
 
         if _, handlerErr := applicationInstance.HttpHandler(); nil == handlerErr {
             t.Fatalf("expected the build refused")
@@ -3205,10 +3210,10 @@ func TestApplicationHttpHandler_HandingNothingOut_LeavesTheApplicationUnclaimed(
     })
 }
 
-/* the marker tells a re-executed test binary that it is the child whose boot dies inside HttpHandler */
+/* the marker tells a re-executed test binary that it is the child whose boot is refused inside HttpHandler */
 const httpHandlerBootFailureProbeMarker = "MELODY_TEST_HTTP_HANDLER_BOOT_FAILURE_PROBE"
 
-func TestApplicationHttpHandler_ABootFailureExitsPromptly_AndTearsTheContainerDown(t *testing.T) {
+func TestApplicationHttpHandler_ABootFailureIsAnsweredAsAnError_AndTearsTheContainerDown(t *testing.T) {
     projectDirectory := os.Getenv(httpHandlerBootFailureProbeMarker)
 
     if "" != projectDirectory {
@@ -3244,25 +3249,46 @@ func TestApplicationHttpHandler_ABootFailureExitsPromptly_AndTearsTheContainerDo
         applicationInstance.RegisterCliCommand(&panickingProbeApplicationCommand{})
         applicationInstance.RegisterCliCommand(&panickingProbeApplicationCommand{})
 
-        _, _ = applicationInstance.HttpHandler()
+        handler, handlerErr := applicationInstance.HttpHandler()
+        if nil != handler || nil == handlerErr {
+            os.Exit(93)
+        }
 
-        os.Exit(93)
+        if _, secondErr := applicationInstance.HttpHandler(); secondErr != handlerErr {
+            os.Exit(94)
+        }
+
+        bootPanicked := func() (panicked bool) {
+            defer func() {
+                panicked = nil != recover()
+            }()
+
+            applicationInstance.Boot()
+
+            return false
+        }()
+        if false == bootPanicked {
+            os.Exit(95)
+        }
+
+        fmt.Fprintf(os.Stderr, "the probe was answered: %s\n", handlerErr.Error())
+
+        os.Exit(0)
     }
 
-    child := exec.Command(os.Args[0], "-test.run=^TestApplicationHttpHandler_ABootFailureExitsPromptly_AndTearsTheContainerDown$")
+    child := exec.Command(os.Args[0], "-test.run=^TestApplicationHttpHandler_ABootFailureIsAnsweredAsAnError_AndTearsTheContainerDown$")
     child.Env = append(os.Environ(), httpHandlerBootFailureProbeMarker+"="+t.TempDir())
 
     startedAt := time.Now()
     output, runErr := child.CombinedOutput()
     elapsed := time.Since(startedAt)
 
-    exitError, isExitError := runErr.(*exec.ExitError)
-    if false == isExitError || 1 != exitError.ExitCode() {
-        t.Fatalf("expected the child to exit 1, got err %v with output: %s", runErr, string(output))
+    if nil != runErr || false == strings.Contains(string(output), "the probe was answered:") {
+        t.Fatalf("expected the boot failure answered to the host, which carries on, got err %v with output: %s", runErr, string(output))
     }
 
     if 3*time.Second < elapsed {
-        t.Fatalf("expected the exit well inside the 10s teardown budget, took %v with output: %s", elapsed, string(output))
+        t.Fatalf("expected the close well inside the 10s teardown budget, took %v with output: %s", elapsed, string(output))
     }
 
     if false == strings.Contains(string(output), "failed to close service container") {

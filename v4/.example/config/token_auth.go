@@ -2,10 +2,8 @@ package config
 
 import (
     "strings"
-    "time"
 
     "github.com/precision-soft/melody/v4/.example/security"
-    "github.com/precision-soft/melody/v4/bound"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyexceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
@@ -20,9 +18,6 @@ const (
     /* a blank key id takes these; a key id names a secret, so a rotation moves the pair, never the secret alone */
     exampleJwtKeyId         = "example-jwt-2"
     exampleJwtPreviousKeyId = "example-jwt-1"
-
-    /* tokenRevocationEpochSkew widens a revoke-all two seconds past the instant it was drawn: the replicas behind the balancer issue and revoke on clocks that may differ by that much, so a token another node stamped just after the revoke, on a clock behind this one's, is still refused; the price is that a sign-in inside those two seconds signs in once more */
-    tokenRevocationEpochSkew = 2 * time.Second
 )
 
 /* exampleJwtKeys are the HS256 keys of the token firewall: the current one signs and verifies, the previous one, when it holds a secret, only verifies, so a token issued before a rotation keeps working until it expires */
@@ -38,9 +33,8 @@ func exampleJwtKeys(keyId string, secret []byte, previousKeyId string, previousS
 /* exampleJwtConfig is the configuration the token firewall verifies bearer tokens with */
 func exampleJwtConfig() melodysecurity.JwtConfig {
     return melodysecurity.JwtConfig{
-        ScopeClaim:          "scope",
-        DeviceClaim:         security.DeviceClaim,
-        RevocationEpochSkew: bound.Of(tokenRevocationEpochSkew),
+        ScopeClaim:  "scope",
+        DeviceClaim: security.DeviceClaim,
     }
 }
 
@@ -59,7 +53,7 @@ func (instance *Module) buildTokenAuth() {
     instance.jwtKeys = exampleJwtKeys(instance.jwtCurrentKeyId, []byte(secret), previousKeyId, []byte(previousSecret))
 
     jwtConfig := exampleJwtConfig()
-    jwtConfig.RevocationEpochStore = security.ResolvedTokenStore{}
+    jwtConfig.RevocationGenerationStore = security.ResolvedTokenStore{}
     instance.tokenValidator = melodysecurity.NewJwtTokenValidator(
         melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{Keys: instance.jwtKeys, CurrentKeyId: instance.jwtCurrentKeyId}),
         jwtConfig,

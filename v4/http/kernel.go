@@ -199,10 +199,10 @@ func copyStringList(values []string) []string {
     return append(make([]string, 0, len(values)), values...)
 }
 
-/* PublishForwardedHeadersPolicy wraps next so every request it serves carries the kernel's ForwardedHeadersPolicy in its context, read by RequestFromTrustedProxy; the application wraps its handler decorators in it, so a decorator outside the kernel reads the policy the kernel serves under. */
+/* PublishForwardedHeadersPolicy wraps next so every request it serves carries the kernel's ForwardedHeadersPolicy in its context, read by RequestFromTrustedProxy, and its method in upper case, as the kernel routes it; the application wraps its handler decorators in it, so a decorator outside the kernel reads the policy and the method the kernel serves under. */
 func (instance *Kernel) PublishForwardedHeadersPolicy(next nethttp.Handler) nethttp.Handler {
     return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
-        next.ServeHTTP(writer, withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView))
+        next.ServeHTTP(writer, withUpperCaseMethod(withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView)))
     })
 }
 
@@ -216,6 +216,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
     return nethttp.HandlerFunc(func(rawWriter nethttp.ResponseWriter, request *nethttp.Request) {
         request = withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView)
+        request = withUpperCaseMethod(request)
 
         writer := newRecordingResponseWriter(rawWriter)
 
@@ -599,7 +600,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
             return kernelRequestEvent.Response()
         })
 
-        /* fails closed: a response set beside a failure is half made, and the listeners behind the failure, access control among them, did not run; a decision a door admitted after the failure stands unless a required listener did not run */
+        /* fails closed: the listeners behind the failure, access control among them, did not run */
         _, requiredListenerSkipped := eventKernelRequestErr.(*event.RequiredListenerSkippedError)
         admittedDecision := true == kernelRequestEvent.hasAdmittedAfterFailureWrite() && true == kernelRequestEvent.hasDecision()
 

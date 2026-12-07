@@ -162,7 +162,7 @@ type spawnCountingScope struct {
 }
 
 func (instance *spawnCountingScope) SpawnChildScope(token runtimeseam.Token) (containercontract.Scope, error) {
-    instance.spawned++
+    instance.spawned = instance.spawned + 1
 
     return instance.Scope.(runtimeseam.ChildScopeSpawner).SpawnChildScope(token)
 }

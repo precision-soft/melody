@@ -33,8 +33,31 @@ type ExternalDocumentation struct {
 }
 
 type Components struct {
-    Schemas map[string]*Schema `json:"schemas,omitempty"`
+    Schemas         map[string]*Schema         `json:"schemas,omitempty"`
+    SecuritySchemes map[string]*SecurityScheme `json:"securitySchemes,omitempty"`
 }
+
+const (
+    SecuritySchemeTypeApiKey = "apiKey"
+    SecuritySchemeTypeHttp   = "http"
+
+    SecuritySchemeInHeader = "header"
+    SecuritySchemeInQuery  = "query"
+    SecuritySchemeInCookie = "cookie"
+)
+
+/* SecurityScheme is one entry of components.securitySchemes: an apiKey scheme names its Name and In, an http scheme its Scheme and, for a bearer, its BearerFormat. */
+type SecurityScheme struct {
+    Type         string `json:"type"`
+    Description  string `json:"description,omitempty"`
+    Name         string `json:"name,omitempty"`
+    In           string `json:"in,omitempty"`
+    Scheme       string `json:"scheme,omitempty"`
+    BearerFormat string `json:"bearerFormat,omitempty"`
+}
+
+/* SecurityRequirement names the schemes an operation admits together, each with its scopes; an operation listing several requirements admits any one of them. */
+type SecurityRequirement map[string][]string
 
 type PathItem struct {
     /* Description carries what the operations below cannot: the verbs a route answers that no path item slot can describe. */
@@ -57,6 +80,7 @@ type Operation struct {
     Parameters  []Parameter               `json:"parameters,omitempty"`
     RequestBody *RequestBody              `json:"requestBody,omitempty"`
     Responses   map[string]ResponseObject `json:"responses"`
+    Security    []SecurityRequirement     `json:"security,omitempty"`
 }
 
 type Parameter struct {

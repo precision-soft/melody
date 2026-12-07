@@ -379,7 +379,7 @@ func (instance *container) teardownPlanLocked() teardownPlan {
         return nil, false
     }
 
-    /* the same instance can be filed under several node keys; they are collapsed onto one representative so the instance closes once, in dependency order. A type node collapses structurally onto its backing name node */
+    /* one instance filed under several keys closes once */
     valueOfNodeKey := make(map[string]any, len(createdNodeKeys))
     representativeOf := make(map[string]string, len(createdNodeKeys))
     pointerRepresentative := make(map[pointerIdentity]string, len(createdNodeKeys))
@@ -676,7 +676,7 @@ func (instance *container) closeInternal(closeContext context.Context) error {
 
     instance.mutex.Lock()
 
-    /* released by hand once the plan is taken, and here if computing it panics, so a panic cannot leave the container's other doors waiting on the lock; the once is spent either way, so a later Close answers what this one kept */
+    /* released here too if computing the plan panics, so the other doors never wait on the lock */
     locked := true
     defer func() {
         if true == locked {
@@ -770,7 +770,7 @@ func (instance *container) closeInternal(closeContext context.Context) error {
         )
     }
 
-    /* a value one candidate carries a declared closer for is closed by that candidate only: the closer replaces the value's own doors, so another name holding it without a closer, or the override that evicted it, yields the claim */
+    /* a declared closer replaces the value's own doors, so only that candidate closes it */
     declaredPointers := make(map[pointerIdentity]struct{})
     declaredValues := make(map[any]struct{})
     for _, candidate := range candidates {
@@ -914,7 +914,7 @@ func (instance *container) closeInternal(closeContext context.Context) error {
                 continue
             }
 
-            /* a group of services that hold each other closes one after the other inside its wave, while the rest of the wave starts at once. closeOneCandidate contains every panic on its path, so these goroutines need no recover; a wave with one runnable runs it on this goroutine */
+            /* closeOneCandidate contains every panic on its path, so these goroutines need no recover */
             serialGroups := make(map[int][]closeCandidate)
             serialGroupOrder := make([]int, 0)
             runnables := make([]func(), 0, len(wave))
@@ -1265,7 +1265,7 @@ func boundedCloseFailureDetail(value any, limit bound.Resolved[int]) any {
 
     kept := limit.Value
     for limit.Value-(utf8.UTFMax-1) < kept && false == utf8.RuneStart(text[kept]) {
-        kept--
+        kept = kept - 1
     }
 
     return text[:kept] + fmt.Sprintf("\n\t… cut, %d of %d bytes kept", kept, len(text))

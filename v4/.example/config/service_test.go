@@ -33,8 +33,8 @@ import (
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodylogging "github.com/precision-soft/melody/v4/logging"
-    melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
     bun "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
@@ -226,7 +226,6 @@ func TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPr
         t.Fatalf("drop the trail table: %v", dropErr)
     }
 
-    /* emptied in the reverse of the seeding order, since a product refers to its category and its currency */
     for index := len(seededCatalogueTables) - 1; 0 <= index; index-- {
         table := seededCatalogueTables[index]
         if _, deleteErr := database.NewRaw("DELETE FROM " + table).Exec(t.Context()); nil != deleteErr && false == strings.Contains(deleteErr.Error(), "doesn't exist") {

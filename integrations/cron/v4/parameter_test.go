@@ -62,7 +62,7 @@ func TestEnvironmentKeys_DeclaresTheTenKeysAndTheirParameters(t *testing.T) {
         {KeyBinary, ParameterBinary, "cron.KeyDefaults.Binary", "", false},
         {KeyDestinationFile, ParameterDestinationFile, "cron.KeyDefaults.DestinationFile", "%kernel.project_directory%/generated_conf/cron/crontab", false},
         {KeyHeartbeatPath, ParameterHeartbeatPath, "cron.KeyDefaults.HeartbeatPath", "", false},
-        {KeyHeartbeatEnabled, ParameterHeartbeatAutoEnabled, "cron.KeyDefaults.HeartbeatEnabled", "", true},
+        {KeyHeartbeatEnabled, ParameterHeartbeatEnabled, "cron.KeyDefaults.HeartbeatEnabled", "", true},
         {KeyTemplate, ParameterTemplate, "cron.KeyDefaults.Template", TemplateNameCrontab, false},
         {KeyImage, ParameterImage, "cron.KeyDefaults.Image", "", false},
         {KeyNamespace, ParameterNamespace, "cron.KeyDefaults.Namespace", "", true},
@@ -225,20 +225,22 @@ func TestEnvironmentKeys_TheGeneratorRunsOverTheDeclaredKeys(t *testing.T) {
 }
 
 
-func TestEnvironmentKeys_LogsDirectoryRetiresTheShortSpelling(t *testing.T) {
+func TestEnvironmentKeys_NoKeyRetiresASpelling(t *testing.T) {
     for _, key := range environmentKeys(KeyDefaults{}) {
-        retiresShortSpelling := 1 == len(key.Retired) && "MELODY_CRON_LOGS_DIR" == key.Retired[0]
-        if (KeyLogsDirectory == key.Key) != retiresShortSpelling {
-            t.Fatalf("expected the short spelling retired by the logs directory key alone, got %+v", key)
+        if 0 != len(key.Retired) {
+            t.Fatalf("expected no retired spelling, since the fourth major's keys never shipped another, got %+v", key)
         }
     }
+}
 
-    configuration := newDeclaringConfiguration(t, map[string]string{"MELODY_CRON_LOGS_DIR": "/var/log/app"}, KeyDefaults{})
+func TestEnvironmentKeys_TheHeartbeatParametersShareOneGroup(t *testing.T) {
+    if "melody.cron.heartbeat.path" != ParameterHeartbeatPath || "melody.cron.heartbeat.enabled" != ParameterHeartbeatEnabled {
+        t.Fatalf("expected the heartbeat parameters under melody.cron.heartbeat, got %q and %q", ParameterHeartbeatPath, ParameterHeartbeatEnabled)
+    }
 
-    retiredKeys := configuration.RetiredEnvironmentKeys()
-    expected := []configcontract.RetiredEnvironmentKey{{Key: "MELODY_CRON_LOGS_DIR", Successor: KeyLogsDirectory, Owner: "cron"}}
-    if 1 != len(retiredKeys) || expected[0] != retiredKeys[0] {
-        t.Fatalf("expected %v, got %v", expected, retiredKeys)
+    configuration := newDeclaringConfiguration(t, map[string]string{KeyHeartbeatPath: "/var/run/heartbeat"}, KeyDefaults{})
+    if value := configuration.MustGet("melody.cron.heartbeat.path").MustString(); "/var/run/heartbeat" != value {
+        t.Fatalf("expected the key read into melody.cron.heartbeat.path, got %q", value)
     }
 }
 

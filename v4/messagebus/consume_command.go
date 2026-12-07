@@ -201,7 +201,7 @@ func (instance *ConsumeCommand) Run(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    /* the collaborators are resolved into run-local state, not the command's fields: the command is a singleton, and the in-process cron runner overlaps a run with itself when an entry outruns its interval */
+    /* the command is a singleton the cron runner can overlap with itself, so the state is run-local */
     session, sessionErr := instance.newConsumeSession(runtimeInstance)
     if nil != sessionErr {
         return sessionErr
@@ -315,7 +315,7 @@ func (instance *consumeSession) consumeFrom(
     signalContext, stop := signal.NotifyContext(runtimeInstance.Context(), os.Interrupt, syscall.SIGTERM)
     defer stop()
 
-    /* two lifetimes: the signal context stops the pull of new deliveries, while the handler context outlives it, so an in-flight handler and its Ack or Nack run on a live context for the whole shutdownTimeout */
+    /* an in-flight handler and its Ack or Nack run on a context that outlives the signal */
     handlerContext, cancelHandlers := context.WithCancel(context.WithoutCancel(runtimeInstance.Context()))
     defer cancelHandlers()
 
@@ -418,11 +418,50 @@ func closedStreamError(signalContext context.Context, subscription messagebuscon
     return exception.NewError("transport delivery channel closed", nil, streamErr)
 }
 
-/* consumeRecovered runs consume behind a panic barrier, so a panic outside the handler dispatch (scope setup, Ack/Nack, scope teardown) is logged and the worker survives to take the next delivery. A handler panic already enters the retry pipeline inside dispatchSafely; the in-flight delivery here stays unacked, so the broker redelivers it. */
+/* consumeRecovered runs consume behind a panic barrier, so a panic outside the handler dispatch (scope setup, Ack/Nack, scope teardown) is logged and the worker survives to take the next delivery. A handler panic already enters the retry pipeline inside dispatchSafely. A panic before the delivery's settlement was attempted sends it through the retry pipeline as a failed dispatch, under the worker's runtime, so it is requeued with its redelivery counted and dead-lettered once exhausted, never left holding its prefetch slot nor lost by a transport that keeps no unacked delivery; one inside or after a settlement call leaves the delivery to the transport, since settling it twice is a fault of its own. */
 func (instance *consumeSession) consumeRecovered(
     runtimeInstance containercontract.Runtime,
     transport messagebuscontract.Transport,
     envelopeInstance messagebuscontract.Envelope,
+) {
+    settlement := &deliverySettlement{}
+
+    defer func() {
+        recoveredValue := recover()
+        if nil == recoveredValue {
+            return
+        }
+
+        panicErr := exception.NewError(
+            "message processing panicked",
+            exceptioncontract.Context{
+                "recoveredValue": recoveredValue,
+                "panicStack":     string(debug.Stack()),
+            },
+            exception.PanicCause(recoveredValue),
+        )
+
+        instance.logError(runtimeInstance, "message processing panicked outside the handler", panicErr)
+
+        if false == settlement.attempted {
+            instance.failDeliveryShielded(runtimeInstance, transport, envelopeInstance, panicErr)
+        }
+    }()
+
+    instance.consumeSettling(runtimeInstance, transport, envelopeInstance, settlement)
+}
+
+/* deliverySettlement records whether a delivery's Ack, Nack or dead-letter routing was reached, so the panic barrier settles only a delivery nothing settled yet */
+type deliverySettlement struct {
+    attempted bool
+}
+
+/* failDeliveryShielded runs the failed-dispatch path under a recover of its own: a second panic there is logged and the delivery left to the transport */
+func (instance *consumeSession) failDeliveryShielded(
+    runtimeInstance containercontract.Runtime,
+    transport messagebuscontract.Transport,
+    envelopeInstance messagebuscontract.Envelope,
+    failureErr error,
 ) {
     defer func() {
         recoveredValue := recover()
@@ -432,25 +471,33 @@ func (instance *consumeSession) consumeRecovered(
 
         instance.logError(
             runtimeInstance,
-            "message processing panicked outside the handler",
+            "the delivery could not be settled after a panic outside the handler",
             exception.NewError(
-                "message processing panicked",
+                "settling the delivery panicked",
                 exceptioncontract.Context{
                     "recoveredValue": recoveredValue,
-                    "panicStack":     string(debug.Stack()),
                 },
                 exception.PanicCause(recoveredValue),
             ),
         )
     }()
 
-    instance.consume(runtimeInstance, transport, envelopeInstance)
+    instance.failDelivery(runtimeInstance, transport, envelopeInstance, failureErr, &deliverySettlement{})
 }
 
 func (instance *consumeSession) consume(
     runtimeInstance containercontract.Runtime,
     transport messagebuscontract.Transport,
     envelopeInstance messagebuscontract.Envelope,
+) {
+    instance.consumeSettling(runtimeInstance, transport, envelopeInstance, &deliverySettlement{})
+}
+
+func (instance *consumeSession) consumeSettling(
+    runtimeInstance containercontract.Runtime,
+    transport messagebuscontract.Transport,
+    envelopeInstance messagebuscontract.Envelope,
+    settlement *deliverySettlement,
 ) {
     messageRuntime, closeMessageScope := instance.messageRuntime(runtimeInstance, envelopeInstance)
     defer closeMessageScope()
@@ -466,6 +513,7 @@ func (instance *consumeSession) consume(
             )
         }
 
+        settlement.attempted = true
         instance.deadLetter(runtimeInstance, transport, envelopeInstance)
 
         return
@@ -473,6 +521,7 @@ func (instance *consumeSession) consume(
 
     dispatchErr := instance.dispatchSafely(runtimeInstance, envelopeInstance)
     if nil == dispatchErr {
+        settlement.attempted = true
         if ackErr := transport.Ack(runtimeInstance, envelopeInstance); nil != ackErr {
             instance.logError(runtimeInstance, "message ack failed", ackErr)
         }
@@ -480,6 +529,17 @@ func (instance *consumeSession) consume(
         return
     }
 
+    instance.failDelivery(runtimeInstance, transport, envelopeInstance, dispatchErr, settlement)
+}
+
+/* failDelivery requeues a delivery whose dispatch failed with its redelivery counted, or dead-letters it once the retries are spent */
+func (instance *consumeSession) failDelivery(
+    runtimeInstance containercontract.Runtime,
+    transport messagebuscontract.Transport,
+    envelopeInstance messagebuscontract.Envelope,
+    dispatchErr error,
+    settlement *deliverySettlement,
+) {
     attempts := RedeliveryCount(envelopeInstance)
     if attempts < instance.retryPolicy.MaxRetries {
         instance.logError(runtimeInstance, "message handling failed, requeueing", dispatchErr)
@@ -489,6 +549,7 @@ func (instance *consumeSession) consume(
             retried = withReplacedStamp(retried, DelayStamp{Delay: delay})
         }
 
+        settlement.attempted = true
         if nackErr := transport.Nack(runtimeInstance, retried, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
             instance.logError(runtimeInstance, "message requeue failed", nackErr)
         }
@@ -498,6 +559,7 @@ func (instance *consumeSession) consume(
 
     instance.logError(runtimeInstance, "message handling exhausted retries", dispatchErr)
 
+    settlement.attempted = true
     instance.deadLetter(runtimeInstance, transport, envelopeInstance)
 }
 

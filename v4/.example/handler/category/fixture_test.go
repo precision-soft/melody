@@ -1,7 +1,6 @@
 package category
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "bytes"
     "context"
     "encoding/json"
@@ -29,6 +28,7 @@ import (
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     melodyserializer "github.com/precision-soft/melody/v4/serializer"
     melodyserializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     melodyvalidation "github.com/precision-soft/melody/v4/validation"

@@ -179,7 +179,7 @@ func assertMysqlProductAuditTrail(target supervisedExample, client *http.Client,
     defer removeExampleProductProbes(target, mysqlLabel, database, mysqlProductProbeNames)
 
     productId := createMysqlProductProbe(client, baseUrl)
-    updateMysqlProductProbe(client, baseUrl, productId)
+    updateMysqlProductProbe(client, baseUrl, productId, target.major)
 
     trail := readMysqlAuditTrail(target, database, "product", productId)
 
@@ -225,7 +225,7 @@ func assertMysqlProductAuditTrail(target supervisedExample, client *http.Client,
         fail("%s: the INSERT entry records updated_at, which the registry ignores — the ignore list is not applied", mysqlLabel)
     }
 
-    /* the UPDATE must record ONLY what moved and must carry the previous value: an entry that repeated every field, or that dropped the old value, makes the trail unable to answer "what changed" — its only question */
+    /* an entry that repeats every field or drops the prior value cannot answer "what changed" */
     updateChanges := decodeMysqlChanges(trail[1])
     if 2 != len(updateChanges) {
         fail(
@@ -271,7 +271,7 @@ func assertMysqlProductDeleteCarriesNoBeforeImage(target supervisedExample, clie
 
     requireMysqlWrite(client, "DELETE", baseUrl, "/products/api/delete/"+productId+"/", "", "delete the audit probe")
 
-    /* the probe is gone from the table, so the cleanup that finds probes by name no longer reaches its trail: it is removed here, on the failure path as well, or the trail would keep entries naming a product that no longer exists */
+    /* the probe left the table, so the name-based cleanup cannot reach its trail */
     removeTrailOnFailure := pushFailureCleanup(func() {
         removeExampleAuditTrail(target, mysqlLabel, database, "product", productId)
     })
@@ -361,8 +361,13 @@ func createMysqlProductProbe(client *http.Client, baseUrl string) string {
     return created.Id
 }
 
-func updateMysqlProductProbe(client *http.Client, baseUrl string, productId string) {
+func updateMysqlProductProbe(client *http.Client, baseUrl string, productId string, major int) {
     body := `{"name":"` + mysqlProductProbeRenamed + `","description":"probe","categoryId":"cat-1","price":11,"currencyId":"cur-eur","stock":2}`
+
+    /* the fourth major's update names the version its editor read, the probe's first */
+    if 4 <= major {
+        body = `{"name":"` + mysqlProductProbeRenamed + `","description":"probe","categoryId":"cat-1","price":11,"currencyId":"cur-eur","stock":2,"version":1}`
+    }
 
     requireMysqlWrite(client, "PUT", baseUrl, "/products/api/update/"+productId+"/", body, "rename the audit probe")
 }

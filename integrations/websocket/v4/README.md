@@ -42,7 +42,7 @@ handler := melodywebsocket.NewStreamHandler(hub, melodywebsocket.StreamHandlerCo
 hub.Broadcast(runtimeInstance, "device-42", melodyhttp.ServerSentEvent{Event: "task.cancelled", Data: payloadJson})
 ```
 
-A refused upgrade (no upgrade headers, an origin outside `OriginPatterns`) is answered by the library and recorded at warning; a subscription refused after the upgrade closes the socket with status 1011. The handler upgrades the connection, subscribes to the resolved topic, writes each broadcast `ServerSentEvent`'s data to the socket, and reads inbound frames (dispatched to `OnMessage` as an `InboundMessage`, with the `StreamConnection` they arrived on). It returns `(nil, nil)` once the client disconnects, so the kernel writes nothing further.
+A request asking no upgrade (no `Connection: Upgrade` and `Upgrade: websocket`) is answered `426 Upgrade Required` before the hub is read or a slot taken, and is not journalled. The handler subscribes before the upgrade: a hub at its subscriber cap answers 429, a hub closed meanwhile 503, with no 101 sent. A refused upgrade past that (an origin outside `OriginPatterns`, a bad `Sec-WebSocket-Version` or key) is answered by the library, recorded at warning, and releases the slot it held. Once subscribed to the resolved topic, the handler upgrades the connection, writes each broadcast `ServerSentEvent`'s data to the socket, and reads inbound frames (dispatched to `OnMessage` as an `InboundMessage`, with the `StreamConnection` they arrived on). It returns `(nil, nil)` once the client disconnects, so the kernel writes nothing further.
 
 ### Register as a module
 

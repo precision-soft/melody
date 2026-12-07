@@ -12,6 +12,7 @@ import (
     "sort"
     "strings"
     "sync"
+    "sync/atomic"
     "testing"
     "time"
 
@@ -1045,7 +1046,7 @@ func TestJsonLogger_TheEchoIsSkippedWhenTheOutputIsStderrItself(t *testing.T) {
 
     os.Stderr = writer
 
-    logger := &jsonLogger{output: os.Stderr}
+    logger := &jsonLogger{writeSlot: make(chan struct{}, 1), output: os.Stderr}
     logger.reportWriteFailure(errors.New("no space left on device"))
 
     writer.Close()
@@ -1175,7 +1176,6 @@ func TestJsonLogger_EnabledAnswersTheThresholdLogItselfApplies(t *testing.T) {
         {loggingcontract.LevelWarning, true},
         {loggingcontract.LevelError, true},
         {loggingcontract.LevelEmergency, true},
-        /* an unrecognised level weighs as error, which is above this threshold */
         {loggingcontract.Level("audit"), true},
     }
 
@@ -1239,7 +1239,6 @@ func TestNewJsonLogger_StampsTheRecordFromTheInjectedClock(t *testing.T) {
 }
 
 func TestNewJsonLogger_StampsAreFixedWidthSoTheirTextOrderIsTheWriteOrder(t *testing.T) {
-    /* the third instant is in a zone east of UTC: in its own zone its text would sort before all of them */
     instants := []time.Time{
         time.Date(2026, time.August, 26, 10, 30, 0, 0, time.UTC),
         time.Date(2026, time.August, 26, 10, 30, 0, 500000000, time.UTC),
@@ -1544,7 +1543,6 @@ func TestJsonLogger_AStalledStderrEchoDoesNotHoldTheWriteLock(t *testing.T) {
         _ = writeEnd.Close()
     }()
 
-    /* fill the pipe so the echo below has nowhere to go */
     go func() {
         defer close(filled)
 
@@ -1944,5 +1942,52 @@ func TestJsonLogger_CloseHandsTheContextToAWriterThatTakesOne(t *testing.T) {
 
     if closeContext != writer.closedWith || 0 != writer.plainCloses {
         t.Fatalf("expected the writer closed under the teardown's context alone, got context %v and %d plain closes", writer.closedWith, writer.plainCloses)
+    }
+}
+
+type stalledCloseWriter struct {
+    entered chan struct{}
+    release chan struct{}
+    closed  atomic.Bool
+}
+
+func (instance *stalledCloseWriter) Write(data []byte) (int, error) {
+    close(instance.entered)
+    <-instance.release
+
+    return len(data), nil
+}
+
+func (instance *stalledCloseWriter) Close() error {
+    instance.closed.Store(true)
+
+    return nil
+}
+
+func TestJsonLogger_CloseWithContextIsBoundedByItsContextWhileAWriteIsStalled(t *testing.T) {
+    writer := &stalledCloseWriter{entered: make(chan struct{}), release: make(chan struct{})}
+    logger := newJsonLogger(writer, JsonLoggerConfig{})
+
+    go logger.Info("stalled", nil)
+    <-writer.entered
+
+    closeContext, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancel()
+
+    startedAt := time.Now()
+    closeErr := logger.CloseWithContext(closeContext)
+    elapsed := time.Since(startedAt)
+    close(writer.release)
+
+    if false == errors.Is(closeErr, ErrJsonLoggerCloseWaitExpired) || false == errors.Is(closeErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the close refused over the stalled write, got %v", closeErr)
+    }
+
+    if 2*time.Second < elapsed || true == writer.closed.Load() || true == logger.Closed() {
+        t.Fatalf("expected the close bounded and the writer left open, took %v closed %v", elapsed, writer.closed.Load())
+    }
+
+    if closeErr := logger.CloseWithContext(context.Background()); nil != closeErr || false == writer.closed.Load() {
+        t.Fatalf("expected a later close to close the writer, got %v", closeErr)
     }
 }

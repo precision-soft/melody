@@ -61,12 +61,12 @@ stamped_tree_hash() {
 }
 
 run_validated_push() {
-    if pgrep -f '\.dev/validate/all\.sh' >/dev/null 2>&1; then
+    if [[ -n "$(checkout_gate_pid_list "${ROOT_DIR}")" ]]; then
         info "a full gate is already running — following it to the end"
         if [[ -f "${ROOT_DIR}/.temp/validate-run.log" ]] && [[ -n "$(find "${ROOT_DIR}/.temp/validate-run.log" -mmin -2 2>/dev/null)" ]]; then
-            tail -f --pid="$(pgrep -of '\.dev/validate/all\.sh')" "${ROOT_DIR}/.temp/validate-run.log" || true
+            tail -f --pid="$(checkout_gate_pid_list "${ROOT_DIR}" | head -1)" "${ROOT_DIR}/.temp/validate-run.log" || true
         else
-            while pgrep -f '\.dev/validate/all\.sh' >/dev/null 2>&1; do
+            while [[ -n "$(checkout_gate_pid_list "${ROOT_DIR}")" ]]; do
                 sleep 10
             done
         fi

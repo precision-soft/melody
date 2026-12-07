@@ -117,7 +117,30 @@ func (instance *PlainTextSerializer) Serialize(value any) (payload []byte, seria
         )
     }()
 
-    return []byte(plaintext.Render(value, instance.options)), nil
+    return []byte(plaintext.Render(value, instance.optionsOrDefaults())), nil
+}
+
+/* optionsOrDefaults reads a bound the constructor never set, a literal &PlainTextSerializer{}, as its default: the constructor stores at least 1 for each, so 0 only ever means left out. */
+func (instance *PlainTextSerializer) optionsOrDefaults() plaintext.Options {
+    options := instance.options
+
+    if 0 == options.MaxDepth {
+        options.MaxDepth = plainTextMaxDepthRule.Default
+    }
+
+    if 0 == options.MaxLines {
+        options.MaxLines = plainTextMaxLinesRule.Default
+    }
+
+    if 0 == options.MaxBytes {
+        options.MaxBytes = plainTextMaxBytesRule.Default
+    }
+
+    if 0 == options.MaxMembers {
+        options.MaxMembers = plainTextMaxMembersRule.Default
+    }
+
+    return options
 }
 
 func (instance *PlainTextSerializer) Deserialize(payload []byte, target any) error {

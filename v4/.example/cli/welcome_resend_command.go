@@ -7,6 +7,7 @@ import (
     "errors"
     "fmt"
     "strconv"
+    "strings"
     "time"
 
     "github.com/precision-soft/melody/v4/.example/message"
@@ -21,77 +22,84 @@ import (
 )
 
 const (
-    messageBusDispatchFlagTimeout   = "timeout"
-    messageBusDispatchFlagNoConsume = "no-consume"
+    WelcomeResendCommandName = "example:welcome:resend"
 
-    messageBusDispatchDefaultTimeout = 30 * time.Second
-    messageBusDispatchMinimumTimeout = time.Second
-    messageBusDispatchRunIdBytes     = 16
+    welcomeResendFlagTimeout   = "timeout"
+    welcomeResendFlagNoConsume = "no-consume"
+
+    welcomeResendDefaultTimeout = 30 * time.Second
+    welcomeResendMinimumTimeout = time.Second
+    welcomeResendRunIdBytes     = 16
 )
 
-func NewMessageBusDispatchCommand(
+/* WelcomeAccountLookup answers whether an account id names an account. */
+type WelcomeAccountLookup func(runtimeInstance melodycontainercontract.Runtime, userId string) (bool, error)
+
+func NewWelcomeResendCommand(
     dispatchBus melodymessagebuscontract.Bus,
     consumeBus melodymessagebuscontract.Bus,
     transport melodymessagebuscontract.Transport,
     clockInstance melodyclockcontract.Clock,
-) *MessageBusDispatchCommand {
-    return &MessageBusDispatchCommand{
-        dispatchBus: dispatchBus,
-        consumeBus:  consumeBus,
-        transport:   transport,
-        clock:       clockInstance,
+    accountLookup WelcomeAccountLookup,
+) *WelcomeResendCommand {
+    return &WelcomeResendCommand{
+        dispatchBus:   dispatchBus,
+        consumeBus:    consumeBus,
+        transport:     transport,
+        clock:         clockInstance,
+        accountLookup: accountLookup,
     }
 }
 
-/* MessageBusDispatchCommand dispatches three messages stamped with ids of its run and consumes until those three are handled: beside another consumer of the same queue it may take another producer's messages, which it handles and acks without counting, and it never waits past its timeout. */
-type MessageBusDispatchCommand struct {
-    dispatchBus melodymessagebuscontract.Bus
-    consumeBus  melodymessagebuscontract.Bus
-    transport   melodymessagebuscontract.Transport
-    clock       melodyclockcontract.Clock
+/* WelcomeResendCommand sends the welcome email again to each account named as an argument: it dispatches one message per account, stamped with an id of its run, and consumes until those are handled; beside another consumer of the same queue it may take another producer's messages, which it handles and acks without counting, and it never waits past its timeout. */
+type WelcomeResendCommand struct {
+    dispatchBus   melodymessagebuscontract.Bus
+    consumeBus    melodymessagebuscontract.Bus
+    transport     melodymessagebuscontract.Transport
+    clock         melodyclockcontract.Clock
+    accountLookup WelcomeAccountLookup
 }
 
-func (instance *MessageBusDispatchCommand) Name() string {
-    return "messagebus:dispatch"
+func (instance *WelcomeResendCommand) Name() string {
+    return WelcomeResendCommandName
 }
 
-func (instance *MessageBusDispatchCommand) Description() string {
-    return "dispatches messages to the async transport and consumes its own in-process, until they are handled or the timeout"
+func (instance *WelcomeResendCommand) Description() string {
+    return "sends the welcome email again to the accounts named as the arguments, through the async transport, and waits until they are handled or the timeout"
 }
 
-func (instance *MessageBusDispatchCommand) Flags() []melodyclicontract.Flag {
+func (instance *WelcomeResendCommand) Flags() []melodyclicontract.Flag {
     return []melodyclicontract.Flag{
         &melodyclicontract.DurationFlag{
-            Name:             messageBusDispatchFlagTimeout,
+            Name:             welcomeResendFlagTimeout,
             Usage:            "how long to wait for the run's own messages, a go duration of at least 1s",
-            Value:            messageBusDispatchDefaultTimeout,
-            Validator:        messageBusDispatchTimeout,
+            Value:            welcomeResendDefaultTimeout,
+            Validator:        welcomeResendTimeout,
             ValidateDefaults: true,
         },
         &melodyclicontract.BoolFlag{
-            Name:  messageBusDispatchFlagNoConsume,
+            Name:  welcomeResendFlagNoConsume,
             Usage: "dispatch and return, leaving the messages to the transport's consumers",
         },
     }
 }
 
-func (instance *MessageBusDispatchCommand) Run(
+func (instance *WelcomeResendCommand) Run(
     runtimeInstance melodycontainercontract.Runtime,
     commandContext *melodyclicontract.CommandContext,
 ) error {
     writer := commandContext.Writer
 
-    timeout := commandContext.Duration(messageBusDispatchFlagTimeout)
+    timeout := commandContext.Duration(welcomeResendFlagTimeout)
 
-    runId, runIdErr := newMessageBusDispatchRunId()
+    runId, runIdErr := newWelcomeResendRunId()
     if nil != runIdErr {
         return runIdErr
     }
 
-    messages := []message.WelcomeEmail{
-        {UserId: "user-1"},
-        {UserId: "user-2"},
-        {UserId: "user-3"},
+    messages, messagesErr := instance.welcomeMessages(runtimeInstance, commandContext.Args().Slice())
+    if nil != messagesErr {
+        return messagesErr
     }
 
     /* false while the message is still owed, true once it was counted, so a redelivery is not counted twice */
@@ -115,7 +123,7 @@ func (instance *MessageBusDispatchCommand) Run(
         _, _ = fmt.Fprintln(writer, "dispatched welcome email for user:", messageInstance.UserId)
     }
 
-    if true == commandContext.Bool(messageBusDispatchFlagNoConsume) {
+    if true == commandContext.Bool(welcomeResendFlagNoConsume) {
         return nil
     }
 
@@ -138,7 +146,7 @@ func (instance *MessageBusDispatchCommand) Run(
         select {
         case envelopeInstance, open := <-queue:
             if false == open {
-                return messageBusDispatchClosedStream(runtimeInstance, subscription, consumed, len(messages))
+                return welcomeResendClosedStream(runtimeInstance, subscription, consumed, len(messages))
             }
 
             _, consumeErr := instance.consumeBus.Dispatch(runtimeInstance, envelopeInstance, melodymessagebuscontract.DispatchOptions{})
@@ -174,7 +182,7 @@ func (instance *MessageBusDispatchCommand) Run(
             _, _ = fmt.Fprintf(writer, "consumed own messages: %d of %d; the rest were taken by another consumer or are still queued\n", consumed, len(messages))
 
             return exception.NewError(
-                "messagebus:dispatch reached its timeout before its own messages were consumed",
+                WelcomeResendCommandName + " reached its timeout before its own messages were consumed",
                 exceptioncontract.Context{"timeout": timeout.String(), "consumed": consumed, "dispatched": len(messages)},
                 nil,
             )
@@ -188,14 +196,39 @@ func (instance *MessageBusDispatchCommand) Run(
     return nil
 }
 
-func messageBusDispatchTimeout(timeout time.Duration) error {
-    if timeout < messageBusDispatchMinimumTimeout {
+/* welcomeMessages refuses the run before the first dispatch when no account is named or one of them names no account */
+func (instance *WelcomeResendCommand) welcomeMessages(runtimeInstance melodycontainercontract.Runtime, arguments []string) ([]message.WelcomeEmail, error) {
+    if 0 == len(arguments) {
+        return nil, exception.NewError("name the accounts whose welcome email to send again, by id, as the arguments", nil, nil)
+    }
+
+    messages := make([]message.WelcomeEmail, 0, len(arguments))
+    for _, argument := range arguments {
+        userId := strings.TrimSpace(argument)
+
+        known, lookupErr := instance.accountLookup(runtimeInstance, userId)
+        if nil != lookupErr {
+            return nil, lookupErr
+        }
+
+        if false == known {
+            return nil, exception.NewError("the account does not exist", exceptioncontract.Context{"userId": userId}, nil)
+        }
+
+        messages = append(messages, message.WelcomeEmail{UserId: userId})
+    }
+
+    return messages, nil
+}
+
+func welcomeResendTimeout(timeout time.Duration) error {
+    if timeout < welcomeResendMinimumTimeout {
         return exception.NewError(
             "the --timeout flag is below its minimum of 1s",
             exceptioncontract.Context{
-                "flag":    messageBusDispatchFlagTimeout,
+                "flag":    welcomeResendFlagTimeout,
                 "value":   timeout.String(),
-                "minimum": messageBusDispatchMinimumTimeout.String(),
+                "minimum": welcomeResendMinimumTimeout.String(),
             },
             nil,
         )
@@ -204,8 +237,8 @@ func messageBusDispatchTimeout(timeout time.Duration) error {
     return nil
 }
 
-func newMessageBusDispatchRunId() (string, error) {
-    runIdBytes := make([]byte, messageBusDispatchRunIdBytes)
+func newWelcomeResendRunId() (string, error) {
+    runIdBytes := make([]byte, welcomeResendRunIdBytes)
     if _, readErr := rand.Read(runIdBytes); nil != readErr {
         return "", readErr
     }
@@ -213,7 +246,7 @@ func newMessageBusDispatchRunId() (string, error) {
     return hex.EncodeToString(runIdBytes), nil
 }
 
-func messageBusDispatchClosedStream(
+func welcomeResendClosedStream(
     runtimeInstance melodycontainercontract.Runtime,
     subscription melodymessagebuscontract.Subscription,
     consumed int,
@@ -234,4 +267,4 @@ func messageBusDispatchClosedStream(
     )
 }
 
-var _ melodyclicontract.Command = (*MessageBusDispatchCommand)(nil)
+var _ melodyclicontract.Command = (*WelcomeResendCommand)(nil)

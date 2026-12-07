@@ -15,7 +15,7 @@ import (
 
 const totpSecretMaximumBytes = 256
 
-/* NewTotpCodeCommand prints the current TOTP code for a secret read from the first line of its input — standard input in the wiring, never an argument, where the shell history and the process list would keep it; it stands in for the authenticator app a user would hold, so the two-factor verification can be driven end-to-end. */
+/* NewTotpCodeCommand reads the secret from the first line of its input, standard input in the wiring, never an argument, where the shell history and the process list would keep it */
 func NewTotpCodeCommand(secretInput io.Reader) *TotpCodeCommand {
     return &TotpCodeCommand{secretInput: secretInput}
 }
@@ -29,7 +29,7 @@ func (instance *TotpCodeCommand) Name() string {
 }
 
 func (instance *TotpCodeCommand) Description() string {
-    return "prints the current TOTP code for the base32 secret read from standard input, never from an argument (stands in for an authenticator app): printf '%s' \"$SECRET\" | ./app totp:code"
+    return "prints the current TOTP code for the base32 secret read from standard input, never from an argument, so an operator can check an account's authenticator against it: printf '%s' \"$SECRET\" | ./app totp:code"
 }
 
 func (instance *TotpCodeCommand) Flags() []melodyclicontract.Flag {

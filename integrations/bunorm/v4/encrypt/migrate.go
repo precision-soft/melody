@@ -27,6 +27,9 @@ type TableSpecification struct {
 
     Deterministic bool
 
+    /* Randomize, read by a re-encryption alone, re-seals with a random nonce a deterministic seal already under the target key, the door that leaves a searchable column; without it a value already under the target key is left as it is, whatever its mode, so a repeated or resumed rotation keeps the column searchable. Set with Deterministic, or for an encryption or a decryption, it is refused before the run's first query, naming the field. */
+    Randomize bool
+
     /* SealBindings names, per column, the binding its seals are opened and written under; a column left out is unbound. A key that is not one of Columns, a label outside <table>.<column> with each part of [A-Za-z0-9_]{1,64} and any binding over a cipher implemented outside the package are refused before the run's first query, naming the field. */
     SealBindings map[string]ColumnSealBinding
 }
@@ -41,6 +44,31 @@ var tableSpecificationBatchSizeRule = bound.Rule[int]{
     Name:    "TableSpecification.BatchSize",
     Default: defaultMigrateBatchSize,
     Minimum: 1,
+}
+
+/* refuseRandomizeOutsideItsMode refuses Randomize where it means nothing or contradicts the run: beside Deterministic, and for any mode other than reencrypt */
+func refuseRandomizeOutsideItsMode(specification TableSpecification, mode string) error {
+    if false == specification.Randomize {
+        return nil
+    }
+
+    if EncryptDatabaseModeReencrypt != mode {
+        return exception.NewError(
+            "migrate randomize is read by a re-encryption alone",
+            map[string]any{"field": "TableSpecification.Randomize", "table": specification.Table, "mode": mode},
+            nil,
+        )
+    }
+
+    if true == specification.Deterministic {
+        return exception.NewError(
+            "migrate randomize and deterministic contradict each other; set one of them",
+            map[string]any{"fields": []string{"TableSpecification.Randomize", "TableSpecification.Deterministic"}, "table": specification.Table},
+            nil,
+        )
+    }
+
+    return nil
 }
 
 func resolveBatchSize(specification TableSpecification) (int, error) {
@@ -157,6 +185,10 @@ func (instance *Migrator) MigrateEncrypt(runtimeInstance containercontract.Runti
 }
 
 func (instance *Migrator) migrateEncrypt(ctx context.Context, specification TableSpecification) (migrateStats, error) {
+    if randomizeErr := refuseRandomizeOutsideItsMode(specification, EncryptDatabaseModeEncrypt); nil != randomizeErr {
+        return migrateStats{}, randomizeErr
+    }
+
     batchSize, batchSizeErr := resolveBatchSize(specification)
     if nil != batchSizeErr {
         return migrateStats{}, batchSizeErr
@@ -200,6 +232,10 @@ func (instance *Migrator) MigrateReencrypt(runtimeInstance containercontract.Run
 }
 
 func (instance *Migrator) migrateReencrypt(ctx context.Context, specification TableSpecification, targetKeyId string) (migrateStats, error) {
+    if randomizeErr := refuseRandomizeOutsideItsMode(specification, EncryptDatabaseModeReencrypt); nil != randomizeErr {
+        return migrateStats{}, randomizeErr
+    }
+
     batchSize, batchSizeErr := resolveBatchSize(specification)
     if nil != batchSizeErr {
         return migrateStats{}, batchSizeErr
@@ -247,6 +283,10 @@ func (instance *Migrator) MigrateDecrypt(runtimeInstance containercontract.Runti
 }
 
 func (instance *Migrator) migrateDecrypt(ctx context.Context, specification TableSpecification) (migrateStats, error) {
+    if randomizeErr := refuseRandomizeOutsideItsMode(specification, EncryptDatabaseModeDecrypt); nil != randomizeErr {
+        return migrateStats{}, randomizeErr
+    }
+
     batchSize, batchSizeErr := resolveBatchSize(specification)
     if nil != batchSizeErr {
         return migrateStats{}, batchSizeErr
@@ -396,7 +436,7 @@ func (instance *Migrator) reencryptBoundTransform(specification TableSpecificati
         }
 
         if formatGcmV2 == opened.format && targetKeyId == opened.keyId {
-            if false == opened.deterministic {
+            if false == opened.deterministic || false == specification.Randomize {
                 return value, nil
             }
 
@@ -554,6 +594,10 @@ func (instance *Migrator) reencryptTransform(specification TableSpecification, t
                 return instance.resealWithKeyId(sealer, plaintext, targetKeyId, true)
             }
 
+            if true == sameKey && false == specification.Randomize {
+                return value, nil
+            }
+
             storedDeterministic := false
             if true == encrypted {
                 mode, modeErr := instance.storedModeOf(sealer, value, plaintext, currentKeyId)
@@ -584,6 +628,10 @@ func (instance *Migrator) reencryptTransform(specification TableSpecification, t
         }
 
         if true == sameKey {
+            if false == specification.Randomize {
+                return value, nil
+            }
+
             deterministic, deterministicErr := instance.cipher.EncryptDeterministic(plaintext, EncryptOptions{KeyId: targetKeyId})
             if nil != deterministicErr {
                 return "", deterministicErr

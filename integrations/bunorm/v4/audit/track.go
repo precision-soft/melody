@@ -36,12 +36,12 @@ func (instance *Tracker) Insert(ctx context.Context, entity string, entityId str
         return exception.NewError("audited insert of several rows takes no caller-supplied identifier; each row records its own primary key", map[string]any{"entity": entity, "entityId": entityId}, nil)
     }
 
-    return instance.runInTx(ctx, entity, OperationInsert, func(ctx context.Context, tx bun.IDB) error {
-        if _, insertErr := tx.NewInsert().Model(model).Exec(ctx); nil != insertErr {
+    return instance.runInTransaction(ctx, entity, OperationInsert, func(ctx context.Context, transaction bun.IDB) error {
+        if _, insertErr := transaction.NewInsert().Model(model).Exec(ctx); nil != insertErr {
             return exception.NewError("audited insert failed", map[string]any{"entity": entity}, insertErr)
         }
 
-        recordContext := withTransactionForDatabase(ctx, tx, instance.database)
+        recordContext := withTransactionForDatabase(ctx, transaction, instance.database)
 
         if false == isSlice {
             /* an autoincrement key is known only after the insert */
@@ -73,7 +73,7 @@ func sliceRowsOf(model any) (reflect.Value, bool) {
 }
 
 /* joins a unit's transaction on the Tracker's database through the rule of bunorm.Executor and refuses a caller-made WithDatabase binding, which would deadlock on the pool */
-func (instance *Tracker) runInTx(ctx context.Context, entity string, operation string, unitOfWork func(ctx context.Context, tx bun.IDB) error) error {
+func (instance *Tracker) runInTransaction(ctx context.Context, entity string, operation string, unitOfWork func(ctx context.Context, transaction bun.IDB) error) error {
     if true == transactioncontext.BoundByHand(ctx) {
         return exception.NewError(
             "audit tracker refuses a context bound with WithDatabase: the tracker owns its own transaction, and running it inside the caller's would deadlock the pool — record through Recorder.Record* to join an existing transaction",
@@ -88,46 +88,46 @@ func (instance *Tracker) runInTx(ctx context.Context, entity string, operation s
 
     var unitErr error
 
-    txErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-        unitErr = unitOfWork(ctx, tx)
+    transactionErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+        unitErr = unitOfWork(ctx, transaction)
 
         return unitErr
     })
 
-    if nil == txErr {
+    if nil == transactionErr {
         return nil
     }
 
     /* errors.Is, not ==: a non-comparable error type makes == panic */
-    if nil != unitErr && true == exception.ChainIs(txErr, unitErr) {
-        return txErr
+    if nil != unitErr && true == exception.ChainIs(transactionErr, unitErr) {
+        return transactionErr
     }
 
-    return exception.NewError("audited write transaction failed", map[string]any{"entity": entity, "operation": operation}, txErr)
+    return exception.NewError("audited write transaction failed", map[string]any{"entity": entity, "operation": operation}, transactionErr)
 }
 
 func (instance *Tracker) Update(ctx context.Context, entity string, entityId string, model any) error {
-    return instance.runInTx(ctx, entity, OperationUpdate, func(ctx context.Context, tx bun.IDB) error {
+    return instance.runInTransaction(ctx, entity, OperationUpdate, func(ctx context.Context, transaction bun.IDB) error {
         before, cloneErr := beforeImageModel(instance.database, model)
         if nil != cloneErr {
             return cloneErr
         }
 
-        if selectErr := tx.NewSelect().Model(before).WherePK().For("UPDATE").Scan(ctx); nil != selectErr {
+        if selectErr := transaction.NewSelect().Model(before).WherePK().For("UPDATE").Scan(ctx); nil != selectErr {
             return exception.NewError("audited update could not load the current row", map[string]any{"entity": entity}, selectErr)
         }
 
-        if _, updateErr := tx.NewUpdate().Model(model).WherePK().Exec(ctx); nil != updateErr {
+        if _, updateErr := transaction.NewUpdate().Model(model).WherePK().Exec(ctx); nil != updateErr {
             return exception.NewError("audited update failed", map[string]any{"entity": entity}, updateErr)
         }
 
-        return instance.recorder.RecordUpdate(withTransactionForDatabase(ctx, tx, instance.database), entity, instance.resolveEntityId(entityId, model), before, model)
+        return instance.recorder.RecordUpdate(withTransactionForDatabase(ctx, transaction, instance.database), entity, instance.resolveEntityId(entityId, model), before, model)
     })
 }
 
 /* Delete records the identifier, the actor and the time of a delete, never the passed model's other fields, which the caller usually leaves zero. An entity whose deleted contents must be recoverable opts into CaptureDeleteBeforeImage. */
 func (instance *Tracker) Delete(ctx context.Context, entity string, entityId string, model any) error {
-    return instance.runInTx(ctx, entity, OperationDelete, func(ctx context.Context, tx bun.IDB) error {
+    return instance.runInTransaction(ctx, entity, OperationDelete, func(ctx context.Context, transaction bun.IDB) error {
         var before any
 
         if true == instance.recorder.registry.capturesDeleteBeforeImageFor(entity) {
@@ -136,14 +136,14 @@ func (instance *Tracker) Delete(ctx context.Context, entity string, entityId str
                 return cloneErr
             }
 
-            if selectErr := tx.NewSelect().Model(captured).WherePK().For("UPDATE").Scan(ctx); nil != selectErr {
+            if selectErr := transaction.NewSelect().Model(captured).WherePK().For("UPDATE").Scan(ctx); nil != selectErr {
                 return exception.NewError("audited delete could not load the row it is about to delete", map[string]any{"entity": entity}, selectErr)
             }
 
             before = captured
         }
 
-        result, deleteErr := tx.NewDelete().Model(model).WherePK().Exec(ctx)
+        result, deleteErr := transaction.NewDelete().Model(model).WherePK().Exec(ctx)
         if nil != deleteErr {
             return exception.NewError("audited delete failed", map[string]any{"entity": entity}, deleteErr)
         }
@@ -153,7 +153,7 @@ func (instance *Tracker) Delete(ctx context.Context, entity string, entityId str
             return nil
         }
 
-        return instance.recorder.RecordDelete(withTransactionForDatabase(ctx, tx, instance.database), entity, instance.resolveEntityId(entityId, model), before)
+        return instance.recorder.RecordDelete(withTransactionForDatabase(ctx, transaction, instance.database), entity, instance.resolveEntityId(entityId, model), before)
     })
 }
 

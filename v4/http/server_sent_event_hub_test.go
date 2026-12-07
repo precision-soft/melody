@@ -982,7 +982,6 @@ func TestAwaitPublishesInFlight_EndsWithTheDeadlineAndSaysSo(t *testing.T) {
     boundedContext, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
     defer cancel()
 
-    /* under a timer of its own: a form ignoring the deadline would park the test until the suite timeout */
     answered := make(chan bool, 1)
     go func() {
         answered <- awaitPublishesInFlight(boundedContext, &publishesInFlight)
@@ -1449,5 +1448,27 @@ func TestServerSentEventHub_ConcurrentOverflowDisconnectsAndUnsubscribesCloseEac
 
     for index := 0; index < 64; index++ {
         subscribeTestTopic(t, hub, "demo")
+    }
+}
+
+func TestDeliverUntilOverflow_NoEventIsSentToADisconnectingSubscriberAfterTheOneItDropped(t *testing.T) {
+    subscriber := &ServerSentEventSubscriber{topic: "orders", channel: make(chan ServerSentEvent, 1), disconnectsOnOverflow: true}
+
+    if sent, firstDrop := deliverUntilOverflow(subscriber, ServerSentEvent{Id: "1"}); false == sent || true == firstDrop {
+        t.Fatalf("expected the first event sent")
+    }
+
+    if sent, firstDrop := deliverUntilOverflow(subscriber, ServerSentEvent{Id: "2"}); true == sent || false == firstDrop {
+        t.Fatalf("expected the second event dropped as the first drop")
+    }
+
+    <-subscriber.channel
+
+    if sent, firstDrop := deliverUntilOverflow(subscriber, ServerSentEvent{Id: "3"}); true == sent || true == firstDrop {
+        t.Fatalf("expected no event sent after the dropped one, though the buffer has room again")
+    }
+
+    if 2 != subscriber.DroppedCount() || 0 != len(subscriber.channel) {
+        t.Fatalf("expected two drops and nothing buffered, got %d and %d", subscriber.DroppedCount(), len(subscriber.channel))
     }
 }

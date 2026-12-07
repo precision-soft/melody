@@ -15,6 +15,7 @@ import (
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -25,6 +26,10 @@ import (
 
 type spyServiceRegistrar struct {
     names []string
+}
+
+func (instance *spyServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *spyServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
@@ -170,6 +175,10 @@ func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string,
 
 type containerServiceRegistrar struct {
     containercontract.Container
+}
+
+func (instance containerServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance containerServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

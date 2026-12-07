@@ -117,7 +117,6 @@ func TestStreamHandler_IdleTimeoutKeepsHealthyClientConnected(t *testing.T) {
         time.Sleep(time.Millisecond)
     }
 
-    /* the client's blocking Read below answers the server pings in the meantime */
     go func() {
         time.Sleep(350 * time.Millisecond)
         hub.Broadcast(broadcastTestRuntime(), "demo", melodyhttp.ServerSentEvent{Event: "notification", Data: "still-here"})
@@ -170,7 +169,6 @@ func TestStreamHandler_IdleTimeoutDisconnectsUnresponsiveClient(t *testing.T) {
         time.Sleep(time.Millisecond)
     }
 
-    /* the client never reads, so it never answers a ping: coder/websocket only replies while the application reads */
     disconnectDeadline := time.Now().Add(3 * time.Second)
     for hub.SubscriberCount("demo") > 0 {
         if true == time.Now().After(disconnectDeadline) {
@@ -209,7 +207,6 @@ func TestPingLoop_ReceivedPongRefreshesTheActivityMark(t *testing.T) {
     }
     defer clientConnection.CloseNow()
 
-    /* the client's blocking read is what answers the server pings with pongs */
     go func() {
         _, _, _ = clientConnection.Read(ctx)
     }()
@@ -230,7 +227,6 @@ func TestPingLoop_ReceivedPongRefreshesTheActivityMark(t *testing.T) {
     go readLoop(loopContext, loopCancel, newStreamConnection(serverConnection, loopContext, time.Second, liveness), serverRuntime, StreamHandlerConfig{}, liveness, newConnectionLogger(serverRuntime))
     go pingLoop(loopContext, loopCancel, serverConnection, interval, time.Second, liveness)
 
-    /* the accept-time mark is younger than one interval, so only a pong observed at or after the first tick can push it past that */
     deadline := time.Now().Add(3 * time.Second)
     for int64(interval) > liveness.lastActivityOffset.Load() {
         if true == time.Now().After(deadline) {
@@ -304,7 +300,6 @@ func TestStreamHandler_TheWriteTimeoutBoundsAWriteTheClientNeverDrains(t *testin
         time.Sleep(time.Millisecond)
     }
 
-    /* far more than the loopback buffers hold, and the client never reads, so the write parks until its timeout */
     if 1 != hub.Broadcast(broadcastTestRuntime(), "demo", melodyhttp.ServerSentEvent{Event: "notification", Data: strings.Repeat("p", 16<<20)}) {
         t.Fatalf("expected the broadcast to reach the subscriber")
     }
@@ -387,7 +382,6 @@ func TestStreamHandler_SlowClientDrainingOneFrameIsNotDisconnected(t *testing.T)
                 return
             }
 
-            /* drain slower than the server writes, so the handler stays parked inside connection.Write for several ping intervals */
             time.Sleep(10 * time.Millisecond)
         }
 
@@ -436,7 +430,6 @@ func TestStreamHandler_UnansweredPingsDisconnectAPeerThatKeepsAcceptingWrites(t 
     ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancel()
 
-    /* the client never reads, so it never answers a ping: coder/websocket only replies while the application reads */
     connection, _, dialErr := coderwebsocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
     if nil != dialErr {
         t.Fatalf("dial: %v", dialErr)
@@ -451,7 +444,6 @@ func TestStreamHandler_UnansweredPingsDisconnectAPeerThatKeepsAcceptingWrites(t 
         time.Sleep(time.Millisecond)
     }
 
-    /* every third of an interval: each write completes into the send buffer while the peer answers nothing */
     stopBroadcast := make(chan struct{})
     defer close(stopBroadcast)
 
@@ -505,7 +497,6 @@ func TestStreamHandler_SlowOnMessageDoesNotDisconnectHealthyClient(t *testing.T)
         OnMessage: func(runtimeInstance containercontract.Runtime, _ StreamConnection, _ InboundMessage) error {
             close(callbackEntered)
 
-            /* outlive several ping intervals while the read loop cannot answer pongs */
             time.Sleep(400 * time.Millisecond)
 
             return nil
@@ -605,7 +596,6 @@ func TestStreamHandler_StuckOnMessageStopsHoldingTheConnection(t *testing.T) {
         t.Fatalf("write: %v", writeErr)
     }
 
-    /* the grace is ten intervals; give it that plus slack, then the subscription must be gone */
     reapDeadline := time.Now().Add(3 * time.Second)
     for 0 < hub.SubscriberCount("demo") {
         if true == time.Now().After(reapDeadline) {
@@ -649,7 +639,6 @@ func TestStreamHandler_InFlightCallbackDoesNotRaceScopeTeardown(t *testing.T) {
         runtimeInstance := runtime.NewRequest(request.Context(), scope)
         melodyRequest := melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{})
         handler(runtimeInstance, writer, melodyRequest)
-        /* mimic the kernel's deferred scope.Close() the instant the handler returns */
         _ = scope.CloseWithContext(context.Background())
     }))
     defer server.Close()
@@ -671,7 +660,6 @@ func TestStreamHandler_InFlightCallbackDoesNotRaceScopeTeardown(t *testing.T) {
         time.Sleep(time.Millisecond)
     }
 
-    /* keep answering control frames, so a close that did not wait for the read loop would return early */
     go func() {
         _, _, _ = connection.Read(ctx)
     }()
@@ -816,7 +804,6 @@ func TestConnectionLiveness_LeaveCallbackRefreshesActivityBeforeClearingCallback
     for iteration := 0; iteration < 1000000; iteration++ {
         liveness.recordActivity()
         liveness.enterCallback()
-        /* age the activity mark past the window, as a long-running callback would */
         liveness.lastActivityOffset.Store(int64(liveness.elapsed()) - int64(2*window))
         liveness.leaveCallback()
 
@@ -834,7 +821,6 @@ func TestConnectionLiveness_LeaveCallbackRefreshesActivityBeforeClearingCallback
 func TestConnectionLiveness_GraceUsesMonotonicBase(t *testing.T) {
     liveness := newConnectionLiveness()
 
-    /* a monotonic reading differs from its wall-clock rounding; one stripped of it does not */
     if liveness.base == liveness.base.Round(0) {
         t.Fatalf("connectionLiveness base carries no monotonic reading; the grace windows would follow the wall clock")
     }
@@ -861,7 +847,6 @@ func TestConnectionLiveness_InFlightWriteExcusesOnlyThePingItQueuedBehindItself(
     callbackGrace := 200 * time.Millisecond
     graceForWrite := 500 * time.Millisecond
 
-    /* age the activity mark out of its window so only the write branches can excuse */
     liveness.lastActivityOffset.Store(int64(liveness.elapsed()) - int64(4*window))
 
     if true == liveness.cannotAnswer(false, window, callbackGrace, graceForWrite) {
@@ -1000,7 +985,7 @@ func TestStreamHandler_RefusesAnEmptyResolvedTopicBeforeTheUpgrade(t *testing.T)
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
-    httpRequest := httptest.NewRequest(nethttp.MethodGet, "/stream", nil)
+    httpRequest := newUpgradeRequest("/stream")
     request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{})
     recorder := httptest.NewRecorder()
 
@@ -1163,7 +1148,6 @@ func TestStreamHandler_AnUnlimitedReadLimitDisablesTheDefaultCap(t *testing.T) {
     }
     defer connection.CloseNow()
 
-    /* larger than coder/websocket's 32 KiB default read limit */
     oversized := make([]byte, 40*1024)
     if writeErr := connection.Write(ctx, coderwebsocket.MessageBinary, oversized); nil != writeErr {
         t.Fatalf("write: %v", writeErr)
@@ -1190,7 +1174,7 @@ func TestStreamHandler_RefusesAShutDownHubBeforeTheUpgrade(t *testing.T) {
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
-    httpRequest := httptest.NewRequest(nethttp.MethodGet, "/stream", nil)
+    httpRequest := newUpgradeRequest("/stream")
     request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{})
     recorder := httptest.NewRecorder()
 
@@ -1401,7 +1385,7 @@ func TestStreamHandler_ADrainingHubAnswers503AndAnEmptyTopic400(t *testing.T) {
 
         serviceContainer := container.NewContainer(container.ContainerConfig{})
         runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
-        request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/stream", nil), runtimeInstance, melodyhttp.RequestConfig{})
+        request := melodyhttp.NewRequest(newUpgradeRequest("/stream"), runtimeInstance, melodyhttp.RequestConfig{})
 
         _, handlerErr := handler(runtimeInstance, httptest.NewRecorder(), request)
 
@@ -2241,7 +2225,7 @@ func TestStreamHandler_ARefusedUpgradeIsLoggedAtWarning(t *testing.T) {
     }))
     defer server.Close()
 
-    response, getErr := nethttp.Get(server.URL)
+    response, getErr := nethttp.DefaultClient.Do(upgradeRequestFrom(t, server.URL, "13", "http://elsewhere.example"))
     if nil != getErr {
         t.Fatalf("get: %v", getErr)
     }
@@ -2252,6 +2236,62 @@ func TestStreamHandler_ARefusedUpgradeIsLoggedAtWarning(t *testing.T) {
 
     if 1 != len(logger.warnings) || 0 != len(logger.errors) {
         t.Fatalf("expected the refused upgrade at warning and nothing at error, got warnings %v errors %v", logger.warnings, logger.errors)
+    }
+}
+
+func upgradeRequestFrom(t *testing.T, url string, version string, origin string) *nethttp.Request {
+    t.Helper()
+
+    request, requestErr := nethttp.NewRequest(nethttp.MethodGet, url, nil)
+    if nil != requestErr {
+        t.Fatalf("request: %v", requestErr)
+    }
+
+    request.Header.Set("Connection", "Upgrade")
+    request.Header.Set("Upgrade", "websocket")
+    request.Header.Set("Sec-WebSocket-Version", version)
+    request.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+    if "" != origin {
+        request.Header.Set("Origin", origin)
+    }
+
+    return request
+}
+
+func TestStreamHandler_ARequestAskingNoUpgradeIsAnswered426BeforeTheHubUnrecorded(t *testing.T) {
+    logger := &levelCapturingLogger{}
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: bound.Of(1)})
+    defer hub.CloseWithContext(context.Background())
+
+    held, subscribeErr := hub.Subscribe("demo", melodyhttp.SubscribeOptions{})
+    if nil != subscribeErr {
+        t.Fatalf("subscribe: %v", subscribeErr)
+    }
+    defer hub.Unsubscribe(held)
+
+    handler := NewStreamHandler(hub, StreamHandlerConfig{TopicResolver: func(request httpcontract.Request) string { return "demo" }})
+
+    server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        runtimeInstance := runtimeWithLogger(request.Context(), logger)
+        handler(runtimeInstance, writer, melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{}))
+    }))
+    defer server.Close()
+
+    response, getErr := nethttp.Get(server.URL)
+    if nil != getErr {
+        t.Fatalf("get: %v", getErr)
+    }
+    response.Body.Close()
+
+    if nethttp.StatusUpgradeRequired != response.StatusCode || "websocket" != response.Header.Get("Upgrade") {
+        t.Fatalf("expected 426 naming the websocket upgrade before the full hub is read, got %d %q", response.StatusCode, response.Header.Get("Upgrade"))
+    }
+
+    logger.mutex.Lock()
+    defer logger.mutex.Unlock()
+
+    if 0 != len(logger.warnings) || 0 != len(logger.errors) {
+        t.Fatalf("expected a plain request unrecorded, got warnings %v errors %v", logger.warnings, logger.errors)
     }
 }
 
@@ -2341,7 +2381,7 @@ func TestStreamHandler_AConnectionWriteTimeoutOutsideTheRuleIsRefusedBeforeTheUp
 
         serviceContainer := container.NewContainer(container.ContainerConfig{})
         runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
-        request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/stream", nil), runtimeInstance, melodyhttp.RequestConfig{})
+        request := melodyhttp.NewRequest(newUpgradeRequest("/stream"), runtimeInstance, melodyhttp.RequestConfig{})
         recorder := httptest.NewRecorder()
 
         _, handlerErr := handler(runtimeInstance, recorder, request)
@@ -2402,7 +2442,7 @@ func TestStreamHandler_ARefusedUpgradeReleasesTheSlotItHeld(t *testing.T) {
         OriginPatterns: []string{"*"},
     })
 
-    plainResponse, getErr := nethttp.Get("http" + strings.TrimPrefix(wsUrl, "ws"))
+    plainResponse, getErr := nethttp.DefaultClient.Do(upgradeRequestFrom(t, "http"+strings.TrimPrefix(wsUrl, "ws"), "12", ""))
     if nil != getErr {
         t.Fatalf("unexpected get error: %v", getErr)
     }
@@ -2428,7 +2468,6 @@ func TestStreamHandler_ASubscriberTheHubDisconnectsOnOverflowIsClosedWithPolicyV
     clientConnection.SetReadLimit(-1)
     awaitSubscriberCount(t, hub, 1)
 
-    /* the client never reads, so the server's writes back up and the hub's buffer of one overflows */
     payload := strings.Repeat("x", 64*1024)
     deadline := time.Now().Add(4 * time.Second)
     for 0 != hub.SubscriberCount("demo") && time.Now().Before(deadline) {

@@ -104,6 +104,12 @@ func (instance *scriptedRuntimeLimiter) Reset(runtimeInstance melodycontainercon
     return instance.resetErr
 }
 
+func (instance *scriptedRuntimeLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
+    instance.keyList = append(instance.keyList, key)
+
+    return instance.resetErr
+}
+
 func TestSecondFactorBudget_AFailedReleaseIsReturned(t *testing.T) {
     resetErr := melodyexception.MarkInfrastructureFailure(errors.New("connection refused"))
     limiter := &scriptedRuntimeLimiter{t: t, allowed: true, resetErr: resetErr}

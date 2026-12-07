@@ -11,7 +11,7 @@ A `containercontract.Runtime` is passed through framework boundaries (HTTP handl
 
 - access lifecycle context (`Context()`),
 - resolve services through its scope (`Scope()`): the scope answers its own services and the container's,
-- know the phase it stands for (`Kind()`: `KindRequest`, `KindRun`).
+- know the phase it stands for (`Kind()`: `KindBoot` for the application's boot, `KindRequest` for one http request, `KindRun` for a cli run and every delivery and tick inside it, `KindDetached` where a resolver answers outside any phase).
 
 A runtime reaches no container: everything it resolves goes through its scope, and code that needs the container itself (a command that describes it) is handed it where it is built.
 
@@ -121,6 +121,7 @@ func example() int64 {
 
 ### Constructors
 
+- [`runtime.NewBoot`](../../container/runtime/runtime.go) — the boot's runtime over a boot scope, and the function that ends it
 - [`runtime.NewRequest`](../../container/runtime/runtime.go)
 - [`runtime.NewRun`](../../container/runtime/runtime.go)
 - [`runtime.NewChildRun`](../../container/runtime/runtime.go)

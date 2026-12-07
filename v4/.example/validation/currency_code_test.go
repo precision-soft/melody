@@ -1,9 +1,10 @@
 package validation
 
 import (
+    "testing"
+
     melodyvalidation "github.com/precision-soft/melody/v4/validation"
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
-    "testing"
 )
 
 func TestCurrencyCode_AdmitsThreeUpperCaseLettersAndLeavesABlankToNotBlank(t *testing.T) {

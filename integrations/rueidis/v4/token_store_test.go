@@ -12,12 +12,14 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     melodyclock "github.com/precision-soft/melody/v4/clock"
+    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     melodysecurity "github.com/precision-soft/melody/v4/security"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    "github.com/precision-soft/melody/v4/security/tokenstoretest"
     redisclient "github.com/redis/rueidis"
 )
 
@@ -243,21 +245,21 @@ func TestTokenStoreKeysShareHashTagForClusterColocation(t *testing.T) {
     tokenTag := hashTagOf(store.tokenKey("abc"))
     userTag := hashTagOf(store.userKey("alice"))
     userPrefixTag := hashTagOf(store.userKeyPrefix())
-    epochTag := hashTagOf(store.epochKey("alice"))
-    epochPrefixTag := hashTagOf(store.epochKeyPrefix())
+    generationTag := hashTagOf(store.generationKey("alice"))
+    generationPrefixTag := hashTagOf(store.generationKeyPrefix())
 
     if "" == tokenTag {
         t.Fatalf("expected the token key to carry a hash tag, got %q", store.tokenKey("abc"))
     }
 
-    if tokenTag != userTag || tokenTag != userPrefixTag || tokenTag != epochTag || tokenTag != epochPrefixTag {
+    if tokenTag != userTag || tokenTag != userPrefixTag || tokenTag != generationTag || tokenTag != generationPrefixTag {
         t.Fatalf(
-            "expected every token-store key to share one hash tag for cluster co-location, got token=%q user=%q userPrefix=%q epoch=%q epochPrefix=%q",
+            "expected every token-store key to share one hash tag for cluster co-location, got token=%q user=%q userPrefix=%q generation=%q generationPrefix=%q",
             tokenTag,
             userTag,
             userPrefixTag,
-            epochTag,
-            epochPrefixTag,
+            generationTag,
+            generationPrefixTag,
         )
     }
 }
@@ -497,235 +499,6 @@ func tokenStoreKeyExists(t *testing.T, client redisclient.Client, key string) bo
     return 1 == exists
 }
 
-func TestRedisTokenStore_RevokeBeforeRejectsAnOlderTokenWithoutDeletingIt(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokekeeps"})
-    runtimeInstance := newTokenStoreRuntime()
-    store.Put(newTokenStoreRuntime(), "token-revoked", securitycontract.Claims{UserIdentifier: "nina", Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration())
-    defer store.DeleteByUser(newTokenStoreRuntime(), "nina")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("nina")).Build())
-
-    if _, found, _ := store.Lookup(runtimeInstance, "token-revoked"); false == found {
-        t.Fatalf("expected the token to resolve before it was revoked")
-    }
-
-    store.RevokeBefore(newTokenStoreRuntime(), "nina", time.Now().Add(time.Second), securitycontract.RevocationOptions{})
-
-    claims, found, lookupErr := store.Lookup(runtimeInstance, "token-revoked")
-    if nil != lookupErr {
-        t.Fatalf("lookup after revoke: %v", lookupErr)
-    }
-
-    if true == found {
-        t.Fatalf("expected the revoked token to stop resolving, got %+v", claims)
-    }
-
-    if false == tokenStoreKeyExists(t, client, store.tokenKey("token-revoked")) {
-        t.Fatalf("the token key is gone from redis, so the miss proves the entry was DELETED rather than that the epoch refused it — this test asserts nothing about revocation epochs")
-    }
-
-    if 1 != tokenStoreCardinality(t, client, store.userKey("nina")) {
-        t.Fatalf("the index member is gone, so the miss came from a removal rather than from the boundary")
-    }
-}
-
-func TestRedisTokenStore_RevokeBeforeDoesNotRejectATokenIssuedAfterIt(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokelater"})
-    runtimeInstance := newTokenStoreRuntime()
-
-    boundary := time.Now()
-    store.RevokeBefore(newTokenStoreRuntime(), "owen", boundary, securitycontract.RevocationOptions{})
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("owen")).Build())
-
-    store.Put(newTokenStoreRuntime(), "token-fresh", securitycontract.Claims{UserIdentifier: "owen"}, bound.UnlimitedDuration())
-    defer store.DeleteByUser(newTokenStoreRuntime(), "owen")
-
-    if _, found, lookupErr := store.Lookup(runtimeInstance, "token-fresh"); false == found || nil != lookupErr {
-        t.Fatalf("expected a token issued after the boundary to resolve, got found=%v err=%v", found, lookupErr)
-    }
-
-    published, epochErr := store.RevocationEpoch(runtimeInstance, "owen", securitycontract.RevocationOptions{})
-    if nil != epochErr {
-        t.Fatalf("revocation epoch: %v", epochErr)
-    }
-
-    if false == published.Equal(boundary) {
-        t.Fatalf("expected the published boundary to be %v, got %v", boundary, published)
-    }
-}
-
-func TestRedisTokenStore_RevocationEpochOnlyEverMovesForward(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokemonotonic"})
-    runtimeInstance := newTokenStoreRuntime()
-
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("pete")).Build())
-
-    later := time.Now().Add(time.Hour)
-    earlier := later.Add(-time.Minute)
-
-    store.RevokeBefore(newTokenStoreRuntime(), "pete", later, securitycontract.RevocationOptions{})
-    store.RevokeBefore(newTokenStoreRuntime(), "pete", earlier, securitycontract.RevocationOptions{})
-
-    published, epochErr := store.RevocationEpoch(runtimeInstance, "pete", securitycontract.RevocationOptions{})
-    if nil != epochErr {
-        t.Fatalf("revocation epoch: %v", epochErr)
-    }
-
-    if false == published.Equal(later) {
-        t.Fatalf("expected the later boundary %v to stand, got %v", later, published)
-    }
-
-    store.Put(newTokenStoreRuntime(), "token-between", securitycontract.Claims{UserIdentifier: "pete"}, bound.UnlimitedDuration())
-    defer store.DeleteByUser(newTokenStoreRuntime(), "pete")
-
-    if _, found, _ := store.Lookup(runtimeInstance, "token-between"); true == found {
-        t.Fatalf("a token stamped before the standing boundary resolved, so the boundary was lowered")
-    }
-}
-
-func TestRedisTokenStore_RevocationEpochRaisesByASingleNanosecond(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokenanos"})
-    runtimeInstance := newTokenStoreRuntime()
-
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("quinn")).Build())
-
-    earlier := time.Now()
-    later := earlier.Add(time.Nanosecond)
-
-    store.RevokeBefore(newTokenStoreRuntime(), "quinn", earlier, securitycontract.RevocationOptions{})
-    store.RevokeBefore(newTokenStoreRuntime(), "quinn", later, securitycontract.RevocationOptions{})
-
-    published, epochErr := store.RevocationEpoch(runtimeInstance, "quinn", securitycontract.RevocationOptions{})
-    if nil != epochErr {
-        t.Fatalf("revocation epoch: %v", epochErr)
-    }
-
-    if published.UnixNano() != later.UnixNano() {
-        t.Fatalf(
-            "expected the boundary to be raised to %d, got %d — a one-nanosecond raise was rounded away, so the boundary is stale and tokens issued inside that window are still honoured",
-            later.UnixNano(),
-            published.UnixNano(),
-        )
-    }
-}
-
-func TestRedisTokenStore_DeviceRevocationSparesAnotherDeviceOfTheSameUser(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokedevice"})
-    runtimeInstance := newTokenStoreRuntime()
-
-    store.Put(newTokenStoreRuntime(), "token-phone", securitycontract.Claims{UserIdentifier: "rita", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
-    store.Put(newTokenStoreRuntime(), "token-laptop", securitycontract.Claims{UserIdentifier: "rita", DeviceIdentifier: "laptop"}, bound.UnlimitedDuration())
-    defer store.DeleteByUser(newTokenStoreRuntime(), "rita")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("rita")).Build())
-
-    store.RevokeBefore(newTokenStoreRuntime(), "rita", time.Now().Add(time.Second), securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
-
-    if _, found, _ := store.Lookup(runtimeInstance, "token-phone"); true == found {
-        t.Fatalf("expected the revoked device's token to stop resolving")
-    }
-
-    if _, found, lookupErr := store.Lookup(runtimeInstance, "token-laptop"); false == found || nil != lookupErr {
-        t.Fatalf("revoking one device ended another device's token, got found=%v err=%v", found, lookupErr)
-    }
-
-    if false == tokenStoreKeyExists(t, client, store.tokenKey("token-phone")) {
-        t.Fatalf("the revoked device's key is gone, so the miss came from a removal rather than from the boundary")
-    }
-}
-
-func TestRedisTokenStore_RevocationEpochReadsTheLaterOfTheUserAndTheDevice(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:epochdevice"})
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("tess")).Build())
-    userInstant := time.Unix(1000, 0)
-    deviceInstant := time.Unix(2000, 0)
-
-    store.RevokeBefore(newTokenStoreRuntime(), "tess", userInstant, securitycontract.RevocationOptions{})
-    store.RevokeBefore(newTokenStoreRuntime(), "tess", deviceInstant, securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
-
-    if epoch, _ := store.RevocationEpoch(newTokenStoreRuntime(), "tess", securitycontract.RevocationOptions{DeviceIdentifier: "phone"}); false == deviceInstant.Equal(epoch) {
-        t.Fatalf("expected the device's later boundary, got %v", epoch)
-    }
-
-    if epoch, _ := store.RevocationEpoch(newTokenStoreRuntime(), "tess", securitycontract.RevocationOptions{}); false == userInstant.Equal(epoch) {
-        t.Fatalf("expected the whole user's boundary when the device is left out, got %v", epoch)
-    }
-
-    if epoch, _ := store.RevocationEpoch(newTokenStoreRuntime(), "tess", securitycontract.RevocationOptions{DeviceIdentifier: "laptop"}); false == userInstant.Equal(epoch) {
-        t.Fatalf("expected another device to read the user's boundary alone, got %v", epoch)
-    }
-}
-
-func TestRedisTokenStore_UserRevocationCoversEveryDevice(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokeuserwide"})
-    runtimeInstance := newTokenStoreRuntime()
-
-    store.Put(newTokenStoreRuntime(), "token-one", securitycontract.Claims{UserIdentifier: "sam", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
-    store.Put(newTokenStoreRuntime(), "token-two", securitycontract.Claims{UserIdentifier: "sam", DeviceIdentifier: "laptop"}, bound.UnlimitedDuration())
-    defer store.DeleteByUser(newTokenStoreRuntime(), "sam")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("sam")).Build())
-
-    store.RevokeBefore(newTokenStoreRuntime(), "sam", time.Now().Add(time.Second), securitycontract.RevocationOptions{})
-
-    for _, tokenString := range []string{"token-one", "token-two"} {
-        if _, found, _ := store.Lookup(runtimeInstance, tokenString); true == found {
-            t.Fatalf("a user-wide revocation left %q alive", tokenString)
-        }
-    }
-}
-
-func TestRedisTokenStore_ADeviceNamedUserCannotWriteTheUserWideBoundary(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokefieldclash"})
-    runtimeInstance := newTokenStoreRuntime()
-
-    store.Put(newTokenStoreRuntime(), "token-other", securitycontract.Claims{UserIdentifier: "tess", DeviceIdentifier: "laptop"}, bound.UnlimitedDuration())
-    defer store.DeleteByUser(newTokenStoreRuntime(), "tess")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("tess")).Build())
-
-    store.RevokeBefore(newTokenStoreRuntime(), "tess", time.Now().Add(time.Hour), securitycontract.RevocationOptions{DeviceIdentifier: revocationUserField})
-
-    if _, found, lookupErr := store.Lookup(runtimeInstance, "token-other"); false == found || nil != lookupErr {
-        t.Fatalf("a device named %q revoked the whole account, got found=%v err=%v", revocationUserField, found, lookupErr)
-    }
-}
-
-func TestRedisTokenStore_LookupRejectsAnUnstampedTokenOnlyOnceABoundaryExists(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokeunstamped"})
-    runtimeInstance := newTokenStoreRuntime()
-
-    tokenKey := store.tokenKey("token-legacy")
-    defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("uma")).Build())
-    if setErr := client.Do(
-        context.Background(),
-        client.B().Set().Key(tokenKey).Value(`{"_melody":4,"userIdentifier":"uma","roles":["ROLE_USER"]}`).Build(),
-    ).Error(); nil != setErr {
-        t.Fatalf("planting the legacy payload: %v", setErr)
-    }
-
-    claims, found, lookupErr := store.Lookup(runtimeInstance, "token-legacy")
-    if false == found || nil != lookupErr {
-        t.Fatalf("an unstamped token was refused although nothing had been revoked, got found=%v err=%v", found, lookupErr)
-    }
-
-    if false == claims.IssuedAt.IsZero() {
-        t.Fatalf("expected the planted payload to carry no issue instant, got %v", claims.IssuedAt)
-    }
-
-    store.RevokeBefore(newTokenStoreRuntime(), "uma", time.Now(), securitycontract.RevocationOptions{})
-
-    if _, found, _ := store.Lookup(runtimeInstance, "token-legacy"); true == found {
-        t.Fatalf("an unstamped token survived a revocation, so it can never be revoked at all")
-    }
-}
-
 func TestRedisTokenStore_PutStampsTheIssueInstantFromTheInjectedClock(t *testing.T) {
     client := newTokenStoreClient(t)
     frozen := melodyclock.NewFrozenClock(time.Unix(1_700_000_000, 0))
@@ -735,7 +508,7 @@ func TestRedisTokenStore_PutStampsTheIssueInstantFromTheInjectedClock(t *testing
     stale := time.Unix(1_600_000_000, 0)
     store.Put(newTokenStoreRuntime(), "token-stamped", securitycontract.Claims{UserIdentifier: "vera", IssuedAt: stale}, bound.UnlimitedDuration())
     defer store.DeleteByUser(newTokenStoreRuntime(), "vera")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("vera")).Build())
+    defer client.Do(context.Background(), client.B().Del().Key(store.generationKey("vera")).Build())
 
     claims, found, lookupErr := store.Lookup(runtimeInstance, "token-stamped")
     if false == found || nil != lookupErr {
@@ -744,76 +517,6 @@ func TestRedisTokenStore_PutStampsTheIssueInstantFromTheInjectedClock(t *testing
 
     if false == claims.IssuedAt.Equal(frozen.Now()) {
         t.Fatalf("expected the store's clock to stamp %v, got %v", frozen.Now(), claims.IssuedAt)
-    }
-    store.RevokeBefore(newTokenStoreRuntime(), "vera", time.Unix(1_650_000_000, 0), securitycontract.RevocationOptions{})
-
-    if _, found, _ := store.Lookup(runtimeInstance, "token-stamped"); false == found {
-        t.Fatalf("the caller's stale issue instant was kept, so the token was born already revoked")
-    }
-}
-
-func TestRedisTokenStore_RevocationEpochOutlivesTheTokenItRefuses(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokeoutlives", RevocationEpochRetention: bound.Of(time.Second)})
-
-    store.Put(newTokenStoreRuntime(), "token-long", securitycontract.Claims{UserIdentifier: "wade"}, bound.Of(time.Hour))
-    defer store.DeleteByUser(newTokenStoreRuntime(), "wade")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("wade")).Build())
-
-    store.RevokeBefore(newTokenStoreRuntime(), "wade", time.Now(), securitycontract.RevocationOptions{})
-
-    tokenPttl := tokenStorePttl(t, client, store.tokenKey("token-long"))
-    epochPttl := tokenStorePttl(t, client, store.epochKey("wade"))
-
-    if epochPttl <= tokenPttl {
-        t.Fatalf("the boundary expires at or before the token it refuses (epoch pttl %d, token pttl %d), so the token would come back to life", epochPttl, tokenPttl)
-    }
-}
-
-func TestRedisTokenStore_NonExpiringTokenKeepsTheRevocationEpochPersistent(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokepersist"})
-
-    store.Put(newTokenStoreRuntime(), "token-forever", securitycontract.Claims{UserIdentifier: "xena"}, bound.UnlimitedDuration())
-    defer store.DeleteByUser(newTokenStoreRuntime(), "xena")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("xena")).Build())
-
-    store.RevokeBefore(newTokenStoreRuntime(), "xena", time.Now(), securitycontract.RevocationOptions{})
-
-    if epochPttl := tokenStorePttl(t, client, store.epochKey("xena")); -1 != epochPttl {
-        t.Fatalf("expected the boundary of a non-expiring token to be persistent, got pttl %d", epochPttl)
-    }
-}
-
-func TestRedisTokenStore_RevokeBeforeGivesABrandNewEpochHashAnExpiry(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokenewexpiry", RevocationEpochRetention: bound.Of(time.Hour)})
-
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("yuri")).Build())
-    store.RevokeBefore(newTokenStoreRuntime(), "yuri", time.Now(), securitycontract.RevocationOptions{})
-
-    if epochPttl := tokenStorePttl(t, client, store.epochKey("yuri")); 0 >= epochPttl {
-        t.Fatalf("expected a new boundary to carry the retention floor, got pttl %d", epochPttl)
-    }
-}
-
-func TestRedisTokenStore_AnUnlimitedRetentionKeepsTheBoundaryPersistent(t *testing.T) {
-    client := newTokenStoreClient(t)
-    prefix := "melody:token:test:revokeunlimited"
-    expiring := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix, RevocationEpochRetention: bound.Of(time.Hour)})
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix, RevocationEpochRetention: bound.UnlimitedDuration()})
-
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("zoe"), store.epochKey("zack")).Build())
-
-    store.RevokeBefore(newTokenStoreRuntime(), "zoe", time.Now(), securitycontract.RevocationOptions{})
-    if epochPttl := tokenStorePttl(t, client, store.epochKey("zoe")); -1 != epochPttl {
-        t.Fatalf("expected a new boundary kept for ever, got pttl %d", epochPttl)
-    }
-
-    expiring.RevokeBefore(newTokenStoreRuntime(), "zack", time.Now(), securitycontract.RevocationOptions{})
-    store.RevokeBefore(newTokenStoreRuntime(), "zack", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "device"})
-    if epochPttl := tokenStorePttl(t, client, store.epochKey("zack")); -1 != epochPttl {
-        t.Fatalf("expected an expiring boundary made persistent, got pttl %d", epochPttl)
     }
 }
 
@@ -825,7 +528,7 @@ func TestRedisTokenStore_LookupReportsACorruptPayloadRatherThanFailingTheScript(
     tokenKey := store.tokenKey("token-corrupt")
     defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
 
-    if setErr := client.Do(context.Background(), client.B().Set().Key(tokenKey).Value("not json at all").Build()).Error(); nil != setErr {
+    if setErr := client.Do(context.Background(), plantTokenHash(client, tokenKey, "not json at all", "u")).Error(); nil != setErr {
         t.Fatalf("planting the corrupt payload: %v", setErr)
     }
 
@@ -839,44 +542,32 @@ func TestRedisTokenStore_LookupReportsACorruptPayloadRatherThanFailingTheScript(
     }
 }
 
-func TestRedisTokenStore_RevokeBeforeRefusesAnUnrepresentableInstant(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokebadinstant"})
-
-    for name, instant := range map[string]time.Time{
-        "zero":          {},
-        "before-unix":   time.Unix(-1, 0),
-        "past-int64-ns": time.Unix(1<<40, 0),
-    } {
-        revokeErr := store.RevokeBefore(newTokenStoreRuntime(), "zack", instant, securitycontract.RevocationOptions{})
-        if nil == revokeErr || true == exception.AnswersUnavailable(revokeErr) {
-            t.Fatalf("expected an unmarked refusal for the %s instant, got %v", name, revokeErr)
-        }
-    }
-}
-
-func TestRedisTokenStore_RevokeBeforeRefusesAnEmptyUserIdentifier(t *testing.T) {
+func TestRedisTokenStore_RevokeAllRefusesAnEmptyUserIdentifier(t *testing.T) {
     client := newTokenStoreClient(t)
     store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokenouser"})
 
-    revokeErr := store.RevokeBefore(newTokenStoreRuntime(), "", time.Now(), securitycontract.RevocationOptions{})
+    revokeErr := revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "", securitycontract.RevocationOptions{}))
     if nil == revokeErr || true == exception.AnswersUnavailable(revokeErr) {
         t.Fatalf("expected an unmarked refusal for an empty user identifier, got %v", revokeErr)
     }
 }
 
-func TestRedisTokenStore_PurgeExpiredDoesNotWalkTheEpochKeys(t *testing.T) {
+func TestRedisTokenStore_PurgeExpiredDoesNotWalkTheGenerationKeys(t *testing.T) {
     client := newTokenStoreClient(t)
     store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokepurgescan"})
 
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("abby")).Build())
+    defer client.Do(context.Background(), client.B().Del().Key(store.generationKey("abby")).Build())
 
-    store.RevokeBefore(newTokenStoreRuntime(), "abby", time.Now(), securitycontract.RevocationOptions{})
+    revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "abby", securitycontract.RevocationOptions{}))
 
     store.PurgeExpired(newTokenStoreRuntime())
 
-    if false == tokenStoreKeyExists(t, client, store.epochKey("abby")) {
-        t.Fatalf("the purge removed a boundary it should never have walked")
+    if false == tokenStoreKeyExists(t, client, store.generationKey("abby")) {
+        t.Fatalf("the purge removed a generation it should never have walked")
+    }
+
+    if ttl, ttlErr := client.Do(context.Background(), client.B().Pttl().Key(store.generationKey("abby")).Build()).AsInt64(); nil != ttlErr || -1 != ttl {
+        t.Fatalf("expected the generation kept with no expiry, a counter that expired would start again from zero, got pttl %d (%v)", ttl, ttlErr)
     }
 }
 
@@ -885,78 +576,84 @@ func TestRedisTokenStore_ClockSkewBoundRefusesATokenStampedByAnAheadNode(t *test
     runtimeInstance := newTokenStoreRuntime()
 
     realTime := time.Unix(1_800_000_000, 0)
-    issuingNodeClock := melodyclock.NewFrozenClock(realTime.Add(30 * time.Second))
-    revokingNodeClock := melodyclock.NewFrozenClock(realTime)
-
-    issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skew", Clock: issuingNodeClock})
-    unbounded := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skew", Clock: revokingNodeClock})
-    bounded := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skew", Clock: revokingNodeClock, MaximumClockSkew: bound.Of(10 * time.Second)})
+    issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skew", Clock: melodyclock.NewFrozenClock(realTime.Add(30 * time.Second))})
+    bounded := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skew", Clock: melodyclock.NewFrozenClock(realTime), MaximumClockSkew: bound.Of(10 * time.Second)})
 
     defer issuingNode.DeleteByUser(newTokenStoreRuntime(), "compromised")
-    defer client.Do(context.Background(), client.B().Del().Key(issuingNode.epochKey("compromised")).Build())
 
     issuingNode.Put(newTokenStoreRuntime(), "attacker-token", securitycontract.Claims{UserIdentifier: "compromised", Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration())
-
-    revokingNodeClock.Advance(5 * time.Second)
-    unbounded.RevokeBefore(newTokenStoreRuntime(), "compromised", revokingNodeClock.Now(), securitycontract.RevocationOptions{})
-
-    if _, found, _ := unbounded.Lookup(runtimeInstance, "attacker-token"); false == found {
-        t.Fatalf("the unbounded store refused the token, so this scenario no longer reproduces the skew window and the bounded half below proves nothing")
-    }
 
     if _, found, lookupErr := bounded.Lookup(runtimeInstance, "attacker-token"); true == found || nil != lookupErr {
-        t.Fatalf("a token issued before the revocation survived it although the skew bound covers the gap: found=%v err=%v", found, lookupErr)
+        t.Fatalf("a token stamped further ahead than the skew bound resolved: found=%v err=%v", found, lookupErr)
     }
 }
 
-func TestRedisTokenStore_ClockSkewBoundHonoursATokenIssuedBeyondTheBound(t *testing.T) {
+func TestRedisTokenStore_TheDefaultClockSkewRefusesATokenStampedMoreThan30SecondsAhead(t *testing.T) {
     client := newTokenStoreClient(t)
     runtimeInstance := newTokenStoreRuntime()
 
     realTime := time.Unix(1_800_000_000, 0)
-    nodeClock := melodyclock.NewFrozenClock(realTime)
+    verifyingNodeClock := melodyclock.NewFrozenClock(realTime)
+    verifyingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewdefault", Clock: verifyingNodeClock})
 
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewcontrol", Clock: nodeClock, MaximumClockSkew: bound.Of(10 * time.Second)})
+    for _, testCase := range []struct {
+        token string
+        lead  time.Duration
+        found bool
+    }{
+        {token: "lead-30s", lead: 30 * time.Second, found: true},
+        {token: "lead-31s", lead: 31 * time.Second, found: false},
+    } {
+        issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewdefault", Clock: melodyclock.NewFrozenClock(realTime.Add(testCase.lead))})
+        if putErr := issuingNode.Put(newTokenStoreRuntime(), testCase.token, securitycontract.Claims{UserIdentifier: "dora"}, bound.UnlimitedDuration()); nil != putErr {
+            t.Fatalf("put %s: %v", testCase.token, putErr)
+        }
+    }
 
-    defer store.DeleteByUser(newTokenStoreRuntime(), "owen")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("owen")).Build())
+    defer verifyingNode.DeleteByUser(newTokenStoreRuntime(), "dora")
+    defer client.Do(context.Background(), client.B().Del().Key(verifyingNode.generationKey("dora")).Build())
 
-    store.RevokeBefore(newTokenStoreRuntime(), "owen", nodeClock.Now(), securitycontract.RevocationOptions{})
+    for token, expected := range map[string]bool{"lead-30s": true, "lead-31s": false} {
+        if _, found, lookupErr := verifyingNode.Lookup(runtimeInstance, token); expected != found || nil != lookupErr {
+            t.Fatalf("%s at the default skew: expected found %v, got found=%v err=%v", token, expected, found, lookupErr)
+        }
+    }
 
-    nodeClock.Advance(30 * time.Second)
-    store.Put(newTokenStoreRuntime(), "fresh-token", securitycontract.Claims{UserIdentifier: "owen"}, bound.UnlimitedDuration())
+    revokeAllError(verifyingNode.RevokeAll(newTokenStoreRuntime(), "dora", securitycontract.RevocationOptions{}))
 
-    if _, found, lookupErr := store.Lookup(runtimeInstance, "fresh-token"); false == found || nil != lookupErr {
-        t.Fatalf("a token issued well beyond the skew bound after the revocation was refused: found=%v err=%v", found, lookupErr)
+    if _, found, lookupErr := verifyingNode.Lookup(runtimeInstance, "lead-30s"); true == found || nil != lookupErr {
+        t.Fatalf("a token stamped 30s ahead outlived a RevokeAll: found=%v err=%v", found, lookupErr)
+    }
+
+    verifyingNode.Put(newTokenStoreRuntime(), "issued-right-after", securitycontract.Claims{UserIdentifier: "dora"}, bound.UnlimitedDuration())
+
+    if _, found, lookupErr := verifyingNode.Lookup(runtimeInstance, "issued-right-after"); false == found || nil != lookupErr {
+        t.Fatalf("a token issued right after the revocation was refused at the default skew: found=%v err=%v", found, lookupErr)
     }
 }
 
-func TestRedisTokenStore_ClockSkewBoundWidensTheBoundaryItself(t *testing.T) {
+func TestRedisTokenStore_AZeroClockSkewRefusesAnyIssueInstantAheadOfTheClock(t *testing.T) {
     client := newTokenStoreClient(t)
     runtimeInstance := newTokenStoreRuntime()
 
     realTime := time.Unix(1_800_000_000, 0)
-    issuingNodeClock := melodyclock.NewFrozenClock(realTime.Add(8 * time.Second))
-    revokingNodeClock := melodyclock.NewFrozenClock(realTime)
+    verifyingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewstrict", Clock: melodyclock.NewFrozenClock(realTime), MaximumClockSkew: bound.Of(time.Duration(0))})
 
-    issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewwiden", Clock: issuingNodeClock})
-    unbounded := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewwiden", Clock: revokingNodeClock})
-    bounded := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewwiden", Clock: revokingNodeClock, MaximumClockSkew: bound.Of(10 * time.Second)})
+    defer verifyingNode.DeleteByUser(newTokenStoreRuntime(), "strict")
 
-    defer issuingNode.DeleteByUser(newTokenStoreRuntime(), "compromised")
-    defer client.Do(context.Background(), client.B().Del().Key(issuingNode.epochKey("compromised")).Build())
-
-    issuingNode.Put(newTokenStoreRuntime(), "attacker-token", securitycontract.Claims{UserIdentifier: "compromised", Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration())
-
-    revokingNodeClock.Advance(5 * time.Second)
-    unbounded.RevokeBefore(newTokenStoreRuntime(), "compromised", revokingNodeClock.Now(), securitycontract.RevocationOptions{})
-
-    if _, found, _ := unbounded.Lookup(runtimeInstance, "attacker-token"); false == found {
-        t.Fatalf("the unbounded store refused the token, so the bounded half below cannot show the boundary being widened")
+    for token, lead := range map[string]time.Duration{"lead-none": 0, "lead-1ms": time.Millisecond} {
+        issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewstrict", Clock: melodyclock.NewFrozenClock(realTime.Add(lead))})
+        if putErr := issuingNode.Put(newTokenStoreRuntime(), token, securitycontract.Claims{UserIdentifier: "strict"}, bound.UnlimitedDuration()); nil != putErr {
+            t.Fatalf("put %s: %v", token, putErr)
+        }
     }
 
-    if _, found, _ := bounded.Lookup(runtimeInstance, "attacker-token"); true == found {
-        t.Fatalf("the stamp sits inside the verifying node's own tolerance, so only widening the boundary can refuse it — and it was honoured")
+    if _, found, lookupErr := verifyingNode.Lookup(runtimeInstance, "lead-none"); false == found || nil != lookupErr {
+        t.Fatalf("a token stamped at the verifying clock's now was refused at a zero skew: found=%v err=%v", found, lookupErr)
+    }
+
+    if _, found, lookupErr := verifyingNode.Lookup(runtimeInstance, "lead-1ms"); true == found || nil != lookupErr {
+        t.Fatalf("a zero skew is strict, yet a token stamped 1ms ahead of the verifying clock resolved: found=%v err=%v", found, lookupErr)
     }
 }
 
@@ -988,8 +685,6 @@ func TestNewTokenStore_RefusesALimitOutsideItsRuleNamingTheField(t *testing.T) {
         {field: "TokenStoreConfig.CallTimeout", config: TokenStoreConfig{CallTimeout: bound.UnlimitedDuration()}},
         {field: "TokenStoreConfig.MaximumClockSkew", config: TokenStoreConfig{MaximumClockSkew: bound.Of(-time.Second)}},
         {field: "TokenStoreConfig.MaximumClockSkew", config: TokenStoreConfig{MaximumClockSkew: bound.UnlimitedDuration()}},
-        {field: "TokenStoreConfig.RevocationEpochRetention", config: TokenStoreConfig{RevocationEpochRetention: bound.Of(-time.Second)}},
-        {field: "TokenStoreConfig.RevocationEpochRetention", config: TokenStoreConfig{RevocationEpochRetention: bound.Of(500 * time.Millisecond)}},
         {field: "TokenStoreConfig.MaxIdentifierBytes", config: TokenStoreConfig{MaxIdentifierBytes: bound.Of(0)}},
     } {
         expectPanicNamingField(t, testCase.field, func() {
@@ -998,11 +693,13 @@ func TestNewTokenStore_RefusesALimitOutsideItsRuleNamingTheField(t *testing.T) {
     }
 }
 
-func TestNewTokenStore_AnAbsentOrZeroMaximumClockSkewIsNoTolerance(t *testing.T) {
-    for _, skew := range []bound.Duration{{}, bound.Of(time.Duration(0))} {
-        if store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{MaximumClockSkew: skew}); 0 != store.maximumClockSkew {
-            t.Fatalf("expected no tolerance, got %s", store.maximumClockSkew)
-        }
+func TestNewTokenStore_AnAbsentMaximumClockSkewIs30SecondsAndAZeroOneNoTolerance(t *testing.T) {
+    if store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{}); 30*time.Second != store.maximumClockSkew {
+        t.Fatalf("expected the 30s default, got %s", store.maximumClockSkew)
+    }
+
+    if store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{MaximumClockSkew: bound.Of(time.Duration(0))}); 0 != store.maximumClockSkew {
+        t.Fatalf("expected no tolerance, got %s", store.maximumClockSkew)
     }
 
     if store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{MaximumClockSkew: bound.Of(time.Second)}); time.Second != store.maximumClockSkew {
@@ -1065,11 +762,11 @@ func TestRedisTokenStore_PurgeExpiredScanIsBoundedByTheCallTimeout(t *testing.T)
     }))
 }
 
-func TestRedisTokenStore_RevokeBeforeIsBoundedByTheCallTimeout(t *testing.T) {
+func TestRedisTokenStore_RevokeAllIsBoundedByTheCallTimeout(t *testing.T) {
     store, _ := newWedgedTokenStore(t, TokenStoreConfig{})
 
     requireDeadlineExceeded(t, awaitOutcome(t, boundProbeBudget, func() error {
-        return store.RevokeBefore(newTokenStoreRuntime(), "wedge", time.Now(), securitycontract.RevocationOptions{})
+        return revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "wedge", securitycontract.RevocationOptions{}))
     }))
 }
 
@@ -1083,11 +780,11 @@ func TestRedisTokenStore_LookupCapsARuntimeWithoutDeadlineAtTheCallTimeout(t *te
     }))
 }
 
-func TestRedisTokenStore_RevocationEpochCapsARuntimeWithoutDeadlineAtTheCallTimeout(t *testing.T) {
+func TestRedisTokenStore_RevocationGenerationCapsARuntimeWithoutDeadlineAtTheCallTimeout(t *testing.T) {
     store, _ := newWedgedTokenStore(t, TokenStoreConfig{})
 
     requireDeadlineExceeded(t, awaitOutcome(t, boundProbeBudget, func() error {
-        _, epochErr := store.RevocationEpoch(newTokenStoreRuntime(), "wedge", securitycontract.RevocationOptions{})
+        _, epochErr := store.RevocationGeneration(newTokenStoreRuntime(), "wedge", securitycontract.RevocationOptions{})
 
         return epochErr
     }))
@@ -1175,20 +872,6 @@ func TestRedisTokenStore_PurgeExpiredMemberScanIsBoundedByTheCallTimeout(t *test
     }))
 }
 
-func TestNewTokenStore_TheRevocationEpochRetentionIsSevenDaysByDefaultAndUnlimitedIsZero(t *testing.T) {
-    if retention := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{}).epochRetentionMilliseconds; 7*24*60*60*1000 != retention {
-        t.Fatalf("expected an absent retention to be seven days, got %d", retention)
-    }
-
-    if retention := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{RevocationEpochRetention: bound.Of(time.Hour)}).epochRetentionMilliseconds; 3600000 != retention {
-        t.Fatalf("expected an hour's retention in milliseconds, got %d", retention)
-    }
-
-    if retention := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{RevocationEpochRetention: bound.UnlimitedDuration()}).epochRetentionMilliseconds; 0 != retention {
-        t.Fatalf("expected an unlimited retention to reach the revoke script as 0, got %d", retention)
-    }
-}
-
 func TestRedisTokenStore_ANonUtf8UserIdentifierIsRefusedAtEveryWriteDoor(t *testing.T) {
     store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{})
     invalid := "alice\xff"
@@ -1200,7 +883,7 @@ func TestRedisTokenStore_ANonUtf8UserIdentifierIsRefusedAtEveryWriteDoor(t *test
         "Put with ttl": func() error {
             return store.Put(newTokenStoreRuntime(), "token", securitycontract.Claims{UserIdentifier: invalid}, bound.Of(time.Minute))
         },
-        "RevokeBefore": func() error { return store.RevokeBefore(newTokenStoreRuntime(), invalid, time.Now(), securitycontract.RevocationOptions{}) },
+        "RevokeAll": func() error { return revokeAllError(store.RevokeAll(newTokenStoreRuntime(), invalid, securitycontract.RevocationOptions{})) },
         "DeleteByUser": func() error {
             _, deleteErr := store.DeleteByUser(newTokenStoreRuntime(), invalid)
 
@@ -1222,7 +905,7 @@ func TestRedisTokenStore_ANonUtf8DeviceIdentifierIsRefusedNamingTheField(t *test
             return store.Put(newTokenStoreRuntime(), "token", securitycontract.Claims{UserIdentifier: "alice", DeviceIdentifier: "phone\xff"}, bound.UnlimitedDuration())
         },
         "RevocationOptions.DeviceIdentifier": func() error {
-            return store.RevokeBefore(newTokenStoreRuntime(), "alice", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"})
+            return revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "alice", securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"}))
         },
     } {
         refusal := call()
@@ -1249,10 +932,10 @@ func TestRedisTokenStore_AnIdentifierPastMaxIdentifierBytesIsRefusedNamingTheFie
             return store.Put(newTokenStoreRuntime(), "token", securitycontract.Claims{UserIdentifier: "alice", DeviceIdentifier: oversized}, bound.UnlimitedDuration())
         },
         "userIdentifier": func() error {
-            return store.RevokeBefore(newTokenStoreRuntime(), oversized, time.Now(), securitycontract.RevocationOptions{})
+            return revokeAllError(store.RevokeAll(newTokenStoreRuntime(), oversized, securitycontract.RevocationOptions{}))
         },
         "RevocationOptions.DeviceIdentifier": func() error {
-            return store.RevokeBefore(newTokenStoreRuntime(), "alice", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: oversized})
+            return revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "alice", securitycontract.RevocationOptions{DeviceIdentifier: oversized}))
         },
     } {
         refusal := call()
@@ -1284,7 +967,7 @@ func TestRedisTokenStore_AnIdentifierPastMaxIdentifierBytesIsRefusedNamingTheFie
     }
 
     bounded := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{MaxIdentifierBytes: bound.Of(4)})
-    refusal := bounded.RevokeBefore(newTokenStoreRuntime(), "abcde", time.Now(), securitycontract.RevocationOptions{})
+    refusal := revokeAllError(bounded.RevokeAll(newTokenStoreRuntime(), "abcde", securitycontract.RevocationOptions{}))
     if nil == refusal || 4 != exception.FromError(refusal).Context()["maxIdentifierBytes"] {
         t.Fatalf("expected the configured bound applied, got %v", refusal)
     }
@@ -1304,37 +987,35 @@ func TestRefuseOversizedIdentifier_AdmitsTheBoundItselfAndAnyLengthWhenUnlimited
     }
 }
 
-func TestRedisTokenStore_RevocationEpochAnswersTheUsersBoundaryForADeviceNoWriteAccepts(t *testing.T) {
+func TestRedisTokenStore_RevocationGenerationAnswersTheUsersForADeviceNoWriteAccepts(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:epochunwritabledevice"})
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("wanda")).Build())
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:generationunwritabledevice"})
+    defer client.Do(context.Background(), client.B().Del().Key(store.generationKey("wanda")).Build())
 
-    instant := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
-    if revokeErr := store.RevokeBefore(newTokenStoreRuntime(), "wanda", instant, securitycontract.RevocationOptions{}); nil != revokeErr {
+    if revokeErr := revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "wanda", securitycontract.RevocationOptions{})); nil != revokeErr {
         t.Fatalf("revoke: %v", revokeErr)
     }
 
     for _, device := range []string{"phone\xff", strings.Repeat("a", 256)} {
-        epoch, epochErr := store.RevocationEpoch(newTokenStoreRuntime(), "wanda", securitycontract.RevocationOptions{DeviceIdentifier: device})
-        if nil != epochErr {
-            t.Fatalf("expected the read to answer for a device no write accepts, got %v", epochErr)
+        generation, generationErr := store.RevocationGeneration(newTokenStoreRuntime(), "wanda", securitycontract.RevocationOptions{DeviceIdentifier: device})
+        if nil != generationErr {
+            t.Fatalf("expected the read to answer for a device no write accepts, got %v", generationErr)
         }
 
-        if false == epoch.Equal(instant) {
-            t.Fatalf("expected the user's boundary %v, got %v", instant, epoch)
+        if (securitycontract.RevocationGeneration{User: 1}) != (securitycontract.RevocationGeneration{User: generation.User, Device: generation.Device}) {
+            t.Fatalf("expected the user's generation alone, got %+v", generation)
         }
     }
 }
 
-/* json stores the device as U+FFFD, so a boundary under the raw bytes would never meet the token */
 func TestRedisTokenStore_ANonUtf8DeviceCanNotBeAcceptedAndThenEscapeItsRevocation(t *testing.T) {
     client := newTokenStoreClient(t)
     store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:nonutf8device"})
     defer store.DeleteByUser(newTokenStoreRuntime(), "vera")
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("vera")).Build())
+    defer client.Do(context.Background(), client.B().Del().Key(store.generationKey("vera")).Build())
 
     putErr := store.Put(newTokenStoreRuntime(), "token-vera", securitycontract.Claims{UserIdentifier: "vera", DeviceIdentifier: "phone\xff"}, bound.UnlimitedDuration())
-    revokeErr := store.RevokeBefore(newTokenStoreRuntime(), "vera", time.Now().Add(time.Second), securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"})
+    revokeErr := revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "vera", securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"}))
     _, found, _ := store.Lookup(newTokenStoreRuntime(), "token-vera")
 
     if nil == putErr && nil == revokeErr && true == found {
@@ -1378,7 +1059,7 @@ func TestRedisTokenStore_EveryWriteDoorAnswersAMarkedErrorOverAnUnreachableStore
 
             return walkErr
         },
-        "RevokeBefore": func() error { return store.RevokeBefore(runtimeInstance, "u", time.Now(), securitycontract.RevocationOptions{}) },
+        "RevokeAll": func() error { return revokeAllError(store.RevokeAll(runtimeInstance, "u", securitycontract.RevocationOptions{})) },
     } {
         if doorErr := call(); false == exception.AnswersUnavailable(doorErr) {
             t.Fatalf("expected %s over an unreachable store to answer a marked error, got %v", door, doorErr)
@@ -1409,7 +1090,7 @@ func TestRedisTokenStore_AWriteIsCancelledWithTheRuntimesContext(t *testing.T) {
 
             return walkErr
         },
-        "RevokeBefore": func() error { return store.RevokeBefore(runtimeInstance, "u", time.Now(), securitycontract.RevocationOptions{}) },
+        "RevokeAll": func() error { return revokeAllError(store.RevokeAll(runtimeInstance, "u", securitycontract.RevocationOptions{})) },
     } {
         before := commands.Load()
         doorErr := call()
@@ -1541,8 +1222,7 @@ func TestRedisTokenStore_ArgumentRefusalsAreUnmarkedErrors(t *testing.T) {
         "ttl absent": func() error {
             return store.Put(runtimeInstance, "t", securitycontract.Claims{UserIdentifier: "u"}, bound.Duration{})
         },
-        "empty user":   func() error { return store.RevokeBefore(runtimeInstance, "", time.Now(), securitycontract.RevocationOptions{}) },
-        "zero instant": func() error { return store.RevokeBefore(runtimeInstance, "u", time.Time{}, securitycontract.RevocationOptions{}) },
+        "empty user": func() error { return revokeAllError(store.RevokeAll(runtimeInstance, "", securitycontract.RevocationOptions{})) },
         "non-UTF-8 user": func() error {
             _, deleteErr := store.DeleteByUser(runtimeInstance, "u\xff")
 
@@ -1556,7 +1236,7 @@ func TestRedisTokenStore_ArgumentRefusalsAreUnmarkedErrors(t *testing.T) {
 }
 
 func TestTokenStores_RefuseANilRuntimeAtEveryDoor(t *testing.T) {
-    stores := map[string]securitycontract.EpochRevocableTokenStore{
+    stores := map[string]securitycontract.GenerationRevocableTokenStore{
         "redis":     NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{}),
         "in-memory": melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{}),
     }
@@ -1590,9 +1270,9 @@ func TestTokenStores_RefuseANilRuntimeAtEveryDoor(t *testing.T) {
 
                     return purgeErr
                 },
-                "RevokeBefore": func() error { return store.RevokeBefore(runtimeInstance, "u", time.Now(), securitycontract.RevocationOptions{}) },
-                "RevocationEpoch": func() error {
-                    _, epochErr := store.RevocationEpoch(runtimeInstance, "u", securitycontract.RevocationOptions{})
+                "RevokeAll": func() error { return revokeAllError(store.RevokeAll(runtimeInstance, "u", securitycontract.RevocationOptions{})) },
+                "RevocationGeneration": func() error {
+                    _, epochErr := store.RevocationGeneration(runtimeInstance, "u", securitycontract.RevocationOptions{})
 
                     return epochErr
                 },
@@ -1614,7 +1294,7 @@ func TestRedisTokenStore_LookupMarksAFailedRoundTripAndLeavesACorruptPayloadUnma
         t.Fatalf("expected a failed lookup round trip marked, got %v", lookupErr)
     }
 
-    if _, epochErr := unreachable.RevocationEpoch(newTokenStoreRuntime(), "u", securitycontract.RevocationOptions{}); false == exception.AnswersUnavailable(epochErr) {
+    if _, epochErr := unreachable.RevocationGeneration(newTokenStoreRuntime(), "u", securitycontract.RevocationOptions{}); false == exception.AnswersUnavailable(epochErr) {
         t.Fatalf("expected a failed epoch round trip marked, got %v", epochErr)
     }
 
@@ -1623,7 +1303,7 @@ func TestRedisTokenStore_LookupMarksAFailedRoundTripAndLeavesACorruptPayloadUnma
     tokenKey := store.tokenKey("corrupt")
     defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
 
-    if setErr := client.Do(context.Background(), client.B().Set().Key(tokenKey).Value("not json").Build()).Error(); nil != setErr {
+    if setErr := client.Do(context.Background(), plantTokenHash(client, tokenKey, "not json", "u")).Error(); nil != setErr {
         t.Fatalf("planting the corrupt payload: %v", setErr)
     }
 
@@ -1690,7 +1370,7 @@ func TestRedisTokenStore_DeleteByUserReadsTheOwnerByItsExactKey(t *testing.T) {
     defer client.Do(context.Background(), client.B().Del().Key(otherCaseKey).Build())
     defer client.Do(context.Background(), client.B().Del().Key(indexKey).Build())
 
-    if setErr := client.Do(context.Background(), client.B().Set().Key(otherCaseKey).Value(`{"_melody":4,"UserIdentifier":"walt","roles":["ROLE_USER"]}`).Build()).Error(); nil != setErr {
+    if setErr := client.Do(context.Background(), plantTokenHash(client, otherCaseKey, `{"_melody":4,"userIdentifier":"Walt","roles":["ROLE_USER"]}`, "Walt")).Error(); nil != setErr {
         t.Fatalf("planting the entry: %v", setErr)
     }
 
@@ -1716,7 +1396,7 @@ func TestRedisTokenStore_PutWritesTheFormatMarkerBeforeTheClaims(t *testing.T) {
         t.Fatalf("unexpected put error: %v", putErr)
     }
 
-    stored, getErr := client.Do(context.Background(), client.B().Get().Key(store.tokenKey("token-marked")).Build()).ToString()
+    stored, getErr := client.Do(context.Background(), client.B().Hget().Key(store.tokenKey("token-marked")).Field(tokenFieldClaims).Build()).ToString()
     if nil != getErr || false == strings.HasPrefix(stored, `{"_melody":4,"userIdentifier":"mara",`) {
         t.Fatalf("expected the entry marked with the format version, got %s %v", stored, getErr)
     }
@@ -1732,7 +1412,7 @@ func TestRedisTokenStore_AnEntryWithoutTheFormatMarkerIsNotAToken(t *testing.T) 
         `{"userIdentifier":"una","roles":["ROLE_USER"]}`,
         `{"_melody":3,"userIdentifier":"una","roles":["ROLE_USER"]}`,
     } {
-        if setErr := client.Do(context.Background(), client.B().Set().Key(tokenKey).Value(payload).Build()).Error(); nil != setErr {
+        if setErr := client.Do(context.Background(), plantTokenHash(client, tokenKey, payload, "una")).Error(); nil != setErr {
             t.Fatalf("planting the entry: %v", setErr)
         }
 
@@ -1740,27 +1420,6 @@ func TestRedisTokenStore_AnEntryWithoutTheFormatMarkerIsNotAToken(t *testing.T) 
         if true == found || nil != lookupErr || "" != claims.UserIdentifier {
             t.Fatalf("%s: expected the entry answered as no token, got found=%v claims=%+v err=%v", payload, found, claims, lookupErr)
         }
-    }
-}
-
-func TestRedisTokenStore_AnOwnerSpelledInAnotherCaseIsReadByNeitherTheScriptNorGo(t *testing.T) {
-    client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:othercase"})
-    tokenKey := store.tokenKey("token-other-case")
-    defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
-    defer client.Do(context.Background(), client.B().Del().Key(store.epochKey("otto")).Build())
-
-    if setErr := client.Do(context.Background(), client.B().Set().Key(tokenKey).Value(`{"_melody":4,"UserIdentifier":"otto","Roles":["ROLE_ADMIN"],"DeviceIdentifier":"d"}`).Build()).Error(); nil != setErr {
-        t.Fatalf("planting the entry: %v", setErr)
-    }
-
-    if revokeErr := store.RevokeBefore(newTokenStoreRuntime(), "otto", time.Now().Add(time.Hour), securitycontract.RevocationOptions{}); nil != revokeErr {
-        t.Fatalf("unexpected revoke error: %v", revokeErr)
-    }
-
-    claims, _, lookupErr := store.Lookup(newTokenStoreRuntime(), "token-other-case")
-    if nil != lookupErr || "" != claims.UserIdentifier || 0 != len(claims.Roles) || "" != claims.DeviceIdentifier {
-        t.Fatalf("expected no field read from keys in another case, the subject the revocation check never saw, got %+v %v", claims, lookupErr)
     }
 }
 
@@ -1776,7 +1435,7 @@ func mustDeleteByUser(t *testing.T, store *RedisTokenStore, userIdentifier strin
 }
 
 func TestTokenStores_RefuseADoneContextAtEveryDoorMarked(t *testing.T) {
-    stores := map[string]securitycontract.EpochRevocableTokenStore{
+    stores := map[string]securitycontract.GenerationRevocableTokenStore{
         "redis":     NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{}),
         "in-memory": melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{}),
     }
@@ -1806,9 +1465,9 @@ func TestTokenStores_RefuseADoneContextAtEveryDoorMarked(t *testing.T) {
 
                 return purgeErr
             },
-            "RevokeBefore": func() error { return store.RevokeBefore(runtimeInstance, "u", time.Now(), securitycontract.RevocationOptions{}) },
-            "RevocationEpoch": func() error {
-                _, epochErr := store.RevocationEpoch(runtimeInstance, "u", securitycontract.RevocationOptions{})
+            "RevokeAll": func() error { return revokeAllError(store.RevokeAll(runtimeInstance, "u", securitycontract.RevocationOptions{})) },
+            "RevocationGeneration": func() error {
+                _, epochErr := store.RevocationGeneration(runtimeInstance, "u", securitycontract.RevocationOptions{})
 
                 return epochErr
             },
@@ -1944,29 +1603,31 @@ func (instance answeredDeadlineContext) Deadline() (time.Time, bool) {
 }
 
 func TestStoreFailure_NamesTheCallTimeoutOnlyWhenTheCallsOwnDeadlinePassed(t *testing.T) {
+    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{})
     clientDeadline := fmt.Errorf("client read: %w", context.DeadlineExceeded)
 
     liveCall := answeredDeadlineContext{Context: context.Background(), deadline: time.Now().Add(time.Hour)}
-    if nil != exceptionContextOf(storeFailure("m", nil, context.Background(), liveCall, clientDeadline))["bound"] {
+    if nil != exceptionContextOf(store.storeFailure("m", nil, context.Background(), liveCall, clientDeadline))["bound"] {
         t.Fatalf("expected a deadline the client answered before the call's own to name no bound")
     }
 
     lapsedCall := answeredDeadlineContext{Context: context.Background(), deadline: time.Now().Add(-time.Second)}
-    if "TokenStoreConfig.CallTimeout" != exceptionContextOf(storeFailure("m", nil, context.Background(), lapsedCall, clientDeadline))["bound"] {
+    if "TokenStoreConfig.CallTimeout" != exceptionContextOf(store.storeFailure("m", nil, context.Background(), lapsedCall, clientDeadline))["bound"] {
         t.Fatalf("expected the call's passed deadline to name the call timeout")
     }
 }
 
 func TestStoreFailure_ACancelledCallerIsNamedOnce(t *testing.T) {
+    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{})
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    failure := storeFailure("m", nil, cancelledContext, cancelledContext, context.Canceled)
+    failure := store.storeFailure("m", nil, cancelledContext, cancelledContext, context.Canceled)
     if "context canceled" != exceptionContextOf(failure)["cause"] {
         t.Fatalf("expected the caller's cancellation named once, got %q %v", failure.Error(), exceptionContextOf(failure))
     }
 
-    wrapped := storeFailure("m", nil, cancelledContext, nil, errors.New("connection reset"))
+    wrapped := store.storeFailure("m", nil, cancelledContext, nil, errors.New("connection reset"))
     if false == errors.Is(wrapped, context.Canceled) || false == exception.AnswersUnavailable(wrapped) {
         t.Fatalf("expected the caller's cancellation in the chain of a failed round trip, got %v", wrapped)
     }
@@ -1980,10 +1641,340 @@ func TestRedisTokenStore_AFailureNamesTheUserByItsLengthAlone(t *testing.T) {
     cancel()
     cancelledRuntime := runtime.NewRun(cancelledContext, container.NewContainer(container.ContainerConfig{}).NewScope())
 
-    revokeErr := store.RevokeBefore(cancelledRuntime, "alice@example.com", time.Now(), securitycontract.RevocationOptions{})
+    revokeErr := revokeAllError(store.RevokeAll(cancelledRuntime, "alice@example.com", securitycontract.RevocationOptions{}))
 
     var refusal *exception.Error
     if false == errors.As(revokeErr, &refusal) || nil != refusal.Context()["user"] || len("alice@example.com") != refusal.Context()["userLength"] {
         t.Fatalf("expected the user named by its length alone, got %v", revokeErr)
+    }
+}
+
+func TestRedisTokenStore_APurgeFailureNamesTheUsersLengthNeverTheIdentifier(t *testing.T) {
+    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{Prefix: "melody:token:test:purgeredact"})
+
+    const userIdentifier = "alice@example.com"
+    indexKey := store.userKey(userIdentifier)
+
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    _, scanErr := store.purgeUserIndex(cancelledContext, nil, indexKey)
+    _, batchErr := store.pruneTokenBatch(cancelledContext, nil, indexKey, nil)
+
+    for name, purgeErr := range map[string]error{"member scan": scanErr, "batch": batchErr} {
+        errorContext := exceptionContextOf(purgeErr)
+        if nil == purgeErr || len(userIdentifier) != errorContext["userLength"] {
+            t.Fatalf("expected the %s failure to name the user's length, got %v %v", name, purgeErr, errorContext)
+        }
+
+        if true == strings.Contains(fmt.Sprint(errorContext), userIdentifier) || true == strings.Contains(purgeErr.Error(), userIdentifier) {
+            t.Fatalf("expected the %s failure to carry no raw user identifier, got %v %v", name, purgeErr, errorContext)
+        }
+    }
+}
+
+func TestRedisTokenStore_AReplyTheStoreGaveIsLeftUnmarked(t *testing.T) {
+    client := newTokenStoreClient(t)
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:replyclass"})
+    ctx := context.Background()
+
+    for reply, marked := range map[string]bool{"WRONGTYPE Operation against a key holding the wrong kind of value": false, "NOPERM no permission": false, "OOM over maxmemory": false, "LOADING loading the dataset": true, "CLUSTERDOWN the cluster is down": true, "TRYAGAIN multiple keys": true, "READONLY You can't write against a read only replica.": true, "MASTERDOWN Link with MASTER is down": true} {
+        replyErr := client.Do(ctx, client.B().Eval().Script("return redis.error_reply(ARGV[1])").Numkeys(0).Arg(reply).Build()).Error()
+        if nil == replyErr {
+            t.Fatalf("%s: expected an error reply", reply)
+        }
+
+        if marked != exception.IsInfrastructureFailure(store.storeFailure("redis token store put failed", nil, ctx, ctx, replyErr)) {
+            t.Fatalf("%s: expected marked %t", reply, marked)
+        }
+    }
+
+    if false == exception.IsInfrastructureFailure(store.storeFailure("redis token store put failed", nil, ctx, nil, errors.New("dial tcp: connection refused"))) {
+        t.Fatal("expected a store that could not be reached marked")
+    }
+
+    cancelledContext, cancel := context.WithCancel(ctx)
+    cancel()
+    if false == exception.IsInfrastructureFailure(store.storeFailure("redis token store put failed", nil, cancelledContext, nil, nil)) {
+        t.Fatal("expected the caller's own end to stay marked, as the token store documents it")
+    }
+}
+
+func revokeAllError(_ securitycontract.RevocationGeneration, revokeErr error) error {
+    return revokeErr
+}
+
+/* leadClock reads the real clock moved ahead by the lead, as a node whose clock runs ahead would */
+type leadClock struct {
+    lead atomic.Int64
+}
+
+func (instance *leadClock) Now() time.Time {
+    return time.Now().Add(time.Duration(instance.lead.Load()))
+}
+
+func (instance *leadClock) NewTicker(interval time.Duration) clockcontract.Ticker {
+    return melodyclock.NewSystemClock().NewTicker(interval)
+}
+
+func (instance *leadClock) NewTimer(duration time.Duration) clockcontract.Timer {
+    return melodyclock.NewSystemClock().NewTimer(duration)
+}
+
+func TestRedisTokenStore_PassesTheTokenStoreConformanceTable(t *testing.T) {
+    client := newTokenStoreClient(t)
+
+    tokenstoretest.Run(t, func(t *testing.T) tokenstoretest.Harness {
+        storeClock := &leadClock{}
+        prefix := "melody:token:test:conformance:" + t.Name()
+        store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix, Clock: storeClock, MaxDeviceGenerations: bound.Of(4)})
+
+        clearTokenStorePrefix(t, client, prefix)
+        t.Cleanup(func() { clearTokenStorePrefix(t, client, prefix) })
+
+        return tokenstoretest.Harness{
+            Store:                store,
+            ClockLead:            func(lead time.Duration) { storeClock.lead.Store(int64(lead)) },
+            MaxDeviceGenerations: 4,
+            LoseGenerations: func(userIdentifier string) {
+                client.Do(context.Background(), client.B().Del().Key(store.generationKey(userIdentifier), store.deviceOrderKey(userIdentifier)).Build())
+            },
+        }
+    })
+}
+
+func clearTokenStorePrefix(t *testing.T, client redisclient.Client, prefix string) {
+    t.Helper()
+
+    keys, scanErr := client.Do(context.Background(), client.B().Keys().Pattern("{"+prefix+"}*").Build()).AsStrSlice()
+    if nil != scanErr {
+        t.Fatalf("list the conformance keys: %v", scanErr)
+    }
+
+    for _, key := range keys {
+        client.Do(context.Background(), client.B().Del().Key(key).Build())
+    }
+}
+
+func TestRedisTokenStore_AnEntryWithoutAGenerationIsRefusedAsRevoked(t *testing.T) {
+    client := newTokenStoreClient(t)
+    prefix := "melody:token:test:nogeneration"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    clearTokenStorePrefix(t, client, prefix)
+    defer clearTokenStorePrefix(t, client, prefix)
+
+    if putErr := store.Put(newTokenStoreRuntime(), "written", securitycontract.Claims{UserIdentifier: "nina"}, bound.Of(time.Minute)); nil != putErr {
+        t.Fatalf("put: %v", putErr)
+    }
+
+    claims, readErr := client.Do(context.Background(), client.B().Hget().Key(store.tokenKey("written")).Field(tokenFieldClaims).Build()).ToString()
+    if nil != readErr {
+        t.Fatalf("read the written claims: %v", readErr)
+    }
+
+    if _, found, lookupErr := store.Lookup(newTokenStoreRuntime(), "written"); false == found || nil != lookupErr {
+        t.Fatalf("expected the store's own entry honoured, got found=%v err=%v", found, lookupErr)
+    }
+
+    plants := map[string]func(key string) redisclient.Completed{
+        "a string entry": func(key string) redisclient.Completed {
+            return client.B().Set().Key(key).Value(claims).Build()
+        },
+        "a hash without the user generation": func(key string) redisclient.Completed {
+            return client.B().Hset().Key(key).FieldValue().FieldValue(tokenFieldClaims, claims).FieldValue(tokenFieldUser, "nina").FieldValue(tokenFieldDevice, "").FieldValue(tokenFieldDeviceGeneration, "0").Build()
+        },
+        "a hash with a malformed generation": func(key string) redisclient.Completed {
+            return client.B().Hset().Key(key).FieldValue().FieldValue(tokenFieldClaims, claims).FieldValue(tokenFieldUser, "nina").FieldValue(tokenFieldDevice, "").FieldValue(tokenFieldUserGeneration, "-1").FieldValue(tokenFieldDeviceGeneration, "0").Build()
+        },
+    }
+
+    for name, plant := range plants {
+        tokenString := "planted " + name
+        if plantErr := client.Do(context.Background(), plant(store.tokenKey(tokenString))).Error(); nil != plantErr {
+            t.Fatalf("%s: plant: %v", name, plantErr)
+        }
+
+        if _, found, lookupErr := store.Lookup(newTokenStoreRuntime(), tokenString); true == found || nil != lookupErr {
+            t.Fatalf("%s: expected refused as revoked, got found=%v err=%v", name, found, lookupErr)
+        }
+    }
+}
+
+func TestRedisTokenStore_AGenerationTheStoreLostRefusesTheTokensStampedAboveIt(t *testing.T) {
+    client := newTokenStoreClient(t)
+    prefix := "melody:token:test:lostgeneration"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    clearTokenStorePrefix(t, client, prefix)
+    defer clearTokenStorePrefix(t, client, prefix)
+
+    revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "lena", securitycontract.RevocationOptions{}))
+    store.Put(newTokenStoreRuntime(), "stamped-at-one", securitycontract.Claims{UserIdentifier: "lena"}, bound.Of(time.Minute))
+
+    client.Do(context.Background(), client.B().Del().Key(store.generationKey("lena")).Build())
+
+    if _, found, lookupErr := store.Lookup(newTokenStoreRuntime(), "stamped-at-one"); true == found || nil != lookupErr {
+        t.Fatalf("expected the token stamped above a lost counter refused, got found=%v err=%v", found, lookupErr)
+    }
+}
+
+func TestRedisTokenStore_ALostGenerationHashRefusesTheRevokedTokensStampedAtZero(t *testing.T) {
+    client := newTokenStoreClient(t)
+    prefix := "melody:token:test:lostgenerationzero"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    clearTokenStorePrefix(t, client, prefix)
+    defer clearTokenStorePrefix(t, client, prefix)
+
+    if putErr := store.Put(newTokenStoreRuntime(), "stamped-at-zero", securitycontract.Claims{UserIdentifier: "zora"}, bound.Of(time.Minute)); nil != putErr {
+        t.Fatalf("Put: %v", putErr)
+    }
+
+    revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "zora", securitycontract.RevocationOptions{}))
+
+    client.Do(context.Background(), client.B().Del().Key(store.generationKey("zora")).Build())
+
+    if _, found, lookupErr := store.Lookup(newTokenStoreRuntime(), "stamped-at-zero"); true == found || nil != lookupErr {
+        t.Fatalf("expected the revoked token stamped at zero refused once its generation hash was lost, got found=%v err=%v", found, lookupErr)
+    }
+
+    if putErr := store.Put(newTokenStoreRuntime(), "issued-after-the-loss", securitycontract.Claims{UserIdentifier: "zora"}, bound.Of(time.Minute)); nil != putErr {
+        t.Fatalf("Put after the loss: %v", putErr)
+    }
+
+    if _, found, lookupErr := store.Lookup(newTokenStoreRuntime(), "stamped-at-zero"); true == found || nil != lookupErr {
+        t.Fatalf("expected the revoked token stamped at zero refused once a Put recreated the hash, got found=%v err=%v", found, lookupErr)
+    }
+
+    if _, found, lookupErr := store.Lookup(newTokenStoreRuntime(), "issued-after-the-loss"); false == found || nil != lookupErr {
+        t.Fatalf("expected the token issued after the loss to resolve, got found=%v err=%v", found, lookupErr)
+    }
+}
+
+func TestRedisTokenStore_AGenerationHashNoRevokeAllRaisedExpiresWithItsTokens(t *testing.T) {
+    client := newTokenStoreClient(t)
+    prefix := "melody:token:test:generationexpiry"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    clearTokenStorePrefix(t, client, prefix)
+    defer clearTokenStorePrefix(t, client, prefix)
+
+    if putErr := store.Put(newTokenStoreRuntime(), "short", securitycontract.Claims{UserIdentifier: "yara"}, bound.Of(time.Minute)); nil != putErr {
+        t.Fatalf("Put: %v", putErr)
+    }
+
+    ttl, ttlErr := client.Do(context.Background(), client.B().Pttl().Key(store.generationKey("yara")).Build()).AsInt64()
+    if nil != ttlErr || 0 >= ttl {
+        t.Fatalf("expected the generation hash a Put created to expire with its token, got pttl %d (%v)", ttl, ttlErr)
+    }
+
+    revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "yara", securitycontract.RevocationOptions{}))
+
+    ttl, ttlErr = client.Do(context.Background(), client.B().Pttl().Key(store.generationKey("yara")).Build()).AsInt64()
+    if nil != ttlErr || -1 != ttl {
+        t.Fatalf("expected a revoke-all to keep the generation hash for good, got pttl %d (%v)", ttl, ttlErr)
+    }
+}
+
+func TestRedisTokenStore_APutOverAGenerationKeyOfAnotherTypeKeepsTheOldEntry(t *testing.T) {
+    client := newTokenStoreClient(t)
+    prefix := "melody:token:test:generationwrongtype"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    clearTokenStorePrefix(t, client, prefix)
+    defer clearTokenStorePrefix(t, client, prefix)
+
+    if putErr := store.Put(newTokenStoreRuntime(), "kept", securitycontract.Claims{UserIdentifier: "wanda"}, bound.Of(time.Minute)); nil != putErr {
+        t.Fatalf("Put: %v", putErr)
+    }
+
+    client.Do(context.Background(), client.B().Del().Key(store.generationKey("wanda")).Build())
+    client.Do(context.Background(), client.B().Set().Key(store.generationKey("wanda")).Value("a hand's write").Build())
+
+    if putErr := store.Put(newTokenStoreRuntime(), "kept", securitycontract.Claims{UserIdentifier: "wanda"}, bound.Of(time.Minute)); nil == putErr {
+        t.Fatalf("expected the Put over a generation key of another type refused")
+    }
+
+    exists, existsErr := client.Do(context.Background(), client.B().Exists().Key(store.tokenKey("kept")).Build()).AsInt64()
+    if nil != existsErr || 1 != exists {
+        t.Fatalf("expected the refused Put to keep the old entry, got exists %d (%v)", exists, existsErr)
+    }
+}
+
+func TestRedisTokenStore_ATokenIsAHashCarryingItsGenerations(t *testing.T) {
+    client := newTokenStoreClient(t)
+    prefix := "melody:token:test:entryshape"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    clearTokenStorePrefix(t, client, prefix)
+    defer clearTokenStorePrefix(t, client, prefix)
+
+    revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "hana", securitycontract.RevocationOptions{}))
+    revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "hana", securitycontract.RevocationOptions{DeviceIdentifier: "tablet"}))
+    revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "hana", securitycontract.RevocationOptions{DeviceIdentifier: "tablet"}))
+    store.Put(newTokenStoreRuntime(), "shaped", securitycontract.Claims{UserIdentifier: "hana", DeviceIdentifier: "tablet"}, bound.Of(time.Minute))
+
+    fields, readErr := client.Do(context.Background(), client.B().Hgetall().Key(store.tokenKey("shaped")).Build()).AsStrMap()
+    if nil != readErr {
+        t.Fatalf("read the entry: %v", readErr)
+    }
+
+    if "hana" != fields[tokenFieldUser] || "tablet" != fields[tokenFieldDevice] || "1" != fields[tokenFieldUserGeneration] || "2" != fields[tokenFieldDeviceGeneration] || "" == fields[tokenFieldClaims] || "" == fields[tokenFieldIncarnation] {
+        t.Fatalf("expected the entry to carry its user, device and the generations 1 and 2, got %v", fields)
+    }
+}
+
+/* plants an entry in the shape Put writes, at the zero generations */
+func plantTokenHash(client redisclient.Client, key string, claims string, userIdentifier string) redisclient.Completed {
+    return client.B().Hset().Key(key).FieldValue().
+        FieldValue(tokenFieldClaims, claims).
+        FieldValue(tokenFieldUser, userIdentifier).
+        FieldValue(tokenFieldDevice, "").
+        FieldValue(tokenFieldUserGeneration, "0").
+        FieldValue(tokenFieldDeviceGeneration, "0").
+        Build()
+}
+
+func TestRedisTokenStore_ALostGenerationHashKeepsARevokedJwtRefused(t *testing.T) {
+    client := newTokenStoreClient(t)
+    prefix := "melody:token:test:lost-jwt"
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    clearTokenStorePrefix(t, client, prefix)
+    t.Cleanup(func() { clearTokenStorePrefix(t, client, prefix) })
+
+    ring := melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{
+        Keys:         []securitycontract.JwtKey{{KeyId: "hmac-1", Algorithm: melodysecurity.JwtAlgorithmHs256, Secret: []byte("secret-padded-to-the-hs256-minimum")}},
+        CurrentKeyId: "hmac-1",
+    })
+    issuer := melodysecurity.NewJwtIssuer(ring, melodysecurity.JwtIssuerConfig{})
+    validator := melodysecurity.NewJwtTokenValidator(ring, melodysecurity.JwtConfig{RevocationGenerationStore: store})
+
+    generation, readErr := store.RevocationGeneration(newTokenStoreRuntime(), "alice", securitycontract.RevocationOptions{})
+    if nil != readErr {
+        t.Fatalf("read the generation: %v", readErr)
+    }
+
+    tokenString, issueErr := issuer.Issue(newTokenStoreRuntime(), melodysecurity.JwtIssueOptions{Subject: "alice", Ttl: bound.Of(time.Hour), RevocationGeneration: &generation})
+    if nil != issueErr {
+        t.Fatalf("issue: %v", issueErr)
+    }
+
+    if _, validateErr := validator.Validate(newTokenStoreRuntime(), tokenString); nil != validateErr {
+        t.Fatalf("expected the token accepted before the revoke-all, got %v", validateErr)
+    }
+
+    if _, revokeErr := store.RevokeAll(newTokenStoreRuntime(), "alice", securitycontract.RevocationOptions{}); nil != revokeErr {
+        t.Fatalf("RevokeAll: %v", revokeErr)
+    }
+
+    client.Do(context.Background(), client.B().Del().Key(store.generationKey("alice")).Build())
+
+    current, _ := store.RevocationGeneration(newTokenStoreRuntime(), "alice", securitycontract.RevocationOptions{})
+    if current.User != generation.User || current.Device != generation.Device {
+        t.Fatalf("expected the recreated hash back at the token's counters, got %+v against %+v", current, generation)
+    }
+
+    if _, validateErr := validator.Validate(newTokenStoreRuntime(), tokenString); nil == validateErr || "jwt was issued under a revoked generation" != validateErr.Error() {
+        t.Fatalf("expected the revoked token refused after the hash was lost, got %v", validateErr)
+    }
+
+    pttl, pttlErr := client.Do(context.Background(), client.B().Pttl().Key(store.generationKey("alice")).Build()).AsInt64()
+    if nil != pttlErr || -1 != pttl {
+        t.Fatalf("expected the hash a generation read created persistent, got pttl %d (%v)", pttl, pttlErr)
     }
 }

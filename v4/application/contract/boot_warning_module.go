@@ -9,6 +9,26 @@ import (
 /* BootWarningContextKey is the context key every boot warning carries its code under, the framework's and a module's alike, so a journal filter selects them by one key */
 const BootWarningContextKey = internal.BootWarningContextKey
 
+/* the framework's own boot warning codes, the names MELODY_BOOT_WARNINGS_IGNORED lists and a journal filter selects */
+const (
+    BootWarningNameFirewallDoorReachUnknown                   = internal.BootWarningNameFirewallDoorReachUnknown
+    BootWarningNameSessionUnboundedTtlOnBoundedDefaultStorage = internal.BootWarningNameSessionUnboundedTtlOnBoundedDefaultStorage
+    BootWarningNameProcessEnvironmentVariableIgnored          = internal.BootWarningNameProcessEnvironmentVariableIgnored
+    BootWarningNameStaticCacheMaxAgeIgnored                   = internal.BootWarningNameStaticCacheMaxAgeIgnored
+    BootWarningNameRetryPolicyServiceIgnored                  = internal.BootWarningNameRetryPolicyServiceIgnored
+    BootWarningNameServiceBuiltAtBootFailed                   = internal.BootWarningNameServiceBuiltAtBootFailed
+    BootWarningNameCsrfDisabledOnLoginFirewall                = internal.BootWarningNameCsrfDisabledOnLoginFirewall
+    BootWarningNameMessageBusConfigIgnored                    = internal.BootWarningNameMessageBusConfigIgnored
+    BootWarningNameRoleHierarchyNotApplied                    = internal.BootWarningNameRoleHierarchyNotApplied
+    BootWarningNameSessionInMemoryStorage                     = internal.BootWarningNameSessionInMemoryStorage
+    BootWarningNameCacheInMemoryBackend                       = internal.BootWarningNameCacheInMemoryBackend
+    BootWarningNameAttributeOutsideRolePrefix                 = internal.BootWarningNameAttributeOutsideRolePrefix
+    BootWarningNameMailerLogTransportOutsideDevelopment       = internal.BootWarningNameMailerLogTransportOutsideDevelopment
+    BootWarningNameTotpInMemoryReplayGuard                    = internal.BootWarningNameTotpInMemoryReplayGuard
+    BootWarningNameHmacInMemoryNonceGuard                     = internal.BootWarningNameHmacInMemoryNonceGuard
+    BootWarningNameStaticCompressedCacheUnavailable           = internal.BootWarningNameStaticCompressedCacheUnavailable
+)
+
 /* BootWarning is a hazard a module's configuration admits, written once into the configured journal beside the framework's own boot warnings. Name is the stable dotted code the module declared; Context names the configuration and never a value that may be a secret. */
 type BootWarning struct {
     Name    string

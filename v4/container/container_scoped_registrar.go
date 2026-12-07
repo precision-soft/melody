@@ -12,7 +12,6 @@ import (
 /* scopePlan is the set of scoped registrations a scope is created against, built once and never written afterwards, so every scope holds a reference to it. A later registration rebuilds the plan for the scopes created next; running ones keep theirs. */
 type scopePlan struct {
     providers                   map[string]providerAny
-    typeProviders               map[reflect.Type]providerAny
     typeRegistrationNamesByType map[reflect.Type][]string
     collectionPriorityByName    map[string]int
 }
@@ -20,7 +19,6 @@ type scopePlan struct {
 func newEmptyScopePlan() *scopePlan {
     return &scopePlan{
         providers:                   make(map[string]providerAny),
-        typeProviders:               make(map[reflect.Type]providerAny),
         typeRegistrationNamesByType: make(map[reflect.Type][]string),
         collectionPriorityByName:    make(map[string]int),
     }
@@ -175,7 +173,6 @@ func (instance *container) registerScoped(
         registerScopedTypeErr := instance.registerScopedType(
             serviceName,
             serviceType,
-            provider,
             false == options.TypeRegistrationRelaxed,
             options.ReplacesContainerService,
         )
@@ -197,7 +194,6 @@ func (instance *container) registerScoped(
 func (instance *container) registerScopedType(
     serviceName string,
     targetType reflect.Type,
-    provider providerAny,
     isStrict bool,
     replacesContainerService bool,
 ) error {
@@ -261,7 +257,6 @@ func (instance *container) registerScopedType(
         return nil
     }
 
-    instance.scopedTypeProviders[canonicalType] = provider
     instance.scopedTypeRegistrationNamesByType[canonicalType] = []string{serviceName}
 
     return nil
@@ -312,17 +307,12 @@ func (instance *container) rebuildScopePlan() *scopePlan {
 
     plan = &scopePlan{
         providers:                   make(map[string]providerAny, len(instance.scopedProviders)),
-        typeProviders:               make(map[reflect.Type]providerAny, len(instance.scopedTypeProviders)),
         typeRegistrationNamesByType: make(map[reflect.Type][]string, len(instance.scopedTypeRegistrationNamesByType)),
         collectionPriorityByName:    make(map[string]int, len(instance.scopedCollectionPriorityByName)),
     }
 
     for serviceName, provider := range instance.scopedProviders {
         plan.providers[serviceName] = provider
-    }
-
-    for canonicalType, provider := range instance.scopedTypeProviders {
-        plan.typeProviders[canonicalType] = provider
     }
 
     for canonicalType, serviceNames := range instance.scopedTypeRegistrationNamesByType {

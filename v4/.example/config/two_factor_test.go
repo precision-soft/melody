@@ -127,8 +127,9 @@ func TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked(t *testin
     }
 }
 
-func TestBuildSecondFactorBudgetLimiter_GivesTheSlotOfTheAccountSeenLongestAgoPastItsCeiling(t *testing.T) {
-    limiter := (&Module{}).buildSecondFactorBudgetLimiter(melodyclock.NewFrozenClock(time.Unix(1700000000, 0)))
+func TestBuildSecondFactorBudgetLimiter_KeepsEverySpentAccountPastItsCeiling(t *testing.T) {
+    frozenClock := melodyclock.NewFrozenClock(time.Unix(1700000000, 0))
+    limiter := (&Module{}).buildSecondFactorBudgetLimiter(frozenClock)
 
     for account := 0; account < inProcessWriteThrottleMaxAddresses; account++ {
         for attempt := 0; attempt < secondFactorBudgetAllowance; attempt++ {
@@ -142,12 +143,17 @@ func TestBuildSecondFactorBudgetLimiter_GivesTheSlotOfTheAccountSeenLongestAgoPa
         t.Fatal("expected a tracked account to keep its spent budget")
     }
 
-    if false == allowedBy(limiter, "account-past-the-ceiling") {
-        t.Fatalf("expected an unseen account admitted once %d accounts are tracked", inProcessWriteThrottleMaxAddresses)
+    if true == allowedBy(limiter, "account-past-the-ceiling") {
+        t.Fatalf("expected an unseen account refused while all %d tracked accounts are spent", inProcessWriteThrottleMaxAddresses)
     }
 
-    if false == allowedBy(limiter, "account-0") {
-        t.Fatal("expected the account seen longest ago evicted and back with a full budget")
+    if true == allowedBy(limiter, "account-0") {
+        t.Fatal("expected the account seen longest ago kept with its spent budget")
+    }
+
+    frozenClock.Advance(secondFactorBudgetWindow)
+    if false == allowedBy(limiter, "account-past-the-ceiling") {
+        t.Fatal("expected the unseen account admitted once the spent budgets lapsed")
     }
 }
 

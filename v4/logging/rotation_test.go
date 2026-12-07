@@ -397,7 +397,6 @@ func TestReopenableFileWriter_ACompressedGenerationShiftsAndIsDroppedPastMaxGene
         writer.compressions.Wait()
     }
 
-    /* a write finding the lock held by the compression postpones its rotation, so each rotation waits for the compression before it */
     writeRecords(t, writer, "record-5\n")
     writer.compressions.Wait()
     writeRecords(t, writer, "record-6\n")
@@ -478,7 +477,6 @@ func TestReopenableFileWriter_TheAgeOriginIsTheLockFileContentNotItsModification
     frozenClock.Advance(time.Minute)
     writeRecords(t, writer, "second\n")
 
-    /* a writer that does not own the lock file cannot set its times: the modification time stays an hour before the generation started */
     oldOrigin := rotationTestEpoch.Add(-time.Hour)
     if chtimesErr := os.Chtimes(rotationLockPath(logPath), oldOrigin, oldOrigin); nil != chtimesErr {
         t.Fatalf("unexpected chtimes error: %v", chtimesErr)
@@ -509,7 +507,6 @@ func TestReopenableFileWriter_AStaleOriginInTheLockFileNeverMovesTheAgeBack(t *t
     frozenClock.Advance(time.Minute)
     writeRecords(t, writer, "second\n")
 
-    /* a writer whose origin write failed leaves the previous origin in the lock file */
     lockFile, openErr := os.OpenFile(rotationLockPath(logPath), os.O_RDWR, 0)
     if nil != openErr {
         t.Fatalf("unexpected open error: %v", openErr)
@@ -632,7 +629,6 @@ func TestReopenableFileWriter_AFreshWriterFollowsTheRotationAtItsFirstWrite(t *t
             rotating, _ := newRotationTestWriter(t, logPath, policy)
             writeRecords(t, rotating, record)
 
-            /* the follower's own counter stays below MaxBytes with its record, so only a follow at its first write moves it off the renamed generation */
             follower, _ := newRotationTestWriter(t, logPath, policy)
             if true == reopened {
                 writeRecords(t, follower, "f\n")
@@ -853,5 +849,40 @@ func TestReadGenerationOrigin_AcceptsOnlyTheWholeDoubleStamp(t *testing.T) {
 
     if origin, found := readGenerationOrigin(lockPath); false == found || false == origin.Equal(rotationTestEpoch) {
         t.Fatalf("expected the origin written over a longer content read back, got %s (%t)", origin, found)
+    }
+}
+
+func TestRotation_AnOriginAFailedRotationOfASiblingPutBackIsFollowedBackwards(t *testing.T) {
+    logPath := filepath.Join(t.TempDir(), "application.log")
+    frozenClock := clock.NewFrozenClock(rotationTestEpoch)
+    writer, _ := newRotationTestWriter(t, logPath, rotationPolicy{maxAge: time.Hour, maxGenerations: 5, clock: frozenClock})
+
+    writeRecords(t, writer, "first\n")
+
+    rewriteOrigin := func(origin time.Time) {
+        lockFile, openErr := os.OpenFile(rotationLockPath(logPath), os.O_RDWR, 0)
+        if nil != openErr {
+            t.Fatalf("unexpected open error: %v", openErr)
+        }
+        defer func() { _ = lockFile.Close() }()
+
+        if writeErr := writeGenerationOrigin(lockFile, origin); nil != writeErr {
+            t.Fatalf("unexpected write error: %v", writeErr)
+        }
+    }
+
+    frozenClock.Advance(30 * time.Minute)
+    rewriteOrigin(frozenClock.Now())
+    frozenClock.Advance(rotationFollowInterval)
+    writeRecords(t, writer, "followed\n")
+    rewriteOrigin(rotationTestEpoch)
+
+    frozenClock.Advance(30*time.Minute - rotationFollowInterval)
+    writeRecords(t, writer, "due\n")
+    frozenClock.Advance(rotationFollowInterval)
+    writeRecords(t, writer, "rotated\n")
+
+    if generations := readGenerations(t, logPath); 2 > len(generations) {
+        t.Fatalf("expected the rotation due one MaxAge after the first origin, got %d generations: %q", len(generations)-1, generations)
     }
 }

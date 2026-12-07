@@ -29,6 +29,7 @@ const (
 
 /* DeadLetterReplayCommandConfig configures the melody:amqp:dead-letter:replay command; the zero value registers it. */
 type DeadLetterReplayCommandConfig struct {
+    /* Disabled keeps the module from registering the command; NewDeadLetterReplayCommand itself builds it either way, as a command handed to the application by hand is meant to run. */
     Disabled bool
 }
 
@@ -121,9 +122,16 @@ func (instance *DeadLetterReplayCommand) Run(
         return exception.NewError("amqp dead-letter replay interrupted", exceptioncontract.Context{"transport": arguments[0], "replayed": result.Replayed}, replayErr)
     }
 
+    /* a failed run read no depth to report, so its line carries what it did and no remaining count */
+    if nil != replayErr {
+        _, _ = fmt.Fprintf(writer, "failed: replayed %d, skipped %d dead letters of %s\n", result.Replayed, result.Skipped, arguments[0])
+
+        return replayErr
+    }
+
     _, _ = fmt.Fprintf(writer, "replayed %d, skipped %d, remaining %d dead letters of %s\n", result.Replayed, result.Skipped, result.Remaining, arguments[0])
 
-    return replayErr
+    return nil
 }
 
 /* a container service or a transport of messagebus.RegisterTransports; a name that is both is refused naming both, whatever the service is */

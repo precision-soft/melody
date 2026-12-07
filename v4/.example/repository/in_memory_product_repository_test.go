@@ -231,7 +231,7 @@ func TestInMemoryProductRepository_UpdateOfTheDetailsKeepsTheStoredPictureKey(t 
     }
 
     modified.Name = "Renamed"
-    if _, updateErr := repositoryInstance.Update(exampleTestRuntime(), &modified); nil != updateErr {
+    if _, updateErr := repositoryInstance.Update(exampleTestRuntime(), &modified, modified.Version); nil != updateErr {
         t.Fatalf("update: %v", updateErr)
     }
 

@@ -57,8 +57,6 @@ func LoggingConfigurationFromModules(moduleConfigurations map[string]any) loggin
                 nil,
             ),
         )
-
-        return nil
     }
 
     loggingConfig, ok := raw.(loggingcontract.LoggingConfiguration)
@@ -74,8 +72,6 @@ func LoggingConfigurationFromModules(moduleConfigurations map[string]any) loggin
                 nil,
             ),
         )
-
-        return nil
     }
 
     return loggingConfig

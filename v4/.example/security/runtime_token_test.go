@@ -1,13 +1,13 @@
 package security
 
 import (
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     "context"
     "testing"
 
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -65,7 +65,6 @@ func TestTokenFromRuntime_AnswersAbsentWithoutASecurityContext(t *testing.T) {
     }
 }
 
-/* built with no token at all, which the framework's resolution listener never does */
 func TestTokenFromRuntime_AnswersAbsentForAContextCarryingNoToken(t *testing.T) {
     token, exists := TokenFromRuntime(runtimeCarryingToken(t, nil))
 

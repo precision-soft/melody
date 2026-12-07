@@ -14,21 +14,20 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-type fixedRevocationEpochStore struct {
-    epoch time.Time
+type fixedRevocationGenerationStore struct {
+    generation melodysecuritycontract.RevocationGeneration
 }
 
-func (instance fixedRevocationEpochStore) RevokeBefore(
+func (instance fixedRevocationGenerationStore) RevokeAll(
     _ melodycontainercontract.Runtime,
     _ string,
-    _ time.Time,
     _ melodysecuritycontract.RevocationOptions,
-) error {
-    return nil
+) (melodysecuritycontract.RevocationGeneration, error) {
+    return instance.generation, nil
 }
 
-func (instance fixedRevocationEpochStore) RevocationEpoch(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, options melodysecuritycontract.RevocationOptions) (time.Time, error) {
-    return instance.epoch, nil
+func (instance fixedRevocationGenerationStore) RevocationGeneration(_ melodycontainercontract.Runtime, _ string, _ melodysecuritycontract.RevocationOptions) (melodysecuritycontract.RevocationGeneration, error) {
+    return instance.generation, nil
 }
 
 func exampleJwtKeyRing(secret []byte) *melodysecurity.JwtKeyRing {
@@ -52,29 +51,30 @@ func signedTestJwt(t *testing.T, secret []byte, claims map[string]any) string {
     return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func TestExampleJwtConfig_RefusesATokenIssuedInsideTheSkewAfterARevocation(t *testing.T) {
+func TestExampleJwtConfig_RefusesATokenIssuedBeforeARevocationAndAcceptsOneIssuedInItsSecondAfterIt(t *testing.T) {
     revokedAt := time.Unix(1700000000, 0).UTC()
 
     config := exampleJwtConfig()
     config.Clock = melodyclock.NewFrozenClock(revokedAt.Add(10 * time.Second))
 
-    config.RevocationEpochStore = fixedRevocationEpochStore{epoch: revokedAt}
+    config.RevocationGenerationStore = fixedRevocationGenerationStore{generation: melodysecuritycontract.RevocationGeneration{User: 1}}
     validator := melodysecurity.NewJwtTokenValidator(exampleJwtKeyRing([]byte(exampleJwtSecret)), config)
 
-    tokenIssuedAt := func(issuedAt time.Time) string {
+    tokenAtGeneration := func(user uint64) string {
         return signedTestJwt(t, []byte(exampleJwtSecret), map[string]any{
             "sub":   "user-1",
             "roles": []string{"ROLE_USER"},
-            "iat":   issuedAt.Unix(),
-            "exp":   issuedAt.Add(time.Hour).Unix(),
+            "iat":   revokedAt.Unix(),
+            "exp":   revokedAt.Add(time.Hour).Unix(),
+            melodysecurity.JwtClaimRevocationGeneration: map[string]any{"user": user, "device": 0, "incarnation": ""},
         })
     }
 
-    if _, validateErr := validator.Validate(nil, tokenIssuedAt(revokedAt.Add(time.Second))); nil == validateErr {
-        t.Fatal("expected a token issued a second after the revocation refused inside the skew")
+    if _, validateErr := validator.Validate(nil, tokenAtGeneration(0)); nil == validateErr {
+        t.Fatal("expected a token issued before the revocation refused")
     }
 
-    if _, validateErr := validator.Validate(nil, tokenIssuedAt(revokedAt.Add(3*time.Second))); nil != validateErr {
-        t.Fatalf("expected a token issued past the skew accepted, got %v", validateErr)
+    if _, validateErr := validator.Validate(nil, tokenAtGeneration(1)); nil != validateErr {
+        t.Fatalf("expected a token issued in the revocation's second, after it, accepted, got %v", validateErr)
     }
 }

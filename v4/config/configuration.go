@@ -325,6 +325,7 @@ func (instance *Configuration) registerRuntimeParameter(name string, value any, 
             )
             if nil != resolveErr {
                 delete(instance.parameters, name)
+                delete(instance.explicitSecretParameters, name)
 
                 exception.Panic(
                     exception.NewError(

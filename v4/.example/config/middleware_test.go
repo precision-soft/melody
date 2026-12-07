@@ -1,7 +1,6 @@
 package config
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "context"
     "errors"
     "fmt"
@@ -15,16 +14,17 @@ import (
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
     "github.com/precision-soft/melody/v4/.example/reporting"
     "github.com/precision-soft/melody/v4/.example/repository"
+    melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    melodysecurity "github.com/precision-soft/melody/v4/security"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
 type recordingJournalRepository struct {

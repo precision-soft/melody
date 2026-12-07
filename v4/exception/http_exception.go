@@ -198,11 +198,14 @@ func AsHttpException(err error) *HttpException {
     return nil
 }
 
+/* ContextKeyValidationErrors is the context key ValidationFailed files the validation errors under, the one the kernel's error response serves to the client */
+const ContextKeyValidationErrors = "validationErrors"
+
 func ValidationFailed(validationErrors any) *HttpException {
     httpException := NewHttpException(nethttp.StatusUnprocessableEntity, "validation failed")
 
     /* RenderExceptionResponse serves this key to the client */
-    httpException.SetContextValue("validationErrors", validationErrors)
+    httpException.SetContextValue(ContextKeyValidationErrors, validationErrors)
 
     return httpException
 }

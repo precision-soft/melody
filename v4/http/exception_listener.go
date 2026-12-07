@@ -200,8 +200,8 @@ func RenderExceptionResponse(runtimeInstance containercontract.Runtime, request 
 
     /* the validationErrors key is the public half of an http exception's context, projected here so an entry blaming the declaration does not hand its internals to the client; the record keeps them */
     if nil != httpException {
-        if errorsValue, exists := httpException.Context()["validationErrors"]; true == exists {
-            payloadExtras["validationErrors"] = clientVisibleValidationErrors(errorsValue)
+        if errorsValue, exists := httpException.Context()[exception.ContextKeyValidationErrors]; true == exists {
+            payloadExtras[exception.ContextKeyValidationErrors] = clientVisibleValidationErrors(errorsValue)
         }
     }
 
@@ -292,7 +292,7 @@ func carriesRuleWiringError(httpException *exception.HttpException) bool {
         return false
     }
 
-    errorsValue, exists := httpException.Context()["validationErrors"]
+    errorsValue, exists := httpException.Context()[exception.ContextKeyValidationErrors]
     if false == exists {
         return false
     }

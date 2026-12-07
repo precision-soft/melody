@@ -178,7 +178,6 @@ func TestSlidingWindowLimiter_FreesExactlyTheExpiredPrefix(t *testing.T) {
         }
     }
 
-    /* the marks sit at +0s, +20s and +40s, and the clock reads +40s */
     if true == allowedBy(limiter, "key1") {
         t.Fatalf("expected refusal while all three marks are inside the window")
     }
@@ -475,7 +474,7 @@ func boundedLimiters(limit int, window time.Duration, config LimiterConfig) []bo
 func TestLimiters_AFullTableEvictsTheLeastRecentlySeenKey(t *testing.T) {
     frozenClock := clock.NewFrozenClock(time.Now())
 
-    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2)}) {
+    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2), FullTable: LimiterFullTableEvictOldest}) {
         allowedBy(subject.limiter, "a")
         frozenClock.Advance(time.Second)
         allowedBy(subject.limiter, "b")
@@ -499,7 +498,7 @@ func TestLimiters_AFullTableEvictsTheLeastRecentlySeenKey(t *testing.T) {
 func TestLimiters_AnEvictedKeyComesBackWithAFullBudget(t *testing.T) {
     frozenClock := clock.NewFrozenClock(time.Now())
 
-    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2)}) {
+    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2), FullTable: LimiterFullTableEvictOldest}) {
         allowedBy(subject.limiter, "a")
         if true == allowedBy(subject.limiter, "a") {
             t.Fatalf("%s: expected a's budget spent", subject.name)
@@ -521,7 +520,7 @@ func TestLimiters_AnEvictedKeyComesBackWithAFullBudget(t *testing.T) {
 func TestLimiters_AKeySeenAgainIsNotTheOneEvicted(t *testing.T) {
     frozenClock := clock.NewFrozenClock(time.Now())
 
-    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2)}) {
+    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2), FullTable: LimiterFullTableEvictOldest}) {
         allowedBy(subject.limiter, "a")
         allowedBy(subject.limiter, "b")
 
@@ -544,7 +543,7 @@ func TestLimiters_AKeySeenAgainIsNotTheOneEvicted(t *testing.T) {
 func TestLimiters_TheTableNeverHoldsMoreThanMaxKeys(t *testing.T) {
     frozenClock := clock.NewFrozenClock(time.Now())
 
-    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(3)}) {
+    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(3), FullTable: LimiterFullTableEvictOldest}) {
         for index := 0; index < 30; index++ {
             if false == allowedBy(subject.limiter, fmt.Sprintf("flood-%d", index)) {
                 t.Fatalf("%s: expected unseen key %d admitted", subject.name, index)
@@ -602,6 +601,10 @@ func (instance *fakeRuntimeRateLimiter) Allow(runtimeInstance containercontract.
 }
 
 func (instance *fakeRuntimeRateLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
+    return nil
+}
+
+func (instance *fakeRuntimeRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
     return nil
 }
 
@@ -666,7 +669,197 @@ func TestRateLimitMiddleware_HonorsFailurePolicyAllowanceOnStoreError(t *testing
     }
 }
 
-/* a ceiling of zero would deny every request for the process lifetime */
+func TestLimiters_AFullTableKeepsASpentKeyAndEvictsTheOldestUnspentOne(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(2, time.Hour, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2), FullTable: LimiterFullTableKeepSpent}) {
+        allowedBy(subject.limiter, "spent")
+        allowedBy(subject.limiter, "spent")
+        frozenClock.Advance(time.Second)
+        allowedBy(subject.limiter, "unspent")
+
+        if false == allowedBy(subject.limiter, "newcomer") {
+            t.Fatalf("%s: expected the newcomer admitted in the unspent key's slot", subject.name)
+        }
+
+        if false == subject.held("spent") || true == subject.held("unspent") {
+            t.Fatalf("%s: expected the spent key kept and the unspent one evicted, got spent=%t unspent=%t", subject.name, subject.held("spent"), subject.held("unspent"))
+        }
+
+        if true == allowedBy(subject.limiter, "spent") {
+            t.Fatalf("%s: expected the kept key still spent", subject.name)
+        }
+    }
+}
+
+func TestLimiters_AFloodOfMintedKeysDoesNotHandASpentKeyAFreshBudget(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(10, 15*time.Minute, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(4), FullTable: LimiterFullTableKeepSpent}) {
+        for range 10 {
+            allowedBy(subject.limiter, "target")
+        }
+
+        for index := range 1_000 {
+            allowedBy(subject.limiter, fmt.Sprintf("minted-%d", index))
+        }
+
+        if true == allowedBy(subject.limiter, "target") {
+            t.Fatalf("%s: expected the target's spent budget to survive the flood of minted keys", subject.name)
+        }
+    }
+}
+
+func TestLimiters_ATableFullOfSpentKeysRefusesANewKeyUntilOneLapses(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(1, time.Minute, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2), FullTable: LimiterFullTableKeepSpent}) {
+        allowedBy(subject.limiter, "a")
+        frozenClock.Advance(10 * time.Second)
+        allowedBy(subject.limiter, "b")
+
+        decision, allowErr := subject.limiter.Allow(rateLimitTestRuntime(), "c", httpcontract.AllowOptions{})
+        if nil != allowErr || true == decision.Allowed || 50*time.Second != decision.RetryAfter {
+            t.Fatalf("%s: expected the newcomer refused until a lapses in 50s, got %+v %v", subject.name, decision, allowErr)
+        }
+
+        if false == subject.held("a") || false == subject.held("b") || true == subject.held("c") {
+            t.Fatalf("%s: expected both spent keys kept and the newcomer not held", subject.name)
+        }
+
+        frozenClock.Advance(50 * time.Second)
+        if false == allowedBy(subject.limiter, "c") {
+            t.Fatalf("%s: expected the newcomer admitted once a lapsed", subject.name)
+        }
+
+        if true == subject.held("a") || false == subject.held("b") {
+            t.Fatalf("%s: expected the lapsed key given up and the spent one kept, got a=%t b=%t", subject.name, subject.held("a"), subject.held("b"))
+        }
+    }
+}
+
+func TestLimiters_TheDefaultFullTablePolicyEvictsTheOldestKeyWhateverItsBudget(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(1, time.Minute, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2)}) {
+        allowedBy(subject.limiter, "a")
+        allowedBy(subject.limiter, "b")
+
+        if false == allowedBy(subject.limiter, "c") {
+            t.Fatalf("%s: expected the newcomer admitted at a full table of spent keys", subject.name)
+        }
+
+        if true == subject.held("a") || false == subject.held("b") || false == subject.held("c") {
+            t.Fatalf("%s: expected the oldest spent key evicted, got a=%t b=%t c=%t", subject.name, subject.held("a"), subject.held("b"), subject.held("c"))
+        }
+
+        if false == allowedBy(subject.limiter, "a") {
+            t.Fatalf("%s: expected the evicted key back with a full budget", subject.name)
+        }
+    }
+}
+
+func TestLimiters_ARefundLeavesTheUnitAConcurrentCallSpent(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{Clock: frozenClock}) {
+        allowedBy(subject.limiter, "key")
+        frozenClock.Advance(time.Second)
+        allowedBy(subject.limiter, "key")
+
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 1); nil != refundErr {
+            t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
+        }
+
+        decision, _ := subject.limiter.Allow(rateLimitTestRuntime(), "key", httpcontract.AllowOptions{})
+        if false == decision.Allowed || 1 != decision.Remaining {
+            t.Fatalf("%s: expected the concurrent unit still counted beside the new one, got %+v", subject.name, decision)
+        }
+
+        if true == allowedBy(subject.limiter, "key") && true == allowedBy(subject.limiter, "key") {
+            t.Fatalf("%s: expected the budget of three spent by three counted units", subject.name)
+        }
+    }
+}
+
+func TestLimiters_ARefundOfAnAbsentKeyLeavesTheTableAsItIs(t *testing.T) {
+    for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{}) {
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "absent", 1); nil != refundErr {
+            t.Fatalf("%s: expected the refund of an absent key answered, got %v", subject.name, refundErr)
+        }
+
+        if true == subject.held("absent") || 0 != subject.size() {
+            t.Fatalf("%s: expected no key created by a refund", subject.name)
+        }
+    }
+}
+
+func TestLimiters_ARefundNeverGoesBelowZero(t *testing.T) {
+    for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{}) {
+        allowedBy(subject.limiter, "key")
+
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 100); nil != refundErr {
+            t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
+        }
+
+        for index := range 3 {
+            if false == allowedBy(subject.limiter, "key") {
+                t.Fatalf("%s: expected call %d of the full budget admitted", subject.name, index)
+            }
+        }
+
+        if true == allowedBy(subject.limiter, "key") {
+            t.Fatalf("%s: expected an over-large refund to give back no more than the budget", subject.name)
+        }
+    }
+}
+
+func TestLimiters_ARefundNeverReachesIntoAnotherWindow(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(2, time.Minute, LimiterConfig{Clock: frozenClock}) {
+        allowedBy(subject.limiter, "key")
+        allowedBy(subject.limiter, "key")
+        frozenClock.Advance(time.Minute)
+
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 2); nil != refundErr {
+            t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
+        }
+
+        allowedBy(subject.limiter, "key")
+        allowedBy(subject.limiter, "key")
+        if true == allowedBy(subject.limiter, "key") {
+            t.Fatalf("%s: expected the lapsed window's refund to leave the new window's budget of two", subject.name)
+        }
+    }
+}
+
+func TestLimiters_RefuseARefundBelowOneUnit(t *testing.T) {
+    for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{}) {
+        allowedBy(subject.limiter, "key")
+
+        refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 0)
+        if false == errors.Is(refundErr, httpcontract.ErrRefundUnitsBelowOne) {
+            t.Fatalf("%s: expected a refund of zero units refused, got %v", subject.name, refundErr)
+        }
+
+        if nil == subject.limiter.Refund(nil, "key", 1) {
+            t.Fatalf("%s: expected a nil runtime refused", subject.name)
+        }
+    }
+}
+
+func TestLimiters_RefuseAFullTablePolicyTheyDoNotKnow(t *testing.T) {
+    for name, build := range map[string]func(config LimiterConfig){
+        "fixed":   func(config LimiterConfig) { NewFixedWindowLimiter("test", 10, time.Minute, config) },
+        "sliding": func(config LimiterConfig) { NewSlidingWindowLimiter("test", 10, time.Minute, config) },
+    } {
+        t.Run(name, func(t *testing.T) {
+            assertPanicsNamingField(t, func() { build(LimiterConfig{FullTable: "evictNewest"}) }, "the limiter full table policy is not known", "LimiterConfig.FullTable")
+        })
+    }
+}
+
 func TestLimiters_RefuseAMaxKeysTheRuleRefuses(t *testing.T) {
     for name, build := range map[string]func(config LimiterConfig){
         "fixed":   func(config LimiterConfig) { NewFixedWindowLimiter("test", 10, time.Minute, config) },
@@ -1238,6 +1431,10 @@ func TestRateLimitMiddleware_ACancelledLimiterCallIsRecordedAtWarning(t *testing
     if 1 != capture.warningCalls || 0 != capture.errorCalls {
         t.Fatalf("expected one warning and no error for the cancelled call, got %d warnings %d errors", capture.warningCalls, capture.errorCalls)
     }
+
+    if _, hasKey := capture.lastContext["key"]; true == hasKey || nil == capture.lastContext["keyDigest"] || nil == capture.lastContext["keyBytes"] {
+        t.Fatalf("expected the limiter key recorded as a digest and a length, never raw, got %v", capture.lastContext)
+    }
 }
 
 type cancellingRuntimeLimiter struct{}
@@ -1250,14 +1447,20 @@ func (instance *cancellingRuntimeLimiter) Reset(runtimeInstance containercontrac
     return nil
 }
 
+func (instance *cancellingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+    return nil
+}
+
 type rateLimitCaptureLogger struct {
     loggingcontract.Logger
     warningCalls int
     errorCalls   int
+    lastContext  loggingcontract.Context
 }
 
 func (instance *rateLimitCaptureLogger) Warning(message string, context loggingcontract.Context) {
     instance.warningCalls++
+    instance.lastContext = context
 }
 
 func (instance *rateLimitCaptureLogger) Error(message string, context loggingcontract.Context) {
@@ -1269,6 +1472,10 @@ type alreadyReportingRuntimeLimiter struct {
 }
 
 func (instance *alreadyReportingRuntimeLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
+    return nil
+}
+
+func (instance *alreadyReportingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
     return nil
 }
 
@@ -1340,7 +1547,6 @@ func TestSlidingWindowLimiter_AClockMovedBackwardsNeverReplenishesTheBudget(t *t
         t.Fatal("expected the second request to be admitted; the budget is two")
     }
 
-    /* the mark at +20s is still inside the twelve second window that opens at +18s, so the budget is spent */
     frozenClock.TravelTo(startedAt.Add(30 * time.Second))
     if true == allowedBy(limiter, "key1") {
         t.Fatal("expected the refusal: the live mark must not be cut away by a search over unordered marks")
@@ -1495,6 +1701,10 @@ func (instance *cyclicRuntimeLimiter) Allow(runtimeInstance containercontract.Ru
 }
 
 func (instance *cyclicRuntimeLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
+    return nil
+}
+
+func (instance *cyclicRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
     return nil
 }
 

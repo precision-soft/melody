@@ -174,6 +174,11 @@
 
         const socketPath = '{{websocket_path}}';
 
+        const reconnectDelayFirst = 1500;
+        const reconnectDelayCeiling = 60000;
+        const reconnectAttemptLimit = 8;
+        let reconnectAttempts = 0;
+
         const connectCatalogNotifications = () => {
             if ('' === socketPath) {
                 return;
@@ -183,6 +188,7 @@
             const socket = new WebSocket(scheme + '://' + location.host + socketPath + '?topic=user-directory');
 
             socket.onopen = () => {
+                reconnectAttempts = 0;
                 bell.prop('disabled', false).attr('title', 'watching for changes');
             };
 
@@ -203,9 +209,17 @@
                 bell.attr('title', notification.subjectId + ' was ' + notification.action);
             };
 
+            /* a closed socket reconnects with a doubling delay up to a ceiling, and stops once it is refused that many times in a row: a signed-out session or a stopped server is not asked forty times a minute */
             socket.onclose = () => {
+                reconnectAttempts = reconnectAttempts + 1;
+                if (reconnectAttempts > reconnectAttemptLimit) {
+                    bell.prop('disabled', true).attr('title', 'not watching; reload the page to watch again');
+
+                    return;
+                }
+
                 bell.prop('disabled', true).attr('title', 'not watching');
-                window.setTimeout(connectCatalogNotifications, 1500);
+                window.setTimeout(connectCatalogNotifications, Math.min(reconnectDelayCeiling, reconnectDelayFirst * 2 ** (reconnectAttempts - 1)));
             };
         };
 

@@ -37,7 +37,7 @@ func NewCategoryRepository(storage *persistence.CatalogStorage, catalogSchema *p
         return newInMemoryCategoryRepository(storage.SeedsNomenclature()), nil
     }
 
-    return newBunCategoryRepository(storage.Database()), nil
+    return newBunCategoryRepository(storage), nil
 }
 
 func validateCategory(category *entity.Category) error {

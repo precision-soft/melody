@@ -24,13 +24,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** — `storage.go`: `Storage.Stat(runtimeInstance, key, storagecontract.StatOptions)` and `Delete(runtimeInstance, key, storagecontract.DeleteOptions)` follow the core contract, the empty per-call structs.
 - **Breaking** — `service_resolver.go`: the exported `RegisterStorageService` and `ServiceRegistrar` are removed; `NewModule(ModuleConfig{Client, Bucket, Storage})` registers the storage, the module being the door.
 - **Breaking** — `storage.go`: every door of `Storage` refuses a nil runtime, and one carrying no context, first, answering `the runtime is nil or carries no context` before any request is sent, where a nil runtime reached a dereference; see the framework's `UPGRADE.md`.
-
 - **Breaking** with the framework: the fourth major's runtime is read from `v4/container/contract` and built through `v4/container/runtime`, a runtime resolving through its scope only; `runtime.New` and `Runtime.Container()` are gone. See the framework's `UPGRADE.md`.
 - `module.go`: **Behavioural change**: `RegisterServices` refuses a `Bucket` or a `Storage` with no client, naming the field, where it registered nothing.
 - **Breaking** — `provider.go`: the endpoint is `NewClient(endpoint, config)`'s argument, an empty one refused naming `argument: endpoint`, where it was `Config.Endpoint`, which is removed and no longer printed by `Config`'s rendering.
 - **Breaking** — `provider.go`: `Config.Secure` is replaced by `Config.Insecure`, so a configuration that names neither dials https where it dialed plaintext http; the refusals of an empty endpoint or credential name the field.
 - **Breaking** — `provider.go`: `EnsureBucket(runtimeInstance, client, bucket, config)` takes the runtime in place of a context, its three calls bounded by the runtime's context, a nil runtime refused.
-- **Breaking** — `provider.go`, `storage.go`, `service_resolver.go`: `EnsureBucket` takes an `EnsureBucketOptions` after the bucket where it took the region, `NewStorage` a `StorageConfig` after the bucket, refused naming the field, refused naming the field.
+- **Breaking** — `provider.go`, `storage.go`, `service_resolver.go`: `EnsureBucket` takes an `EnsureBucketOptions` after the bucket where it took the region, `NewStorage` a `StorageConfig` after the bucket, refused naming the field.
 - **Breaking** — `storage.go`: `Storage.Exists` is removed with the contract's door; `storage.Exists(storage.For(runtime, store), key)` answers it from `Stat`.
 - **Breaking** — `storage.go`: `Storage.Get(runtime, key, storagecontract.GetOptions)` answers a `storagecontract.Object`, its `Info` read from the `HEAD` the get already sends, and `Storage.PresignedUrl(runtime, key, storagecontract.PresignOptions)` takes the expiry as a `bound.Duration`, 15 minutes when left out where `0` was refused by minio, and a value outside 1s to 7 days is refused naming `PresignOptions.Expiry`. See the framework's `UPGRADE.md`.
 - **Breaking** — `module.go`, `plaintext_endpoint.go`, `provider.go`: the module is named `aws.s3`, its boot warning `aws.s3.plaintextEndpoint`, and a `Config` prints as `aws.s3.Config{…}`, after the module's path, where they said `awss3`, so a journal filter on `awss3.plaintextEndpoint` matches nothing and `MELODY_BOOT_WARNINGS_IGNORED` naming it is refused at boot as an unknown code. The Go package stays `awss3`.
@@ -42,8 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `storage.go`: `Put` of a body of unknown size, a negative `size`, names a part size of 16 MiB, where the part size was left to the client, which sizes it for the largest object s3 holds and allocated a buffer of about 528 MiB for every such put; an object put this way is bounded at ten thousand parts, 156.25 GiB (160,000 MiB).
 - `plaintext_endpoint.go`: the plaintext endpoint warning names `Config.Insecure`, where it told the reader to set `Secure`, a field the fourth major no longer has.
 - `plaintext_endpoint.go`: the plaintext endpoint warning is written once per endpoint host per process, where each storage over the same client wrote its own, so an application registering the module and building a storage of its own over one client wrote it twice.
-- storage: an upload body's read error whose `Unwrap` chain reaches itself no longer holds the goroutine that checks the body's end.
-- `provider.go`: `EnsureBucket` refuses a nil client and an empty bucket naming the argument, where it panicked inside the client or asked the store about an unnamed bucket; `module_bucket_check_test.go` is folded into `module_test.go`.
+- `storage.go`: an upload body's read error whose `Unwrap` chain reaches itself no longer holds the goroutine that checks the body's end.
+- `provider.go`: `EnsureBucket` refuses a nil client and an empty bucket naming the argument, where it panicked inside the client or asked the store about an unnamed bucket.
 
 ### Security
 

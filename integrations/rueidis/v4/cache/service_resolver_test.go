@@ -8,6 +8,7 @@ import (
     "time"
 
     melodybound "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/redis/rueidis"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
@@ -47,6 +48,10 @@ func (instance *teardownSpyClient) Close() {
 
 type containerRegistrar struct {
     target containercontract.Container
+}
+
+func (instance *containerRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

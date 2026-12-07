@@ -545,7 +545,6 @@ func TestMarkParameterSecretOptional_MarksWhatExistsRetriesBeforeTheResolveAndRe
 
 const unmatchedSecretMarkBootChildVariable = "MELODY_TEST_UNMATCHED_SECRET_MARK_BOOT_CHILD"
 
-/* Boot exits the process at the refusal, so it runs in a child of the test binary */
 func TestBoot_RefusesAnUnmatchedSecretMark(t *testing.T) {
     if "" != os.Getenv(unmatchedSecretMarkBootChildVariable) {
         applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
@@ -823,10 +822,10 @@ func TestRefuseBootWithDefaultedEnvironment_AdmitsAnExplicitDevInEveryMode(t *te
 }
 
 func TestRefuseBootWithDefaultedEnvironment_AdmitsANameSetByTheDevelopmentFile(t *testing.T) {
-    source := config.NewEnvironmentSource(config.EnvironmentSourceConfig{FileSystem: fstest.MapFS{
+    source := config.NewEnvironmentSource(fstest.MapFS{
         ".env":     &fstest.MapFile{Data: []byte("APP_NAME=shop\n")},
         ".env.dev": &fstest.MapFile{Data: []byte("MELODY_ENV=dev\n")},
-    }})
+    }, config.EnvironmentSourceConfig{})
 
     environment, environmentErr := config.NewEnvironment(context.Background(), source)
     if nil != environmentErr {
@@ -845,7 +844,6 @@ func TestRefuseBootWithDefaultedEnvironment_AdmitsANameSetByTheDevelopmentFile(t
 
 const bootEnvironmentProbeMarker = "MELODY_TEST_BOOT_ENVIRONMENT_PROBE"
 
-/* Boot exits the process on a refusal, so each probe boots in a child of the test binary */
 func TestBoot_RefusesTheDefaultedEnvironmentNameAfterTheZeroKeyRefusal(t *testing.T) {
     if probe := os.Getenv(bootEnvironmentProbeMarker); "" != probe {
         values := map[string]string{}
@@ -1248,12 +1246,11 @@ const bootHttpRefusalProbeMarker = "MELODY_TEST_BOOT_HTTP_REFUSAL_PROBE"
 
 func bootHttpRefusalChildValues() map[string]map[string]string {
     return map[string]map[string]string{
-        "sessionPair":  {config.HttpSessionTtlKey: "unlimited", config.HttpSessionMaxSessionsKey: "unlimited"},
-        "retiredCliKey": {"MELODY_CLI_BOOT_WARNINGS_DISABLED": "true"},
+        "sessionPair": {config.HttpSessionTtlKey: "unlimited", config.HttpSessionMaxSessionsKey: "unlimited"},
     }
 }
 
-func TestBoot_RefusesAnHttpBootOverAnUnboundedSessionPairOrARetiredCliBootWarningKey(t *testing.T) {
+func TestBoot_RefusesAnHttpBootOverAnUnboundedSessionPair(t *testing.T) {
     if probe := os.Getenv(bootHttpRefusalProbeMarker); "" != probe {
         values := map[string]string{config.EnvironmentNameKey: config.EnvironmentDevelopment, config.HttpAddressKey: freeLoopbackAddress(t)}
         for key, value := range bootHttpRefusalChildValues()[probe] {
@@ -1286,10 +1283,9 @@ func TestBoot_RefusesAnHttpBootOverAnUnboundedSessionPairOrARetiredCliBootWarnin
     }
 
     for probe, expected := range map[string]string{
-        "sessionPair":  "an unbounded session ttl and an unbounded session count",
-        "retiredCliKey": "the environment key MELODY_CLI_BOOT_WARNINGS_DISABLED is retired: rename it to MELODY_BOOT_WARNINGS_IGNORED",
+        "sessionPair": "an unbounded session ttl and an unbounded session count",
     } {
-        child := exec.Command(os.Args[0], "-test.run=^TestBoot_RefusesAnHttpBootOverAnUnboundedSessionPairOrARetiredCliBootWarningKey$")
+        child := exec.Command(os.Args[0], "-test.run=^TestBoot_RefusesAnHttpBootOverAnUnboundedSessionPair$")
         child.Env = append(os.Environ(), bootHttpRefusalProbeMarker+"="+probe)
 
         output, runErr := child.CombinedOutput()
@@ -1336,7 +1332,6 @@ func TestResolveCliExitError_AnswersNothingForAChainWithoutOne(t *testing.T) {
     }
 }
 
-/* errors.As matches *ExitError on a typed-nil link and reports success */
 func TestResolveCliExitError_AnswersNothingForATypedNilLink(t *testing.T) {
     var typedNilExitError *exception.ExitError
     var cause error = typedNilExitError
@@ -1346,7 +1341,6 @@ func TestResolveCliExitError_AnswersNothingForATypedNilLink(t *testing.T) {
     }
 }
 
-/* resolveExitLogger is evaluated as an argument, before the exit handler's own per-step shield begins */
 func TestResolveExitLogger_AnswersTheEmergencyLoggerForATypedNilKernel(t *testing.T) {
     applicationInstance := &Application{
         kernel:       (*testKernel)(nil),
@@ -1361,7 +1355,6 @@ func TestResolveExitLogger_AnswersTheEmergencyLoggerForATypedNilKernel(t *testin
 func TestResolveExitLogger_FallsBackToTheConfiguredDestinationWhenTheContainerCannotAnswer(t *testing.T) {
     applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
 
-    /* deliberately unbooted: the logger service does not exist yet, which is the window every boot failure dies in */
     logger := applicationInstance.resolveExitLogger()
 
     if logging.EmergencyLogger() == logger {
@@ -2174,5 +2167,45 @@ func TestBuildForInspection_AFactoryResolvingUnderTheBootRuntimeAfterBootReadsEr
 
     if false == errors.Is(probe.factoryErr, containercontract.ErrBootFinished) || false == errors.Is(probe.factoryErr, container.ErrScopeClosed) {
         t.Fatalf("expected the factory's resolution to name ErrBootFinished and ErrScopeClosed, got %v", probe.factoryErr)
+    }
+}
+
+type publicMarkingParameterModule struct {
+    fakeModule
+}
+
+func (instance *publicMarkingParameterModule) RegisterParameters(registrar applicationcontract.ParameterRegistrar) {
+    registrar.RegisterParameter("app.module.access_key", "AKIAEXAMPLE")
+    registrar.MarkParameterPublic("app.module.access_key")
+    registrar.MarkParameterPublicOptional("app.module.absent_token")
+}
+
+func TestParameterRegistrar_AModuleMarksAParameterPublicThroughItsRegistrar(t *testing.T) {
+    applicationInstance := bootServingTestApplication(t, config.EnvironmentProduction, ApplicationConfig{}, func(applicationInstance *Application) {
+        applicationInstance.RegisterModule(&publicMarkingParameterModule{fakeModule: fakeModule{name: "public.marking"}})
+    })
+
+    if true == applicationInstance.Configuration().MustGet("app.module.access_key").IsSecret() {
+        t.Fatalf("expected the module's public mark to withdraw the mark of the pattern")
+    }
+}
+
+func TestApplication_TheScopedServiceRegistrarAnswersTheConfiguredEnvironment(t *testing.T) {
+    for _, environmentName := range []string{config.EnvironmentDevelopment, config.EnvironmentProduction} {
+        var registrar applicationcontract.ScopedServiceRegistrar = newEnvironmentKeyBootApplication(t, map[string]string{config.EnvironmentNameKey: environmentName})
+
+        if environmentName != registrar.Environment() {
+            t.Fatalf("expected the scoped registrar to answer %q, got %q", environmentName, registrar.Environment())
+        }
+    }
+}
+
+func TestApplication_TheServiceRegistrarAnswersTheConfiguredEnvironment(t *testing.T) {
+    for _, environmentName := range []string{config.EnvironmentDevelopment, config.EnvironmentProduction} {
+        var registrar applicationcontract.ServiceRegistrar = newEnvironmentKeyBootApplication(t, map[string]string{config.EnvironmentNameKey: environmentName})
+
+        if environmentName != registrar.Environment() {
+            t.Fatalf("expected the registrar to answer %q, got %q", environmentName, registrar.Environment())
+        }
     }
 }

@@ -40,7 +40,7 @@ func (instance *Application) RegisterHttpRoute(
         exception.Panic(exception.NewError("may not register http routes after boot", nil, nil))
     }
 
-    /* the queue drains before the module phases, so a registrar queued from inside a module boot hook would never run; the door refuses during the boot window, and a module registers its routes through RegisterHttpRoutes */
+    /* the queue drains before the module phases, so a registrar queued from a boot hook would never run */
     if true == instance.booting {
         exception.Panic(
             exception.NewError(
@@ -176,7 +176,7 @@ func (instance *Application) servedHttpKernel() *http.Kernel {
     return instance.httpKernel
 }
 
-/* HttpHandler boots the application and answers the handler it serves under a server of the caller's, the one Run serves with: the pipeline, the decorators and the http kernel's configuration, with the configuration and the openapi registry marked serving and the boot warnings written. A .env Run refuses is refused here too. The handler, or the refusal, is built once and answered on every call. It is refused in cli mode and once Run started, and Run is refused once the handler is out; a refused build or a panicking decorator hands nothing out and leaves the application unclaimed. The server's owner calls BeginHttpShutdown as its server begins shutting down and CloseWithContext once it stopped. */
+/* HttpHandler boots the application and answers the handler it serves under a server of the caller's, the one Run serves with: the pipeline, the decorators and the http kernel's configuration, with the configuration and the openapi registry marked serving and the boot warnings written. A .env Run refuses is refused here too, and a refused boot is returned as the error, the application closed, where Boot exits the process. The handler, or the refusal, is built once and answered on every call. It is refused in cli mode and once Run started, and Run is refused once the handler is out; a refused build or a panicking decorator hands nothing out and leaves the application unclaimed. The server's owner calls BeginHttpShutdown as its server begins shutting down and CloseWithContext once it stopped. */
 func (instance *Application) HttpHandler() (nethttp.Handler, error) {
     instance.httpHandlerMutex.Lock()
     defer instance.httpHandlerMutex.Unlock()
@@ -205,7 +205,12 @@ func (instance *Application) HttpHandler() (nethttp.Handler, error) {
         }
     }()
 
-    _ = instance.Boot()
+    if bootErr := instance.bootAnsweringRefusal(); nil != bootErr {
+        instance.httpHandlerBuilt = true
+        instance.httpHandlerErr = bootErr
+
+        return nil, bootErr
+    }
 
     markConfigurationServing(instance.configuration)
     markOpenApiRegistryServing(instance.ctx, instance.kernel.ServiceContainer())
@@ -235,6 +240,79 @@ func (instance *Application) HttpHandler() (nethttp.Handler, error) {
     handedOut = true
 
     return instance.httpHandler, nil
+}
+
+/* bootAnsweringRefusal boots as Boot does, but a refused boot is answered as an error, where Boot exits the process: the exit record and the boot warnings are written and the application is closed within its teardown budget, and the host that asked for the handler decides what follows */
+func (instance *Application) bootAnsweringRefusal() (bootErr error) {
+    if true == instance.booted {
+        return nil
+    }
+
+    instance.bootRefusalAnswered = true
+
+    defer func() {
+        instance.bootRefusalAnswered = false
+
+        recoveredValue := recover()
+        if nil == recoveredValue {
+            return
+        }
+
+        bootErr = instance.answerRefusedBoot(recoveredValue)
+    }()
+
+    _ = instance.Boot()
+
+    return nil
+}
+
+func (instance *Application) answerRefusedBoot(recoveredValue any) error {
+    var refusal *exception.Error
+
+    if exitError, isExitError := internal.RecoveredExitError(recoveredValue); true == isExitError && nil != exitError.ErrorValue() {
+        refusal = exitError.ErrorValue()
+    } else if recoveredErr, isError := recoveredValue.(error); true == isError && false == exception.IsNil(recoveredErr) {
+        refusal = exception.FromError(recoveredErr)
+    } else {
+        refusal = exception.NewError(
+            "the boot panicked",
+            exceptioncontract.Context{"recoveredValue": internal.DescribeRecoveredValue(recoveredValue)},
+            nil,
+        )
+    }
+
+    instance.bootRefusal = refusal
+
+    exitLogger := instance.resolveExitLogger()
+    instance.writeBootWarningsBeforeExit(exitLogger)
+
+    if false == refusal.AlreadyLogged() {
+        func() {
+            defer func() {
+                _ = recover()
+            }()
+
+            logging.LogError(exitLogger, refusal)
+            refusal.MarkAsLogged()
+        }()
+    }
+
+    closeContext := context.Background()
+    if teardownBudget, bounded := instance.teardownBudget().Value(); true == bounded {
+        var cancel context.CancelFunc
+        closeContext, cancel = context.WithTimeout(closeContext, teardownBudget)
+        defer cancel()
+    }
+
+    func() {
+        defer func() {
+            _ = recover()
+        }()
+
+        instance.closeBeforeExit(closeContext)
+    }()
+
+    return refusal
 }
 
 /* BeginHttpShutdown starts the OnHttpShutdown hooks of a handed-out handler, each handed shutdownContext, once, and returns without waiting for them: the server's owner calls it just before its server's Shutdown, which neither cancels an in-flight request nor drains a hijacked connection. An application that runs its own server, or handed nothing out, starts nothing. */
@@ -352,7 +430,7 @@ func (instance *Application) runHttp(
 
     instance.writeBootWarnings(logger)
 
-    /* net/http starts these on their own goroutines the moment Shutdown is called; each is wrapped to recover a panic through the framework logger and to be counted into shutdownHooksDone, which awaitHttpServerEnd joins */
+    /* net/http runs these on their own goroutines at Shutdown, so each recovers and is counted */
     shutdownHooks := &httpShutdownHookSet{}
     for _, hook := range instance.httpShutdownHooks {
         httpServer.RegisterOnShutdown(
@@ -663,25 +741,68 @@ func (instance *Application) checkDefaultSessionStorageBound() {
     }
 
     if true == httpConfiguration.SessionMaxSessions().Unlimited {
-        exception.Panic(
-            exception.NewError(
-                "the default in-memory session storage is paired with an unbounded session ttl and an unbounded session count, so every request that arrives without a session cookie and reads the session can leave an entry nothing removes until this process exits; bound `"+config.HttpSessionTtlKey+"` or `"+config.HttpSessionMaxSessionsKey+"`, or register `"+session.ServiceSessionStorage+"` with a shared storage an operator can expire",
-                exceptioncontract.Context{
-                    "environmentKeys": []string{config.HttpSessionTtlKey, config.HttpSessionMaxSessionsKey},
-                },
-                nil,
-            ),
-        )
+        exception.Panic(instance.defaultSessionStorageUnboundedRefusal())
     }
 
-    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+    instance.bootWarnings = append(instance.bootWarnings, instance.defaultSessionStorageUnboundedTtlWarning())
+}
+
+func (instance *Application) defaultSessionStorageUnboundedRefusal() *exception.Error {
+    return exception.NewError(
+        "the default in-memory session storage is paired with an unbounded session ttl and an unbounded session count, so every request that arrives without a session cookie and reads the session can leave an entry nothing removes until this process exits; bound `"+config.HttpSessionTtlKey+"` or `"+config.HttpSessionMaxSessionsKey+"`, or register `"+session.ServiceSessionStorage+"` with a shared storage an operator can expire",
+        exceptioncontract.Context{
+            "environmentKeys": []string{config.HttpSessionTtlKey, config.HttpSessionMaxSessionsKey},
+        },
+        nil,
+    )
+}
+
+func (instance *Application) defaultSessionStorageUnboundedTtlWarning() internal.BootWarning {
+    return internal.BootWarning{
         Name:    internal.BootWarningNameSessionUnboundedTtlOnBoundedDefaultStorage,
         Message: "the default in-memory session storage is paired with an unbounded session ttl, so every request that arrives without a session cookie and reads the session can leave an entry no expiry removes, and once the storage holds `" + config.HttpSessionMaxSessionsKey + "` entries a new session is refused; set `" + config.HttpSessionTtlKey + "` to the lifetime this deployment wants, or register `" + session.ServiceSessionStorage + "` with a shared storage an operator can expire",
         Context: loggingcontract.Context{
             "configurationKey": config.HttpSessionTtlKey,
-            "maxSessions":      httpConfiguration.SessionMaxSessions().Value,
+            "maxSessions":      instance.configuration.Http().SessionMaxSessions().Value,
         },
-    })
+    }
+}
+
+func defaultInMemorySessionStorageWarning() internal.BootWarning {
+    return internal.BootWarning{
+        Name:    internal.BootWarningNameSessionInMemoryStorage,
+        Message: "sessions are kept by the default in-memory storage of this process: a second replica does not see them and a restart ends them; register `" + session.ServiceSessionStorage + "` with a shared storage",
+        Context: loggingcontract.Context{"serviceName": session.ServiceSessionStorage},
+    }
+}
+
+func defaultInMemoryCacheBackendWarning() internal.BootWarning {
+    return internal.BootWarning{
+        Name:    internal.BootWarningNameCacheInMemoryBackend,
+        Message: "the cache is the default in-memory backend of this process: each replica caches apart and a restart empties it; register `" + cache.ServiceCacheBackend + "` with a shared backend, the rueidis cache module's for one",
+        Context: loggingcontract.Context{"serviceName": cache.ServiceCacheBackend},
+    }
+}
+
+/* writeDefaultBuiltForApplicationReader writes, when a default in-memory provider is built for a reader the application registered, the warnings the boot could not decide, since only the build tells that the application's reader reads the default; a code BootWarningsIgnored names stays silent */
+func (instance *Application) writeDefaultBuiltForApplicationReader(resolver containercontract.Resolver, warnings []internal.BootWarning) {
+    if config.ModeHttp != instance.runtimeFlags.Mode() || 0 == len(warnings) {
+        return
+    }
+
+    logger, loggerErr := logging.LoggerFromResolver(resolver.Runtime().Context(), resolver)
+    if nil != loggerErr || true == exception.IsNil(logger) {
+        return
+    }
+
+    ignored := instance.configuration.Kernel().BootWarningsIgnored()
+    for _, warning := range warnings {
+        if true == slices.Contains(ignored, warning.Name) {
+            continue
+        }
+
+        internal.WriteBootWarning(logger, warning)
+    }
 }
 
 /* the fallbacks hold their state in this process, so a second replica or a restart loses what one request stored; a command shares no state across replicas, so only the http process writes them */
@@ -691,18 +812,10 @@ func (instance *Application) collectDefaultInMemoryBackendWarnings() {
     }
 
     if true == instance.defaultInMemorySessionStorage {
-        instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
-            Name:    internal.BootWarningNameSessionInMemoryStorage,
-            Message: "sessions are kept by the default in-memory storage of this process: a second replica does not see them and a restart ends them; register `" + session.ServiceSessionStorage + "` with a shared storage",
-            Context: loggingcontract.Context{"serviceName": session.ServiceSessionStorage},
-        })
+        instance.bootWarnings = append(instance.bootWarnings, defaultInMemorySessionStorageWarning())
     }
 
     if true == instance.defaultInMemoryCacheBackend {
-        instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
-            Name:    internal.BootWarningNameCacheInMemoryBackend,
-            Message: "the cache is the default in-memory backend of this process: each replica caches apart and a restart empties it; register `" + cache.ServiceCacheBackend + "` with a shared backend, the rueidis cache module's for one",
-            Context: loggingcontract.Context{"serviceName": cache.ServiceCacheBackend},
-        })
+        instance.bootWarnings = append(instance.bootWarnings, defaultInMemoryCacheBackendWarning())
     }
 }

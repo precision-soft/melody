@@ -193,7 +193,7 @@ func TestRegisterHubShutdown_ClosesNothingBeforeTheProviderBuiltTheHub(t *testin
 }
 
 func TestOtlpModuleConfig_ReportsTheStampedApplicationVersion(t *testing.T) {
-    moduleConfig := (&Module{applicationVersion: "9.9.9"}).otlpModuleConfig("otel-collector:4317")
+    moduleConfig := (&Module{applicationVersion: "9.9.9"}).otlpModuleConfig("otel-collector:4317", true)
 
     if "9.9.9" != moduleConfig.Config.ServiceVersion || "melody.example" != moduleConfig.Config.ServiceName {
         t.Fatalf("expected the stamped version under the example's service name, got %+v", moduleConfig.Config)
@@ -201,9 +201,19 @@ func TestOtlpModuleConfig_ReportsTheStampedApplicationVersion(t *testing.T) {
 }
 
 func TestOtlpModuleConfig_CarriesTheEndpointAndGrpc(t *testing.T) {
-    moduleConfig := (&Module{applicationVersion: "9.9.9"}).otlpModuleConfig("otel-collector:4317")
+    moduleConfig := (&Module{applicationVersion: "9.9.9"}).otlpModuleConfig("otel-collector:4317", true)
 
     if "otel-collector:4317" != moduleConfig.Endpoint || melodyotlp.ProtocolGrpc != moduleConfig.Config.Protocol || false == moduleConfig.Config.Insecure {
         t.Fatalf("expected the endpoint over plaintext grpc, got %+v", moduleConfig.Config)
+    }
+}
+
+func TestOtlpModuleConfig_DialsTlsUnlessTheInsecureSwitchIsOn(t *testing.T) {
+    if moduleConfig := (&Module{applicationVersion: "9.9.9"}).otlpModuleConfig("collector.example.test:4317", false); true == moduleConfig.Config.Insecure {
+        t.Fatalf("expected the exporter to dial tls with the switch off, got %+v", moduleConfig.Config)
+    }
+
+    if false == moduleWithEnvironment(t, map[string]string{environmentKeyOtelExporterInsecure: "true"}).booleanSwitch(environmentKeyOtelExporterInsecure, parameterOtelExporterInsecure) {
+        t.Fatal("expected OTEL_EXPORTER_OTLP_INSECURE=true to turn the switch on")
     }
 }

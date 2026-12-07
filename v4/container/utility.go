@@ -14,7 +14,7 @@ func canonicalServiceType(targetType reflect.Type) reflect.Type {
         return targetType
     }
 
-    if reflect.Ptr != targetType.Kind() {
+    if reflect.Pointer != targetType.Kind() {
         return reflect.PointerTo(targetType)
     }
 
@@ -37,29 +37,29 @@ func typeIdentityPath(targetType reflect.Type) string {
     }
 
     switch targetType.Kind() {
-    case reflect.Ptr, reflect.Slice, reflect.Array, reflect.Chan:
+    case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
         return typeIdentityPath(targetType.Elem())
     case reflect.Map:
         return typeIdentityPath(targetType.Key()) + "|" + typeIdentityPath(targetType.Elem())
     case reflect.Func:
         parts := make([]string, 0, targetType.NumIn()+targetType.NumOut())
-        for index := 0; index < targetType.NumIn(); index++ {
+        for index := 0; index < targetType.NumIn(); index = index + 1 {
             parts = append(parts, typeIdentityPath(targetType.In(index)))
         }
-        for index := 0; index < targetType.NumOut(); index++ {
+        for index := 0; index < targetType.NumOut(); index = index + 1 {
             parts = append(parts, typeIdentityPath(targetType.Out(index)))
         }
         return strings.Join(parts, "|")
     case reflect.Struct:
         parts := make([]string, 0, targetType.NumField())
-        for index := 0; index < targetType.NumField(); index++ {
+        for index := 0; index < targetType.NumField(); index = index + 1 {
             field := targetType.Field(index)
             parts = append(parts, field.PkgPath+":"+typeIdentityPath(field.Type))
         }
         return strings.Join(parts, "|")
     case reflect.Interface:
         parts := make([]string, 0, targetType.NumMethod())
-        for index := 0; index < targetType.NumMethod(); index++ {
+        for index := 0; index < targetType.NumMethod(); index = index + 1 {
             method := targetType.Method(index)
             parts = append(parts, method.PkgPath+":"+typeIdentityPath(method.Type))
         }
@@ -83,7 +83,7 @@ func defaultServiceNameForType(targetType reflect.Type) string {
 func uniqueTypeName(targetType reflect.Type) string {
     pointerPrefix := ""
     named := targetType
-    for reflect.Ptr == named.Kind() {
+    for reflect.Pointer == named.Kind() {
         pointerPrefix = pointerPrefix + "*"
         named = named.Elem()
     }

@@ -6,6 +6,7 @@ import (
     "io"
     nethttp "net/http"
     "net/http/httptest"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -34,7 +35,6 @@ func TestRequestBudgetConfig_IgnoresAForwardedHeaderFromAnUntrustedPeer(t *testi
     }
 }
 
-/* every host client enters through the docker bridge gateway, which nginx appends to the chain */
 func TestRequestBudgetConfig_ReadsTheDockerGatewayAsTheClientRatherThanAsAHop(t *testing.T) {
     if key := resolvedBudgetKey(t, []string{balancerAddress}, balancerAddress, "172.18.0.1"); "172.18.0.1" != key {
         t.Fatalf("expected the gateway the balancer forwarded to be the client, got %q", key)
@@ -336,4 +336,14 @@ func TestRegisterSubscribers_InstallsTheApiExceptionListener(t *testing.T) {
     }
 
     t.Fatalf("expected the composition root to install the api exception listener")
+}
+
+func TestCorsAllowedHeaders_AdmitTheBearerTokenAndNoHeaderTheApplicationDoesNotRead(t *testing.T) {
+    if false == slices.Contains(corsAllowedHeaderList, "Authorization") {
+        t.Fatalf("expected a cross-origin client to send its bearer token, got %v", corsAllowedHeaderList)
+    }
+
+    if true == slices.Contains(corsAllowedHeaderList, "X-Api-Key") {
+        t.Fatalf("expected no header the application never reads, got %v", corsAllowedHeaderList)
+    }
 }

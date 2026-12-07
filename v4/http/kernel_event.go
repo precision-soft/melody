@@ -27,9 +27,9 @@ func NewKernelRequestEvent(
     request httpcontract.Request,
 ) *KernelRequestEvent {
     return &KernelRequestEvent{
-        runtimeInstance: runtimeInstance,
-        request:         request,
-        response:        nil,
+        runtime:  runtimeInstance,
+        request:  request,
+        response: nil,
     }
 }
 
@@ -37,7 +37,7 @@ func NewKernelRequestEvent(
 type KernelRequestEvent struct {
     afterFailureDoor
 
-    runtimeInstance containercontract.Runtime
+    runtime         containercontract.Runtime
     request         httpcontract.Request
     response        httpcontract.Response
     refusal         error
@@ -45,7 +45,7 @@ type KernelRequestEvent struct {
 }
 
 func (instance *KernelRequestEvent) Runtime() containercontract.Runtime {
-    return instance.runtimeInstance
+    return instance.runtime
 }
 
 func (instance *KernelRequestEvent) Request() httpcontract.Request {

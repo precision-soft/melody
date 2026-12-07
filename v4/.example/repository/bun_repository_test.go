@@ -52,23 +52,15 @@ func TestAffectedAtLeastOneRow(t *testing.T) {
     }
 }
 
-func identicalUpdateDatabase(presentAtReRead bool) *bun.DB {
+func identicalUpdateDatabase(presentAtTheLockedRead bool) *bun.DB {
     database, recorder := newFakeBunDatabase()
     recorder.rowsAffected = func(query string) int64 {
         return 0
     }
 
-    reads := 0
     recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
-        if true == strings.Contains(query, "count(*)") {
-            return []string{"count"}, [][]driver.Value{{int64(0)}}, nil
-        }
-
-        if true == strings.Contains(query, "(id = ") {
-            reads = reads + 1
-            if 1 == reads || true == presentAtReRead {
-                return []string{"id"}, [][]driver.Value{{"row-1"}}, nil
-            }
+        if true == presentAtTheLockedRead && true == strings.Contains(query, "FOR UPDATE") {
+            return []string{"id"}, [][]driver.Value{{"row-1"}}, nil
         }
 
         return []string{}, nil, nil
@@ -80,10 +72,10 @@ func identicalUpdateDatabase(presentAtReRead bool) *bun.DB {
 func identicalUpdateDoors() map[string]func(database *bun.DB) (bool, error) {
     return map[string]func(database *bun.DB) (bool, error){
         "currency": func(database *bun.DB) (bool, error) {
-            return newBunCurrencyRepository(database).Update(exampleTestRuntime(), entity.NewCurrency("cur-1", "EUR", "Euro", 1, time.Date(2026, time.August, 14, 12, 0, 0, 0, time.UTC)))
+            return newBunCurrencyRepository(persistence.NewCatalogStorage(database)).Update(exampleTestRuntime(), entity.NewCurrency("cur-1", "EUR", "Euro", 1, time.Date(2026, time.August, 14, 12, 0, 0, 0, time.UTC)))
         },
         "category": func(database *bun.DB) (bool, error) {
-            return newBunCategoryRepository(database).Update(exampleTestRuntime(), entity.NewCategory("cat-1", "Peripherals"))
+            return newBunCategoryRepository(persistence.NewCatalogStorage(database)).Update(exampleTestRuntime(), entity.NewCategory("cat-1", "Peripherals"))
         },
     }
 }
@@ -99,12 +91,12 @@ func TestUpdateWritingTheValuesTheRowHoldsIsAnsweredAsFound(t *testing.T) {
     }
 }
 
-func TestUpdateOfARowGoneBeforeTheWriteIsAnsweredAsAbsent(t *testing.T) {
+func TestUpdateOfARowAbsentAtTheLockedReadIsAnsweredAsAbsent(t *testing.T) {
     for name, update := range identicalUpdateDoors() {
         t.Run(name, func(t *testing.T) {
             found, updateErr := update(identicalUpdateDatabase(false))
             if nil != updateErr || true == found {
-                t.Fatalf("expected a row gone before the write to be answered as absent, got found=%v err=%v", found, updateErr)
+                t.Fatalf("expected a row absent at the locked read to be answered as absent, got found=%v err=%v", found, updateErr)
             }
         })
     }
@@ -138,7 +130,7 @@ func TestInsertWithMintedIdentifier_ReadsAndInsertsUnderTheTablesAdvisoryLock(t 
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = identifierMintLockAnswering(1)
 
-    repository := &bunCategoryRepository{database: database}
+    repository := newBunCategoryRepository(persistence.NewCatalogStorage(database))
     category := entity.NewCategory("", "Probe")
 
     if createErr := repository.Create(exampleTestRuntime(), category); nil != createErr {
@@ -172,7 +164,7 @@ func TestInsertWithMintedIdentifier_InsertsASuppliedIdentifierWithoutTheLock(t *
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = identifierMintLockAnswering(1)
 
-    repository := &bunCategoryRepository{database: database}
+    repository := newBunCategoryRepository(persistence.NewCatalogStorage(database))
 
     if createErr := repository.Create(exampleTestRuntime(), entity.NewCategory("cat-supplied", "Probe")); nil != createErr {
         t.Fatalf("unexpected create error: %v", createErr)
@@ -185,12 +177,11 @@ func TestInsertWithMintedIdentifier_InsertsASuppliedIdentifierWithoutTheLock(t *
     }
 }
 
-/* GET_LOCK answers 0 when its wait runs out; the create is refused rather than minting outside the lock */
 func TestInsertWithMintedIdentifier_RefusesWhenTheLockIsNotTaken(t *testing.T) {
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = identifierMintLockAnswering(0)
 
-    repository := &bunCategoryRepository{database: database}
+    repository := newBunCategoryRepository(persistence.NewCatalogStorage(database))
 
     createErr := repository.Create(exampleTestRuntime(), entity.NewCategory("", "Probe"))
     if nil == createErr || false == strings.Contains(createErr.Error(), "was not taken") {
@@ -217,7 +208,7 @@ func TestInsertWithMintedIdentifier_WaitsAtTheProcessGateWithoutAConnection(t *t
     ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
     defer cancel()
 
-    createErr := (&bunCategoryRepository{database: database}).Create(exampleTestRuntimeUnder(ctx), entity.NewCategory("", "Probe"))
+    createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntimeUnder(ctx), entity.NewCategory("", "Probe"))
     if false == errors.Is(createErr, context.DeadlineExceeded) {
         t.Fatalf("expected the wait at the gate to end with the context, got %v", createErr)
     }
@@ -388,7 +379,7 @@ func TestInsertWithMintedIdentifier_MintsPastTheSequenceAndRecordsWhatItStored(t
     }
 
     category := entity.NewCategory("", "Probe")
-    if createErr := (&bunCategoryRepository{database: database}).Create(exampleTestRuntime(), category); nil != createErr {
+    if createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), category); nil != createErr {
         t.Fatalf("create: %v", createErr)
     }
 
@@ -417,7 +408,7 @@ func TestInsertWithMintedIdentifier_RaisesTheSequenceBeforeTheInsert(t *testing.
         database, recorder := newFakeBunDatabase()
         recorder.queryHook = identifierMintLockAnswering(1)
 
-        if createErr := (&bunCategoryRepository{database: database}).Create(exampleTestRuntime(), entity.NewCategory(supplied, "Probe")); nil != createErr {
+        if createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), entity.NewCategory(supplied, "Probe")); nil != createErr {
             t.Fatalf("create %q: %v", supplied, createErr)
         }
 
@@ -510,7 +501,7 @@ func TestInsertWithMintedIdentifier_RemintsWhenASuppliedIdentifierTookTheMintedO
     recorder, database := mintRacedBySuppliedIdentifiers(1)
 
     category := entity.NewCategory("", "Probe")
-    if createErr := (&bunCategoryRepository{database: database}).Create(exampleTestRuntime(), category); nil != createErr {
+    if createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), category); nil != createErr {
         t.Fatalf("expected the mint made again to land, got %v (recorded %v)", createErr, recorder.recordedQueries())
     }
 
@@ -526,7 +517,7 @@ func TestInsertWithMintedIdentifier_RemintsWhenASuppliedIdentifierTookTheMintedO
 func TestInsertWithMintedIdentifier_GivesUpAfterThreeCollisions(t *testing.T) {
     recorder, database := mintRacedBySuppliedIdentifiers(identifierMintAttempts + 5)
 
-    createErr := (&bunCategoryRepository{database: database}).Create(exampleTestRuntime(), entity.NewCategory("", "Probe"))
+    createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), entity.NewCategory("", "Probe"))
     if nil == createErr || false == strings.Contains(createErr.Error(), "lost to a supplied identifier 3 times") {
         t.Fatalf("expected the mint to give up naming its attempts, got %v", createErr)
     }
@@ -545,7 +536,7 @@ func TestBunRepositories_RefuseASuppliedIdentifierAtTheCeiling(t *testing.T) {
         database, recorder := newFakeBunDatabase()
         recorder.queryHook = identifierMintLockAnswering(1)
 
-        createErr := (&bunCategoryRepository{database: database}).Create(exampleTestRuntime(), entity.NewCategory(identifier, "Probe"))
+        createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), entity.NewCategory(identifier, "Probe"))
         if false == errors.Is(createErr, ErrIdentifierAtCeiling) {
             t.Fatalf("%s: expected the ceiling refused, got %v", identifier, createErr)
         }
@@ -557,7 +548,7 @@ func TestBunRepositories_RefuseASuppliedIdentifierAtTheCeiling(t *testing.T) {
 
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = identifierMintLockAnswering(1)
-    if createErr := (&bunCategoryRepository{database: database}).Create(exampleTestRuntime(), entity.NewCategory("cat-9223372032559808510", "Probe")); nil != createErr {
+    if createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(exampleTestRuntime(), entity.NewCategory("cat-9223372032559808510", "Probe")); nil != createErr {
         t.Fatalf("expected the identifier the margin admits stored, got %v", createErr)
     }
 }
@@ -781,8 +772,8 @@ func TestSeeders_OnAPoolOfOneRunEveryStatementInTheirUnitAndJoinAnOuterOne(t *te
         build        func(storage *persistence.CatalogStorage) Seeder
         auditEntries int
     }{
-        "category": {build: newCategorySeeder},
-        "currency": {build: newCurrencySeeder},
+        "category": {build: newCategorySeeder, auditEntries: len(seedCategoryList())},
+        "currency": {build: newCurrencySeeder, auditEntries: len(seedCurrencyList())},
         "product":  {build: newProductSeeder, auditEntries: len(seedProductList(time.Now()))},
         "user":     {build: newUserSeeder, auditEntries: len(seedUserList())},
     } {
@@ -945,11 +936,11 @@ func TestSeedIfEmptyAudited_UnderAUnitItJoinedAnswersThePrimaryKeyRefusalWithout
 func TestBunRepositories_AReadUnderAUnitOfWorkRidesItsTransaction(t *testing.T) {
     for name, read := range map[string]func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error{
         "category find by id": func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
-            _, _, findErr := newBunCategoryRepository(database).FindById(runtimeInstance, "cat-1")
+            _, _, findErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).FindById(runtimeInstance, "cat-1")
             return findErr
         },
         "currency all": func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
-            _, allErr := newBunCurrencyRepository(database).All(runtimeInstance)
+            _, allErr := newBunCurrencyRepository(persistence.NewCatalogStorage(database)).All(runtimeInstance)
             return allErr
         },
         "product priced in": func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
@@ -998,7 +989,7 @@ func TestRepositoryFamilies_RefuseANilRuntimeUnderTheDoorsOwnNameOnBothTwins(t *
 
     for door, call := range map[string]func() error{
         "repository.bunCategoryRepository.All": func() error {
-            _, allErr := newBunCategoryRepository(database).All(nil)
+            _, allErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).All(nil)
             return allErr
         },
         "repository.inMemoryCategoryRepository.All": func() error {
@@ -1006,7 +997,7 @@ func TestRepositoryFamilies_RefuseANilRuntimeUnderTheDoorsOwnNameOnBothTwins(t *
             return allErr
         },
         "repository.bunCurrencyRepository.UpdateQuote": func() error {
-            _, quoteErr := newBunCurrencyRepository(database).UpdateQuote(nil, "cur-eur", entity.NewRateQuote(1, time.Now(), time.Now()))
+            _, quoteErr := newBunCurrencyRepository(persistence.NewCatalogStorage(database)).UpdateQuote(nil, "cur-eur", entity.NewRateQuote(1, time.Now(), time.Now()))
             return quoteErr
         },
         "repository.inMemoryCurrencyRepository.UpdateQuote": func() error {
@@ -1062,8 +1053,8 @@ func TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql(t 
     outerRuntime := exampleTestRuntimeUnder(t.Context())
     probeSuffix := time.Now().UnixNano()
 
-    categoryRepository := newBunCategoryRepository(database)
-    currencyRepository := newBunCurrencyRepository(database)
+    categoryRepository := newBunCategoryRepository(persistence.NewCatalogStorage(database))
+    currencyRepository := newBunCurrencyRepository(persistence.NewCatalogStorage(database))
     journalRepository := newBunCatalogJournalRepository(database)
 
     category := entity.NewCategory(fmt.Sprintf("cat-unit-probe-%d", probeSuffix), "Unit of work probe")
@@ -1170,7 +1161,6 @@ func TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql(t 
         productCurrency := entity.NewCurrency(fmt.Sprintf("cur-unit-probe-product-%d", probeSuffix), fmt.Sprintf("UNITP%d", probeSuffix), "Unit of work probe", 1, rateAsOf)
         product := entity.NewProduct(fmt.Sprintf("prod-unit-probe-%d", probeSuffix), "Unit of work probe", "Unit of work probe", productCategory.Id, 1, productCurrency.Id, 1, time.Time{}, time.Time{})
 
-        /* the category and the currency are the unit's own, so a test emptying the catalogue elsewhere cannot take them */
         inRolledBackUnit(t, database, outerRuntime, func(transactionRuntime melodycontainercontract.Runtime) error {
             if createErr := categoryRepository.Create(transactionRuntime, productCategory); nil != createErr {
                 return createErr
@@ -1259,7 +1249,6 @@ func TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql(t 
                 return batchErr
             }
 
-            /* the unit's snapshot was taken by the first count, so only its own appends move it */
             countAfter, countErr := journalRepository.Count(transactionRuntime)
             if nil != countErr || countBefore+3 != countAfter {
                 t.Errorf("expected the unit's count to hold its 3 uncommitted entries over %d, got %d err=%v", countBefore, countAfter, countErr)
@@ -1333,7 +1322,7 @@ func TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnM
     storage := persistence.NewCatalogStorage(database)
 
     t.Run("category", func(t *testing.T) {
-        repositoryInstance := newBunCategoryRepository(database)
+        repositoryInstance := newBunCategoryRepository(persistence.NewCatalogStorage(database))
 
         assertAMintInsideAUnitReadsTheUnitsRows(t, database, "cat-", identifierListOf[categoryRow], func(transactionRuntime melodycontainercontract.Runtime, id string) error {
             _, insertErr := melodybunorm.Executor(transactionRuntime, database).NewInsert().Model(&categoryRow{Id: id, Name: "Planted"}).Exec(transactionRuntime.Context())
@@ -1349,7 +1338,7 @@ func TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnM
     })
 
     t.Run("currency", func(t *testing.T) {
-        repositoryInstance := newBunCurrencyRepository(database)
+        repositoryInstance := newBunCurrencyRepository(persistence.NewCatalogStorage(database))
         rateAsOf := time.Now().UTC().Truncate(time.Second)
 
         assertAMintInsideAUnitReadsTheUnitsRows(t, database, "cur-", identifierListOf[currencyRow], func(transactionRuntime melodycontainercontract.Runtime, id string) error {
@@ -1414,7 +1403,7 @@ func TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnM
 func TestInsertWithMintedIdentifier_RefusesOnlyWhenThePoolCapCannotGiveTheCreateItsConnection(t *testing.T) {
     createCategory := func(id string) func(storage *persistence.CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error {
         return func(storage *persistence.CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error {
-            return newBunCategoryRepository(storage.Database()).Create(runtimeInstance, entity.NewCategory(id, "Probe"))
+            return newBunCategoryRepository(storage).Create(runtimeInstance, entity.NewCategory(id, "Probe"))
         }
     }
     createUser := func(storage *persistence.CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error {
@@ -1431,16 +1420,16 @@ func TestInsertWithMintedIdentifier_RefusesOnlyWhenThePoolCapCannotGiveTheCreate
         refused      bool
         auditEntries int
     }{
-        "a category mint on a pool of one outside a unit":                {poolCap: 1, create: createCategory("")},
+        "a category mint on a pool of one outside a unit":                {poolCap: 1, create: createCategory(""), auditEntries: 1},
         "a user mint on a pool of one outside a unit":                    {poolCap: 1, create: createUser, auditEntries: 1},
         "a product mint on a pool of one outside a unit":                 {poolCap: 1, create: createProduct, auditEntries: 1},
-        "a category mint on a pool of two inside a unit":                 {poolCap: 2, insideAUnit: true, create: createCategory("")},
+        "a category mint on a pool of two inside a unit":                 {poolCap: 2, insideAUnit: true, create: createCategory(""), auditEntries: 1},
         "a user mint on a pool of two inside a unit":                     {poolCap: 2, insideAUnit: true, create: createUser, auditEntries: 1},
-        "a supplied numeric tail on a pool of two inside a unit":         {poolCap: 2, insideAUnit: true, create: createCategory("cat-5")},
+        "a supplied numeric tail on a pool of two inside a unit":         {poolCap: 2, insideAUnit: true, create: createCategory("cat-5"), auditEntries: 1},
         "a category mint on a pool of one inside a unit":                 {poolCap: 1, insideAUnit: true, create: createCategory(""), refused: true},
         "a user mint on a pool of one inside a unit":                     {poolCap: 1, insideAUnit: true, create: createUser, refused: true},
         "a supplied numeric tail on a pool of one inside a unit":         {poolCap: 1, insideAUnit: true, create: createCategory("cat-5"), refused: true},
-        "a supplied identifier without one on a pool of one in a unit":   {poolCap: 1, insideAUnit: true, create: createCategory("cat-probe")},
+        "a supplied identifier without one on a pool of one in a unit":   {poolCap: 1, insideAUnit: true, create: createCategory("cat-probe"), auditEntries: 1},
     } {
         t.Run(name, func(t *testing.T) {
             database, recorder := newFakeBunDatabase()
@@ -1501,7 +1490,7 @@ func TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCo
         database := openLiveCappedDatabase(t, 1)
         category := entity.NewCategory("", fmt.Sprintf("Pool of one %d", probeSuffix))
 
-        createErr := newBunCategoryRepository(database).Create(actorRuntimeWithDeadline(t), category)
+        createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(actorRuntimeWithDeadline(t), category)
         if "" != category.Id {
             removeCommitted(t, (*categoryRow)(nil), "", category.Id)
         }
@@ -1533,7 +1522,7 @@ func TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCo
         runtimeInstance := actorRuntimeWithDeadline(t)
 
         category := entity.NewCategory("", fmt.Sprintf("Pool of one product %d", probeSuffix))
-        createErr := newBunCategoryRepository(database).Create(runtimeInstance, category)
+        createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(runtimeInstance, category)
         if "" != category.Id {
             removeCommitted(t, (*categoryRow)(nil), "", category.Id)
         }
@@ -1542,7 +1531,7 @@ func TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCo
         }
 
         currency := entity.NewCurrency("", fmt.Sprintf("ONE%d", probeSuffix), "Pool of one", 1, time.Now().UTC().Truncate(time.Second))
-        createErr = newBunCurrencyRepository(database).Create(runtimeInstance, currency)
+        createErr = newBunCurrencyRepository(persistence.NewCatalogStorage(database)).Create(runtimeInstance, currency)
         if "" != currency.Id {
             removeCommitted(t, (*currencyRow)(nil), "", currency.Id)
         }
@@ -1572,7 +1561,7 @@ func TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCo
         user := entity.NewUser("", fmt.Sprintf("pool-of-two-%d", probeSuffix), fmt.Sprintf("pool-of-two-%d@example.test", probeSuffix), "digest", []string{entity.RoleUser})
 
         inRolledBackUnit(t, database, actorRuntimeWithDeadline(t), func(transactionRuntime melodycontainercontract.Runtime) error {
-            if createErr := newBunCategoryRepository(database).Create(transactionRuntime, category); nil != createErr {
+            if createErr := newBunCategoryRepository(persistence.NewCatalogStorage(database)).Create(transactionRuntime, category); nil != createErr {
                 return createErr
             }
 
@@ -1633,7 +1622,6 @@ func TestAuditedInsert_OnThePinnedConnectionWritesTheRowAndItsEntryInItsTransact
 
     assertTransactionAroundTheAuditedInsert(t, recorder, "COMMIT")
 
-    /* the connection and its transaction share one driver session, so the order alone cannot tell a statement on the connection from one in the transaction */
     for name, matcher := range map[string]func(query string) bool{"the row": isUserInsert, "the audit entry": isAuditInsert} {
         if handle := handleRecorder.handleOf(matcher); "*sql.Tx" != handle {
             t.Fatalf("expected %s written through the transaction, got %q", name, handle)

@@ -166,7 +166,7 @@ func TestBuildApiResponseReadsEveryAcceptLine(t *testing.T) {
         runtimeInstance,
         request,
         nethttp.StatusOK,
-        apiResponse{Success: true, Payload: "payload", Errors: []string{}},
+        ApiResponse[any]{Success: true, Payload: "payload", Errors: []string{}},
     )
     if nil == response {
         t.Fatalf("expected a response")
@@ -204,7 +204,7 @@ func TestBuildApiResponseKeepsTheStatusOfARefusalTheClientRefusesToRead(t *testi
         runtimeInstance,
         request,
         nethttp.StatusForbidden,
-        apiResponse{Success: false, Errors: []string{"forbidden"}},
+        ApiResponse[any]{Success: false, Errors: []string{"forbidden"}},
     )
     if nil == response {
         t.Fatalf("expected a response")
@@ -227,7 +227,7 @@ func TestBuildApiResponseAnswersNotAcceptableOnTheSuccessPath(t *testing.T) {
         runtimeInstance,
         request,
         nethttp.StatusOK,
-        apiResponse{Success: true, Payload: "payload", Errors: []string{}},
+        ApiResponse[any]{Success: true, Payload: "payload", Errors: []string{}},
     )
     if nil == response {
         t.Fatalf("expected a response")

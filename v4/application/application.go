@@ -24,6 +24,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
+    "github.com/precision-soft/melody/v4/http/static"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/configseam"
@@ -55,6 +56,9 @@ type Application struct {
     servingClaim atomic.Int32
     /* raised for the boot window so the module doors refuse a registration from inside a module boot hook: the phase loops iterate a snapshot, so such a module would receive only the hooks of the phases not yet run */
     booting             bool
+    /* set while HttpHandler boots, so a refused boot is answered to it as an error rather than exiting the host's process; bootRefusal is that refusal, which a later Boot names */
+    bootRefusalAnswered bool
+    bootRefusal         error
     /* the module hook running before the framework registers its own services, named in the refusal of a framework service resolved too early */
     bootHookPhase string
     /* set once every module's RegisterBootWarnings returned */
@@ -124,7 +128,11 @@ func (instance *Application) Boot() kernelcontract.Kernel {
         return instance.kernel
     }
 
-    /* refused like every registration door in the boot window: a module hook calling Boot would re-enter the phase loops, without end when it calls it unconditionally, and once otherwise, after which the outer boot dies on a refusal that names the wrong cause */
+    if nil != instance.bootRefusal {
+        exception.Panic(exception.NewError("the application's boot was refused earlier and the application closed", nil, instance.bootRefusal))
+    }
+
+    /* a module hook calling Boot would re-enter the phase loops */
     if true == instance.booting {
         exception.Panic(
             exception.NewError(
@@ -176,7 +184,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
 
     resolveErr := configuration.Resolve()
     if nil != resolveErr {
-        /* the project directory is named in the failure: melody derives it from the executable location, the working directory under go run, so a binary run from elsewhere fails here with an otherwise unsuggestive "undefined environment key" */
+        /* a binary run from elsewhere derives another project directory, so the failure names it */
         projectDirectory := ""
         if projectDirectoryParameter := configuration.Get(config.KernelProjectDirectory); nil != projectDirectoryParameter {
             if projectDirectoryText, textErr := projectDirectoryParameter.Text(); nil == textErr {
@@ -197,12 +205,16 @@ func (instance *Application) Boot() kernelcontract.Kernel {
 
     instance.refuseHttpBootWithoutEnvironment()
     instance.refuseBootWithDefaultedEnvironment()
+    instance.refuseHttpServingLimitsAtBoot()
     instance.refuseUnknownBootWarningCodes()
     instance.refuseUndeclaredEnvironmentKeys()
     instance.collectIgnoredStaticCacheMaxAge()
     instance.refuseModuleEnvironmentKeys()
 
     instance.ensureRuntimeDirectories()
+
+    /* after the runtime directories exist: a cache kept in the kernel's cache or logs directory is usable once the boot made it */
+    instance.collectUnavailableStaticCompressedCache()
 
     /* armed before the first route registers and disarmed after the aggregated report had its chance to raise, so every duplicate route lands in that report */
     instance.armRouteCollisionRecorder()
@@ -217,6 +229,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     instance.checkDefaultSessionStorageBound()
     instance.collectDefaultInMemoryBackendWarnings()
     instance.collectTotpInMemoryReplayGuardOutsideDevelopment()
+    instance.collectHmacInMemoryNonceGuardOutsideDevelopment()
 
     instance.bootWarnings = append(instance.bootWarnings, ignoredProcessEnvironmentBootWarnings(configuration, os.Environ())...)
 
@@ -504,6 +517,11 @@ func (instance *Application) Configuration() configcontract.Configuration {
     return instance.configuration
 }
 
+/* Environment is the kernel environment of the loaded configuration, the ServiceRegistrar and ScopedServiceRegistrar door a module reads at registration. */
+func (instance *Application) Environment() string {
+    return instance.configuration.Kernel().Environment()
+}
+
 /* ProcessRole is the resolved process role (config.RoleWeb, config.RoleWorker or config.RoleAll): an explicit --role flag wins over the MELODY_PROCESS_ROLE parameter, which defaults to all. Melody gates nothing on it; wiring code queries it to decide whether to register background runners on this process, and services resolve it through ServiceProcessRole. Nothing waits for those runners: when Run returns the container closes, so a runner that must finish observes the run context and drains before its handler returns. */
 func (instance *Application) ProcessRole() string {
     return instance.runtimeFlags.Role()
@@ -535,7 +553,7 @@ func (instance *Application) Run() {
     markConfigurationServing(instance.configuration)
     markOpenApiRegistryServing(instance.ctx, instance.kernel.ServiceContainer())
 
-    /* one handler owns both the teardown and the exit: os.Exit runs no defer, and a Close deferred above it would close the logger the final record is written through. The record is written first, then the teardown runs, then the exit. */
+    /* os.Exit runs no defer, so the record is written, then the teardown, then the exit */
     defer func() {
         recoveredValue := recover()
         if nil == recoveredValue {
@@ -603,7 +621,7 @@ func (instance *Application) RegisterConfiguration(name string, configuration an
         )
     }
 
-    /* the registry is read under exactly one name, the logging configuration; any other name could never be consulted, so it is refused rather than stored as a configuration the operator believes active */
+    /* only the logging configuration is ever read, so another name is refused rather than stored */
     if loggingcontract.LoggingConfigurationName != name {
         exception.Panic(
             exception.NewError(
@@ -660,6 +678,11 @@ func (instance *Application) logOnRecoverAndExit() {
     recoveredValue := recover()
     if nil == recoveredValue {
         return
+    }
+
+    /* HttpHandler answers the refusal itself: the process is the host's */
+    if true == instance.bootRefusalAnswered {
+        panic(recoveredValue)
     }
 
     /* a boot that dies after the container was built closes it before os.Exit, as Run's hook does */
@@ -819,6 +842,28 @@ func (instance *Application) writeBootWarnings(logger loggingcontract.Logger) {
         }
 
         internal.WriteBootWarning(logger, bootWarning)
+    }
+}
+
+/* refuseHttpServingLimitsAtBoot fails the boot of an http process over the limits its server would refuse, a server limit outside its rule, a scope teardown outlasting the http shutdown and a static range, precompressed or compressed cache door the file server would refuse, so they surface at boot rather than once every boot-built service is built; a cli process serves no http, so neither applies to it. Run and HttpHandler judge them again as they build the handler. */
+func (instance *Application) refuseHttpServingLimitsAtBoot() {
+    if config.ModeHttp != instance.runtimeFlags.Mode() {
+        return
+    }
+
+    if _, serverLimitsErr := resolveHttpServerLimits(instance.configuration, instance.applicationConfig); nil != serverLimitsErr {
+        exception.Panic(exception.FromError(serverLimitsErr))
+    }
+
+    if refusedErr := refuseScopeTeardownOutlastingHttpShutdown(instance.configuration, instance.applicationConfig); nil != refusedErr {
+        exception.Panic(exception.FromError(refusedErr))
+    }
+
+    /* the static doors the built-in file server reads, refused here rather than when the static middleware is built */
+    if nil != instance.httpMiddlewares {
+        if staticErr := static.VerifyConfig(instance.httpMiddlewares.staticConfig); nil != staticErr {
+            exception.Panic(exception.FromError(staticErr))
+        }
     }
 }
 

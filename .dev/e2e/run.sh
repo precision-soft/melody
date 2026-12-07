@@ -14,8 +14,9 @@
 #                                                  # the rate limit counters straight in redis, and SERVER-SENT EVENTS,
 #                                                  # whose cross-replica half needs the backplane)
 #   MINIO_ENDPOINT= .dev/e2e/run.sh                # skip the object storage section
-#   EXAMPLE_BASE_URL= .dev/e2e/run.sh              # skip ALL thirteen sections that drive the supervised example
-#   EXAMPLE_V4_BASE_URL= .dev/e2e/run.sh           # skip the sections that drive the supervised v4 example
+#   EXAMPLE_BASE_URL= .dev/e2e/run.sh              # skip ALL fourteen sections that drive the supervised example
+#   EXAMPLE_V4_BASE_URL= .dev/e2e/run.sh           # the v4 stack drives the supervised v4 example in every section,
+#                                                  # so an empty value fails its checks naming the key
 #   MYSQL_DSN= .dev/e2e/run.sh                     # keep MYSQL AND AUDIT but skip the out-of-band re-read of the
 #                                                  # ciphertext, and leave the two-factor enrollment row behind
 #                                                  # (both are announced, never silent)
@@ -28,7 +29,7 @@
 # OVER HTTP calls it over the loopback on purpose: 127.0.0.1 sits outside the example's trusted proxy list, which
 # is what proves a spoofed X-Forwarded-For cannot mint a fresh rate limit budget.
 #
-# Thirteen further sections drive that same supervised application: OPAQUE TOKEN REVOCATION (a revocation refuses a
+# Fourteen further sections drive that same supervised application: OPAQUE TOKEN REVOCATION (a revocation refuses a
 #   token while its entry is still in redis, and an entry written after the revocation but stamped before it is
 #   refused too — the case an index walk could never cover), AMQP CHECK (example:amqp:check against the dev broker
 # and a closed port, the password never printed), OPENAPI SERVED (the document the serving process
@@ -45,7 +46,7 @@
 # joins the redis backplane as a second replica) and METRICS, which runs LAST because it asserts exact
 # request-count deltas and any later request would move them.
 #
-# Because all twelve share one application, no new section may write to the nomenclature BEFORE EXAMPLE OVER
+# Because all fourteen share one application, no new section may write to the nomenclature BEFORE EXAMPLE OVER
 # HTTP (it asserts the exact call at which the budget is exhausted); a section that runs after it and writes —
 # SCOPED SERVICE, CATALOG NOTIFICATION and MYSQL AND AUDIT all do, because what they assert is what a write
 # leaves behind — must reset the budget first.
@@ -83,7 +84,7 @@
 # user-directory topic answer 403 while the admin's stream opens and the users page subscribes to it; an account of
 # its own sees its stream end within two re-read intervals (the workspace boots with
 # APP_EVENT_STREAM_REVISION_INTERVAL=1s) after its session signs out and after example:grant:role changes its roles;
-# messagebus:dispatch --no-consume prints only the dispatched lines and the next run, on the example's own transport,
+# example:welcome:resend --no-consume prints only the dispatched lines and the next run, on the example's own transport,
 # takes the three left as another producer's and prints "consumed own messages: 3 of 3".
 
 set -euo pipefail

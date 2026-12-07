@@ -15,7 +15,9 @@ import (
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-type routeListingResponse struct {
+type RouteListing []RouteListingResponse
+
+type RouteListingResponse struct {
     Name    string `json:"name"`
     Pattern string `json:"pattern"`
     Example string `json:"example"`
@@ -31,7 +33,7 @@ func RoutesHandler() melodyhttpcontract.Handler {
             return nil, manifestErr
         }
 
-        payload := make([]routeListingResponse, 0, len(manifest.Routes))
+        payload := make(RouteListing, 0, len(manifest.Routes))
 
         for _, entry := range manifest.Routes {
             /* a route the sample values cannot fill, a requirement "1" does not meet, lists no example and is journaled, so one route never fails the listing of the others */
@@ -44,7 +46,7 @@ func RoutesHandler() melodyhttpcontract.Handler {
                 )
             }
 
-            payload = append(payload, routeListingResponse{
+            payload = append(payload, RouteListingResponse{
                 Name:    entry.Name,
                 Pattern: entry.Pattern,
                 Example: examplePath,

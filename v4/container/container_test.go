@@ -25,7 +25,7 @@ func TestContainer_SingletonInstantiation(t *testing.T) {
     err := serviceContainer.Register(
         "service.singleton",
         func(resolver containercontract.Resolver) (*testService, error) {
-            calls++
+            calls = calls + 1
             return &testService{Value: "ok"}, nil
         },
         RegisterOptions{},
@@ -255,7 +255,7 @@ func TestContainer_ConcurrentGet_SingleFactoryCall(t *testing.T) {
     var waitGroup sync.WaitGroup
     waitGroup.Add(32)
 
-    for i := 0; i < 32; i++ {
+    for index := 0; index < 32; index = index + 1 {
         go func() {
             defer waitGroup.Done()
 

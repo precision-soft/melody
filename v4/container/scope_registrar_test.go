@@ -163,7 +163,6 @@ func TestScopeRegisterScoped_ClosedDuringTheLockHandOffIsStillRefused(t *testing
     }()
 
     <-registrationEntered
-    /* parked on the container lock this test holds, the goroutine is past the first closed check */
     waitUntilParkedOnALock(t, "container.(*scope).RegisterScoped(")
 
     scopeInstance.container.Store(nil)
@@ -750,3 +749,39 @@ func TestScopeRegisterScoped_ANameTheScopeAlreadyHoldsIsRefused(t *testing.T) {
 }
 
 type scopeRegistrarHeldProbe struct{}
+
+type scopeRegistrarCreatedProbe struct {
+    value string
+}
+
+func TestScopeRegisterScoped_ANameOrATypeTheScopeAlreadyBuiltIsRefused(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    serviceContainer.MustRegisterScoped("app.scope.built", func(resolver containercontract.Resolver) (*scopeRegistrarCreatedProbe, error) {
+        return &scopeRegistrarCreatedProbe{value: "plan"}, nil
+    }, RegisterOptions{})
+
+    scopeInstance := serviceContainer.NewScope()
+    if _, getErr := scopeInstance.Get(t.Context(), "app.scope.built"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    nameErr := scopeInstance.RegisterScoped("app.scope.built", func(resolver containercontract.Resolver) (*scopeRegistrarCreatedProbe, error) {
+        return &scopeRegistrarCreatedProbe{value: "late"}, nil
+    }, RegisterOptions{ReplacesContainerService: true})
+    if false == errors.Is(nameErr, ErrScopedServiceIdAlreadyRegistered) {
+        t.Fatalf("expected a registration of a name the scope already built refused, got %v", nameErr)
+    }
+
+    typeErr := scopeInstance.RegisterScoped("app.scope.other", func(resolver containercontract.Resolver) (*scopeRegistrarCreatedProbe, error) {
+        return &scopeRegistrarCreatedProbe{value: "other"}, nil
+    }, RegisterOptions{})
+    if false == errors.Is(typeErr, ErrScopedServiceTypeAlreadyRegistered) {
+        t.Fatalf("expected a registration of a type the scope already built refused, got %v", typeErr)
+    }
+
+    value, getErr := scopeInstance.Get(t.Context(), "app.scope.built")
+    if nil != getErr || "plan" != value.(*scopeRegistrarCreatedProbe).value {
+        t.Fatalf("expected the built service still answered, got %v, %v", value, getErr)
+    }
+}

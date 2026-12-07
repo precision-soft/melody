@@ -5,8 +5,8 @@ import (
 
     melodyopentelemetry "github.com/precision-soft/melody/integrations/opentelemetry/v4"
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    melodysecurity "github.com/precision-soft/melody/v4/security"
     "github.com/precision-soft/melody/v4/exception"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
     tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 

@@ -3,6 +3,7 @@ package application
 import (
     "context"
     "errors"
+    "net/url"
     "os"
     "os/exec"
     "path/filepath"
@@ -15,6 +16,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal"
@@ -104,6 +106,41 @@ func TestBoot_AFailingServiceBuiltAtBootFailsTheBootNamingIt(t *testing.T) {
 
     if false == strings.Contains(string(output), "a service built at boot cannot be built") || false == strings.Contains(string(output), "the provider refused") {
         t.Fatalf("expected the boot refused over the service, got: %s", string(output))
+    }
+}
+
+const builtAtBootDsnFailureProbeMarker = "MELODY_TEST_BUILT_AT_BOOT_DSN_FAILURE_PROBE"
+
+func TestBoot_AFailingServiceBuiltAtBootOverADsnWithARawPercentInItsPasswordJournalsNoPassword(t *testing.T) {
+    if "" != os.Getenv(builtAtBootDsnFailureProbeMarker) {
+        applicationInstance := newEnvironmentKeyBootApplication(t, nil)
+        applicationInstance.RegisterService("app.built.database", func(resolver containercontract.Resolver) (*firstBuiltAtBootProbe, error) {
+            _, parseErr := url.Parse("postgres://app:50%off@db:5432/app")
+
+            return nil, exception.NewError("the database connection cannot be opened", exceptioncontract.Context{"dsn": "postgres://app:50%off@db:5432/app"}, parseErr)
+        }, containercontract.RegisterOptions{BuiltAtBoot: true, BootFailure: containercontract.BootFailureFailsBoot})
+
+        applicationInstance.Boot()
+
+        os.Exit(93)
+    }
+
+    child := exec.Command(os.Args[0], "-test.run=^TestBoot_AFailingServiceBuiltAtBootOverADsnWithARawPercentInItsPasswordJournalsNoPassword$")
+    child.Env = append(os.Environ(), builtAtBootDsnFailureProbeMarker+"=1")
+
+    output, runErr := child.CombinedOutput()
+
+    exitError, isExitError := runErr.(*exec.ExitError)
+    if false == isExitError || 1 != exitError.ExitCode() {
+        t.Fatalf("expected the boot to exit 1, got err %v with output: %s", runErr, string(output))
+    }
+
+    if false == strings.Contains(string(output), "a service built at boot cannot be built") || false == strings.Contains(string(output), "postgres://xxxxx@db:5432/app") {
+        t.Fatalf("expected the boot refused over the service with the dsn redacted, got: %s", string(output))
+    }
+
+    if true == strings.Contains(string(output), "50%off") || true == strings.Contains(string(output), "app:50") {
+        t.Fatalf("expected no journal record or exit line to quote the password, got: %s", string(output))
     }
 }
 

@@ -415,3 +415,31 @@ func TestRecordLazyHandle_TheRecordIsBuiltOnlyWhenTheRecorderKeepsIt(t *testing.
         t.Fatalf("expected a verified container not to build the record, built %d", builtCount)
     }
 }
+
+func TestVerifyLazyNames_ALaterCallAnswersTheFirstCallsRefusalAgain(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    Lazy[*lazyRecordProbe](serviceContainer, "app.absent.again")
+
+    firstErr := verifyLazyNamesOf(t, serviceContainer)
+    lazyRecordRefusalOf(t, firstErr, ErrLazyHandleNameNotRegistered)
+
+    secondErr := verifyLazyNamesOf(t, serviceContainer)
+    if firstErr != secondErr {
+        t.Fatalf("expected the second call to answer the first call's refusal, got %v", secondErr)
+    }
+}
+
+func TestVerifyLazyNames_ALaterCallAfterAnAdmittedVerificationAnswersNil(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    if firstErr := verifyLazyNamesOf(t, serviceContainer); nil != firstErr {
+        t.Fatalf("unexpected first verification error: %v", firstErr)
+    }
+
+    Lazy[*lazyRecordProbe](serviceContainer, "app.absent.after")
+
+    if secondErr := verifyLazyNamesOf(t, serviceContainer); nil != secondErr {
+        t.Fatalf("expected a handle built after the first verification left unverified, got %v", secondErr)
+    }
+}

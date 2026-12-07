@@ -29,6 +29,7 @@ type productRow struct {
     Price       float64   `bun:"price,notnull"`
     CurrencyId  string    `bun:"currency_id,notnull"`
     Stock       int64     `bun:"stock,notnull"`
+    Version     int64     `bun:"version,notnull"`
     PictureKey  string    `bun:"picture_key,nullzero"`
     CreatedAt   time.Time `bun:"created_at,notnull,type:datetime(6)"`
     UpdatedAt   time.Time `bun:"updated_at,notnull,type:datetime(6)"`
@@ -45,6 +46,7 @@ type productDetailRow struct {
     Price       float64   `bun:"price,notnull"`
     CurrencyId  string    `bun:"currency_id,notnull"`
     Stock       int64     `bun:"stock,notnull"`
+    Version     int64     `bun:"version,notnull"`
     CreatedAt   time.Time `bun:"created_at,notnull,type:datetime(6)"`
     UpdatedAt   time.Time `bun:"updated_at,notnull,type:datetime(6)"`
 }
@@ -58,6 +60,7 @@ func newProductRow(product *entity.Product) *productRow {
         Price:       product.Price,
         CurrencyId:  product.CurrencyId,
         Stock:       product.Stock,
+        Version:     product.Version,
         PictureKey:  product.PictureKey,
         CreatedAt:   product.CreatedAt,
         UpdatedAt:   product.UpdatedAt,
@@ -73,6 +76,7 @@ func newProductDetailRow(product *entity.Product) *productDetailRow {
         Price:       product.Price,
         CurrencyId:  product.CurrencyId,
         Stock:       product.Stock,
+        Version:     product.Version,
         CreatedAt:   product.CreatedAt,
         UpdatedAt:   product.UpdatedAt,
     }
@@ -91,6 +95,7 @@ func (instance *productRow) toEntity() *entity.Product {
         instance.UpdatedAt,
     )
     product.PictureKey = instance.PictureKey
+    product.Version = instance.Version
 
     return product
 }
@@ -123,12 +128,12 @@ func auditRuntime(runtimeInstance melodycontainercontract.Runtime) melodycontain
 
 func (instance *bunProductRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
     identifierList := make([]string, 0)
-    for _, product := range seedProductList(time.Now()) {
+    for _, product := range seedProductList(kernelNow(runtimeInstance)) {
         identifierList = append(identifierList, product.Id)
     }
 
     return seedIfEmptyAudited(runtimeInstance, instance.database, instance.recorder, persistence.AuditEntityProduct, "prod-", identifierList, func() []*productRow {
-        seedList := seedProductList(time.Now())
+        seedList := seedProductList(kernelNow(runtimeInstance))
         rowList := make([]*productRow, 0, len(seedList))
         for _, product := range seedList {
             rowList = append(rowList, newProductRow(product))
@@ -246,12 +251,15 @@ func (instance *bunProductRepository) Create(runtimeInstance melodycontainercont
         }
     }
 
-    now := time.Now()
+    now := kernelNow(runtimeInstance)
     if true == product.CreatedAt.IsZero() {
         product.CreatedAt = now
     }
     if true == product.UpdatedAt.IsZero() {
         product.UpdatedAt = now
+    }
+    if 0 == product.Version {
+        product.Version = entity.ProductFirstVersion
     }
 
     return insertWithMintedIdentifier(
@@ -276,12 +284,10 @@ func (instance *bunProductRepository) Create(runtimeInstance melodycontainercont
     )
 }
 
-func (instance *bunProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
+func (instance *bunProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product, expectedVersion int64) (bool, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Update"); nil != refuseErr {
         return false, refuseErr
     }
-
-    ctx := runtimeInstance.Context()
 
     validationErr := validateProduct(product)
     if nil != validationErr {
@@ -293,29 +299,58 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
         return false, fmt.Errorf("id is required")
     }
 
-    existing, found, findErr := instance.findRowById(runtimeInstance, id)
-    if nil != findErr {
-        return false, findErr
+    found := false
+
+    /* the version is read under the row's lock and written in the same transaction, so of two saves naming one version the second is refused */
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+        before := &productDetailRow{Id: id}
+
+        selectErr := tx.NewSelect().Model(before).WherePK().For("UPDATE").Scan(ctx)
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil
+        }
+        if nil != selectErr {
+            return selectErr
+        }
+
+        found = true
+
+        if expectedVersion != before.Version {
+            return ErrProductVersionConflict
+        }
+
+        if true == product.CreatedAt.IsZero() {
+            product.CreatedAt = before.CreatedAt
+        }
+
+        if true == product.UpdatedAt.IsZero() {
+            product.UpdatedAt = kernelNow(transactionRuntime)
+        }
+
+        product.Version = expectedVersion + 1
+
+        after := newProductDetailRow(product)
+        if _, updateErr := tx.NewUpdate().Model(after).WherePK().Exec(ctx); nil != updateErr {
+            return asProductReferenceRefusal(updateErr)
+        }
+
+        return instance.recorder.RecordUpdate(ctx, persistence.AuditEntityProduct, id, before, after)
+    })
+    if true == errors.Is(txErr, ErrProductVersionConflict) || true == errors.Is(txErr, ErrUnknownCategory) || true == errors.Is(txErr, ErrUnknownCurrency) {
+        return found, txErr
+    }
+    if nil != txErr {
+        return false, exception.NewError(
+            "updating the "+persistence.AuditEntityProduct+" "+id+" did not complete",
+            exceptioncontract.Context{"entity": persistence.AuditEntityProduct, "operation": "update", "id": id},
+            txErr,
+        )
     }
 
-    if false == found {
-        return false, nil
-    }
-
-    if true == product.CreatedAt.IsZero() {
-        product.CreatedAt = existing.CreatedAt
-    }
-
-    if true == product.UpdatedAt.IsZero() {
-        product.UpdatedAt = time.Now()
-    }
-
-    updateErr := instance.tracker.Update(auditContext(ctx), persistence.AuditEntityProduct, id, newProductDetailRow(product))
-    if nil != updateErr {
-        return false, asProductReferenceRefusal(updateErr)
-    }
-
-    return true, nil
+    return found, nil
 }
 
 func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error) {
@@ -421,7 +456,7 @@ func (instance *bunProductRepository) ReplacePicture(runtimeInstance melodyconta
 
         after := *before
         after.PictureKey = pictureKey
-        after.UpdatedAt = time.Now()
+        after.UpdatedAt = kernelNow(transactionRuntime)
 
         if _, updateErr := tx.NewUpdate().Model(&after).Column("picture_key", "updated_at").WherePK().Exec(ctx); nil != updateErr {
             return updateErr

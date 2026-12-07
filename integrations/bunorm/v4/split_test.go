@@ -1566,7 +1566,6 @@ func TestReadWriteSplitter_AReservationHandedToAPingIsClearedWhenAFailureReDated
         t.Fatalf("expected the lapsed reader to reserve, got %v", rememberedErr)
     }
 
-    /* a ping filing its failure between the reservation and the reader's hand-off re-dates the entry */
     splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("ping failed")), false)
     splitter.clearProbe("replica")
 
@@ -1733,5 +1732,86 @@ func TestReadWriteSplitter_TheReaderJudgingARefusedReplicaIsRefusedToo(t *testin
     now = now.Add(time.Minute)
     if database, readerErr := readSettled(splitter, testRuntime()); nil != database || nil == readerErr || false == strings.Contains(readerErr.Error(), "the user is empty") {
         t.Fatalf("expected the judging reader refused with the replica's failure, got %v", readerErr)
+    }
+}
+
+type countingUnreachableSplitProvider struct {
+    opens atomic.Int64
+}
+
+func (instance *countingUnreachableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    instance.opens.Add(1)
+
+    return nil, exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("replica is down")))
+}
+
+func (instance *countingUnreachableSplitProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    return instance.Open(runtimeInstance, parameters, logger)
+}
+
+/* onWarningLogger runs its hook at the first warning, the journal record a failed dial writes */
+type onWarningLogger struct {
+    fakeLogger
+    once sync.Once
+    hook func()
+}
+
+func (instance *onWarningLogger) Warning(message string, context loggingcontract.Context) {
+    instance.once.Do(instance.hook)
+}
+
+func TestReadWriteSplitter_AReaderArrivingAsAFailedDialIsFiledLeavesNoReservationBehind(t *testing.T) {
+    replica := &countingUnreachableSplitProvider{}
+    logger := &onWarningLogger{}
+    registry, registryErr := NewManagerRegistry(
+        []ProviderDefinition{
+            ProviderDefinition{Name: "primary", Provider: &fakeProvider{}, Parameters: testConnectionParameters, IsDefault: true},
+            ProviderDefinition{Name: "replica", Provider: replica, Parameters: testConnectionParameters},
+        },
+        ManagerRegistryConfig{Logger: logger},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry: %v", registryErr)
+    }
+
+    var clock atomic.Int64
+    start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+    splitter.now = func() time.Time { return start.Add(time.Duration(clock.Load())) }
+
+    hooked := make(chan struct{})
+    logger.hook = func() {
+        defer close(hooked)
+
+        clock.Store(int64(2 * time.Minute))
+        _, _ = splitter.Reader(testRuntime())
+    }
+
+    if _, readerErr := splitter.Reader(testRuntime()); nil != readerErr {
+        t.Fatalf("expected the primary served in place of the replica, got: %v", readerErr)
+    }
+
+    select {
+    case <-hooked:
+    case <-time.After(2 * time.Second):
+        t.Fatal("the failed dial wrote no journal record")
+    }
+    waitForReplicaDials(splitter)
+
+    clock.Store(int64(10 * time.Minute))
+    if _, readerErr := readSettled(splitter, testRuntime()); nil != readerErr {
+        t.Fatalf("expected the primary served in place of the replica, got: %v", readerErr)
+    }
+
+    splitter.unreachableMutex.Lock()
+    remembered := splitter.unreachableReplicas["replica"]
+    splitter.unreachableMutex.Unlock()
+
+    if true == remembered.probing {
+        t.Fatal("expected no reservation left once every dial ended")
+    }
+
+    if opened := replica.opens.Load(); 3 > opened {
+        t.Fatalf("expected the lapsed intervals to dial the replica again, got %d dials", opened)
     }
 }

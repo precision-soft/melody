@@ -9,6 +9,7 @@ import (
     "encoding/pem"
     "errors"
     "strings"
+    "sync"
     "testing"
     "time"
 
@@ -58,7 +59,6 @@ func TestNumericClaim_ReadsEveryTimeClaimDown(t *testing.T) {
     }
 }
 
-/* issuers write whole seconds, so the future checks of nbf and iat tolerate one second */
 func TestJwtTokenValidator_FutureChecksTolerateTheClaimsOneSecondResolution(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
 
@@ -84,7 +84,6 @@ func TestJwtTokenValidator_FutureChecksTolerateTheClaimsOneSecondResolution(t *t
     }
 }
 
-/* the tolerance is exactly one second: a claim 1.5s ahead of the clock is still refused, and the expiry is not widened by it */
 func TestJwtTokenValidator_TheResolutionToleranceIsOneSecondAndSparesTheExpiry(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
     frozen := clock.NewFrozenClock(time.Unix(998, 500_000_000))
@@ -426,42 +425,6 @@ func TestJwtTokenValidator_ADeclaredLeewayAcceptsWhatTheDefaultRefuses(t *testin
     }
 }
 
-func TestJwtTokenValidator_UnderAStoreTheFutureIssuedAtToleratesTheSkewNotTheLeeway(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", time.Unix(1000, 0), securitycontract.RevocationOptions{})
-
-    for _, testCase := range []struct {
-        name     string
-        config   JwtConfig
-        issuedAt int
-        expected string
-    }{
-        {name: "default leeway, the claim's second", config: JwtConfig{}, issuedAt: 1001},
-        {name: "default leeway, ahead of the second", config: JwtConfig{}, issuedAt: 1002, expected: "jwt is issued in the future"},
-        {name: "wide leeway, ahead of the second", config: JwtConfig{Leeway: bound.Of(time.Minute)}, issuedAt: 1002, expected: "jwt is issued in the future"},
-        {name: "skew and the second", config: JwtConfig{RevocationEpochSkew: bound.Of(3 * time.Second)}, issuedAt: 1004},
-        {name: "past the skew and the second", config: JwtConfig{RevocationEpochSkew: bound.Of(3 * time.Second)}, issuedAt: 1005, expected: "jwt is issued in the future"},
-    } {
-        config := testCase.config
-        config.Clock = frozen
-        config.RevocationEpochStore = store
-
-        token := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": testCase.issuedAt, "exp": 5000})
-
-        _, validateErr := newTestJwtValidator(secret, config).Validate(testRuntime(), token)
-        if "" == testCase.expected && nil != validateErr {
-            t.Fatalf("%s: expected the token accepted, got %v", testCase.name, validateErr)
-        }
-
-        if "" != testCase.expected && (nil == validateErr || testCase.expected != validateErr.Error()) {
-            t.Fatalf("%s: expected %q, got %v", testCase.name, testCase.expected, validateErr)
-        }
-    }
-}
-
 func TestJwtTokenValidator_WithoutAStoreTheFutureIssuedAtToleratesTheLeeway(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     validator := newTestJwtValidator(secret, JwtConfig{Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
@@ -497,45 +460,270 @@ func TestJwtTokenValidator_PopulatesScopeClaim(t *testing.T) {
     }
 }
 
-type revocationEpochStoreStub struct {
-    epochs      map[string]time.Time
+type revocationGenerationStoreStub struct {
+    mutex       sync.Mutex
+    generations map[string]uint64
     failure     error
     askedUser   string
     askedDevice string
 }
 
-func (instance *revocationEpochStoreStub) RevokeBefore(
+func (instance *revocationGenerationStoreStub) RevokeAll(
     _ containercontract.Runtime,
     userIdentifier string,
-    instant time.Time,
     options securitycontract.RevocationOptions,
-) error {
-    if nil == instance.epochs {
-        instance.epochs = map[string]time.Time{}
+) (securitycontract.RevocationGeneration, error) {
+    instance.mutex.Lock()
+    if nil == instance.generations {
+        instance.generations = map[string]uint64{}
     }
 
-    instance.epochs[userIdentifier+"|"+options.DeviceIdentifier] = instant
+    instance.generations[userIdentifier+"|"+options.DeviceIdentifier] += 1
+    instance.mutex.Unlock()
 
-    return nil
+    return instance.RevocationGeneration(nil, userIdentifier, options)
 }
 
-func (instance *revocationEpochStoreStub) RevocationEpoch(
+func (instance *revocationGenerationStoreStub) RevocationGeneration(
     _ containercontract.Runtime,
     userIdentifier string,
     options securitycontract.RevocationOptions,
-) (time.Time, error) {
+) (securitycontract.RevocationGeneration, error) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
     instance.askedUser = userIdentifier
     instance.askedDevice = options.DeviceIdentifier
 
     if nil != instance.failure {
-        return time.Time{}, instance.failure
+        return securitycontract.RevocationGeneration{}, instance.failure
     }
 
-    if epoch, found := instance.epochs[userIdentifier+"|"+options.DeviceIdentifier]; true == found {
-        return epoch, nil
+    generation := securitycontract.RevocationGeneration{User: instance.generations[userIdentifier+"|"], Incarnation: "stub-incarnation"}
+    if "" != options.DeviceIdentifier {
+        generation.Device = instance.generations[userIdentifier+"|"+options.DeviceIdentifier]
     }
 
-    return instance.epochs[userIdentifier+"|"], nil
+    return generation, nil
+}
+
+/* the claim JwtIssuer writes from a generation */
+func generationClaim(generation securitycontract.RevocationGeneration) map[string]any {
+    return map[string]any{"user": generation.User, "device": generation.Device, "incarnation": generation.Incarnation}
+}
+
+/* signs what JwtIssuer would issue for the subject and device after reading the store's generation */
+func signGenerationJwt(t *testing.T, secret []byte, store *revocationGenerationStoreStub, subject string, device string, issuedAt int64) string {
+    t.Helper()
+
+    generation, readErr := store.RevocationGeneration(nil, subject, securitycontract.RevocationOptions{DeviceIdentifier: device})
+    if nil != readErr {
+        t.Fatalf("read the generation: %v", readErr)
+    }
+
+    claims := map[string]any{"sub": subject, "iat": issuedAt, "exp": issuedAt + 3600, JwtClaimRevocationGeneration: generationClaim(generation)}
+    if "" != device {
+        claims["device_id"] = device
+    }
+
+    return signJwtHs256(secret, claims)
+}
+
+func TestJwtTokenValidator_ATokenIssuedInTheSecondOfARevokeAllAfterItIsHonouredAndOneBeforeItIsNot(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    store := &revocationGenerationStoreStub{}
+    validator := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+
+    before := signGenerationJwt(t, secret, store, "alice", "", 1000)
+    if _, validateErr := validator.Validate(testRuntime(), before); nil != validateErr {
+        t.Fatalf("expected the token accepted before the revoke-all, got %v", validateErr)
+    }
+
+    store.RevokeAll(nil, "alice", securitycontract.RevocationOptions{})
+
+    if _, validateErr := validator.Validate(testRuntime(), before); nil == validateErr || "jwt was issued under a revoked generation" != validateErr.Error() || true == exception.IsInfrastructureFailure(validateErr) {
+        t.Fatalf("expected the token issued before the revoke-all refused unmarked, got %v", validateErr)
+    }
+
+    after := signGenerationJwt(t, secret, store, "alice", "", 1000)
+    if _, validateErr := validator.Validate(testRuntime(), after); nil != validateErr {
+        t.Fatalf("expected a token issued right after the revoke-all accepted, got %v", validateErr)
+    }
+
+    ahead := signGenerationJwt(t, secret, store, "alice", "", 1001)
+    store.RevokeAll(nil, "alice", securitycontract.RevocationOptions{})
+    if _, validateErr := validator.Validate(testRuntime(), ahead); nil == validateErr {
+        t.Fatalf("expected a token an ahead issuer stamped before the revoke-all refused")
+    }
+}
+
+func TestJwtTokenValidator_ADeviceRevokeAllSparesAnotherDeviceAndReadsTheTokensOwn(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    store := &revocationGenerationStoreStub{}
+    validator := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+
+    phone := signGenerationJwt(t, secret, store, "alice", "phone", 1000)
+    laptop := signGenerationJwt(t, secret, store, "alice", "laptop", 1000)
+
+    store.RevokeAll(nil, "alice", securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
+
+    if _, validateErr := validator.Validate(testRuntime(), phone); nil == validateErr {
+        t.Fatalf("expected the revoked device's token refused")
+    }
+
+    if "alice" != store.askedUser || "phone" != store.askedDevice {
+        t.Fatalf("expected the store asked for the token's user and device, got %q %q", store.askedUser, store.askedDevice)
+    }
+
+    if _, validateErr := validator.Validate(testRuntime(), laptop); nil != validateErr {
+        t.Fatalf("expected another device's token accepted, got %v", validateErr)
+    }
+}
+
+func TestJwtTokenValidator_ATokenCarryingADeviceGenerationUnderNoDeviceClaimIsRefusedNamingIt(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    store := &revocationGenerationStoreStub{}
+    validator := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+
+    store.RevokeAll(nil, "alice", securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
+    phone := signGenerationJwt(t, secret, store, "alice", "phone", 1000)
+
+    _, validateErr := validator.Validate(testRuntime(), phone)
+    if nil == validateErr || false == strings.Contains(validateErr.Error(), "reads no device") {
+        t.Fatalf("expected the device generation refused naming the missing device read, got %v", validateErr)
+    }
+}
+
+func TestJwtTokenValidator_ADeviceFoldPastTheStoreBoundRevokesTheUsersTokens(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxDeviceGenerations: bound.Of(1)})
+    validator := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+
+    sign := func(device string) string {
+        generation, readErr := store.RevocationGeneration(testRuntime(), "alice", securitycontract.RevocationOptions{DeviceIdentifier: device})
+        if nil != readErr {
+            t.Fatalf("read the generation: %v", readErr)
+        }
+
+        return signJwtHs256(secret, map[string]any{"sub": "alice", "device_id": device, "iat": 1000, "exp": 4600, JwtClaimRevocationGeneration: generationClaim(generation)})
+    }
+
+    if _, revokeErr := store.RevokeAll(testRuntime(), "alice", securitycontract.RevocationOptions{DeviceIdentifier: "phone"}); nil != revokeErr {
+        t.Fatalf("RevokeAll: %v", revokeErr)
+    }
+
+    phone := sign("phone")
+    laptop := sign("laptop")
+    if _, validateErr := validator.Validate(testRuntime(), phone); nil != validateErr {
+        t.Fatalf("expected the phone token accepted before the fold, got %v", validateErr)
+    }
+
+    if _, revokeErr := store.RevokeAll(testRuntime(), "alice", securitycontract.RevocationOptions{DeviceIdentifier: "tablet"}); nil != revokeErr {
+        t.Fatalf("RevokeAll: %v", revokeErr)
+    }
+
+    for name, token := range map[string]string{"phone": phone, "laptop": laptop} {
+        if _, validateErr := validator.Validate(testRuntime(), token); nil == validateErr {
+            t.Fatalf("expected the %s token refused after the fold", name)
+        }
+    }
+
+    if _, validateErr := validator.Validate(testRuntime(), sign("phone")); nil != validateErr {
+        t.Fatalf("expected a phone token issued after the fold accepted, got %v", validateErr)
+    }
+}
+
+func TestJwtTokenValidator_ATokenStampedUnderAnotherIncarnationIsRefusedThoughItsCountersMatch(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    previousProcess := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
+
+    stamped, readErr := previousProcess.RevocationGeneration(testRuntime(), "alice", securitycontract.RevocationOptions{})
+    if nil != readErr {
+        t.Fatalf("read the generation: %v", readErr)
+    }
+
+    token := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": 1000, "exp": 4600, JwtClaimRevocationGeneration: generationClaim(stamped)})
+
+    if _, validateErr := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: previousProcess, Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), token); nil != validateErr {
+        t.Fatalf("expected the token accepted by the store that stamped it, got %v", validateErr)
+    }
+
+    if _, revokeErr := previousProcess.RevokeAll(testRuntime(), "alice", securitycontract.RevocationOptions{}); nil != revokeErr {
+        t.Fatalf("RevokeAll: %v", revokeErr)
+    }
+
+    restarted := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
+    current, _ := restarted.RevocationGeneration(testRuntime(), "alice", securitycontract.RevocationOptions{})
+    if current.User != stamped.User || current.Device != stamped.Device || "" == current.Incarnation || current.Incarnation == stamped.Incarnation {
+        t.Fatalf("expected the restarted store at the same counters under another incarnation, got %+v against %+v", current, stamped)
+    }
+
+    _, validateErr := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: restarted, Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), token)
+    if nil == validateErr || "jwt was issued under a revoked generation" != validateErr.Error() {
+        t.Fatalf("expected the token stamped by the previous process refused, got %v", validateErr)
+    }
+}
+
+func TestJwtTokenValidator_UnderAStoreAnAbsentOrMalformedGenerationClaimIsRefused(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    store := &revocationGenerationStoreStub{}
+    validator := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+
+    for name, generation := range map[string]any{
+        "absent":           nil,
+        "a string":         "0",
+        "no device":              map[string]any{"user": 0, "incarnation": "stub-incarnation"},
+        "no incarnation":         map[string]any{"user": 0, "device": 0},
+        "an extra member":        map[string]any{"user": 0, "device": 0, "incarnation": "stub-incarnation", "other": 0},
+        "a negative user":        map[string]any{"user": -1, "device": 0, "incarnation": "stub-incarnation"},
+        "a fraction":             map[string]any{"user": 0.5, "device": 0, "incarnation": "stub-incarnation"},
+        "a string counter":       map[string]any{"user": "0", "device": 0, "incarnation": "stub-incarnation"},
+        "a numeric incarnation":  map[string]any{"user": 0, "device": 0, "incarnation": 7},
+        "the extra member alone": map[string]any{"user": 0, "device": 0, "other": "stub-incarnation"},
+    } {
+        claims := map[string]any{"sub": "alice", "iat": 1000, "exp": 5000}
+        if nil != generation {
+            claims[JwtClaimRevocationGeneration] = generation
+        }
+
+        if _, validateErr := validator.Validate(testRuntime(), signJwtHs256(secret, claims)); nil == validateErr || false == strings.Contains(validateErr.Error(), "revocation generation claim") {
+            t.Fatalf("%s: expected the generation claim refused, got %v", name, validateErr)
+        }
+    }
+
+    unchecked := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": 1000, "exp": 5000})
+    if _, validateErr := newTestJwtValidator(secret, JwtConfig{Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), unchecked); nil != validateErr {
+        t.Fatalf("expected a token without the claim accepted when no store is wired, got %v", validateErr)
+    }
+}
+
+func TestJwtTokenValidator_MarksAGenerationStoreFailureAsInfrastructure(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    store := &revocationGenerationStoreStub{}
+    token := signGenerationJwt(t, secret, store, "alice", "", 1000)
+    store.failure = errors.New("redis is down")
+
+    validator := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    _, validateErr := validator.Validate(testRuntime(), token)
+    if nil == validateErr || "jwt revocation generation is unavailable" != validateErr.Error() || false == exception.IsInfrastructureFailure(validateErr) {
+        t.Fatalf("expected the unanswered store refused and marked, got %v", validateErr)
+    }
+}
+
+func TestNewJwtTokenValidator_AdmitsAllowFutureIssuedAtBesideAGenerationStore(t *testing.T) {
+    secret := []byte("secret-padded-to-the-hs256-minimum")
+    store := &revocationGenerationStoreStub{}
+    validator := newTestJwtValidator(secret, JwtConfig{AllowFutureIssuedAt: true, RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+
+    future := signGenerationJwt(t, secret, store, "alice", "", 2000)
+    if _, validateErr := validator.Validate(testRuntime(), future); nil != validateErr {
+        t.Fatalf("expected a future iat admitted, got %v", validateErr)
+    }
+
+    store.RevokeAll(nil, "alice", securitycontract.RevocationOptions{})
+    if _, validateErr := validator.Validate(testRuntime(), future); nil == validateErr {
+        t.Fatalf("expected the future-stamped token revoked by the revoke-all all the same")
+    }
 }
 
 func TestJwtTokenValidator_CarriesTheIssuedAtClaim(t *testing.T) {
@@ -586,200 +774,16 @@ func TestJwtTokenValidator_ReadsTheDeviceClaimOnlyWhenOneIsConfigured(t *testing
     }
 }
 
-func TestJwtTokenValidator_RefusesATokenIssuedBeforeTheBoundary(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-    boundary := time.Now().Add(-time.Minute)
+func TestNewJwtTokenValidator_RefusesATypedNilStoreAndANegativeLeeway(t *testing.T) {
+    var unassignedStore *revocationGenerationStoreStub
 
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", boundary, securitycontract.RevocationOptions{})
-
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: store})
-
-    stale := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": boundary.Add(-time.Minute).Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    if _, err := validator.Validate(testRuntime(), stale); nil == err {
-        t.Fatalf("a token issued before the boundary was accepted, so the token is unrevocable")
-    }
-
-    fresh := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": boundary.Add(time.Minute).Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    if _, err := validator.Validate(testRuntime(), fresh); nil != err {
-        t.Fatalf("a token issued after the boundary was refused: %v", err)
-    }
-}
-
-func TestJwtTokenValidator_DeviceBoundarySparesAnotherDevice(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-    boundary := time.Now().Add(-time.Minute)
-
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", boundary, securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
-
-    validator := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id", RevocationEpochStore: store})
-
-    issuedAt := boundary.Add(-time.Minute).Unix()
-    expiry := time.Now().Add(time.Hour).Unix()
-
-    phone := signJwtHs256(secret, map[string]any{"sub": "alice", "device_id": "phone", "iat": issuedAt, "exp": expiry})
-    if _, err := validator.Validate(testRuntime(), phone); nil == err {
-        t.Fatalf("the revoked device's token was accepted")
-    }
-
-    if "phone" != store.askedDevice {
-        t.Fatalf("expected the validator to ask the store about the device the token names, it asked about %q", store.askedDevice)
-    }
-
-    laptop := signJwtHs256(secret, map[string]any{"sub": "alice", "device_id": "laptop", "iat": issuedAt, "exp": expiry})
-    if _, err := validator.Validate(testRuntime(), laptop); nil != err {
-        t.Fatalf("revoking one device refused another device's token: %v", err)
-    }
-}
-
-func TestJwtTokenValidator_RefusesATokenWithoutIssuedAtOnlyWhenABoundaryStoreIsWired(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-
-    token := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    if _, err := newTestJwtValidator(secret, JwtConfig{}).Validate(testRuntime(), token); nil != err {
-        t.Fatalf("a token without iat was refused although no boundary store is wired: %v", err)
-    }
-
-    withStore := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: &revocationEpochStoreStub{}})
-    if _, err := withStore.Validate(testRuntime(), token); nil == err {
-        t.Fatalf("a token without iat was accepted although a boundary store is wired, so it can never be revoked")
-    }
-}
-
-func TestJwtTokenValidator_RefusesWhenTheBoundaryStoreCannotAnswer(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-
-    store := &revocationEpochStoreStub{failure: exception.NewError("redis is unreachable", nil, nil)}
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: store})
-
-    token := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": time.Now().Add(-time.Minute).Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    if _, err := validator.Validate(testRuntime(), token); nil == err {
-        t.Fatalf("a token was accepted while the boundary store could not answer whether it had been revoked")
-    }
-}
-
-func TestJwtTokenValidator_WithRevocationEpochRefusesAFutureIssuedAt(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: &revocationEpochStoreStub{}})
-
-    token := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": time.Now().Add(time.Hour).Unix(),
-        "exp": time.Now().Add(2 * time.Hour).Unix(),
-    })
-
-    if _, err := validator.Validate(testRuntime(), token); nil == err {
-        t.Fatalf("a token stamped in the future was accepted, so it would outlive every revocation")
-    }
-}
-
-func TestNewJwtTokenValidator_RefusesAllowFutureIssuedAtUnderARevocationEpochStore(t *testing.T) {
-    defer func() {
-        refusal, isRefusal := recover().(*exception.Error)
-        if false == isRefusal || "JwtConfig.AllowFutureIssuedAt" != refusal.Context()["field"] || "JwtConfig.RevocationEpochStore" != refusal.Context()["conflictsWith"] {
-            t.Fatalf("expected the future iat door refused under a store naming both fields, got %v", refusal)
-        }
-    }()
-
-    newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtConfig{AllowFutureIssuedAt: true, RevocationEpochStore: &revocationEpochStoreStub{}})
-}
-
-func TestNewJwtTokenValidator_RefusesATypedNilStoreAndANegativeLeewayOrSkew(t *testing.T) {
-    var unassignedStore *revocationEpochStoreStub
-
-    expectPanicNamingField(t, "JwtConfig.RevocationEpochStore", func() {
-        newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtConfig{RevocationEpochStore: unassignedStore})
+    expectPanicNamingField(t, "JwtConfig.RevocationGenerationStore", func() {
+        newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtConfig{RevocationGenerationStore: unassignedStore})
     })
 
     expectPanicNamingField(t, "JwtConfig.Leeway", func() {
         newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtConfig{Leeway: bound.Of(-time.Second)})
     })
-
-    expectPanicNamingField(t, "JwtConfig.RevocationEpochSkew", func() {
-        newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtConfig{RevocationEpochSkew: bound.Of(-time.Second)})
-    })
-}
-
-func TestJwtTokenValidator_SecondGranularIssuedAtNeedsTheSkewAllowanceToBeRefused(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-
-    issuance := time.Now().Add(-time.Minute).Truncate(time.Second)
-    boundary := issuance.Add(500 * time.Millisecond)
-
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", boundary, securitycontract.RevocationOptions{})
-
-    token := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": issuance.Add(time.Second).Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    unbounded := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: store})
-    if _, err := unbounded.Validate(testRuntime(), token); nil != err {
-        t.Fatalf("the second-granular window is already closed without an allowance, so the bounded half below proves nothing: %v", err)
-    }
-
-    bounded := newTestJwtValidator(secret, JwtConfig{RevocationEpochSkew: bound.Of(time.Second), RevocationEpochStore: store})
-    if _, err := bounded.Validate(testRuntime(), token); nil == err {
-        t.Fatalf("a token whose whole-second iat rounds past the boundary survived it although the allowance covers the second")
-    }
-}
-
-func TestJwtTokenValidator_RevocationEpochSkewCoversAnAheadIssuer(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-
-    boundary := time.Now().Add(-5 * time.Minute)
-
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", boundary, securitycontract.RevocationOptions{})
-
-    aheadIssuance := boundary.Add(20 * time.Second)
-    token := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": aheadIssuance.Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    unbounded := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: store})
-    if _, err := unbounded.Validate(testRuntime(), token); nil != err {
-        t.Fatalf("without a skew allowance the ahead-stamped token was already refused, so the bounded half below proves nothing: %v", err)
-    }
-
-    bounded := newTestJwtValidator(secret, JwtConfig{RevocationEpochSkew: bound.Of(30 * time.Second), RevocationEpochStore: store})
-    if _, err := bounded.Validate(testRuntime(), token); nil == err {
-        t.Fatalf("a token stamped by a node running ahead survived a revocation the skew allowance covers")
-    }
-
-    beyond := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": boundary.Add(90 * time.Second).Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-    if _, err := bounded.Validate(testRuntime(), beyond); nil != err {
-        t.Fatalf("a token issued well beyond the skew allowance was refused: %v", err)
-    }
 }
 
 func signJwtWithHeader(secret []byte, header map[string]any, claims map[string]any) string {
@@ -794,7 +798,7 @@ func signJwtWithHeader(secret []byte, header map[string]any, claims map[string]a
     return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func TestNewJwtTokenValidator_RefusesAnUnlimitedOrTooWideLeewayAndAnUnlimitedSkew(t *testing.T) {
+func TestNewJwtTokenValidator_RefusesAnUnlimitedOrTooWideLeeway(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
 
     expectPanicNamingField(t, "JwtConfig.Leeway", func() {
@@ -806,10 +810,6 @@ func TestNewJwtTokenValidator_RefusesAnUnlimitedOrTooWideLeewayAndAnUnlimitedSke
     })
 
     newTestJwtValidator(secret, JwtConfig{Leeway: bound.Of(5 * time.Minute)})
-
-    expectPanicNamingField(t, "JwtConfig.RevocationEpochSkew", func() {
-        newTestJwtValidator(secret, JwtConfig{RevocationEpochSkew: bound.UnlimitedDuration()})
-    })
 }
 
 func TestJwtTokenValidator_TheDefaultLeewayIsFiveSeconds(t *testing.T) {
@@ -829,26 +829,6 @@ func TestJwtTokenValidator_TheDefaultLeewayIsFiveSeconds(t *testing.T) {
     strict := newTestJwtValidator(secret, JwtConfig{Leeway: strictLeeway, Clock: clock.NewFrozenClock(time.Unix(1000, 1))})
     if _, validateErr := strict.Validate(testRuntime(), token); nil == validateErr || "jwt is expired" != validateErr.Error() {
         t.Fatalf("expected the strict leeway to refuse a token just past its exp, got %v", validateErr)
-    }
-}
-
-func TestJwtTokenValidator_TheDefaultLeewayDoesNotWidenTheRevocationBoundary(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-    boundary := time.Unix(1000, 0)
-
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", boundary, securitycontract.RevocationOptions{})
-
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: store, Clock: clock.NewFrozenClock(time.Unix(1010, 0))})
-
-    refused := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": 1000, "exp": 5000})
-    if _, validateErr := validator.Validate(testRuntime(), refused); nil == validateErr {
-        t.Fatalf("expected the token stamped at the boundary refused")
-    }
-
-    admitted := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": 1001, "exp": 5000})
-    if _, validateErr := validator.Validate(testRuntime(), admitted); nil != validateErr {
-        t.Fatalf("expected a token stamped a second past the boundary accepted, got %v", validateErr)
     }
 }
 
@@ -893,7 +873,6 @@ func TestJwtTokenValidator_AcceptsAbsentAndLowerCaseJwtType(t *testing.T) {
     }
 }
 
-/* decades from the real clock, so the token verifies only on the injected clock */
 func TestJwtTokenValidator_VerifiesTimeClaimsAgainstTheInjectedClock(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
@@ -909,28 +888,6 @@ func TestJwtTokenValidator_VerifiesTimeClaimsAgainstTheInjectedClock(t *testing.
 
     if _, validateErr := validator.Validate(testRuntime(), tokenString); nil == validateErr {
         t.Fatal("the injected clock passed the expiry and the token still verified, so the validator read some other clock")
-    }
-}
-
-func TestJwtTokenValidator_MarksAnEpochStoreFailureAsInfrastructure(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-    store := &revocationEpochStoreStub{failure: errors.New("redis is down")}
-
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationEpochStore: store})
-
-    tokenString := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": time.Now().Add(-time.Minute).Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    _, validateErr := validator.Validate(testRuntime(), tokenString)
-    if nil == validateErr {
-        t.Fatal("an unanswerable epoch store must fail the validation closed")
-    }
-
-    if false == exception.IsInfrastructureFailure(validateErr) {
-        t.Fatal("the epoch store failing to answer is the platform's failure and must carry the infrastructure mark")
     }
 }
 
@@ -951,73 +908,6 @@ func TestJwtTokenValidator_RefusesANotBeforeBeyondTheLeeway(t *testing.T) {
 
     if "jwt is not yet valid" != validateErr.Error() {
         t.Fatalf("expected the not-yet-valid refusal, got %q", validateErr.Error())
-    }
-}
-
-func TestJwtTokenValidator_ReadsAFractionalIssuedAtDownAtTheRevocationBoundary(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", time.Unix(999, 700_000_000), securitycontract.RevocationOptions{})
-
-    validator := newTestJwtValidator(secret, JwtConfig{Clock: clock.NewFrozenClock(time.Unix(1000, 900_000_000)), RevocationEpochStore: store})
-
-    for _, testCase := range []struct {
-        issuedAt float64
-        accepted bool
-    }{
-        {999, false},
-        {999.5, false},
-        {999.7, false},
-        {999.9, false},
-        {1000, true},
-    } {
-        token := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": testCase.issuedAt, "exp": 5000})
-
-        _, err := validator.Validate(testRuntime(), token)
-        if testCase.accepted != (nil == err) {
-            t.Fatalf("iat %v: expected accepted=%v, got %v", testCase.issuedAt, testCase.accepted, err)
-        }
-    }
-}
-
-func TestJwtTokenValidator_RevocationRefusalInsideTheSkewNamesTheBoundaryAndCarriesItsValues(t *testing.T) {
-    secret := []byte("secret-padded-to-the-hs256-minimum")
-
-    boundary := time.Now().Add(-5 * time.Minute).Truncate(time.Second)
-
-    store := &revocationEpochStoreStub{}
-    store.RevokeBefore(newTestRuntime(), "alice", boundary, securitycontract.RevocationOptions{})
-
-    insideTheSkew := boundary.Add(20 * time.Second)
-    token := signJwtHs256(secret, map[string]any{
-        "sub": "alice",
-        "iat": insideTheSkew.Unix(),
-        "exp": time.Now().Add(time.Hour).Unix(),
-    })
-
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationEpochSkew: bound.Of(30 * time.Second), RevocationEpochStore: store})
-
-    _, validateErr := validator.Validate(testRuntime(), token)
-    refusal, isRefusal := validateErr.(*exception.Error)
-    if false == isRefusal {
-        t.Fatalf("expected the token stamped inside the skew to be refused with an exception error, got %v", validateErr)
-    }
-
-    if "jwt was not issued after the revocation epoch and its skew" != refusal.Message() {
-        t.Fatalf("expected the refusal to name the epoch and its skew, got %q", refusal.Message())
-    }
-
-    if insideTheSkew.UTC().Format(time.RFC3339) != refusal.Context()["issuedAt"] {
-        t.Fatalf("expected the refusal to carry the issuance, got %v", refusal.Context())
-    }
-
-    if boundary.UTC().Format(time.RFC3339) != refusal.Context()["epoch"] {
-        t.Fatalf("expected the refusal to carry the epoch, got %v", refusal.Context())
-    }
-
-    if "30s" != refusal.Context()["skew"] {
-        t.Fatalf("expected the refusal to carry the skew, got %v", refusal.Context())
     }
 }
 

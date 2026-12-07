@@ -167,7 +167,7 @@ func TestGenerate_ReportsTheReachOfEveryGlobalBind(t *testing.T) {
         t.Fatalf("expected the global bind reach to be reported")
     }
 
-    if 1 != len(reached) || "NewUserService" != reached[0] {
+    if 1 != len(reached) || fixtureImportPath+".NewUserService" != reached[0] {
         t.Fatalf("unexpected reach for the global bind: %v", reached)
     }
 }
@@ -821,7 +821,6 @@ type Mailer struct {
     first, _ := context["first"].(string)
     second, _ := context["second"].(string)
 
-    /* the scan order decides which site is reported first, so both are read off the pair */
     named := first + " " + second
     if false == strings.Contains(named, "NewMailer (") || false == strings.Contains(named, "NewBackupMailer (") {
         t.Fatalf("expected the refusal to name both sites, got %q and %q", first, second)
@@ -1352,5 +1351,39 @@ func TestGenerate_TheOffDoorAdmitsAKeptContext(t *testing.T) {
         if nil == resolveErr || false == strings.Contains(exception.FromError(resolveErr).Message(), "admits nothing: remove it") || nil != exception.FromError(resolveErr).Context()["door"] {
             t.Fatalf("%s: expected a door that admits nothing refused naming no door, got %v", name, resolveErr)
         }
+    }
+}
+
+func TestResolveArguments_NamesTwoConstructorsOfOneNameByTheirPackage(t *testing.T) {
+    bindSet := NewBindSet()
+    bindSet.Name("stageEnv", "fixture.stage_env")
+    report := &GenerateReport{GlobalBindReach: make(map[string][]string)}
+
+    reported := make([]string, 0)
+    for _, importPath := range []string{"example.com/user", "example.com/order"} {
+        constructor := &Constructor{
+            Name:           "NewRepository",
+            ImportPath:     importPath,
+            DirectiveBinds: map[string]string{"missing": "fixture.missing"},
+            Arguments: []*Argument{
+                {Name: "stageEnv", Type: &TypeReference{Expression: "string"}, IsScalar: true},
+            },
+        }
+
+        _, unusedDirectiveBinds, resolveErr := resolveArguments(constructor, bindSet.Package(importPath, "domain"), &GenerateRequest{BindSet: bindSet}, make(map[string]bool), report)
+        if nil != resolveErr {
+            t.Fatalf("unexpected resolution error: %v", resolveErr)
+        }
+
+        reported = append(reported, unusedDirectiveBinds...)
+    }
+
+    reached := report.GlobalBindReach["stageEnv"]
+    if 2 != len(reached) || "example.com/user.NewRepository" != reached[0] || "example.com/order.NewRepository" != reached[1] {
+        t.Fatalf("expected the reach to name both constructors by their package, got %v", reached)
+    }
+
+    if 2 != len(reported) || "example.com/user.NewRepository.missing" != reported[0] || "example.com/order.NewRepository.missing" != reported[1] {
+        t.Fatalf("expected the unused directive binds named by their package, got %v", reported)
     }
 }

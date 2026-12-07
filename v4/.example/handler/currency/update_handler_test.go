@@ -7,7 +7,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/entity"
 )
 
-func TestApiUpdateDoorRefusesAUserWithoutTheEditorRole(t *testing.T) {
+func TestApiUpdateHandler_RefusesAUserWithoutTheEditorRole(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiUpdateHandler(), fixture.runtimeFor(entity.RoleUser), nethttp.MethodPut, `{"code":"EUR","name":"Renamed"}`, map[string]string{"id": "cur-eur"})
@@ -20,7 +20,7 @@ func TestApiUpdateDoorRefusesAUserWithoutTheEditorRole(t *testing.T) {
     }
 }
 
-func TestApiUpdateDoorRefusesAMissingId(t *testing.T) {
+func TestApiUpdateHandler_RefusesAMissingId(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiUpdateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPut, `{"code":"EUR","name":"Renamed"}`, map[string]string{"id": " "})
@@ -29,7 +29,7 @@ func TestApiUpdateDoorRefusesAMissingId(t *testing.T) {
     }
 }
 
-func TestApiUpdateDoorAnswersNotFoundForAnAbsentCurrency(t *testing.T) {
+func TestApiUpdateHandler_AnswersNotFoundForAnAbsentCurrency(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiUpdateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPut, `{"code":"XXX","name":"Absent"}`, map[string]string{"id": "cur-absent"})
@@ -38,7 +38,7 @@ func TestApiUpdateDoorAnswersNotFoundForAnAbsentCurrency(t *testing.T) {
     }
 }
 
-func TestApiUpdateDoorRenamesTheCurrencyAndKeepsItsRate(t *testing.T) {
+func TestApiUpdateHandler_RenamesTheCurrencyAndKeepsItsRate(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     before, _ := fixture.stored(t, "cur-usd")
@@ -60,7 +60,7 @@ func TestApiUpdateDoorRenamesTheCurrencyAndKeepsItsRate(t *testing.T) {
     }
 }
 
-func TestApiUpdateDoorAnswersACodeAnotherCurrencyHoldsAsAConflict(t *testing.T) {
+func TestApiUpdateHandler_AnswersACodeAnotherCurrencyHoldsAsAConflict(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiUpdateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPut, `{"code":"EUR","name":"Not the Euro"}`, map[string]string{"id": "cur-usd"})
@@ -78,7 +78,7 @@ func TestApiUpdateDoorAnswersACodeAnotherCurrencyHoldsAsAConflict(t *testing.T) 
     }
 }
 
-func TestApiUpdateDoorValidatesTheTrimmedBody(t *testing.T) {
+func TestApiUpdateHandler_ValidatesTheTrimmedBody(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiUpdateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPut, `{"code":"USD","name":"X "}`, map[string]string{"id": "cur-usd"})

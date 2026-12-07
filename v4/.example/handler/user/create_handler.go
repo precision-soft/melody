@@ -19,7 +19,7 @@ import (
 
 func ApiCreateHandler() melodyhttpcontract.Handler {
     createUser := melodyhttp.JsonHandler(
-        func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateRequest) (melodyhttpcontract.Response, error) {
+        func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateUserRequest) (melodyhttpcontract.Response, error) {
             normalizedUsername := strings.TrimSpace(dto.Username)
             if "" == normalizedUsername {
                 return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "username is required"), nil
@@ -92,12 +92,7 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
                 return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to create user", createErr), nil
             }
 
-            return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusCreated, map[string]any{
-                "id":       user.Id,
-                "username": user.Username,
-                "email":    user.Email,
-                "roles":    append([]string{}, user.Roles...),
-            }), nil
+            return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusCreated, mapUser(user)), nil
         },
         melodyhttp.JsonHandlerConfig{ErrorResponder: presenter.ApiJsonErrorResponder},
     )

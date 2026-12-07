@@ -34,9 +34,7 @@ const createArchiveSchemaFingerprintTableSql = "CREATE TABLE IF NOT EXISTS " + A
     "state VARCHAR(16) NOT NULL" +
     ")"
 
-/* schemaSetBuilding and schemaSetBuilt are the two states of a set's row: written as building before the set's
-   first statement and sealed as built after its last, so a volume a set began and did not finish says so — its
-   next run finishes it — while a volume holding the set's tables with no row of its own was built by something else */
+/* schemaSetBuilding and schemaSetBuilt are the two states of a set's row */
 const (
     schemaSetBuilding = "building"
     schemaSetBuilt    = "built"
@@ -73,14 +71,12 @@ var archiveSchemaSetRecord = schemaSetRecord{
     fingerprint:     archiveSchemaFingerprint,
 }
 
-/* catalogueSchemaFingerprint and archiveSchemaFingerprint are the fingerprints of the schema each set builds: every
-   statement that shapes it, each constraint declared with its table. */
+/* catalogueSchemaFingerprint and archiveSchemaFingerprint are the fingerprints of the schema each set builds */
 var catalogueSchemaFingerprint = schemaFingerprintOf(schemaUpStatementList...)
 
 var archiveSchemaFingerprint = schemaFingerprintOf(archiveUpStatementList...)
 
-/* schemaFingerprintOf hashes the statements that build a schema, in order: any change to any of them — a column's
-   type or collation, a key, a constraint, a table — is another fingerprint. */
+/* schemaFingerprintOf hashes the statements that build a schema, in order */
 func schemaFingerprintOf(statementList ...string) string {
     hash := sha256.New()
     for _, statement := range statementList {
@@ -127,7 +123,7 @@ func sealSchemaSet(ctx context.Context, database *bun.DB, record schemaSetRecord
     return execErr
 }
 
-/* refuseSchemaFingerprint refuses a volume whose set was applied from other statements than this code's: a type, collation, key or constraint changed under the same column names passes the column comparison, so the fingerprint the set recorded when it built the volume is compared with the one this code would record, and a volume holding none predates the record. The refusal names both and the reset command, and it is not remembered, so the resolution after the reset goes on. */
+/* refuseSchemaFingerprint refuses a volume whose set was applied from other statements than this code's */
 func refuseSchemaFingerprint(ctx context.Context, database *bun.DB, record schemaSetRecord) error {
     setName := record.setName
     expectedFingerprint := record.fingerprint
@@ -173,7 +169,7 @@ func shortFingerprint(fingerprint string) string {
     return fingerprint[:12]
 }
 
-/* beginSchemaSet opens a set's run on a volume: it refuses to apply the set over tables it did not build, and it writes the set's row as building before the first statement, since over tables that already stand every CREATE ... IF NOT EXISTS is a no-op and a fingerprint would vouch for statements that never ran. A volume carrying the set's own row, still building under this code's fingerprint, is a run the set began, and this run finishes it; one holding tables with no such row is refused, naming the tables and the reset command, and a record table standing alone and empty is a run that stopped between creating it and writing the row. A volume carrying the set's row sealed built under this code's fingerprint, with every table of the set standing, is a build the set finished whose step bun never recorded as applied — its bookkeeping lost or reset beside a volume that survived — and it is answered as built, so the step is recorded without running a statement and the drift check still reads the volume after it. The migration lock serializes the processes applying a set, so a second process finds the set recorded and never reaches this read. */
+/* beginSchemaSet opens a set's run on a volume */
 func beginSchemaSet(ctx context.Context, database *bun.DB, record schemaSetRecord, tableNameList []string) (bool, error) {
     setName := record.setName
 

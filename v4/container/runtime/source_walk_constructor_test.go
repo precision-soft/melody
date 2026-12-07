@@ -119,7 +119,7 @@ func TestExportedConstructors_FollowTheArgumentRule(t *testing.T) {
                 continue
             }
 
-            constructors++
+            constructors = constructors + 1
             key := source.key + ":" + function.Name.Name
             violation := constructorArgumentViolation(function)
             if "" == violation {
@@ -167,7 +167,7 @@ func constructorArgumentViolation(function *ast.FuncDecl) string {
             count = 1
         }
 
-        for index := 0; index < count; index++ {
+        for index := 0; index < count; index = index + 1 {
             parameterTypes = append(parameterTypes, field.Type)
         }
     }
@@ -185,7 +185,7 @@ func constructorArgumentViolation(function *ast.FuncDecl) string {
 
     positional := len(parameterTypes)
     if 0 < positional && true == strings.HasSuffix(baseTypeName(parameterTypes[positional-1]), "Config") {
-        positional--
+        positional = positional - 1
     }
 
     if 3 < positional {
@@ -220,7 +220,6 @@ func baseTypeName(expression ast.Expr) string {
 
 func TestConfigStructs_HoldNoRequiredField(t *testing.T) {
     requiredMessage := regexp.MustCompile(`is nil|is empty|is required|needs|may not be`)
-    configField := regexp.MustCompile(`^([A-Z][A-Za-z0-9]*)?Config\.[A-Z][A-Za-z0-9]*`)
     seen := map[string]bool{}
     refusals := 0
 
@@ -236,7 +235,7 @@ func TestConfigStructs_HoldNoRequiredField(t *testing.T) {
                 return true
             }
 
-            refusals++
+            refusals = refusals + 1
             ast.Inspect(call, func(inner ast.Node) bool {
                 pair, isPair := inner.(*ast.KeyValueExpr)
                 if false == isPair {
@@ -254,7 +253,7 @@ func TestConfigStructs_HoldNoRequiredField(t *testing.T) {
                     }
                 }
 
-                field := configField.FindString(value)
+                field := requiredConfigField(value)
                 if false == isValue || "" == field {
                     return true
                 }
@@ -319,7 +318,7 @@ func TestConfigStructs_HoldNoRequiredField(t *testing.T) {
                         return true
                     }
 
-                    refusals++
+                    refusals = refusals + 1
                     exceptionKey := source.key + ":" + field
                     seen[exceptionKey] = true
                     if _, excepted := configRequiredFieldException[exceptionKey]; true == excepted {
@@ -349,6 +348,18 @@ func TestConfigStructs_HoldNoRequiredField(t *testing.T) {
             t.Errorf("the exception for %s matches no refusal any more; drop it", key)
         }
     }
+}
+
+var configFieldPattern = regexp.MustCompile(`^([A-Z][A-Za-z0-9]*)?Config\.[A-Z][A-Za-z0-9]*`)
+
+var configListElementPattern = regexp.MustCompile(`^([A-Z][A-Za-z0-9]*)?Config\.[A-Z][A-Za-z0-9]*\[[^\]]*\]$`)
+
+func requiredConfigField(named string) string {
+    if true == configListElementPattern.MatchString(named) {
+        return ""
+    }
+
+    return configFieldPattern.FindString(named)
 }
 
 func guardedConfigField(condition ast.Expr, configParameters map[string]string) string {
@@ -434,6 +445,24 @@ func stringLiteralValue(expression ast.Expr) (string, bool) {
     }
 
     return value, true
+}
+
+func TestRequiredConfigField_LeavesASuppliedListElementOut(t *testing.T) {
+    cases := map[string]string{
+        "RunnerConfig.Commands[%d]":         "",
+        "ModuleConfig.Templates[3]":         "",
+        "RunnerConfig.Commands":             "RunnerConfig.Commands",
+        "ModuleConfig.Streams[%d].Hub":      "ModuleConfig.Streams",
+        "Config.FileSystem":                 "Config.FileSystem",
+        "HttpClientConfig.Timeout.Duration": "HttpClientConfig.Timeout",
+        "ConfigurationKey":                  "",
+    }
+
+    for named, expected := range cases {
+        if actual := requiredConfigField(named); expected != actual {
+            t.Errorf("requiredConfigField(%q) = %q, expected %q", named, actual, expected)
+        }
+    }
 }
 
 func TestFrameworkOnlySymbols_AreNotExported(t *testing.T) {

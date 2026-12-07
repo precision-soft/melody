@@ -71,5 +71,5 @@ func DispatchCommand(
         Metadata: map[string]any{output.MetadataApplicationVersion: options.ApplicationVersion},
     }
 
-    return engineCommand.Run(ctx, NormalizeVerbosityArguments(arguments))
+    return engineCommand.Run(ctx, NormalizeVerbosityArguments(arguments, flags))
 }

@@ -1,6 +1,7 @@
 package opentelemetry
 
 import (
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container/runtime"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container"
@@ -45,6 +46,10 @@ func (instance *spyKernel) BootRuntime() containercontract.Runtime {
 
 type containerServiceRegistrar struct {
     containercontract.Container
+}
+
+func (instance *containerServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *containerServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

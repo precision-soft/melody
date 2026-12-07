@@ -211,16 +211,28 @@ fi
 
 check_section_start "PROCESS ROLE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 
+# the example's .env.local belongs to the developer: the check moves it aside under a backup name and puts it
+# back, and removes only a file that carries the harness's own marker line; a run killed before its trap leaves
+# the marked file and the backup, which the next run's restore settles the same way
+EXAMPLE_ENV_LOCAL_MARKER_STRING="# written by the e2e process-role check"
+
+backup_example_env_local() {
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ ! -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ]; then mv '${EXAMPLE_ENV_LOCAL_PATH_STRING}' '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup'; fi" </dev/null
+}
+
 restore_example_env_local() {
-    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" rm -f "${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null || true
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' = \"\$(head -n 1 '${EXAMPLE_ENV_LOCAL_PATH_STRING}')\" ]; then rm -f '${EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi; if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ] && [ ! -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then mv '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' '${EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi" </dev/null || true
 }
 
 trap restore_example_env_local EXIT
 
 # a prior run killed before its EXIT trap ran (SIGKILL, host/terminal death, or a docker failure the trap
 # swallows with || true) can leave MELODY_PROCESS_ROLE=web behind in .env.local on the repo bind mount, which
-# would poison the default-role check below. Clear it first — the same rm -f hygiene the other sections use
+# would poison the default-role check below. Settle it first, then move the developer's own file aside
 restore_example_env_local
+if ! backup_example_env_local; then
+    check_fail "the example's .env.local could not be moved aside; the process-role checks would read it"
+fi
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . app:info 2>/dev/null | grep '^process_role:'"
 DEFAULT_ROLE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -241,7 +253,7 @@ fi
 # melody resolves config from .env files, never from the process environment, so the env value under test
 # has to land in .env.local (which overrides .env and is git-ignored)
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf 'MELODY_PROCESS_ROLE=web\n' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+    bash -c "printf '%s\nMELODY_PROCESS_ROLE=web\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . app:info 2>/dev/null | grep '^process_role:'"
 ENV_ROLE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -2433,7 +2445,7 @@ fi
 
 # the failure the sweep reports carries the context the resolution raised it with, redacted: the unregistered type the
 # scoped trail asks for is named, and nothing of a stack or a trace is handed to the document
-if printf '%s' "${V3_CONTAINER_BUILD_JSON_STRING}" | grep -qF 'serviceType\":\"*http.RequestContext' \
+if grep -qF 'serviceType\":\"*http.RequestContext' <<<"${V3_CONTAINER_BUILD_JSON_STRING}" \
     && ! grep -qE '(trace|stack|panicStack)(\\)?":' <<<"${V3_CONTAINER_BUILD_JSON_STRING}"; then
     check_pass "debug:container --build names the unresolved type in the failure's context and carries no stack or trace"
 else

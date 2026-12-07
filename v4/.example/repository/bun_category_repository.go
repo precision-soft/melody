@@ -7,7 +7,9 @@ import (
     "strings"
 
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/v4/.example/entity"
+    "github.com/precision-soft/melody/v4/.example/persistence"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
 )
@@ -30,14 +32,16 @@ func (instance *categoryRow) toEntity() *entity.Category {
     return entity.NewCategory(instance.Id, instance.Name)
 }
 
-func newBunCategoryRepository(database *bun.DB) *bunCategoryRepository {
-    return &bunCategoryRepository{database: database}
+func newBunCategoryRepository(storage *persistence.CatalogStorage) *bunCategoryRepository {
+    return &bunCategoryRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder()}
 }
 
 const categoryIdentifierMintLockName = "melody_example_v4_category.id"
 
 type bunCategoryRepository struct {
     database *bun.DB
+    tracker  *melodyaudit.Tracker
+    recorder *melodyaudit.Recorder
 }
 
 func (instance *bunCategoryRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
@@ -46,7 +50,7 @@ func (instance *bunCategoryRepository) seedIfEmpty(runtimeInstance melodycontain
         identifierList = append(identifierList, category.Id)
     }
 
-    return seedIfEmptyRows(runtimeInstance, instance.database, "cat-", identifierList, func() []*categoryRow {
+    return seedIfEmptyAudited(runtimeInstance, instance.database, instance.recorder, persistence.AuditEntityCategory, "cat-", identifierList, func() []*categoryRow {
         seedList := seedCategoryList()
         rowList := make([]*categoryRow, 0, len(seedList))
         for _, category := range seedList {
@@ -54,6 +58,8 @@ func (instance *bunCategoryRepository) seedIfEmpty(runtimeInstance melodycontain
         }
 
         return rowList
+    }, func(row *categoryRow) string {
+        return row.Id
     })
 }
 
@@ -169,12 +175,7 @@ func (instance *bunCategoryRepository) Create(runtimeInstance melodycontainercon
             return nil
         },
         func(executor bun.IDB) error {
-            _, insertErr := executor.
-                NewInsert().
-                Model(newCategoryRow(category)).
-                Exec(ctx)
-
-            return insertErr
+            return auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityCategory, category.Id, newCategoryRow(category))
         },
     )
 }
@@ -183,9 +184,6 @@ func (instance *bunCategoryRepository) Update(runtimeInstance melodycontainercon
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.Update"); nil != refuseErr {
         return false, refuseErr
     }
-
-    executor := melodybunorm.Executor(runtimeInstance, instance.database)
-    ctx := runtimeInstance.Context()
 
     validationErr := validateCategory(category)
     if nil != validationErr {
@@ -197,32 +195,37 @@ func (instance *bunCategoryRepository) Update(runtimeInstance melodycontainercon
         return false, fmt.Errorf("id is required")
     }
 
-    _, found, findErr := instance.findRowById(runtimeInstance, id)
-    if nil != findErr {
-        return false, findErr
+    found := false
+
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+        before := &categoryRow{Id: id}
+
+        selectErr := tx.NewSelect().Model(before).WherePK().For("UPDATE").Scan(ctx)
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil
+        }
+        if nil != selectErr {
+            return selectErr
+        }
+
+        found = true
+
+        after := newCategoryRow(category)
+        after.Id = id
+        if _, updateErr := tx.NewUpdate().Model(after).WherePK().Exec(ctx); nil != updateErr {
+            return updateErr
+        }
+
+        return recordUpdateWhenChanged(ctx, instance.recorder, persistence.AuditEntityCategory, id, before, after)
+    })
+    if nil != txErr {
+        return false, txErr
     }
 
-    if false == found {
-        return false, nil
-    }
-
-    result, updateErr := executor.
-        NewUpdate().
-        Model(newCategoryRow(category)).
-        WherePK().
-        Exec(ctx)
-    if nil != updateErr {
-        return false, updateErr
-    }
-
-    if true == affectedAtLeastOneRow(result) {
-        return true, nil
-    }
-
-    /* MySQL answers the rows an update changed, not matched, so an unchanged row is read again to tell it from a gone one */
-    _, stillFound, refindErr := instance.findRowById(runtimeInstance, id)
-
-    return stillFound, refindErr
+    return found, nil
 }
 
 func (instance *bunCategoryRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
@@ -230,24 +233,40 @@ func (instance *bunCategoryRepository) DeleteById(runtimeInstance melodycontaine
         return false, refuseErr
     }
 
-    executor := melodybunorm.Executor(runtimeInstance, instance.database)
-    ctx := runtimeInstance.Context()
-
     normalizedId := strings.TrimSpace(id)
     if "" == normalizedId {
         return false, fmt.Errorf("id is required")
     }
 
-    result, deleteErr := executor.
-        NewDelete().
-        Model((*categoryRow)(nil)).
-        Where("id = ?", normalizedId).
-        Exec(ctx)
-    if nil != deleteErr {
-        return false, asCategoryInUse(deleteErr)
+    deleted := false
+
+    txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
+        ctx := transactionRuntime.Context()
+        tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+        row := &categoryRow{Id: normalizedId}
+
+        selectErr := tx.NewSelect().Model(row).WherePK().For("UPDATE").Scan(ctx)
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return nil
+        }
+        if nil != selectErr {
+            return selectErr
+        }
+
+        if _, deleteErr := tx.NewDelete().Model(row).WherePK().Exec(ctx); nil != deleteErr {
+            return asCategoryInUse(deleteErr)
+        }
+
+        deleted = true
+
+        return instance.recorder.RecordDelete(ctx, persistence.AuditEntityCategory, normalizedId, row)
+    })
+    if nil != txErr {
+        return false, txErr
     }
 
-    return affectedAtLeastOneRow(result), nil
+    return deleted, nil
 }
 
 var _ CategoryRepository = (*bunCategoryRepository)(nil)

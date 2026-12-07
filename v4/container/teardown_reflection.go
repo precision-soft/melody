@@ -213,6 +213,17 @@ func typeCanHoldIdentityUncached(valueType reflect.Type) bool {
     return false
 }
 
+/* releaseOpaqueIdentityLocked stops keeping a value its skipped node dropped, unless another skipped node still files it; a walk that recorded it as held keeps its own reference */
+func (instance *container) releaseOpaqueIdentityLocked(identity pointerIdentity) {
+    for _, filedIdentity := range instance.opaqueIdentityByNodeKey {
+        if identity == filedIdentity {
+            return
+        }
+    }
+
+    delete(instance.opaqueIdentities, identity)
+}
+
 /* recordHeldIdentitiesLocked keeps what a service holds against its node, only under the waves. One pointer value is walked once however many nodes it is filed under and the record is shared; a re-filed node replaces its record. A node registered with TeardownReflectionDisabled is not walked: its value is kept as an identity other walks record and never enter. */
 func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any) {
     if false == instance.teardownInWaves {
@@ -229,12 +240,19 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
     if _, skipped := instance.reflectionSkippedNodeKeys[nodeKey]; true == skipped {
         delete(instance.heldIdentitiesByNodeKey, nodeKey)
 
+        if previousKey, hadPrevious := instance.opaqueIdentityByNodeKey[nodeKey]; true == hadPrevious {
+            delete(instance.opaqueIdentityByNodeKey, nodeKey)
+            instance.releaseOpaqueIdentityLocked(previousKey)
+        }
+
         if true == hasPointer {
             if nil == instance.opaqueIdentities {
                 instance.opaqueIdentities = make(map[pointerIdentity]any)
+                instance.opaqueIdentityByNodeKey = make(map[string]pointerIdentity)
             }
 
             instance.opaqueIdentities[valueKey] = value
+            instance.opaqueIdentityByNodeKey[nodeKey] = valueKey
         }
 
         return

@@ -259,9 +259,9 @@ func (instance *Application) runCli() error {
         dispatchedArguments = stripRuntimeFlags(instance.applicationConfig.Arguments)
     }
 
-    normalizedArguments := cli.NormalizeVerbosityArguments(dispatchedArguments)
+    normalizedArguments := rootCli.NormalizeVerbosityArguments(dispatchedArguments)
 
-    suggestCliCommandErr := suggestCliCommand(normalizedArguments, availableCommands, kernelInstance.Clock())
+    suggestCliCommandErr := suggestCliCommand(os.Stderr, normalizedArguments, availableCommands, kernelInstance.Clock())
     if nil != suggestCliCommandErr {
         return suggestCliCommandErr
     }
@@ -272,7 +272,42 @@ func (instance *Application) runCli() error {
 /* CliSuggestCommandName is the command the envelope of an unknown command's suggestions names */
 const CliSuggestCommandName = "cli:suggest"
 
+/* requestedOutputFormat reads the standard --format flag from the arguments the parser never reaches for an unknown command, `--format=json` or `--format json`, one dash or two, up to a `--`; an absent or unsupported value reads as the table */
+func requestedOutputFormat(arguments []string) output.Format {
+    for index := 0; index < len(arguments); index = index + 1 {
+        argument := arguments[index]
+        if "--" == argument {
+            break
+        }
+
+        name := strings.TrimLeft(argument, "-")
+        if name == argument {
+            continue
+        }
+
+        value := ""
+        if output.FlagNameFormat == name {
+            if index+1 < len(arguments) {
+                value = arguments[index+1]
+            }
+        } else if true == strings.HasPrefix(name, output.FlagNameFormat+"=") {
+            value = strings.TrimPrefix(name, output.FlagNameFormat+"=")
+        } else {
+            continue
+        }
+
+        if format := output.Format(strings.TrimSpace(value)); true == output.IsJsonFormat(format) {
+            return format
+        }
+
+        return output.FormatTable
+    }
+
+    return output.FormatTable
+}
+
 func suggestCliCommand(
+    writer io.Writer,
     arguments []string,
     availableCommands []commandSuggestion,
     clockInstance clockcontract.Clock,
@@ -305,6 +340,7 @@ func suggestCliCommand(
     startedAt := clockInstance.Now()
 
     option := output.Options{
+        Format:  requestedOutputFormat(arguments[2:]),
         NoColor: true,
         Quiet:   true,
     }
@@ -370,9 +406,12 @@ func suggestCliCommand(
 
         envelope.Meta.DurationMilliseconds = clockInstance.Now().Sub(startedAt).Milliseconds()
 
-        printCliCommandNotFoundHeader(os.Stderr, commandName, startedAt)
+        /* a json reader gets the envelope alone */
+        if false == output.IsJsonFormat(option.Format) {
+            printCliCommandNotFoundHeader(writer, commandName, startedAt)
+        }
 
-        _ = output.Render(os.Stderr, envelope, option)
+        _ = output.Render(writer, envelope, option)
 
         /* returned unmarked so the exit path writes it to the application log; the rendered table lives only on stderr */
         commandNotFoundErr := exception.NewError(
@@ -441,9 +480,12 @@ func suggestCliCommand(
 
     envelope.Meta.DurationMilliseconds = clockInstance.Now().Sub(startedAt).Milliseconds()
 
-    printCliCommandNotFoundHeader(os.Stderr, commandName, startedAt)
+    /* a json reader gets the envelope alone */
+    if false == output.IsJsonFormat(option.Format) {
+        printCliCommandNotFoundHeader(writer, commandName, startedAt)
+    }
 
-    _ = output.Render(os.Stderr, envelope, option)
+    _ = output.Render(writer, envelope, option)
 
     /* returned unmarked so the exit path writes it to the application log; the rendered table lives only on stderr */
     matchesFoundErr := exception.NewError(

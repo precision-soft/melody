@@ -56,3 +56,19 @@ func TestPublishHandler_PublishesOntoATopicTheCallerMayRead(t *testing.T) {
         }
     }
 }
+
+func TestPublishHandler_RefusesANoticeWithoutText(t *testing.T) {
+    for _, target := range []string{"/events/publish/", "/events/publish/?text=", "/events/publish/?text=%20%20"} {
+        request, runtimeInstance := streamRequestAs(t, target, []string{entity.RoleUser, entity.RoleEditor})
+        bus := &recordingBus{}
+
+        response, handlerErr := PublishHandler(bus)(runtimeInstance, &recordingResponseWriter{}, request)
+        if nil != handlerErr || nil == response || nethttp.StatusBadRequest != response.StatusCode() {
+            t.Fatalf("%s: expected a notice without text refused with 400, got %v, %v", target, response, handlerErr)
+        }
+
+        if 0 != len(bus.dispatched) {
+            t.Fatalf("%s: expected nothing dispatched, got %+v", target, bus.dispatched)
+        }
+    }
+}

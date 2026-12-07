@@ -2,6 +2,8 @@ package websocket
 
 import (
     "context"
+    nethttp "net/http"
+    "net/http/httptest"
     "time"
 
     "github.com/precision-soft/melody/v4/container"
@@ -31,4 +33,13 @@ func fixedHub(hub *melodyhttp.ServerSentEventHub) func(containercontract.Runtime
     return func(containercontract.Runtime) (*melodyhttp.ServerSentEventHub, error) {
         return hub, nil
     }
+}
+
+/* a request carrying the upgrade headers, so the handler reaches the hub and the refusals that follow it */
+func newUpgradeRequest(target string) *nethttp.Request {
+    request := httptest.NewRequest(nethttp.MethodGet, target, nil)
+    request.Header.Set("Connection", "Upgrade")
+    request.Header.Set("Upgrade", "websocket")
+
+    return request
 }

@@ -152,16 +152,19 @@ func newExporter(ctx context.Context, endpoint string, config Config) (*otlptrac
 
     switch protocol {
     case ProtocolGrpc:
+        /* without the service config lookup grpc asks no TXT record (_grpc_config.<host>), which a resolver such as docker's may never answer, holding the first export */
+        dialOptions := []grpc.DialOption{grpc.WithDisableServiceConfig()}
+        if true == config.Insecure {
+            /* appended after the exporter's own, so it wins over the credentials an OTEL_EXPORTER_OTLP_CERTIFICATE would add */
+            dialOptions = append(dialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+        }
+
+        /* one WithDialOption: each call replaces the options of the one before */
         options := []otlptracegrpc.Option{
             otlptracegrpc.WithEndpointURL(scheme + endpoint),
             otlptracegrpc.WithHeaders(config.Headers),
+            otlptracegrpc.WithDialOption(dialOptions...),
         }
-        if true == config.Insecure {
-            options = append(options, otlptracegrpc.WithDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
-        }
-
-        /* without the service config lookup grpc asks no TXT record (_grpc_config.<host>), which a resolver such as docker's may never answer, holding the first export */
-        options = append(options, otlptracegrpc.WithDialOption(grpc.WithDisableServiceConfig()))
 
         return otlptracegrpc.New(ctx, options...)
 

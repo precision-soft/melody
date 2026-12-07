@@ -8,6 +8,7 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
@@ -60,6 +61,10 @@ type harnessRegistrar struct {
 
 func (instance harnessRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
     instance.MustRegister(serviceName, provider, options)
+}
+
+func (instance harnessRegistrar) Environment() string {
+    return melodyconfig.EnvironmentProduction
 }
 
 /* runEncryptCompartmentCheck installs two compartments through the v4 encrypt module, each with a key provider of its own: a column round trips through its compartment and the other cannot read it, the deterministic variant is searchable inside one and differs across them, every rendering is redacted, an unregistered compartment refuses rather than fall back, and a seal bound to one column does not open through another of the same compartment */

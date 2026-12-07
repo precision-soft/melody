@@ -1936,3 +1936,62 @@ func TestProvider_APostBuildHookThatDropsTheTlsSessionIsRefusedUnlessInsecure(t 
         }
     }
 }
+
+func TestOpenWithRetry_ACancellationAHookAnswersFromItsOwnContextIsTheHooksFailureNotTheCallers(t *testing.T) {
+    logger := &capturingProviderLogger{}
+
+    provider := NewProvider(ProviderConfig{
+        PostBuildHook: func(runtimeInstance containercontract.Runtime, configuration *pgdriver.Connector) error {
+            ownContext, cancelOwn := context.WithCancel(context.Background())
+            cancelOwn()
+
+            return fmt.Errorf("the hook's own lookup: %w", ownContext.Err())
+        },
+        Retry: RetryConfig{MaxAttempts: bound.Of(3)},
+    })
+
+    _, openErr := provider.Open(testRuntime(), newTestParameters("203.0.113.1", "5432", "melody", "melody", "melody"), logger)
+    if nil == openErr {
+        t.Fatal("expected the hook's failure to fail the open")
+    }
+
+    if 1 != len(logger.entries) || loggingcontract.LevelError != logger.entries[0].level || "database connection failed with non-transient error" != logger.entries[0].message {
+        t.Fatalf("expected one terminal record at error for the hook's failure, got %v", logger.entries)
+    }
+}
+
+func TestOpenWithRetry_ACancellationDuringTheBackoffRecordsTheCancellationAsItsCause(t *testing.T) {
+    logger := &capturingProviderLogger{}
+
+    provider := NewProvider(ProviderConfig{
+        Timeout: TimeoutConfig{ConnectTimeout: bound.Of(50 * time.Millisecond)},
+        Retry:   RetryConfig{MaxAttempts: bound.Of(5), Backoff: bound.Backoff{Initial: bound.Of(2 * time.Second), Max: bound.Of(2 * time.Second), Factor: 1.0}},
+    })
+
+    callerCause := errors.New("the client hung up")
+    ctx, cancel := context.WithCancelCause(context.Background())
+    go func() {
+        time.Sleep(100 * time.Millisecond)
+        cancel(callerCause)
+    }()
+
+    _, _ = provider.Open(testRuntimeUnder(ctx), newTestParameters("127.0.0.1", "1", "melody_unreachable", "melody", "melody"), logger)
+
+    for _, entry := range logger.entries {
+        if "database connection retry cancelled by the caller's context" != entry.message {
+            continue
+        }
+
+        if false == strings.Contains(fmt.Sprint(entry.context["cause"]), callerCause.Error()) {
+            t.Fatalf("expected the record's cause to be the cancellation, got %v", entry.context["cause"])
+        }
+
+        if nil == entry.context["lastOpenError"] || nil == entry.context["lastOpenCause"] {
+            t.Fatalf("expected the failed open kept under its own names, got %v", entry.context)
+        }
+
+        return
+    }
+
+    t.Fatalf("expected a record of the cancelled retry, got %v", logger.entries)
+}

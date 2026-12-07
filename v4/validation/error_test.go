@@ -122,3 +122,40 @@ func TestValidationErrors_ATypedNilEntryIsSkippedRatherThanDereferenced(t *testi
         t.Fatalf("expected the entry to keep its position, got %d", len(projected))
     }
 }
+
+func TestValidationErrors_ANilElementIsSkippedByErrorAndMarshalJson(t *testing.T) {
+    var typedNil *ValidationError
+
+    errors := ValidationErrors{
+        NewValidationError("name", "is required", "notBlank", nil),
+        nil,
+        typedNil,
+    }
+
+    if "name: is required" != errors.Error() {
+        t.Fatalf("expected the nil elements skipped, got %q", errors.Error())
+    }
+
+    encoded, marshalErr := json.Marshal(errors)
+    if nil != marshalErr {
+        t.Fatalf("unexpected marshal error: %v", marshalErr)
+    }
+
+    if `[{"field":"name","message":"is required","code":"notBlank"}]` != string(encoded) {
+        t.Fatalf("expected the nil elements skipped, got %s", encoded)
+    }
+}
+
+func TestValidationErrors_HasErrorsSkipsANilElementAsErrorAndMarshalJsonDo(t *testing.T) {
+    var typedNil *ValidationError
+
+    for name, collection := range map[string]ValidationErrors{"untyped nil": {nil}, "typed nil": {typedNil}} {
+        if true == collection.HasErrors() {
+            t.Fatalf("%s: expected no errors reported for a collection of nil elements", name)
+        }
+    }
+
+    if false == (ValidationErrors{nil, &ValidationError{}}).HasErrors() {
+        t.Fatalf("expected an element beside a nil one reported")
+    }
+}

@@ -1,8 +1,6 @@
 package service
 
 import (
-    melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "context"
     "sync"
     "sync/atomic"
@@ -14,7 +12,9 @@ import (
     "github.com/precision-soft/melody/v4/.example/repository"
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycache "github.com/precision-soft/melody/v4/cache"
+    melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodyclock "github.com/precision-soft/melody/v4/clock"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 type countingUserRepository struct {

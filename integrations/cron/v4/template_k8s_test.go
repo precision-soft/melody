@@ -339,7 +339,6 @@ func TestYamlQuoteEscapesSpecialAndControlCharacters(t *testing.T) {
 }
 
 func TestK8sRenderEscapesControlCharacterInImage(t *testing.T) {
-    /* a tab is not a line terminator, so it passes the forbidden-char gate; the manifest must escape it rather than emit a raw control byte inside the scalar */
     content, err := defaultK8sTemplate.Render([]Entry{k8sSampleEntry("app:info")}, RenderOptions{Image: "img\tlatest"})
     if nil != err {
         t.Fatalf("Render returned unexpected error: %v", err)
@@ -443,5 +442,16 @@ func TestK8sRenderRefusesAnApplicationNameCarryingALineBreak(t *testing.T) {
 
     if _, renderErr := defaultK8sTemplate.Render([]Entry{k8sSampleEntry("reports:daily")}, options); false == errors.Is(renderErr, ErrInvalidApplicationName) {
         t.Fatalf("expected the render to refuse the name, got %v", renderErr)
+    }
+}
+
+func TestK8sRenderRefusesACommandNameWithNoUsableCharacter(t *testing.T) {
+    _, err := defaultK8sTemplate.Render([]Entry{k8sSampleEntry(":::")}, RenderOptions{Image: "img"})
+    if false == errors.Is(err, ErrK8sInvalidName) {
+        t.Fatalf("expected ErrK8sInvalidName, got %v", err)
+    }
+
+    if false == strings.Contains(err.Error(), `":::"`) {
+        t.Fatalf("expected the refusal to name the command, got %v", err)
     }
 }

@@ -38,7 +38,7 @@ func TestSourceWalk_EveryNilRuntimeRefusalNamesItsEnclosingDoor(t *testing.T) {
                     return true
                 }
 
-                refusals++
+                refusals = refusals + 1
 
                 if 2 != len(call.Args) {
                     t.Errorf("%s: RefuseNilRuntime takes the runtime and the door", fileSet.Position(call.Pos()))

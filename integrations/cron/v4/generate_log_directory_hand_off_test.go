@@ -1,0 +1,190 @@
+package cron
+
+import (
+    "errors"
+    "fmt"
+    "os"
+    "os/user"
+    "path/filepath"
+    "strings"
+    "testing"
+
+    clicontract "github.com/precision-soft/melody/v4/cli/contract"
+)
+
+func withLogDirectoryOwnership(t *testing.T, effectiveUserId int, lookup func(string) (*user.User, error)) *[]string {
+    t.Helper()
+
+    chowned := make([]string, 0)
+
+    previousEffectiveUserId, previousLookup, previousChown := logDirectoryEffectiveUserId, logDirectoryLookupUser, logDirectoryChown
+    t.Cleanup(func() {
+        logDirectoryEffectiveUserId, logDirectoryLookupUser, logDirectoryChown = previousEffectiveUserId, previousLookup, previousChown
+    })
+
+    logDirectoryEffectiveUserId = func() int { return effectiveUserId }
+    logDirectoryLookupUser = lookup
+    logDirectoryChown = func(name string, descriptor int, userId int, groupId int) error {
+        chowned = append(chowned, fmt.Sprintf("%s %d:%d", name, userId, groupId))
+
+        return nil
+    }
+
+    return &chowned
+}
+
+func TestResolveEntryLogPath_TheSubdirectoriesCreatedForAnEntryAreHandedToItsUserWhenRunningAsRoot(t *testing.T) {
+    logsDirectory := t.TempDir()
+    chowned := withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+    })
+
+    if _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "a/b/app.log"}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode); nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    expected := []string{filepath.Join(logsDirectory, "a") + " 1234:5678", filepath.Join(logsDirectory, "a", "b") + " 1234:5678"}
+    if fmt.Sprint(expected) != fmt.Sprint(*chowned) {
+        t.Fatalf("expected the created directories handed to the entry's user, got %v", *chowned)
+    }
+}
+
+func TestResolveEntryLogPath_ALinkPlantedInAnExistingParentIsNeverFollowed(t *testing.T) {
+    chowned := withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+    })
+
+    logsDirectory := t.TempDir()
+    target := t.TempDir()
+
+    if mkdirErr := os.Mkdir(filepath.Join(logsDirectory, "a"), 0o755); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+
+    if symlinkErr := os.Symlink(target, filepath.Join(logsDirectory, "a", "b")); nil != symlinkErr {
+        t.Fatalf("symlink: %v", symlinkErr)
+    }
+
+    for _, logFileName := range []string{"a/b/app.log", "a/b/c/app.log"} {
+        _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: logFileName}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode)
+        if false == errors.Is(resolveErr, ErrLogDirectoryReplaced) {
+            t.Fatalf("%s: expected the planted link refused, got %v", logFileName, resolveErr)
+        }
+    }
+
+    if entries, _ := os.ReadDir(target); 0 != len(entries) || 0 != len(*chowned) {
+        t.Fatalf("expected nothing created behind the link nor handed away, got %d entries and %v", len(entries), *chowned)
+    }
+}
+
+func TestResolveEntryLogPath_AnEntryUserTheHostDoesNotKnowLeavesTheDirectoryRootsAndAnswersIt(t *testing.T) {
+    logsDirectory := t.TempDir()
+    chowned := withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return nil, user.UnknownUserError(name)
+    })
+
+    resolved, unownedDirectory, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "a/b/app.log"}, logsDirectory, 1, 1, true, "ghost", DefaultGeneratorDirectoryMode)
+    if nil != resolveErr {
+        t.Fatalf("expected the generation to continue over a user the host does not know, got %v", resolveErr)
+    }
+
+    if filepath.Join(logsDirectory, "a", "b", "app.log") != resolved || filepath.Join(logsDirectory, "a") != unownedDirectory || 0 != len(*chowned) {
+        t.Fatalf("expected the shallowest created directory answered and nothing handed away, got %q %q %v", resolved, unownedDirectory, *chowned)
+    }
+}
+
+func TestResolveEntryLogPath_NothingIsHandedAwayWhenNotRootOrWithoutAUserOrWhenNothingWasCreated(t *testing.T) {
+    logsDirectory := t.TempDir()
+    chowned := withLogDirectoryOwnership(t, 1000, func(name string) (*user.User, error) {
+        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+    })
+
+    if _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "a/app.log"}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode); nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    logDirectoryEffectiveUserId = func() int { return 0 }
+
+    if _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "b/app.log"}, logsDirectory, 1, 1, true, "", DefaultGeneratorDirectoryMode); nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    if _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "a/app.log"}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode); nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    if 0 != len(*chowned) {
+        t.Fatalf("expected nothing handed away, got %v", *chowned)
+    }
+}
+
+func TestRunWarnsOfALogDirectoryLeftRootsForAUserTheHostDoesNotKnow(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return nil, user.UnknownUserError(name)
+    })
+
+    tempDir := t.TempDir()
+
+    stdout, runErr := runGenerateCommand(
+        t,
+        []clicontract.Command{
+            newFakeCommandWithConfig("reports:daily", EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, LogFileName: "reports/daily.log"}),
+        },
+        []string{
+            "--out", filepath.Join(tempDir, "crontab"),
+            "--logs-directory", filepath.Join(tempDir, "logs"),
+            "--binary", "/usr/local/bin/fakeapp",
+            "--user", "ghost",
+        },
+    )
+    if nil != runErr {
+        t.Fatalf("expected the generation to continue, got %v", runErr)
+    }
+
+    if false == strings.Contains(stdout, "stays owned by root") || false == strings.Contains(stdout, filepath.Join(tempDir, "logs", "reports")) {
+        t.Fatalf("expected the warning naming the directory, got %q", stdout)
+    }
+}
+
+func TestResolveEntryLogPath_AnOwnerWithANonNumericIdIsRefusedNamingTheDirectory(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return &user.User{Username: name, Uid: "S-1-5-21", Gid: "5678"}, nil
+    })
+
+    logsDirectory := t.TempDir()
+
+    _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "a/app.log"}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode)
+    if nil == resolveErr || false == strings.Contains(resolveErr.Error(), "ids are not numeric") {
+        t.Fatalf("expected a non-numeric owner id refused, got %v", resolveErr)
+    }
+}
+
+func TestResolveEntryLogPath_AFailedHandOverIsAnsweredNamingTheDirectory(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+    })
+
+    refused := errors.New("operation not permitted")
+    logDirectoryChown = func(name string, descriptor int, userId int, groupId int) error {
+        return refused
+    }
+
+    logsDirectory := t.TempDir()
+
+    _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "a/app.log"}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode)
+    if nil == resolveErr || false == strings.Contains(resolveErr.Error(), "could not hand the log directory") || false == errors.Is(resolveErr, refused) {
+        t.Fatalf("expected the failed hand-over answered with its cause, got %v", resolveErr)
+    }
+}
+
+func knownAccount(name string) (*user.User, error) {
+    if "nobody-here" == name {
+        return nil, user.UnknownUserError(name)
+    }
+
+    if "toor" == name {
+        return &user.User{Username: name, Uid: "0", Gid: "0"}, nil
+    }
+
+    return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+}

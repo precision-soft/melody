@@ -2,6 +2,7 @@ package application
 
 import (
     "context"
+    nethttp "net/http"
     "os"
     "os/exec"
     "path/filepath"
@@ -284,7 +285,6 @@ func TestRefuseUnknownBootWarningCodes_JudgesEachCodeAgainstTheFrameworkAndTheMo
 
 const bootCliCodeProbeMarker = "MELODY_TEST_BOOT_CLI_CODE_PROBE"
 
-/* Boot exits the process on a refusal, so each probe boots in a child of the test binary */
 func TestBoot_JudgesTheCliCodesAfterTheModulesDeclaredTheirs(t *testing.T) {
     if probe := os.Getenv(bootCliCodeProbeMarker); "" != probe {
         values := map[string]string{
@@ -497,7 +497,6 @@ func TestRun_AnHttpRunRefusedBeforeItsWriterWritesTheBootWarningsBeforeItsExitRe
         environment, environmentErr := config.NewEnvironment(context.Background(), &mapEnvironmentSource{values: map[string]string{
             config.EnvironmentNameKey:      config.EnvironmentDevelopment,
             config.HttpAddressKey:          freeLoopbackAddress(t),
-            config.ScopeTeardownTimeoutKey: "1h",
         }})
         if nil != environmentErr {
             os.Exit(91)
@@ -517,6 +516,10 @@ func TestRun_AnHttpRunRefusedBeforeItsWriterWritesTheBootWarningsBeforeItsExitRe
             cliCommands:          make([]clicontract.Command, 0),
             moduleConfigurations: make(map[string]any),
         }
+
+        applicationInstance.RegisterHttpHandlerDecorator(func(next nethttp.Handler) nethttp.Handler {
+            return nil
+        })
 
         applicationInstance.Run()
 
@@ -539,7 +542,7 @@ func TestRun_AnHttpRunRefusedBeforeItsWriterWritesTheBootWarningsBeforeItsExitRe
         t.Fatalf("expected the child's journal: %v; output: %s", readErr, string(output))
     }
 
-    refusalAt := strings.Index(string(journal), "the scope teardown timeout must stay under the http shutdown timeout")
+    refusalAt := strings.Index(string(journal), "http handler decorator answered nil")
     writtenAt := strings.Index(string(journal), `"bootWarning":"`+internal.BootWarningNameProcessEnvironmentVariableIgnored+`"`)
     if -1 == refusalAt || -1 == writtenAt || writtenAt > refusalAt {
         t.Fatalf("expected the boot warning before the exit record, got: %s", string(journal))
@@ -604,7 +607,7 @@ func TestBoot_WarnsOfAMailerLogTransportOutsideDevelopmentInEveryMode(t *testing
         count := 0
         for _, bootWarning := range applicationInstance.bootWarnings {
             if internal.BootWarningNameMailerLogTransportOutsideDevelopment == bootWarning.Name {
-                count++
+                count = count + 1
             }
         }
 
@@ -717,7 +720,7 @@ func TestBoot_WarnsOfATotpAuthenticatorOnItsInMemoryReplayGuardOutsideDevelopmen
         count := 0
         for _, bootWarning := range applicationInstance.bootWarnings {
             if internal.BootWarningNameTotpInMemoryReplayGuard == bootWarning.Name {
-                count++
+                count = count + 1
             }
         }
 
@@ -744,6 +747,43 @@ func TestBoot_WarnsOfATotpAuthenticatorOnItsInMemoryReplayGuardOutsideDevelopmen
 
             if testCase.expected != countReplayGuardWarnings(applicationInstance) {
                 t.Fatalf("expected %d replay guard warnings, got %d", testCase.expected, countReplayGuardWarnings(applicationInstance))
+            }
+        })
+    }
+}
+
+func TestBoot_WarnsOfAnHmacTokenSourceOnItsInMemoryNonceGuardOutsideDevelopment(t *testing.T) {
+    countNonceGuardWarnings := func(applicationInstance *Application) int {
+        count := 0
+        for _, bootWarning := range applicationInstance.bootWarnings {
+            if internal.BootWarningNameHmacInMemoryNonceGuard == bootWarning.Name {
+                count = count + 1
+            }
+        }
+
+        return count
+    }
+
+    for _, testCase := range []struct {
+        name        string
+        environment string
+        built       bool
+        expected    int
+    }{
+        {"none built in production", config.EnvironmentProduction, false, 0},
+        {"one built in production", config.EnvironmentProduction, true, 1},
+        {"one built in development", config.EnvironmentDevelopment, true, 0},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            if true == testCase.built {
+                internal.RecordInMemoryHmacNonceGuardBuilt()
+                t.Cleanup(internal.ForgetInMemoryHmacNonceGuardBuilt)
+            }
+
+            applicationInstance := bootServingTestApplication(t, testCase.environment, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})}, nil)
+
+            if testCase.expected != countNonceGuardWarnings(applicationInstance) {
+                t.Fatalf("expected %d nonce guard warnings, got %d", testCase.expected, countNonceGuardWarnings(applicationInstance))
             }
         })
     }

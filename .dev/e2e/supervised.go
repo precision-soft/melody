@@ -45,6 +45,9 @@ type supervisedExample struct {
 
     tokenKeyDigested bool
 
+    /* revokes by a generation counter, not by a time boundary */
+    revocationByGeneration bool
+
     sessionsInRedis bool
 
     catalogueTranslated bool
@@ -85,6 +88,7 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         exampleDirectory: "../../v4/.example",
         firewallDoors:    true,
         tokenKeyDigested: true,
+        revocationByGeneration: true,
         formatVersion:    4,
         sessionsInRedis:  true,
         catalogueTranslated: true,
@@ -130,6 +134,10 @@ func (instance supervisedExample) tokenStoreKeyPrefix() string {
 
 func (instance supervisedExample) tokenStoreEpochKey() string {
     return "{" + instance.redisNamespace + ":token}:epoch:"
+}
+
+func (instance supervisedExample) tokenStoreGenerationKey() string {
+    return "{" + instance.redisNamespace + ":token}:generation:"
 }
 
 func (instance supervisedExample) twoFactorReplayKeyPrefix() string {

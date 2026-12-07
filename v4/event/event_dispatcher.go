@@ -283,13 +283,8 @@ func (instance *EventDispatcher) removeSubscriberListener(entry subscriberRegist
     return instance.removeListenerById(entry.eventName, entry.listenerId)
 }
 
-/* Dispatch runs the listeners of the event's name in priority order until propagation is stopped or a listener fails, a returned error and a recovered panic alike: the first failure ends the dispatch, and only the listeners behind it carrying a tag the event declared to run after a failure still run, each reading the failure through PriorFailure. The answer is the first failure itself, the failures joined in run order when a tagged listener failed too, the join reading already logged only when every failure does, or the refusal of a required listener that did not run, with the failures as its cause. */
+/* Dispatch runs the listeners of the event's name in priority order until propagation is stopped or a listener fails, a returned error and a recovered panic alike: the first failure ends the dispatch, and only the listeners behind it carrying a tag the event declared to run after a failure still run, each handed the event itself and a runtime PriorFailureOf reads the failure from. The answer is the first failure itself, the failures joined in run order when a tagged listener failed too, the join reading already logged only when every failure does, or the refusal of a required listener that did not run, with the failures as its cause. */
 func (instance *EventDispatcher) Dispatch(runtimeInstance containercontract.Runtime, event eventcontract.Event) (eventcontract.Event, error) {
-    /* a tagged listener forwarding the view it received dispatches the caller's event: the prior failure belongs to the dispatch that selected it */
-    if view, isView := event.(*afterFailureEvent); true == isView {
-        event = view.event
-    }
-
     return instance.dispatchSafely(
         runtimeInstance,
         event,
@@ -475,6 +470,11 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
 
     listenerList = listenerListSnapshot
 
+    /* a failure belongs to the dispatch that selected its listener: a dispatch started from inside one reads none */
+    if nil != PriorFailureOf(runtimeInstance) {
+        runtimeInstance = runtimeWithPriorFailure(runtimeInstance, nil)
+    }
+
     logger := logging.LoggerMustFromRuntime(runtimeInstance)
 
     /* asked once per dispatch: the debug records below assemble a context map a journal above debug discards, and the listener name is resolved through listenerNameOf only where used */
@@ -525,7 +525,6 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
             runtimeInstance,
             eventName,
             eventValue,
-            eventValue,
             entry,
             listenerStartedAt,
             logger,
@@ -539,7 +538,6 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
             continue
         }
 
-        /* the first failure ends the dispatch */
         failureErrs = append(failureErrs, err)
         failedIndex = listenerIndex
         failedEntry = entry
@@ -569,7 +567,7 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
             /* a payload that guards a write made after a failure is told which listener runs, and with which door */
             afterFailureGuard, guards := eventValue.Payload().(eventseam.AfterFailureGuard)
 
-            /* only the listeners behind the failure, those ahead having run; the stop flag is not read here, since a failure is no deliberate stop and a tagged listener's stop does not cancel the cleanup behind it */
+            /* a failure is no deliberate stop, so the stop flag is not read here */
             for _, entry := range listenerList[failedIndex+1:] {
                 if false == runsAfterFailure(entry.tags, tagsToRunAfterFailure) {
                     skippedListenerList = append(skippedListenerList, entry)
@@ -601,7 +599,7 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
                         defer leave()
                     }
 
-                    return instance.callListenerSafely(runtimeInstance, eventName, eventValue, newAfterFailureEvent(eventValue, joinListenerErrors(failureErrs)), entry, time.Now(), logger)
+                    return instance.callListenerSafely(runtimeWithPriorFailure(runtimeInstance, joinListenerErrors(failureErrs)), eventName, eventValue, entry, time.Now(), logger)
                 }()
                 if nil != afterFailureErr {
                     failureErrs = append(failureErrs, afterFailureErr)
@@ -767,12 +765,10 @@ func refuseSkippedRequiredListeners(
     return nil
 }
 
-/* callListenerSafely hands the listener listenerEvent, the caller's event or the view a listener running after a failure reads; the records name the caller's event type. */
 func (instance *EventDispatcher) callListenerSafely(
     runtimeInstance containercontract.Runtime,
     eventName string,
     eventValue eventcontract.Event,
-    listenerEvent eventcontract.Event,
     entry listenerWithPriority,
     listenerStartedAt time.Time,
     logger loggingcontract.Logger,
@@ -833,7 +829,7 @@ func (instance *EventDispatcher) callListenerSafely(
         returnedErr = exceptionErr
     }()
 
-    listenerErr := listener(runtimeInstance, listenerEvent)
+    listenerErr := listener(runtimeInstance, eventValue)
 
     /* the test reads through the interface, since a typed-nil error from a listener reports success, and reading it as a failure would fail the request closed */
     if true == exception.IsNil(listenerErr) {
@@ -851,7 +847,7 @@ func (instance *EventDispatcher) callListenerSafely(
         durationMs,
     )
 
-    /* the failure travels unlogged and unmarked by this site, so the caller's single record, which renders the cause chain, names it; the context rides on the error. A failure its producer already logged passes the mark to the wrapper. */
+    /* left unlogged so the caller's single record names it */
     wrapperErr := exception.NewError(
         "event listener returned error",
         exceptionContext,

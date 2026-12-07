@@ -1,7 +1,5 @@
 package main
 
-//go:generate go run . melody:routes:manifest --zone frontend --out assets/routes.json
-
 import (
     "github.com/precision-soft/melody/v4/.example/config"
     "github.com/precision-soft/melody/v4/application"
@@ -16,7 +14,7 @@ func main() {
     ctx, stop := application.NewSignalContext()
     defer stop()
 
-    /* Boot and Run recover their own panics; a refusal raised before Boot — the catalogue this example opens while it is wired — reaches no such recovery. It is recorded here as an emergency, on the standard error because the journal does not exist yet, and the process exits 1 with the same final line a refusal inside Run leaves, instead of a bare goroutine dump and exit 2. */
+    /* a refusal before Boot reaches no recovery, so it is recorded here and exits 1 like one inside Run */
     defer func() {
         melodylogging.LogOnRecoverAndExit(melodylogging.EmergencyLogger(), recover(), 1, melodylogging.ExitOptions{})
     }()
@@ -36,7 +34,7 @@ func main() {
 
     config.Configure(ctx, app, applicationVersion)
 
-    /* the boot refuses a declared teardown edge that names no service, since the teardown closes in waves every service nothing orders; debug:container prints the plan, including the services nothing orders */
+    /* the teardown closes in waves every service nothing orders, so a declared edge must name a service */
     app.Boot()
 
     app.Run()

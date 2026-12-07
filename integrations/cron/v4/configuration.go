@@ -18,7 +18,7 @@ type EntryConfig struct {
     LogDisabled     bool
     DestinationFile string
     Command         []string
-    /* Arguments are the entry's own command-line arguments, appended after the command name wherever the entry runs: the in-process runner hands them to the child command and the generator renders them into the manifest line. A job declares its own output posture here, for example "--format=json"; Command instead replaces the binary and the command name, which only the generated manifests run: the crontab renders it as a shell line, the k8s template as the exec-form "command" array that replaces the image entrypoint, with no shell. */
+    /* Arguments are the entry's own command-line arguments, appended after the command name wherever the entry runs: the in-process runner hands them to the child command and the generator renders them into the manifest line. A job declares its own output posture here, for example "--format=json"; Command instead replaces the binary and the command name, the Arguments following it, which only the generated manifests run: the crontab renders it as a shell line, the k8s template as the exec-form "command" array that replaces the image entrypoint, with no shell. A Command running a shell script through -c, sh -c or bash -ec for instance, takes no Arguments: the shell would read them as its positional parameters, so the generator and NewRunnerCommand refuse the pair with ErrShellScriptArguments. */
     Arguments []string
     /* Instances is the parallel runs the generated manifests expand the entry into: 1 when left out, at least 1, unlimited refused; more than 1 is refused by the in-process runner. */
     Instances bound.Count

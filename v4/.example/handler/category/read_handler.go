@@ -10,6 +10,8 @@ import (
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
+type CategoryList []CategoryResponse
+
 type CategoryResponse struct {
     Id   string `json:"id"`
     Name string `json:"name"`
@@ -25,7 +27,7 @@ func ApiReadAllHandler() melodyhttpcontract.Handler {
             return nil, listErr
         }
 
-        payload := MapCategories(categories)
+        payload := CategoryList(MapCategories(categories))
 
         return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, payload), nil
     }

@@ -152,9 +152,12 @@ func (instance *Manager) localeChain(locale string) []string {
         chain = append(chain, value)
     }
 
+    /* every truncation is asked, longest first, so zh-Hant-TW reaches zh-Hant before zh */
     locale = canonicalLocale(locale)
-    appendLocale(locale)
-    appendLocale(baseLocale(locale))
+    for "" != locale {
+        appendLocale(locale)
+        locale = parentLocale(locale)
+    }
 
     for _, fallback := range instance.fallbackLocales {
         appendLocale(fallback)

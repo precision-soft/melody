@@ -64,12 +64,7 @@ var jwtLeewayRule = bound.Rule[time.Duration]{
     Maximum: maximumLeeway,
 }
 
-/* a negative skew is refused: it would move the revocation boundary backwards, and tokens issued before the revocation would verify again */
-var jwtRevocationEpochSkewRule = bound.Rule[time.Duration]{
-    Name: "JwtConfig.RevocationEpochSkew",
-}
-
-/* NewJwtTokenValidator builds the validator over the key set its tokens are verified with, panicking on a nil or typed-nil key set by the argument's name, and on a typed-nil revocation epoch store, AllowFutureIssuedAt beside a store and a candidate-key cap, leeway or skew its rule refuses, each by the field's name. */
+/* NewJwtTokenValidator builds the validator over the key set its tokens are verified with, panicking on a nil or typed-nil key set by the argument's name, and on a typed-nil revocation generation store and a candidate-key cap or leeway its rule refuses, each by the field's name. */
 func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *JwtTokenValidator {
     if true == exception.IsNil(keySet) {
         exception.Panic(exception.NewError("jwt key set is nil", exceptioncontract.Context{"argument": "keySet"}, nil))
@@ -80,17 +75,12 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
         exception.Panic(exception.FromError(maxCandidateKeysErr))
     }
 
-    if nil != config.RevocationEpochStore && true == exception.IsNil(config.RevocationEpochStore) {
+    if nil != config.RevocationGenerationStore && true == exception.IsNil(config.RevocationGenerationStore) {
         exception.Panic(exception.NewError(
-            "jwt revocation epoch store is a typed nil",
-            exceptioncontract.Context{"field": "JwtConfig.RevocationEpochStore"},
+            "jwt revocation generation store is a typed nil",
+            exceptioncontract.Context{"field": "JwtConfig.RevocationGenerationStore"},
             nil,
         ))
-    }
-
-    revocationEpochSkew, revocationEpochSkewErr := bound.Resolve(config.RevocationEpochSkew, jwtRevocationEpochSkewRule)
-    if nil != revocationEpochSkewErr {
-        exception.Panic(exception.FromError(revocationEpochSkewErr))
     }
 
     leeway, leewayErr := bound.Resolve(config.Leeway, jwtLeewayRule)
@@ -98,22 +88,7 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
         exception.Panic(exception.FromError(leewayErr))
     }
 
-    /* the boundary is compared with iat, so a token claiming a future iat would outlive every boundary drawn before that instant */
-    if true == config.AllowFutureIssuedAt && nil != config.RevocationEpochStore {
-        exception.Panic(exception.NewError(
-            "jwt future issued-at is allowed under a revocation epoch store, whose boundary a future iat would outlive",
-            exceptioncontract.Context{"field": "JwtConfig.AllowFutureIssuedAt", "conflictsWith": "JwtConfig.RevocationEpochStore"},
-            nil,
-        ))
-    }
-
     rejectFutureIssuedAt := false == config.AllowFutureIssuedAt
-
-    /* a token an ahead issuer stamped before a revocation carries an iat past the boundary, so under a store the future check tolerates only what the boundary was widened by */
-    futureIssuedAtTolerance := leeway.Value
-    if nil != config.RevocationEpochStore {
-        futureIssuedAtTolerance = revocationEpochSkew.Value
-    }
 
     subjectClaim, subjectClaimErr := resolveJwtSubjectClaim(config.SubjectClaim, "JwtConfig.SubjectClaim")
     if nil != subjectClaimErr {
@@ -147,22 +122,20 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
     }
 
     return &JwtTokenValidator{
-        acceptedTypes:           acceptedTypes,
-        keySet:                  keySet,
-        maxCandidateKeys:        maxCandidateKeys.Value,
-        clock:                   clockInstance,
-        subjectClaim:            subjectClaim,
-        rolesClaim:              rolesClaim,
-        scopeClaim:              config.ScopeClaim,
-        deviceClaim:             config.DeviceClaim,
-        revocationEpochSkew:     revocationEpochSkew.Value,
-        leeway:                  leeway.Value,
-        futureIssuedAtTolerance: futureIssuedAtTolerance,
-        allowWithoutExpiry:      config.AllowWithoutExpiry,
-        rejectFutureIssuedAt:    rejectFutureIssuedAt,
-        audience:                config.Audience,
-        issuer:                  config.Issuer,
-        epochStore:              config.RevocationEpochStore,
+        acceptedTypes:        acceptedTypes,
+        keySet:               keySet,
+        maxCandidateKeys:     maxCandidateKeys.Value,
+        clock:                clockInstance,
+        subjectClaim:         subjectClaim,
+        rolesClaim:           rolesClaim,
+        scopeClaim:           config.ScopeClaim,
+        deviceClaim:          config.DeviceClaim,
+        leeway:               leeway.Value,
+        allowWithoutExpiry:   config.AllowWithoutExpiry,
+        rejectFutureIssuedAt: rejectFutureIssuedAt,
+        audience:             config.Audience,
+        issuer:               config.Issuer,
+        generationStore:      config.RevocationGenerationStore,
     }
 }
 
@@ -179,17 +152,14 @@ type JwtConfig struct {
     /* Clock is the clock the time claims are verified against; nil uses the system clock. Inject a frozen clock for deterministic tests. */
     Clock clockcontract.Clock
 
-    /* RevocationEpochStore, when set, reads a revocation boundary per user and device and refuses a token issued before it; AllowFutureIssuedAt beside it is refused, since a token claiming a future iat would outlive every boundary drawn before that instant. nil reads no boundary; a typed nil is refused. */
-    RevocationEpochStore securitycontract.RevocationEpochStore
+    /* RevocationGenerationStore, when set, reads the current revocation generation of the token's user and device and refuses a token whose JwtClaimRevocationGeneration claim, written by JwtIssuer from JwtIssueOptions.RevocationGeneration, differs from it, its incarnation included, so a token stamped before the store lost its counters is refused, an absent or malformed claim included; no clock takes part, so a token issued right after a RevokeAll is honoured whatever the issuer's clock read. nil reads no generation; a typed nil is refused. Tokens issued per device pair it with DeviceClaim, the claim the issuer writes the device the generation was read for under: without it the validator reads the user's generation alone, a device's RevokeAll does not reach a token, and a token carrying a device generation is refused naming DeviceClaim. */
+    RevocationGenerationStore securitycontract.RevocationGenerationStore
 
-    /* RevocationEpochSkew widens the boundary by the clock skew between instances, and is what the future check of iat tolerates under a RevocationEpochStore, one second more for the claim's resolution: 0 when left out, at least 0, unlimited refused. */
-    RevocationEpochSkew bound.Duration
-
-    /* Leeway widens the exp, nbf and iat checks by this much, and the future checks of nbf and iat tolerate one second more, the resolution of a whole-second claim: 5s when left out, bound.Of(time.Duration(0)) for strict, at most 5m, since a wider skew is a misconfigured clock rather than drift, unlimited refused. Neither the revocation boundary nor, under a RevocationEpochStore, the future check of iat is widened by it, since a token an ahead issuer stamped before a revocation would outlive it; RevocationEpochSkew decides those. */
+    /* Leeway widens the exp, nbf and iat checks by this much, and the future checks of nbf and iat tolerate one second more, the resolution of a whole-second claim: 5s when left out, bound.Of(time.Duration(0)) for strict, at most 5m, since a wider skew is a misconfigured clock rather than drift, unlimited refused. */
     Leeway             bound.Duration
     AllowWithoutExpiry bool
 
-    /* AllowFutureIssuedAt accepts a token whose iat is ahead of the clock by more than the leeway; left out, such a token is refused. Refused beside a RevocationEpochStore. */
+    /* AllowFutureIssuedAt accepts a token whose iat is ahead of the clock by more than the leeway; left out, such a token is refused. */
     AllowFutureIssuedAt bool
     Issuer              string
     Audience            string
@@ -199,22 +169,20 @@ type JwtConfig struct {
 }
 
 type JwtTokenValidator struct {
-    acceptedTypes           []string
-    keySet                  securitycontract.JwtKeySet
-    maxCandidateKeys        int
-    clock                   clockcontract.Clock
-    subjectClaim            string
-    rolesClaim              string
-    scopeClaim              string
-    deviceClaim             string
-    revocationEpochSkew     time.Duration
-    leeway                  time.Duration
-    futureIssuedAtTolerance time.Duration
-    allowWithoutExpiry      bool
-    rejectFutureIssuedAt    bool
-    audience                string
-    issuer                  string
-    epochStore              securitycontract.RevocationEpochStore
+    acceptedTypes        []string
+    keySet               securitycontract.JwtKeySet
+    maxCandidateKeys     int
+    clock                clockcontract.Clock
+    subjectClaim         string
+    rolesClaim           string
+    scopeClaim           string
+    deviceClaim          string
+    leeway               time.Duration
+    allowWithoutExpiry   bool
+    rejectFutureIssuedAt bool
+    audience             string
+    issuer               string
+    generationStore      securitycontract.RevocationGenerationStore
 }
 
 func (instance *JwtTokenValidator) acceptsType(headerType string) bool {
@@ -325,7 +293,7 @@ func (instance *JwtTokenValidator) Validate(
         claims.DeviceIdentifier = stringClaim(rawClaims, instance.deviceClaim)
     }
 
-    if revocationErr := instance.verifyRevocationEpoch(runtimeInstance, claims); nil != revocationErr {
+    if revocationErr := instance.verifyRevocationGeneration(runtimeInstance, rawClaims, claims); nil != revocationErr {
         return securitycontract.Claims{}, revocationErr
     }
 
@@ -390,47 +358,91 @@ func (instance *JwtTokenValidator) verifySignature(
     return exception.NewError("jwt signature mismatch", nil, nil)
 }
 
-func (instance *JwtTokenValidator) verifyRevocationEpoch(
+func (instance *JwtTokenValidator) verifyRevocationGeneration(
     runtimeInstance containercontract.Runtime,
+    rawClaims map[string]any,
     claims securitycontract.Claims,
 ) error {
-    if nil == instance.epochStore {
+    if nil == instance.generationStore {
         return nil
     }
 
-    if true == claims.IssuedAt.IsZero() {
-        return exception.NewError("jwt has no iat claim and a revocation epoch is configured", nil, nil)
+    carried, carriedErr := revocationGenerationClaim(rawClaims)
+    if nil != carriedErr {
+        return carriedErr
     }
 
-    epoch, epochErr := instance.epochStore.RevocationEpoch(runtimeInstance, claims.UserIdentifier, securitycontract.RevocationOptions{DeviceIdentifier: claims.DeviceIdentifier})
-    if nil != epochErr {
-        /* the store failing to answer is the platform's failure, marked so the bearer source logs it as an incident; the request fails closed either way */
+    /* a device generation is read only under the token's device: a validator that reads no device would refuse the token as revoked for a counter it never consulted */
+    if 0 != carried.Device && "" == claims.DeviceIdentifier {
         return exception.NewError(
-            "jwt revocation epoch is unavailable",
-            map[string]any{"user": claims.UserIdentifier},
-            exception.MarkInfrastructureFailure(epochErr),
+            "jwt carries a device revocation generation the validator reads no device for",
+            map[string]any{"field": "JwtConfig.DeviceClaim", "carriedDevice": carried.Device},
+            nil,
         )
     }
 
-    if true == epoch.IsZero() {
-        return nil
+    current, currentErr := instance.generationStore.RevocationGeneration(runtimeInstance, claims.UserIdentifier, securitycontract.RevocationOptions{DeviceIdentifier: claims.DeviceIdentifier})
+    if nil != currentErr {
+        /* the store failing to answer is the platform's failure, marked so the bearer source logs it as an incident; the request fails closed either way */
+        return exception.NewError(
+            "jwt revocation generation is unavailable",
+            map[string]any{"userDigest": internal.DiagnosticIdentifierDigest(claims.UserIdentifier)},
+            exception.MarkInfrastructureFailure(currentErr),
+        )
     }
 
-    boundary := epoch.Add(instance.revocationEpochSkew)
-    if false == claims.IssuedAt.After(boundary) {
-        /* the boundary is the epoch pushed by the skew: a token stamped inside the skew after the epoch is refused as well, as one an issuer running ahead may have stamped before it */
+    if true == carried.RevokedBy(current) {
         return exception.NewError(
-            "jwt was not issued after the revocation epoch and its skew",
+            "jwt was issued under a revoked generation",
             map[string]any{
-                "issuedAt": claims.IssuedAt.UTC().Format(time.RFC3339),
-                "epoch":    epoch.UTC().Format(time.RFC3339),
-                "skew":     instance.revocationEpochSkew.String(),
+                "carriedUser":        carried.User,
+                "carriedDevice":      carried.Device,
+                "currentUser":        current.User,
+                "currentDevice":      current.Device,
+                "incarnationDiffers": carried.Incarnation != current.Incarnation,
             },
             nil,
         )
     }
 
     return nil
+}
+
+/* the claim is the object JwtIssuer writes, {"user": n, "device": n, "incarnation": s}, each counter a non-negative whole number a float64 keeps exactly and the incarnation a string */
+func revocationGenerationClaim(rawClaims map[string]any) (securitycontract.RevocationGeneration, error) {
+    value, exists := rawClaims[JwtClaimRevocationGeneration]
+    if false == exists {
+        return securitycontract.RevocationGeneration{}, exception.NewError(
+            "jwt has no revocation generation claim and a revocation generation store is configured",
+            map[string]any{"claim": JwtClaimRevocationGeneration},
+            nil,
+        )
+    }
+
+    object, isObject := value.(map[string]any)
+    if false == isObject || 3 != len(object) {
+        return securitycontract.RevocationGeneration{}, exception.NewError("jwt revocation generation claim is malformed", map[string]any{"claim": JwtClaimRevocationGeneration}, nil)
+    }
+
+    user, userValid := revocationGenerationCounter(object["user"])
+    device, deviceValid := revocationGenerationCounter(object["device"])
+    incarnation, incarnationValid := object["incarnation"].(string)
+    if false == userValid || false == deviceValid || false == incarnationValid {
+        return securitycontract.RevocationGeneration{}, exception.NewError("jwt revocation generation claim is malformed", map[string]any{"claim": JwtClaimRevocationGeneration}, nil)
+    }
+
+    return securitycontract.RevocationGeneration{User: user, Device: device, Incarnation: incarnation}, nil
+}
+
+const jwtMaxExactCounter = 1 << 53
+
+func revocationGenerationCounter(value any) (uint64, bool) {
+    number, isNumber := value.(float64)
+    if false == isNumber || number < 0 || number > jwtMaxExactCounter || number != math.Trunc(number) {
+        return 0, false
+    }
+
+    return uint64(number), true
 }
 
 func mapClaim(rawClaims map[string]any, name string) map[string]any {
@@ -476,7 +488,7 @@ func (instance *JwtTokenValidator) verifyTimeClaims(rawClaims map[string]any, no
         }
     }
 
-    /* every time claim is read rounded down: the future checks of nbf and iat tolerate the claim's one-second resolution on top of the leeway, the expiry is not widened by it, and the revocation boundary compares the floor, so a token issued inside the revoked second never lands past it */
+    /* every time claim is read rounded down: the future checks of nbf and iat tolerate the claim's one-second resolution on top of the leeway and the expiry is not widened by it */
     issuedAt, hasIssuedAt, issuedAtValid := numericClaim(rawClaims, "iat")
     if true == hasIssuedAt && false == issuedAtValid {
         return time.Time{}, exception.NewError("jwt iat claim is malformed", nil, nil)
@@ -487,7 +499,7 @@ func (instance *JwtTokenValidator) verifyTimeClaims(rawClaims map[string]any, no
     }
 
     if true == instance.rejectFutureIssuedAt {
-        issued := time.Unix(issuedAt, 0).Add(-instance.futureIssuedAtTolerance).Add(-jwtNumericDateResolution)
+        issued := time.Unix(issuedAt, 0).Add(-instance.leeway).Add(-jwtNumericDateResolution)
         if true == now.Before(issued) {
             return time.Time{}, exception.NewError("jwt is issued in the future", nil, nil)
         }

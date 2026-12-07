@@ -4,7 +4,10 @@ import (
     "context"
     "fmt"
     "reflect"
+    "runtime"
+    "slices"
     "sort"
+    "strconv"
     "strings"
     "sync"
     "sync/atomic"
@@ -31,13 +34,11 @@ func newScope(containerInstance *container, plan *scopePlan) containercontract.S
         createdAliasNodeKeys: make(map[string]string),
 
         ownProviders:                   make(map[string]providerAny),
-        ownTypeProviders:               make(map[reflect.Type]providerAny),
         ownTypeRegistrationNamesByType: make(map[reflect.Type][]string),
         ownReplacesContainerService:    make(map[string]bool),
         ownCollectionPriorityByName:    make(map[string]int),
 
         creatingByName:             make(map[string]*creationState),
-        creatingByType:             make(map[string]*creationState),
         dependencyGraph:            make(map[string]map[string]struct{}),
         provisionalDependencyEdges: make(map[string]map[string]int),
 
@@ -63,6 +64,12 @@ type scope struct {
     teardownTimeout bound.Resolved[time.Duration]
     instances     map[string]any
     typeInstances map[reflect.Type]any
+    /* made by the first close and closed when its services are closed */
+    closeFinishedChannel chan struct{}
+    /* the goroutine running the first close's teardown, so a close reached from a closing service answers at once instead of waiting on itself */
+    closingGoroutine uint64
+    /* the names whose overrides filed an unclaimed canonical type; two make a by-type resolution of it ambiguous, as two registrations do */
+    overrideNamesByCanonicalType map[reflect.Type][]string
     /* the services built through this scope, apart from the overrides installed into it, which outlive the scope */
     createdInstances     map[string]any
     createdTypeInstances map[reflect.Type]any
@@ -72,13 +79,11 @@ type scope struct {
     evictedCreatedInstances []any
     /* registrations made on this scope itself, layered over the plan */
     ownProviders                   map[string]providerAny
-    ownTypeProviders               map[reflect.Type]providerAny
     ownTypeRegistrationNamesByType map[reflect.Type][]string
     ownReplacesContainerService    map[string]bool
     ownCollectionPriorityByName    map[string]int
-    /* creatingByName, creatingByType and dependencyGraph are guarded by the container mutex, not this scope's; Close must never nil them */
+    /* creatingByName and dependencyGraph are guarded by the container mutex, not this scope's; Close must never nil them */
     creatingByName  map[string]*creationState
-    creatingByType  map[string]*creationState
     dependencyGraph map[string]map[string]struct{}
     /* provisionalDependencyEdges is the container's for this scope's graph, guarded like it */
     provisionalDependencyEdges map[string]map[string]int
@@ -185,7 +190,7 @@ func (instance *scope) scopedMembersRefusal(interfaceType reflect.Type) error {
         return nil
     }
 
-    for scopedType := range containerInstance.scopePlanForNewScope().typeProviders {
+    for scopedType := range containerInstance.scopePlanForNewScope().typeRegistrationNamesByType {
         if true == scopedType.Implements(interfaceType) {
             return exception.NewError(
                 "a scoped service is not built at boot",
@@ -261,9 +266,6 @@ func (instance *scope) HasType(targetType reflect.Type) bool {
     if false == exists {
         _, exists = instance.ownTypeRegistrationNamesByType[canonicalType]
     }
-    if false == exists {
-        _, exists = instance.ownTypeProviders[canonicalType]
-    }
     instance.mutex.RUnlock()
 
     if true == exists {
@@ -271,10 +273,6 @@ func (instance *scope) HasType(targetType reflect.Type) bool {
     }
 
     if _, planned := instance.plan.typeRegistrationNamesByType[canonicalType]; true == planned {
-        return true
-    }
-
-    if _, planned := instance.plan.typeProviders[canonicalType]; true == planned {
         return true
     }
 
@@ -459,6 +457,24 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
         instance.recordCreationOrderLocked(scopedNameNodeKey(serviceName))
     }
 
+    /* a name overridden again under another type leaves the type it held before, which it makes ambiguous no more */
+    for filedType, filedNames := range instance.overrideNamesByCanonicalType {
+        if (false == canonicalTypeClaimed && filedType == canonicalType) || false == slices.Contains(filedNames, serviceName) {
+            continue
+        }
+
+        remainingNames := slices.DeleteFunc(slices.Clone(filedNames), func(filedName string) bool {
+            return serviceName == filedName
+        })
+        if 0 == len(remainingNames) {
+            delete(instance.overrideNamesByCanonicalType, filedType)
+
+            continue
+        }
+
+        instance.overrideNamesByCanonicalType[filedType] = remainingNames
+    }
+
     /* exposed under the value's own canonical type only when that type is free */
     overriddenTypes := make([]reflect.Type, 0, 1+len(propagatedTypes))
     seenTypes := map[reflect.Type]struct{}{}
@@ -466,6 +482,13 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
     if false == canonicalTypeClaimed {
         overriddenTypes = append(overriddenTypes, canonicalType)
         seenTypes[canonicalType] = struct{}{}
+
+        if nil == instance.overrideNamesByCanonicalType {
+            instance.overrideNamesByCanonicalType = make(map[reflect.Type][]string)
+        }
+        if false == slices.Contains(instance.overrideNamesByCanonicalType[canonicalType], serviceName) {
+            instance.overrideNamesByCanonicalType[canonicalType] = append(instance.overrideNamesByCanonicalType[canonicalType], serviceName)
+        }
     }
 
     for _, registeredType := range propagatedTypes {
@@ -566,6 +589,39 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
 
     instance.mutex.Lock()
 
+    /* a later close waits for the first to finish, bounded by its own context, so a caller never reads the scope closed while its services still are closing */
+    if nil != instance.closeFinishedChannel {
+        closeFinishedChannel := instance.closeFinishedChannel
+        closingGoroutine := instance.closingGoroutine
+        instance.mutex.Unlock()
+
+        /* a close reached from a service this scope's teardown is closing, through its teardown context or on the teardown's goroutine, would wait on itself */
+        if true == isScopeTeardownContext(closeContext, instance) || (0 != closingGoroutine && closingGoroutine == currentGoroutineIdentifier()) {
+            return nil
+        }
+
+        /* a finished close answers before the context is read, so a spent context never reports a close that already ended */
+        select {
+        case <-closeFinishedChannel:
+            return nil
+
+        default:
+        }
+
+        select {
+        case <-closeFinishedChannel:
+            return nil
+
+        case <-closeContext.Done():
+            return exception.NewError("the scope's close ended while an earlier close was still running", exceptioncontract.Context{"door": "Scope.CloseWithContext"}, closeContext.Err())
+        }
+    }
+
+    closeFinishedChannel := make(chan struct{})
+    instance.closeFinishedChannel = closeFinishedChannel
+    instance.closingGoroutine = currentGoroutineIdentifier()
+    defer close(closeFinishedChannel)
+
     createdInstances := instance.createdInstances
     createdTypeInstances := instance.createdTypeInstances
     createdAliasNodeKeys := instance.createdAliasNodeKeys
@@ -581,7 +637,6 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     instance.creationOrderByNodeKey = nil
     /* a closed scope is still reachable from a singleton's retained resolver, so the providers it registered, and what they capture, go with the close */
     instance.ownProviders = nil
-    instance.ownTypeProviders = nil
     instance.ownTypeRegistrationNamesByType = nil
     instance.ownReplacesContainerService = nil
     instance.ownCollectionPriorityByName = nil
@@ -593,7 +648,36 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     /* the lock is released before anything is closed, with the scope already marked closed, so a Close reaching back reads a closed scope */
     instance.mutex.Unlock()
 
-    return closeCreatedScopeInstances(closeContext, createdInstances, createdTypeInstances, createdAliasNodeKeys, dependencyGraph, evictedCreatedInstances, creationOrderByNodeKey, closeFailureStackBytes)
+    return closeCreatedScopeInstances(context.WithValue(closeContext, scopeTeardownContextKey{scope: instance}, true), createdInstances, createdTypeInstances, createdAliasNodeKeys, dependencyGraph, evictedCreatedInstances, creationOrderByNodeKey, closeFailureStackBytes)
+}
+
+/* scopeTeardownContextKey marks the context a scope's teardown hands its services, so a close of that scope reached through it answers at once */
+type scopeTeardownContextKey struct {
+    scope *scope
+}
+
+func isScopeTeardownContext(closeContext context.Context, instance *scope) bool {
+    marked, _ := closeContext.Value(scopeTeardownContextKey{scope: instance}).(bool)
+
+    return true == marked
+}
+
+/* currentGoroutineIdentifier reads the running goroutine's number from the head of its stack trace, "goroutine N [", 0 when it cannot be read; it is read once per close, never on a resolution path */
+func currentGoroutineIdentifier() uint64 {
+    buffer := make([]byte, 64)
+    buffer = buffer[:runtime.Stack(buffer, false)]
+
+    fields := strings.Fields(string(buffer))
+    if 2 > len(fields) || "goroutine" != fields[0] {
+        return 0
+    }
+
+    identifier, parseErr := strconv.ParseUint(fields[1], 10, 64)
+    if nil != parseErr {
+        return 0
+    }
+
+    return identifier
 }
 
 /* closeCreatedScopeInstances closes each service the scope built once, through CloseWithContext, dependents before dependencies, creation order latest first as the tie-break. An instance filed under name and type is collapsed onto its name node first. A failing or panicking close is recorded and the loop carries on. The evicted instances close after the ordered walk. */
@@ -980,6 +1064,20 @@ func (instance *scope) lookupInstanceByType(canonicalType reflect.Type) (any, bo
             "scope is closed",
             nil,
             instance.closedCause(),
+        )
+    }
+
+    if overrideNames := instance.overrideNamesByCanonicalType[canonicalType]; 1 < len(overrideNames) {
+        conflicts := slices.Clone(overrideNames)
+        sort.Strings(conflicts)
+
+        return nil, false, exception.NewError(
+            "scoped service type has multiple overrides",
+            exceptioncontract.Context{
+                "type":      canonicalType.String(),
+                "conflicts": conflicts,
+            },
+            ErrServiceTypeAmbiguous,
         )
     }
 

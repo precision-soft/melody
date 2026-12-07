@@ -18,4 +18,7 @@ type ServiceRegistrar interface {
         provider any,
         options containercontract.RegisterOptions,
     )
+
+    /* Environment is the kernel environment the loaded configuration names, config.EnvironmentDevelopment or config.EnvironmentProduction, so a module refuses at registration what that environment forbids. */
+    Environment() string
 }

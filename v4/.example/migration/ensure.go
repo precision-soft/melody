@@ -23,22 +23,22 @@ const (
     archiveMigrationUnlockCommand = "db:archive:unlock"
 )
 
-/* the unlock must not ride the caller's context: an interrupted resolution cancels it, the delete never reaches the database and the lock row survives, refusing every later migration until someone runs the unlock command */
+/* the unlock must not ride the caller's context */
 const migrationUnlockTimeout = 5 * time.Second
 
-/* the window bounds how long a resolution waits for another process's migration before refusing; both are variables so the tests can shorten the wait instead of holding a test binary for half a minute */
+/* the window bounds how long a resolution waits for another process's migration before refusing */
 var (
     migrationLockRetryWindow   = 30 * time.Second
     migrationLockRetryInterval = 250 * time.Millisecond
 )
 
-/* the memoization is keyed by handle AND set together. This major carries two of them — the catalogue schema on mysql and the reading archive on postgres — so a key of the handle alone would let whichever set ran first answer for the other; and nothing in the funnel forbids one handle carrying both, so the pair is the honest key even where the two handles happen to differ. */
+/* the memoization is keyed by handle AND set together */
 type migratedSetKey struct {
     database     *bun.DB
     migrationSet *migrate.Migrations
 }
 
-/* ensureMutex guards the two memos and is held only to read or write them; the protocol of a set runs under that set's own mutex from ensureKeyMutexes, so the archive's wait for its lock never holds the catalogue's resolution, nor one handle's another's */
+/* ensureMutex guards the two memos and is held only to read or write them */
 var (
     ensureMutex          sync.Mutex
     migratedDatabaseList = map[migratedSetKey]struct{}{}
@@ -60,7 +60,7 @@ type refusedMigrationAttempt struct {
     refusedAt time.Time
 }
 
-/* EnsureMigrated applies the Migrations set to the example's database, once per handle and per process; the catalogue schema calls it, at boot in an http process and at the first read otherwise, so a freshly recreated volume needs no operator step. A success is recorded for good, a refusal that spent the retry window waiting for another process is recorded for that window, and every other failure is retried at the next resolution. The mutex of the handle and the set serializes the callers of one process, so the archive's wait does not hold the catalogue, and the bun migration lock the processes sharing the database. */
+/* EnsureMigrated applies the Migrations set to the example's database, once per handle and per process */
 func EnsureMigrated(ctx context.Context, database *bun.DB) error {
     return ensureMigratedSet(ctx, database, Migrations, catalogMigrationSetName, migrationUnlockCommand, melodymysql.IsDuplicateKey, expectedSchemaOf(schemaUpStatementList), catalogueSchemaSetRecord)
 }
@@ -70,7 +70,7 @@ func EnsureArchiveMigrated(ctx context.Context, database *bun.DB) error {
     return ensureMigratedSet(ctx, database, ArchiveMigrations, archiveMigrationSetName, archiveMigrationUnlockCommand, melodypgsql.IsDuplicateKey, expectedSchemaOf(archiveUpStatementList), archiveSchemaSetRecord)
 }
 
-/* the two sets by the name a failure reports them under: a refusal of the second database has to say which database refused, because the console line an operator reads names neither the host nor the role */
+/* the two sets by the name a failure reports them under */
 const (
     catalogMigrationSetName = "catalogue"
     archiveMigrationSetName = "archive"
@@ -97,7 +97,7 @@ func ensureMigratedSet(ctx context.Context, database *bun.DB, migrationSet *migr
         migrate.WithMarkAppliedOnSuccess(true),
     )
 
-    /* every failure of the set is handed back as this application's exception naming the set and the step, with bun's error as the cause: a raw driver error travelling up through a by-type resolution is wrapped by the container under its own title, "service resolution failed in resolver", a headline about the wiring for a database that refused. errors.Is still reaches the cause. */
+    /* every failure of the set is handed back as this application's exception naming the set and the step, with bun's error as the cause */
     if initErr := initializeMigrationBookkeeping(ctx, migrator); nil != initErr {
         return migrationStepFailure(setName, "initialising the bookkeeping", unlockCommand, initErr)
     }
@@ -106,17 +106,13 @@ func ensureMigratedSet(ctx context.Context, database *bun.DB, migrationSet *migr
 
     locked, lockErr := acquireMigrationLock(ctx, migrator, setName, unlockCommand, lockHeld)
     if nil != lockErr {
-        /* only a refusal that COST the wait is remembered, and that is the whole of the harm: a refusal
-           that came back at once — a failed init, a lock that could not be released after the set was
-           applied — costs nothing to reach again, so the next resolution reaches it again and heals as soon
-           as the database does. A caller that walked away is not evidence about the database either. */
+        /* only a refusal that COST the wait is remembered, and that is the whole of the harm */
         if migrationLockRetryWindow <= time.Since(lockStartedAt) && nil == ctx.Err() {
             ensureMutex.Lock()
             refusedDatabaseList[memoizationKey] = refusedMigrationAttempt{refusal: lockErr, refusedAt: time.Now()}
             ensureMutex.Unlock()
         }
 
-        /* through the same door as every other step: a wait that ends with the context is wrapped with the set and the step rather than handed up bare, and the set's own refusal is left as it is */
         return migrationStepFailure(setName, "waiting for the migration lock", unlockCommand, lockErr)
     }
 
@@ -126,16 +122,12 @@ func ensureMigratedSet(ctx context.Context, database *bun.DB, migrationSet *migr
         }
     }
 
-    /* the set answers by NAME whether it has anything left to do, so a volume provisioned before a column was
-       added passes it untouched; the volume itself is asked, and a volume in another shape is refused here — never
-       remembered, so the resolution after the reset goes on */
+    /* the set answers by NAME whether it has anything left to do, so a volume provisioned before a column was added passes it untouched */
     if driftErr := refuseSchemaDrift(ctx, database, setName, expectedSchema); nil != driftErr {
         return driftErr
     }
 
-    /* the columns say which of them a volume lacks, and nothing of their types, collations, keys or constraints:
-       the fingerprint the set recorded when it built the volume is what says the volume was built from these
-       statements */
+    /* the columns say which of them a volume lacks, and nothing of their types, collations, keys or constraints */
     if fingerprintErr := refuseSchemaFingerprint(ctx, database, setRecord); nil != fingerprintErr {
         return fingerprintErr
     }
@@ -147,7 +139,7 @@ func ensureMigratedSet(ctx context.Context, database *bun.DB, migrationSet *migr
     return nil
 }
 
-/* answerFromMemo answers a pair already migrated, and a refusal that spent the wait for as long as that wait: the protocol of a pair runs under its mutex, so without the memo one lock nobody releases would be paid per resolution, serially. The refusal is the same value, so only how long a caller waits changes. */
+/* answerFromMemo answers a pair already migrated, and a refusal that spent the wait for as long as that wait */
 func answerFromMemo(memoizationKey migratedSetKey) (bool, error) {
     ensureMutex.Lock()
     defer ensureMutex.Unlock()
@@ -167,7 +159,7 @@ func answerFromMemo(memoizationKey migratedSetKey) (bool, error) {
     return false, nil
 }
 
-/* migrationStepFailure is the exception every refusal of a set is handed back as. An exception of this application's own is left as it is, so the lock refusal keeps the remedy it names and a failed unlock keeps its verdict; anything else — bun's, the driver's — is wrapped with the set and the step. */
+/* migrationStepFailure is the exception every refusal of a set is handed back as */
 func migrationStepFailure(setName string, step string, unlockCommand string, cause error) error {
     var ownException *exception.Error
     if true == errors.As(cause, &ownException) {
@@ -185,7 +177,7 @@ func migrationStepFailure(setName string, step string, unlockCommand string, cau
     )
 }
 
-/* acquireMigrationLock answers whether the lock was taken. A false with a nil error means another process applied the whole set while this one waited, so there is nothing left to run and the lock was never held here. A refusal is read in four classes: once the caller's context has ended the answer is the context's, whatever shape the driver gave the refusal; the lock row's duplicate key, which lockHeld reads through bun's wrapping, is another process holding the lock and is waited on; a refusal a retry can outlive, which isTransientLockRefusal reads, is retried over the same window; and any other refusal — a missing grant, a missing table — is the database refusing this process, answered at once with the driver's error as the cause. */
+/* acquireMigrationLock answers whether the lock was taken */
 func acquireMigrationLock(ctx context.Context, migrator *migrate.Migrator, setName string, unlockCommand string, lockHeld func(error) bool) (bool, error) {
     startedAt := time.Now()
 
@@ -214,7 +206,6 @@ func acquireMigrationLock(ctx context.Context, migrator *migrate.Migrator, setNa
             if false == held {
                 return false, migrationStepFailure(setName, "taking the migration lock through the retry window", unlockCommand, lockErr)
             }
-            /* the refusal names the resource and the remedy: on its own bun's error states that a lock exists and nothing else — not that an unlock command exists to clear a lock a crashed process left behind. The remedy is the one for THIS set: each set's lock lives in its own database, so an operator told to run db:unlock over a held archive lock would clear the wrong one and find the refusal unchanged. The bun error stays the cause, so errors.Is still reaches it. */
             return false, exception.NewError(
                 "migration: the migration lock is held; another migration is running, or a crashed one left it behind",
                 exceptioncontract.Context{
@@ -233,7 +224,7 @@ func acquireMigrationLock(ctx context.Context, migrator *migrate.Migrator, setNa
     }
 }
 
-/* isTransientLockRefusal reads a refusal of the lock INSERT that a retry can outlive: a connection the pool has to replace, a failure of the network under it, and the server's lock wait timeout, deadlock and serialization refusals, which an INSERT of the lock row another process has not yet committed can answer. bunorm exports no classifier beyond the duplicate key, so the shapes are read here, off the driver errors bun wraps. */
+/* isTransientLockRefusal reads a refusal of the lock INSERT that a retry can outlive */
 func isTransientLockRefusal(err error) bool {
     if true == errors.Is(err, driver.ErrBadConn) || true == errors.Is(err, mysqldriver.ErrInvalidConn) {
         return true
@@ -269,7 +260,7 @@ func hasUnappliedMigration(ctx context.Context, migrator *migrate.Migrator) (boo
     return 0 < len(status.Unapplied()), nil
 }
 
-/* migrateWhileLocked releases the lock whatever the migration answered: a lock row that survives refuses every later migration on every process. The unlock failure becomes the verdict only when the migration itself succeeded; a failed migration keeps its own error. */
+/* migrateWhileLocked releases the lock whatever the migration answered: a lock row that survives refuses every later migration on every process */
 func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockCommand string) (migrateErr error) {
     defer func() {
         unlockContext, cancelUnlock := context.WithTimeout(
@@ -296,12 +287,12 @@ func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockC
     return migrateErr
 }
 
-/* Reset brings the database back to the schema this application declares, whatever shape it is in: the tables the set owns are dropped, the bookkeeping is dropped and recreated, the single migration is applied again, and this package's memo for the handle is cleared before the first of them, so a reset that fails half way leaves the handle to be migrated again rather than answered as migrated. Dropping the bookkeeping is what brings a volume migrated by an older set to the present one, since its rows name steps this schema does not have. No migration lock is taken, because the reset drops the table the lock lives in; it is a deliberate operator command, and the caller serializes it. */
+/* Reset brings the database back to the schema this application declares, whatever shape it is in */
 func Reset(ctx context.Context, database *bun.DB) error {
     return resetSet(ctx, database, Migrations)
 }
 
-/* ResetArchive is the same door for the archive set on its own database: the reset command drives both, and a set whose database this environment never wired is left alone rather than failing over a connection nobody asked for. */
+/* ResetArchive is the same door for the archive set on its own database */
 func ResetArchive(ctx context.Context, database *bun.DB) error {
     return resetSet(ctx, database, ArchiveMigrations)
 }
@@ -328,7 +319,7 @@ func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migra
         return initErr
     }
 
-    /* the down of the set is run before the bookkeeping goes, rather than through the migrator's rollback: a rollback reverts the last group, so a volume whose rows name steps this schema does not have would keep its tables. The set is one migration, so its down is the whole schema. */
+    /* the down of the set is run before the bookkeeping goes, rather than through the migrator's rollback */
     for _, migrationInstance := range migrationSet.Sorted() {
         if nil == migrationInstance.Down {
             continue
@@ -353,7 +344,7 @@ func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migra
 /* migrationBookkeepingInitAttempts bounds the retries of a bookkeeping init that lost a race to another process creating the same tables */
 const migrationBookkeepingInitAttempts = 4
 
-/* initializeMigrationBookkeeping runs bun's Init, retrying it when postgres answers that a concurrent creator of the same bookkeeping table won the race. CREATE TABLE IF NOT EXISTS is not atomic there: two replicas booting at once can both find the table absent, and the second fails on the catalog's unique index (23505 on pg_class_relname_nsp_index or pg_type_typname_nsp_index), with 42P07 for the table or with 42710 for its row type. The table exists afterwards, so the retry succeeds; every other failure is answered at once. MySQL's IF NOT EXISTS runs under its metadata lock and answers none of these codes. */
+/* initializeMigrationBookkeeping runs bun's Init, retrying it when postgres answers that a concurrent creator of the same bookkeeping table won the race */
 func initializeMigrationBookkeeping(ctx context.Context, migrator *migrate.Migrator) error {
     for attempt := 1; ; attempt++ {
         initErr := migrator.Init(ctx)

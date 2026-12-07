@@ -1011,7 +1011,7 @@ func TestSessionStorage_TheIndexExpiryFollowsItsLongestLivedEntry(t *testing.T) 
     })
 }
 
-func TestSessionStorage_Admit_AnUnlimitedCapWalksNoIndex(t *testing.T) {
+func TestSessionStorage_Admit_AnUnlimitedCapDropsTheGoneMembersAmongTheIndexsOldest(t *testing.T) {
     client := liveSessionClient(t)
     prefix := liveSessionPrefix(t, client)
     storage := liveSessionStorage(t, client, prefix)
@@ -1033,15 +1033,23 @@ func TestSessionStorage_Admit_AnUnlimitedCapWalksNoIndex(t *testing.T) {
     mustSaveSession(t, storage, "newest", bound.Of(time.Hour))
     mustAdmitSession(t, storage, "newest", "account", bound.UnlimitedCount())
 
-    if held := members(); 3 != len(held) || false == slices.Contains(held, sessionKeyDigest("lapsing")) {
-        t.Fatalf("expected an unlimited admission to leave the lapsed member unvisited, got %v", held)
+    if held := members(); 2 != len(held) || true == slices.Contains(held, sessionKeyDigest("lapsing")) || false == slices.Contains(held, sessionKeyDigest("kept")) || false == slices.Contains(held, sessionKeyDigest("newest")) {
+        t.Fatalf("expected an unlimited admission to drop the lapsed member and keep the live ones, got %v", held)
     }
 
-    mustSaveSession(t, storage, "capped", bound.Of(time.Hour))
-    mustAdmitSession(t, storage, "capped", "account", bound.Of(5))
+    for index := 0; index < 3; index++ {
+        sessionId := "repeated-" + strconv.Itoa(index)
+        mustSaveSession(t, storage, sessionId, bound.Of(time.Minute))
+        mustAdmitSession(t, storage, sessionId, "account", bound.UnlimitedCount())
+    }
 
-    if held := members(); 3 != len(held) || true == slices.Contains(held, sessionKeyDigest("lapsing")) {
-        t.Fatalf("expected a capped admission to drop the lapsed member, got %v", held)
+    ageSessionKeys(t, client, prefix, 2*time.Minute)
+
+    mustSaveSession(t, storage, "last", bound.Of(time.Hour))
+    mustAdmitSession(t, storage, "last", "account", bound.UnlimitedCount())
+
+    if held := members(); 3 != len(held) {
+        t.Fatalf("expected repeated sign-ins to leave an index the size of the live sessions, got %v", held)
     }
 }
 
@@ -2436,5 +2444,37 @@ func TestSessionStorage_ASaveReentersAnAccountIndexThatWentMissingSoTheAccountCa
 
     if evicted := mustAdmitSession(t, storage, "third", "account", bound.Of(2)); 1 != evicted {
         t.Fatalf("expected the account's oldest session evicted past the cap, got %d evicted", evicted)
+    }
+}
+
+func TestSessionStorage_AnUncappedAdmissionDropsLapsedMembersBehindMoreThanABatchOfLiveOnes(t *testing.T) {
+    client := liveSessionClient(t)
+    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
+    indexKey := storage.accountKeyPrefix() + sessionKeyDigest("account")
+
+    for index := range sessionLiveAuditBatch + 2 {
+        sessionId := fmt.Sprintf("live-%03d", index)
+        mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
+        mustAdmitSession(t, storage, sessionId, "account", bound.UnlimitedCount())
+    }
+
+    for index := range 5 {
+        sessionId := fmt.Sprintf("lapsed-%d", index)
+        mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
+        mustAdmitSession(t, storage, sessionId, "account", bound.UnlimitedCount())
+        client.Do(context.Background(), client.B().Del().Key(storage.sessionKey(sessionId)).Build())
+    }
+
+    for index := range 60 {
+        sessionId := fmt.Sprintf("signin-%02d", index)
+        mustSaveSession(t, storage, sessionId, bound.Of(time.Hour))
+        mustAdmitSession(t, storage, sessionId, "account", bound.UnlimitedCount())
+    }
+
+    for index := range 5 {
+        member := sessionKeyDigest(fmt.Sprintf("lapsed-%d", index))
+        if _, scoreErr := client.Do(context.Background(), client.B().Zscore().Key(indexKey).Member(member).Build()).AsFloat64(); false == redisclient.IsRedisNil(scoreErr) {
+            t.Fatalf("expected the lapsed member %d dropped from an index whose oldest batch is live, got %v", index, scoreErr)
+        }
     }
 }

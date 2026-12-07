@@ -185,7 +185,7 @@ func TestReencryptTransform_RandomizedSameKeyRewritesDeterministicValue(t *testi
         t.Fatalf("precondition: deterministic value should be searchable")
     }
 
-    rewritten, rewriteErr := migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2")(deterministicUnderTarget)
+    rewritten, rewriteErr := migrator.reencryptTransform(TableSpecification{Randomize: true}, "v2")(deterministicUnderTarget)
     if nil != rewriteErr {
         t.Fatalf("randomized reencrypt transform: %v", rewriteErr)
     }
@@ -290,7 +290,8 @@ func TestMigrator_AForeignCipherSealsUnderTheKeyTheRunNamesNotTheCurrentOne(t *t
     }{
         {name: "reencrypt keeps a random seal random", transform: migrator.reencryptTransform(TableSpecification{}, "v3"), stored: randomUnderV2, keyId: "v3", deterministic: false},
         {name: "reencrypt converts to deterministic", transform: migrator.reencryptTransform(TableSpecification{Deterministic: true}, "v3"), stored: randomUnderV2, keyId: "v3", deterministic: true},
-        {name: "reencrypt onto the seal's own key converts to random", transform: migrator.reencryptTransform(TableSpecification{}, "v3"), stored: deterministicUnderV3, keyId: "v3", deterministic: false},
+        {name: "reencrypt onto the seal's own key leaves it deterministic", transform: migrator.reencryptTransform(TableSpecification{}, "v3"), stored: deterministicUnderV3, keyId: "v3", deterministic: true},
+        {name: "a randomized reencrypt onto the seal's own key converts to random", transform: migrator.reencryptTransform(TableSpecification{Randomize: true}, "v3"), stored: deterministicUnderV3, keyId: "v3", deterministic: false},
         {name: "encrypt converts a random seal under its own key", transform: migrator.encryptTransform(TableSpecification{Deterministic: true}), stored: randomUnderV2, keyId: "v2", deterministic: true},
         {name: "reencrypt keeps a deterministic seal deterministic", transform: migrator.reencryptTransform(TableSpecification{}, "v3"), stored: deterministicUnderV2, keyId: "v3", deterministic: true},
     } {
@@ -2284,11 +2285,37 @@ func TestMigrator_ReencryptOntoTheCarriedKeyKeepsTheModeOfAGcm1Seal(t *testing.T
     written := updatedValues(stub)
     assertBoundSeal(t, cipherInstance, written["1"], "deterministic", "v2", true)
 
-    if _, rewritten := written["2"]; true == rewritten {
-        t.Fatalf("expected the bound random seal under the target key left as it is, got %q", written["2"])
+    for _, untouched := range []string{"2", "3"} {
+        if _, rewritten := written[untouched]; true == rewritten {
+            t.Fatalf("expected the bound seal %s under the target key left as it is, got %q", untouched, written[untouched])
+        }
+    }
+}
+
+func TestMigrator_ARandomizedReencryptOntoTheCarriedKeyConvertsABoundDeterministicSeal(t *testing.T) {
+    cipherInstance := newRotationCipher(t)
+    boundRandom, _ := cipherInstance.(*aes256Cipher).sealBoundValueWithKeyId("random", "v2", accountsNotesSealBinding, false)
+    boundDeterministic, _ := cipherInstance.(*aes256Cipher).sealBoundValueWithKeyId("bound deterministic", "v2", accountsNotesSealBinding, true)
+
+    migrator, stub := newScriptedMigrator(t, scriptedNotesTable([][]driver.Value{
+        {"1", boundRandom},
+        {"2", boundDeterministic},
+    }))
+    migrator.cipher = cipherInstance
+
+    specification := boundNotesSpec(false, false)
+    specification.Randomize = true
+
+    if _, runErr := migrator.MigrateReencrypt(testRuntime(), specification, "v2"); nil != runErr {
+        t.Fatalf("unexpected run error: %v", runErr)
     }
 
-    assertBoundSeal(t, cipherInstance, written["3"], "bound deterministic", "v2", false)
+    written := updatedValues(stub)
+    if _, rewritten := written["1"]; true == rewritten {
+        t.Fatalf("expected the bound random seal under the target key left as it is, got %q", written["1"])
+    }
+
+    assertBoundSeal(t, cipherInstance, written["2"], "bound deterministic", "v2", false)
 }
 
 func TestMigrator_DecryptOpensABoundColumn(t *testing.T) {
@@ -2809,7 +2836,7 @@ func TestMigrator_ASealTheUnwrappedCipherCannotOpenKeepsTheModeTheOuterCipherRea
         expectDeterministic bool
     }{
         "a deterministic seal rotated onto another key":     {stored: deterministicUnderV1, expectDeterministic: true},
-        "a deterministic seal already under the target key": {stored: deterministicUnderV2, expectDeterministic: false},
+        "a deterministic seal already under the target key": {stored: deterministicUnderV2, expectDeterministic: true},
         "a random seal rotated onto another key":            {stored: randomUnderV1, expectDeterministic: false},
     } {
         migrator := &Migrator{cipher: &tenantSwitchingCipher{active: tenantB, unwrapped: tenantA}}
@@ -3178,6 +3205,29 @@ func TestMigrator_OnMySql_RefusesATextPagingKeyWhenTheClientAndConnectionCharact
     for index, value := range liveMySqlProbeValues(t, database, table) {
         if "plain-"+strconv.Itoa(index) != value {
             t.Fatalf("expected row %d untouched, got %q", index, value)
+        }
+    }
+}
+
+func TestMigrator_RandomizeIsRefusedBesideDeterministicAndOutsideAReencryptBeforeAnyQuery(t *testing.T) {
+    migrator := &Migrator{cipher: NewFakeCipher()}
+
+    for name, run := range map[string]func() (migrateStats, error){
+        "beside deterministic": func() (migrateStats, error) {
+            return migrator.migrateReencrypt(context.Background(), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"email"}, Randomize: true, Deterministic: true}, "v2")
+        },
+        "for an encryption": func() (migrateStats, error) {
+            return migrator.migrateEncrypt(context.Background(), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"email"}, Randomize: true})
+        },
+        "for a decryption": func() (migrateStats, error) {
+            return migrator.migrateDecrypt(context.Background(), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"email"}, Randomize: true})
+        },
+    } {
+        _, runErr := run()
+
+        var exceptionErr *exception.Error
+        if false == errors.As(runErr, &exceptionErr) || false == strings.Contains(fmt.Sprint(exceptionErr.Context()), "TableSpecification.Randomize") {
+            t.Fatalf("%s: expected the run refused naming TableSpecification.Randomize, got %v", name, runErr)
         }
     }
 }

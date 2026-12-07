@@ -1,14 +1,13 @@
 package page
 
 import (
-    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "context"
     "errors"
     "io"
     nethttp "net/http"
     "net/http/httptest"
-    "os"
     "net/url"
+    "os"
     "regexp"
     "slices"
     "strings"
@@ -23,6 +22,7 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     melodysession "github.com/precision-soft/melody/v4/session"
 )
 
@@ -544,5 +544,53 @@ func TestHtmlRendersTheNotifyingPageWithoutASocketWhenThePathCannotBeGenerated(t
 
     if false == strings.Contains(body, `const socketPath = '';`) || true == strings.Contains(body, "{{websocket_path}}") {
         t.Fatalf("expected the page rendered with an empty socket path")
+    }
+}
+
+func TestPages_EveryNotificationSocketReconnectsWithABackoffAndStops(t *testing.T) {
+    for _, fileName := range []string{"product_list.html", "users.html"} {
+        content, readErr := pages.ReadFile(fileName)
+        if nil != readErr {
+            t.Fatalf("read %s: %v", fileName, readErr)
+        }
+
+        text := string(content)
+        for _, held := range []string{"reconnectDelayCeiling", "reconnectAttemptLimit", "reconnectAttempts = 0;", "2 ** (reconnectAttempts - 1)"} {
+            if false == strings.Contains(text, held) {
+                t.Errorf("expected %s to reconnect with a backoff and a ceiling, missing %q", fileName, held)
+            }
+        }
+
+        if true == strings.Contains(text, "window.setTimeout(connectCatalogNotifications, 1500)") {
+            t.Errorf("expected %s not to reconnect at a fixed interval", fileName)
+        }
+    }
+}
+
+func TestLoginPage_PrefillsNoCredentialAndNamesTheSeededAccountsThroughItsPlaceholder(t *testing.T) {
+    content, loadErr := Load(LoginHtml)
+    if nil != loadErr {
+        t.Fatalf("load %s: %v", LoginHtml, loadErr)
+    }
+
+    if true == strings.Contains(content, `value="admin"`) || true == strings.Contains(content, "admin / admin") {
+        t.Fatalf("expected the sign-in page to prefill and name no credential of its own")
+    }
+
+    if false == strings.Contains(content, "{{seeded_credentials}}") {
+        t.Fatalf("expected the sign-in page to carry the seeded accounts' placeholder")
+    }
+}
+
+func TestCataloguePage_WritesNoEnglishOfItsOwnOutsideItsPlaceholders(t *testing.T) {
+    content, loadErr := Load(CatalogueHtml)
+    if nil != loadErr {
+        t.Fatalf("load %s: %v", CatalogueHtml, loadErr)
+    }
+
+    for _, literal := range []string{"Nothing recorded.", "'Rename'", "'Delete'", "Loading catalogue", "New name for", "Delete the category", `placeholder="Name"`, "</i>Add<"} {
+        if true == strings.Contains(content, literal) {
+            t.Errorf("expected the translated page to carry no literal %q", literal)
+        }
     }
 }

@@ -102,18 +102,19 @@ var _ validationcontract.ValidationError = (*ValidationError)(nil)
 
 type ValidationErrors []validationcontract.ValidationError
 
-/* MarshalJSON renders the collection as an array of its elements, each through its own marshaler, so a log record carries the same per-field structure the http response body does. */
+/* MarshalJSON renders the collection as an array of its elements, each through its own marshaler, so a log record carries the same per-field structure the http response body does; a nil element, untyped or typed, is skipped, as Error skips it. */
 func (instance ValidationErrors) MarshalJSON() ([]byte, error) {
-    return json.Marshal([]validationcontract.ValidationError(instance))
+    return json.Marshal(instance.withoutNilElements())
 }
 
 func (instance ValidationErrors) Error() string {
-    if 0 == len(instance) {
+    present := instance.withoutNilElements()
+    if 0 == len(present) {
         return ""
     }
 
-    messages := make([]string, len(instance))
-    for index, err := range instance {
+    messages := make([]string, len(present))
+    for index, err := range present {
         messages[index] = err.Error()
     }
 
@@ -122,8 +123,39 @@ func (instance ValidationErrors) Error() string {
     return strings.Join(messages, "; ")
 }
 
+/* withoutNilElements answers the elements that are not nil, the collection itself when none is */
+func (instance ValidationErrors) withoutNilElements() []validationcontract.ValidationError {
+    present := []validationcontract.ValidationError(instance)
+
+    for index, validationError := range instance {
+        if false == exception.IsNil(validationError) {
+            continue
+        }
+
+        present = make([]validationcontract.ValidationError, 0, len(instance)-1)
+        present = append(present, instance[:index]...)
+
+        for _, remaining := range instance[index+1:] {
+            if false == exception.IsNil(remaining) {
+                present = append(present, remaining)
+            }
+        }
+
+        break
+    }
+
+    return present
+}
+
+/* HasErrors reports whether the collection holds an element that is not nil, as Error and MarshalJSON read it */
 func (instance ValidationErrors) HasErrors() bool {
-    return 0 < len(instance)
+    for _, validationError := range instance {
+        if false == exception.IsNil(validationError) {
+            return true
+        }
+    }
+
+    return false
 }
 
 /* IsRuleWiringErrorCode reports whether a code names a mistake in the declaration rather than the value: an unknown rule, a refused parameter set, an unreadable tag, or a pattern that does not compile. Such a record belongs at error, and its context names the developer's typo, material for the operator rather than the client. The refusal itself stays a field error, since the validator fails closed on a rule it cannot honour. */

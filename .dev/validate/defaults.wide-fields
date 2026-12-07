@@ -126,7 +126,6 @@ v4/cli/output.Options.ApplicationVersion ~ an operational value the deployment o
 v4/config.ConfigurationConfig.HttpPublicUrl ~ an address the deployment owns; it loosens nothing
 v4/config.ConfigurationConfig.Namespace ~ names or places a thing the deployment owns; it loosens nothing
 v4/config.EnvironmentSourceConfig.BaseDirectory ~ names or places a thing the deployment owns; it loosens nothing
-v4/config.EnvironmentSourceConfig.FileSystem ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
 v4/container/contract.RegisterOptions.OptionalTeardownDependencyNames ~ orders the container's teardown by the names it lists; it loosens nothing
 v4/container/contract.RegisterOptions.TeardownDependencyNames ~ orders the container's teardown by the names it lists; it loosens nothing
 v4/event.EventDispatcherConfig.Clock ~ the source of time, the door of a test; it loosens nothing
@@ -164,6 +163,8 @@ v4/http/middleware/pipeline.HttpMiddlewareDefinition.FunctionName ~ names or pla
 v4/http/middleware/pipeline.HttpMiddlewareDefinition.Groups ~ says what a route, a rule or a run applies to; it loosens nothing
 v4/http/middleware/pipeline.HttpMiddlewareDefinition.Module ~ names or places a thing the deployment owns; it loosens nothing
 v4/http/middleware/pipeline.HttpMiddlewareDefinition.Name ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/static.CompressedCacheConfig.Directory ~ names or places a thing the deployment owns; it loosens nothing
+v4/http/static.CompressedCacheConfig.ExcludedContentTypes ~ says what a route, a rule or a run applies to; it loosens nothing
 v4/http/static.Config.ExcludedPathList ~ says what a route, a rule or a run applies to; it loosens nothing
 v4/http/static.Config.FileSystem ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
 v4/http/static.Config.IndexFile ~ names or places a thing the deployment owns; it loosens nothing
@@ -237,7 +238,7 @@ v4/security.InMemoryTokenStoreConfig.Clock ~ the source of time, the door of a t
 v4/security.JsonEntryPointConfig.Challenge ~ the content of one message, answer or call; it loosens nothing
 v4/security.JwtConfig.Clock ~ the source of time, the door of a test; it loosens nothing
 v4/security.JwtConfig.DeviceClaim ~ names or places a thing the deployment owns; it loosens nothing
-v4/security.JwtConfig.RevocationEpochStore ~ opt-in: nil checks no revocation epoch, the store being what a deployment that revokes by epoch hands in; JwtConfig.RevocationEpochSkew bounds one that is set
+v4/security.JwtConfig.RevocationGenerationStore ~ opt-in: nil checks no revocation generation, the store being what a deployment that revokes json web tokens hands in
 v4/security.JwtConfig.RolesClaim ~ names or places a thing the deployment owns; it loosens nothing
 v4/security.JwtConfig.ScopeClaim ~ names or places a thing the deployment owns; it loosens nothing
 v4/security.JwtConfig.SubjectClaim ~ names or places a thing the deployment owns; it loosens nothing

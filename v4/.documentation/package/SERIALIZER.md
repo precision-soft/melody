@@ -78,6 +78,8 @@ The walk is bounded by [`PlainTextSerializerConfig`](../../serializer/plain_text
 | `MaxBytes` | 262,144 | at least 1 | admitted |
 | `MaxMembers` | 16,384 | at least 1 | admitted |
 
+A literal `&serializer.PlainTextSerializer{}`, built without the constructor, writes under these same defaults.
+
 A value deeper than `MaxDepth` maps, structs and lists is written as `...`, while a scalar or a value with its own text at that depth is written, under a map key as under a list item, as is a chain of more pointers than `MaxDepth`, and a body that reaches another bound ends with `...(truncated)`. `MaxBytes` counts the keys and the values, not the indentation. A bound outside its rule panics at construction, naming the field. A method that panics, and a `MarshalJSON` or `MarshalText` that fails, is answered as an error from `Serialize`, not a panic.
 
 ## Footguns & caveats

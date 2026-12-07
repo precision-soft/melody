@@ -40,7 +40,7 @@ func runInternalAuthCheck(target supervisedExample, redisAddress string) {
 
     assertInternalAuthAcceptedAndReplayed(target, client, redisAddress)
     assertInternalAuthRejected(client, "no internal-auth header at all", internalAuthRoute, nil, "")
-    /* the machine firewall carries its own rule for every path under /internal: an unsigned call to a path no route serves is refused by the firewall's entry point, not answered 404 by routing it would reach if no rule claimed it */
+    /* an unsigned call to an unrouted path is refused by the firewall, not answered 404 by routing */
     assertInternalAuthRejected(client, "an unsigned call to an unrouted path under /internal", "/internal/not-routed/", nil, "")
     assertInternalAuthTamperedSignature(target, client)
     assertInternalAuthBodyMismatch(target, client)
@@ -50,7 +50,13 @@ func runInternalAuthCheck(target supervisedExample, redisAddress string) {
 
 /* assertInternalAuthAcceptedAndReplayed covers the positive and the replay in one place because they must share one envelope: the replay negative is only meaningful for an envelope that was ACCEPTED first. */
 func assertInternalAuthAcceptedAndReplayed(target supervisedExample, client *liveExampleClient, redisAddress string) {
-    envelope, elapsed := mintInternalAuthEnvelope(target, "--actor", "user-42")
+    mintArguments := []string{"--actor", "user-42"}
+    if 4 <= target.major {
+        /* from the fourth major the actor carries no tenant unless one is signed */
+        mintArguments = append(mintArguments, "--actor-attributes", "tenant=acme")
+    }
+
+    envelope, elapsed := mintInternalAuthEnvelope(target, mintArguments...)
 
     response := client.call(internalAuthLabel, liveExampleRequest{
         method:     "POST",
@@ -139,7 +145,7 @@ func assertInternalAuthAcceptedAndReplayed(target supervisedExample, client *liv
 
     assertInternalAuthNonceSharedInRedis(target, envelope, redisAddress)
 
-    /* a stale-envelope negative is deliberately NOT asserted here: the envelope's lifetime is exampleHmacEnvelopeLifetime (30s) and internal:sign has no flag to backdate one, so the only way to observe expiry over http would be to sleep 31 seconds inside the run. The expiry check is covered by the framework's own unit tests, which can move the clock. */
+    /* no stale-envelope negative: observing expiry over http would take a 31s sleep; the unit tests move the clock */
 }
 
 func assertInternalAuthTamperedSignature(target supervisedExample, client *liveExampleClient) {

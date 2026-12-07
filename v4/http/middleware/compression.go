@@ -6,17 +6,16 @@ import (
     "context"
     "io"
     nethttp "net/http"
-    "strconv"
     "strings"
     "sync"
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/compression"
 )
 
 /* maxConsecutiveEmptyPeekReads bounds the (0, nil) reads the peek loop accepts before declaring the reader stuck, the bound bufio uses. */
@@ -50,45 +49,15 @@ var compressionMinSizeRule = bound.Rule[int]{
 }
 
 type compressionSettings struct {
-    level                int
-    minSize              int
-    excludedContentTypes []string
-    excludedPaths        []string
-
-    compressAuthenticatedResponses bool
-}
-
-func defaultExcludedContentTypes() []string {
-    return []string{
-        "image/",
-        "video/",
-        "audio/",
-        "application/zip",
-        "application/gzip",
-        "application/x-gzip",
-    }
+    level         int
+    rules         compression.Rules
+    excludedPaths []string
 }
 
 func resolveCompressionConfig(config CompressionConfig) compressionSettings {
-    level := config.Level
-    /* level 0 is gzip's NoCompression, which would label a stored body gzip and grow it by the framing */
-    if gzip.NoCompression == level {
-        level = gzip.DefaultCompression
-    }
-
-    if gzip.HuffmanOnly > level || gzip.BestCompression < level {
-        exception.Panic(
-            exception.NewError(
-                "the compression level is outside gzip's range",
-                exceptioncontract.Context{
-                    "field":   "CompressionConfig.Level",
-                    "value":   strconv.Itoa(config.Level),
-                    "minimum": strconv.Itoa(gzip.HuffmanOnly),
-                    "maximum": strconv.Itoa(gzip.BestCompression),
-                },
-                nil,
-            ),
-        )
+    level, levelErr := compression.ResolveLevel(config.Level, "CompressionConfig.Level")
+    if nil != levelErr {
+        exception.Panic(exception.FromError(levelErr))
     }
 
     minSize, minSizeErr := bound.Resolve(config.MinSize, compressionMinSizeRule)
@@ -96,30 +65,15 @@ func resolveCompressionConfig(config CompressionConfig) compressionSettings {
         exception.Panic(exception.FromError(minSizeErr))
     }
 
-    excludedContentTypes := defaultExcludedContentTypes()
-    if nil != config.ExcludedContentTypes {
-        excludedContentTypes = append([]string{}, config.ExcludedContentTypes...)
-    }
-
     return compressionSettings{
-        level:                level,
-        minSize:              minSize.Value,
-        excludedContentTypes: excludedContentTypes,
-        excludedPaths:        append([]string{}, config.ExcludedPaths...),
-
-        compressAuthenticatedResponses: config.CompressAuthenticatedResponses,
+        level: level,
+        rules: compression.Rules{
+            ExcludedContentTypes: compression.ResolveExcludedContentTypes(config.ExcludedContentTypes),
+            CredentialsAdmitted:  config.CompressAuthenticatedResponses,
+            MinimumSize:          minSize.Value,
+        },
+        excludedPaths: append([]string{}, config.ExcludedPaths...),
     }
-}
-
-/* excludesContentType compares without case, since a media type's type and subtype are case-insensitive */
-func (instance compressionSettings) excludesContentType(contentType string) bool {
-    for _, excludedContentType := range instance.excludedContentTypes {
-        if "" != excludedContentType && true == strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), strings.ToLower(excludedContentType)) {
-            return true
-        }
-    }
-
-    return false
 }
 
 func requestCarriesCredentials(request httpcontract.Request, httpRequest *nethttp.Request) bool {
@@ -151,7 +105,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             }
 
             /* emitted on every path, the skipped ones included, so a shared cache cannot serve one encoding to a client that asked for another */
-            addVaryAcceptEncoding(response.Headers())
+            compression.AddVaryAcceptEncoding(response.Headers())
 
             httpRequest := request.HttpRequest()
             if nil == httpRequest {
@@ -167,50 +121,27 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
                 }
             }
 
-            if false == settings.compressAuthenticatedResponses && true == requestCarriesCredentials(request, httpRequest) {
-                return response, nil
-            }
-
             if nil == response.BodyReader() {
                 return response, nil
             }
 
-            if "" != response.Headers().Get("Content-Encoding") {
-                return response, nil
-            }
-
-            /* a partial response names byte positions of the identity representation */
-            if "" != response.Headers().Get("Content-Range") {
-                return response, nil
-            }
-
-            /* RFC 9111 forbids an intermediary to change the coding of a no-transform response */
-            if true == cacheControlForbidsTransform(response.Headers().Values("Cache-Control")) {
+            /* every line of a repeated Accept-Encoding field is joined before parsing, as the Accept readers do */
+            refusal := settings.rules.Decide(compression.Candidate{
+                StatusCode:                response.StatusCode(),
+                Headers:                   response.Headers(),
+                RequestCarriesCredentials: requestCarriesCredentials(request, httpRequest),
+                AcceptEncoding:            strings.Join(httpRequest.Header.Values("Accept-Encoding"), ","),
+            })
+            if compression.RefusalNone != refusal {
                 return response, nil
             }
 
             contentType := response.Headers().Get("Content-Type")
-            if true == settings.excludesContentType(contentType) {
-                return response, nil
-            }
-
-            /* every line of a repeated Accept-Encoding field is joined before parsing, as the Accept readers do */
-            if false == acceptsGzip(strings.Join(httpRequest.Header.Values("Accept-Encoding"), ",")) {
-                return response, nil
-            }
-
-            contentLengthString := response.Headers().Get("Content-Length")
-            if "" != contentLengthString {
-                value, parseErr := strconv.Atoi(contentLengthString)
-                if nil == parseErr && settings.minSize > value {
-                    return response, nil
-                }
-            }
 
             originalReader := response.BodyReader()
 
             /* the peek buffer grows with the bytes read, since MinSize has no upper bound */
-            peekSize := settings.minSize
+            peekSize := settings.rules.MinimumSize
             /* an untyped body is sniffed below from the bytes net/http would read for an identity body, its first 512 */
             if "" == contentType && sniffLength > peekSize {
                 peekSize = sniffLength
@@ -261,7 +192,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
                 return response, peekErr
             }
 
-            if peeked < settings.minSize {
+            if peeked < settings.rules.MinimumSize {
                 closeBodyReader(originalReader)
                 response.SetBodyReader(bytes.NewReader(peekBuffer[:peeked]))
                 return response, nil
@@ -269,12 +200,12 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
 
             source := io.MultiReader(bytes.NewReader(peekBuffer[:peeked]), originalReader)
 
-            /* net/http sniffs the type of an identity body that carries none but never of an encoded one, so the type is sniffed here from the peeked bytes, and the two representations carry the same type; a sniffed type the configuration excludes goes out uncompressed */
+            /* net/http never sniffs an encoded body, so both representations carry the type sniffed here */
             if "" == contentType {
                 contentType = nethttp.DetectContentType(peekBuffer[:peeked])
                 response.Headers().Set("Content-Type", contentType)
 
-                if true == settings.excludesContentType(contentType) {
+                if true == settings.rules.ExcludesContentType(contentType) {
                     response.SetBodyReader(&peekedBodyReader{reader: source, original: originalReader})
                     return response, nil
                 }
@@ -282,15 +213,17 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
 
             pipeReader, pipeWriter := io.Pipe()
             compressionDone := make(chan struct{})
-            /* closed once, by whichever of the two goroutines gets there first: a client that leaves stops the source being read, since gzip consumes megabytes of a compressible body before it writes a byte the closed pipe could refuse */
+            /* gzip consumes megabytes before writing a byte the closed pipe could refuse, so a leaving client closes the source */
             sourceCloser := &onceClosingReader{reader: originalReader}
             go streamGzipCompressInto(pipeWriter, source, sourceCloser, settings.level, compressionDone)
             /* the pipe reader is tied to the request lifecycle, so an outer middleware panicking after next() cannot leave the gzip goroutine blocked in pipe.Write */
             go closePipeReaderOnRequestUnwind(httpRequest.Context(), pipeReader, compressionDone, sourceCloser)
 
             response.SetBodyReader(pipeReader)
-            response.Headers().Set("Content-Encoding", "gzip")
+            response.Headers().Set("Content-Encoding", compression.CodingGzip)
             response.Headers().Del("Content-Length")
+            /* a coded stream made on the fly is not byte-stable, so no range of it can be answered */
+            response.Headers().Del("Accept-Ranges")
             /* the gzip representation is not byte-equal to the identity one a strong validator names */
             if entityTag := response.Headers().Get("ETag"); "" != entityTag && false == strings.HasPrefix(entityTag, "W/") {
                 response.Headers().Set("ETag", "W/"+entityTag)
@@ -302,88 +235,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
 }
 
 func acceptsGzip(acceptEncoding string) bool {
-    if "" == acceptEncoding {
-        return false
-    }
-
-    gzipQuality := -1.0
-    starQuality := -1.0
-
-    /* a header the member cap cut reads as unparsable, since a member past the cap may carry the refusal gzip;q=0 */
-    entries, cut := internal.SplitOutsideQuotes(acceptEncoding, ',')
-    if true == cut {
-        return false
-    }
-
-    for _, rawEntry := range entries {
-        entry := strings.TrimSpace(rawEntry)
-        if "" == entry {
-            continue
-        }
-
-        parts, cut := internal.SplitOutsideQuotes(entry, ';')
-        if true == cut {
-            return false
-        }
-
-        codingName := strings.ToLower(strings.TrimSpace(parts[0]))
-        if "" == codingName {
-            continue
-        }
-
-        /* a q outside the RFC 7231 qvalue grammar drops the entry, as every negotiating reader in this tree does */
-        quality := 1.0
-        qualityValid := true
-        for _, rawParameter := range parts[1:] {
-            /* the parameter name is case-insensitive, so a refusal spelled "Q=0" weighs the same as "q=0" */
-            parameter := strings.ToLower(strings.TrimSpace(rawParameter))
-            if false == strings.HasPrefix(parameter, "q=") {
-                continue
-            }
-
-            parsedQuality, valid := internal.ParseQualityValue(strings.TrimSpace(parameter[2:]))
-            if false == valid {
-                qualityValid = false
-
-                continue
-            }
-
-            quality = parsedQuality
-        }
-
-        if false == qualityValid {
-            continue
-        }
-
-        /* a repeated coding resolves to its higher q, the tie rule of every Accept reader in this tree */
-        if "gzip" == codingName && quality > gzipQuality {
-            gzipQuality = quality
-        } else if "*" == codingName && quality > starQuality {
-            starQuality = quality
-        }
-    }
-
-    if 0 <= gzipQuality {
-        return 0 < gzipQuality
-    }
-
-    if 0 <= starQuality {
-        return 0 < starQuality
-    }
-
-    return false
-}
-
-func addVaryAcceptEncoding(headers nethttp.Header) {
-    for _, existing := range headers.Values("Vary") {
-        for _, token := range strings.Split(existing, ",") {
-            if "accept-encoding" == strings.ToLower(strings.TrimSpace(token)) {
-                return
-            }
-        }
-    }
-
-    headers.Add("Vary", "Accept-Encoding")
+    return compression.AcceptsCoding(acceptEncoding, compression.CodingGzip)
 }
 
 /* closeBodyReader closes the application's body reader on the request goroutine, where a panic in its Close reaches the kernel's recovery as any handler panic does; its error is dropped, the body being abandoned */
@@ -456,47 +308,6 @@ func (instance *onceClosingReader) Close() error {
     return nil
 }
 
-/* the pools are indexed by compression level, since a writer keeps the level it was built with; an invalid level fails at creation. */
-const lowestGzipLevel = gzip.HuffmanOnly
-const highestGzipLevel = gzip.BestCompression
-
-var gzipWriterPools [highestGzipLevel - lowestGzipLevel + 1]sync.Pool
-
-func gzipWriterPoolFor(level int) *sync.Pool {
-    if lowestGzipLevel > level || highestGzipLevel < level {
-        return nil
-    }
-
-    return &gzipWriterPools[level-lowestGzipLevel]
-}
-
-/* acquireGzipWriter hands out a pooled writer, reset onto this response's pipe, since a fresh one allocates its whole deflate state. */
-func acquireGzipWriter(destination io.Writer, level int) (*gzip.Writer, error) {
-    pool := gzipWriterPoolFor(level)
-    if nil == pool {
-        return gzip.NewWriterLevel(destination, level)
-    }
-
-    pooled, isWriter := pool.Get().(*gzip.Writer)
-    if false == isWriter {
-        return gzip.NewWriterLevel(destination, level)
-    }
-
-    pooled.Reset(destination)
-
-    return pooled, nil
-}
-
-/* releaseGzipWriter is called only once Close has returned; Reset clears a failed Close's error, so the writer stays reusable. */
-func releaseGzipWriter(gzipWriter *gzip.Writer, level int) {
-    pool := gzipWriterPoolFor(level)
-    if nil == pool {
-        return
-    }
-
-    pool.Put(gzipWriter)
-}
-
 /* copyIntoGzipWriterSafely contains a panic of the application's body reader, since the copy runs on a goroutine no recovery stands over. The panic returns as the copy error, which fails this response alone. */
 func copyIntoGzipWriterSafely(gzipWriter *gzip.Writer, source io.Reader) (copyErr error) {
     defer func() {
@@ -521,7 +332,7 @@ func streamGzipCompressInto(pipeWriter *io.PipeWriter, source io.Reader, sourceC
     defer close(compressionDone)
     defer closeBodyReaderQuiet(sourceCloser)
 
-    gzipWriter, gzipErr := acquireGzipWriter(pipeWriter, level)
+    gzipWriter, gzipErr := compression.AcquireGzipWriter(pipeWriter, level)
     if nil != gzipErr {
         _ = pipeWriter.CloseWithError(
             exception.NewError("failed to initialize gzip writer", nil, gzipErr),
@@ -530,7 +341,7 @@ func streamGzipCompressInto(pipeWriter *io.PipeWriter, source io.Reader, sourceC
     }
 
     /* reached only after gzipWriter.Close returned, the condition the pool depends on */
-    defer releaseGzipWriter(gzipWriter, level)
+    defer compression.ReleaseGzipWriter(gzipWriter, level)
 
     copyErr := copyIntoGzipWriterSafely(gzipWriter, source)
     if nil != copyErr {
@@ -546,17 +357,4 @@ func streamGzipCompressInto(pipeWriter *io.PipeWriter, source io.Reader, sourceC
     }
 
     _ = pipeWriter.Close()
-}
-
-func cacheControlForbidsTransform(cacheControlLines []string) bool {
-    for _, cacheControlLine := range cacheControlLines {
-        for _, directive := range strings.Split(cacheControlLine, ",") {
-            directiveName, _, _ := strings.Cut(directive, "=")
-            if true == strings.EqualFold("no-transform", strings.TrimSpace(directiveName)) {
-                return true
-            }
-        }
-    }
-
-    return false
 }

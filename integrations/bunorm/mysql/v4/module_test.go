@@ -10,6 +10,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     melodylock "github.com/precision-soft/melody/v4/lock"
@@ -39,6 +40,10 @@ func newMysqlDatabase() *bun.DB {
 
 type spyServiceRegistrar struct {
     names []string
+}
+
+func (instance *spyServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *spyServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

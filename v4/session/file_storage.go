@@ -59,6 +59,9 @@ type FileStorageConfig struct {
 
     /* DirectoryMode is the creation mode of every missing directory of the path, which the process umask narrows: DefaultFileStorageDirectoryMode when left out; permission bits only, the owner's read, write and search required, any bit of others refused; an existing directory keeps its own, and it is unused over an open handle. */
     DirectoryMode os.FileMode
+
+    /* LockWaitTimeout is how long the construction over a path waits for the path's lock another storage holds, in this process or another, as the process an overlapping restart replaces releases it: 5s when left out, bound.Of(time.Duration(0)) refusing at once, unlimited refused, since a holder that never closes would hold the boot for ever; past it the construction is refused with ErrFileStorageLocked naming this field. Unused over an open handle. */
+    LockWaitTimeout bound.Duration
 }
 
 const (
@@ -121,6 +124,12 @@ var fileStorageMaxValueBytesRule = bound.Rule[int]{
     UnlimitedAdmitted: true,
 }
 
+var fileStorageLockWaitTimeoutRule = bound.Rule[time.Duration]{
+    Name:    "FileStorageConfig.LockWaitTimeout",
+    Default: 5 * time.Second,
+    Minimum: 0,
+}
+
 var fileStorageMaxSessionsRule = bound.Rule[int]{
     Name:              "FileStorageConfig.MaxSessions",
     Default:           DefaultMaxSessions,
@@ -177,6 +186,11 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
         return nil, modesErr
     }
 
+    lockWaitTimeout, lockWaitTimeoutErr := bound.Resolve(config.LockWaitTimeout, fileStorageLockWaitTimeoutRule)
+    if nil != lockWaitTimeoutErr {
+        return nil, lockWaitTimeoutErr
+    }
+
     supportedFormatVersions, supportedFormatVersionsErr := legacyv3.ResolveSupportedFormatVersions(config.SupportedFormatVersions)
     if nil != supportedFormatVersionsErr {
         return nil, exception.NewError("the supported format versions are refused", exceptioncontract.Context{"field": "FileStorageConfig.SupportedFormatVersions"}, supportedFormatVersionsErr)
@@ -190,7 +204,7 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
     if nil != file {
         storage, storageErr = newFileStorageFromFile(file, clockInstance, format)
     } else {
-        storage, storageErr = newFileStorageFromPath(path, clockInstance, false == config.JournalDisabled, journalMaxBytes, logger, modes, format)
+        storage, storageErr = newFileStorageFromPath(path, clockInstance, false == config.JournalDisabled, journalMaxBytes, logger, modes, format, lockWaitTimeout.Value)
     }
 
     if nil != storageErr {
@@ -211,7 +225,7 @@ func newFileStorage(path string, file *os.File, config FileStorageConfig) (*File
     return storage, nil
 }
 
-func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, journalEnabled bool, journalMaxBytes bound.Resolved[int], logger loggingcontract.Logger, modes sessionFileModes, format sessionSnapshotFormat) (*FileStorage, error) {
+func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, journalEnabled bool, journalMaxBytes bound.Resolved[int], logger loggingcontract.Logger, modes sessionFileModes, format sessionSnapshotFormat, lockWaitTimeout time.Duration) (*FileStorage, error) {
     trimmedPath := filepath.Clean(path)
     if "." == trimmedPath {
         return nil, exception.NewError(
@@ -235,10 +249,20 @@ func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, jour
         )
     }
 
+    /* the lock file is derived from the path, so a path reached through a symlink is read as the file it names: two spellings of one file take one lock */
+    trimmedPath = canonicalSessionFileStoragePath(trimmedPath)
+
+    lockFile, lockErr := lockSessionFileStorage(trimmedPath, modes.file, logger, lockWaitTimeout)
+    if nil != lockErr {
+        return nil, lockErr
+    }
+
     removeOrphanSessionTemporaryFiles(trimmedPath)
 
     decoded, thirdMajor, err := readSessionFileAtPath(trimmedPath, format)
     if nil != err {
+        releaseSessionFileStorageLock(lockFile)
+
         return nil, err
     }
 
@@ -250,11 +274,14 @@ func newFileStorageFromPath(path string, clockInstance clockcontract.Clock, jour
         clock:           clockInstance,
         journalMaxBytes: journalMaxBytes,
         modes:           modes,
+        lockFile:        lockFile,
     }
 
     /* a snapshot of the third major is rewritten at once, so it is read through the translation once */
     journalErr := storage.openJournal(journalEnabled, logger, thirdMajor)
     if nil != journalErr {
+        releaseSessionFileStorageLock(lockFile)
+
         return nil, journalErr
     }
 
@@ -366,6 +393,8 @@ type FileStorage struct {
     journalNeedsCompaction bool
     journalSeam            func(point journalPoint)
     modes                  sessionFileModes
+    /* held from construction to close, so a second storage on the path, in this process or another, is refused */
+    lockFile *os.File
 
     sessionById    map[string]fileSessionEntry
     reservation    *placeReservation
@@ -989,6 +1018,10 @@ func (instance *FileStorage) CloseWithContext(closeContext context.Context) erro
     }
 
     instance.closed = true
+    defer func() {
+        releaseSessionFileStorageLock(instance.lockFile)
+        instance.lockFile = nil
+    }()
 
     if nil != instance.journal {
         journal := instance.journal
@@ -1396,3 +1429,93 @@ func persistedDespiteFlushFailure(message string, context exceptioncontract.Cont
 }
 
 var _ sessioncontract.Storage = (*FileStorage)(nil)
+
+/* ErrFileStorageLocked is the refusal of a file session storage whose path another storage, in this process or another, still holds open once FileStorageConfig.LockWaitTimeout lapsed; two storages over one path would replay and compact each other's journal and lose writes. */
+var ErrFileStorageLocked = errors.New("the session file storage path is held by another storage")
+
+func sessionFileStorageLockPath(path string) string {
+    return strings.TrimSuffix(sessionJournalPath(path), sessionJournalSuffix) + sessionLockSuffix
+}
+
+const sessionLockSuffix = ".lock"
+
+/* the first retry of a busy lock and the ceiling its doubling stops at */
+const (
+    sessionFileStorageLockFirstRetry = 10 * time.Millisecond
+
+    sessionFileStorageLockMaxRetry = 250 * time.Millisecond
+)
+
+/* lockSessionFileStorage takes the exclusive lock of <path>.lock, retrying a path another storage holds, every 10ms doubling to 250ms, until lockWaitTimeout lapses on the system clock, then refusing it with ErrFileStorageLocked; a zero wait refuses at once. On a platform without the lock it warns once per storage and takes none */
+func lockSessionFileStorage(path string, fileMode os.FileMode, logger loggingcontract.Logger, lockWaitTimeout time.Duration) (*os.File, error) {
+    lockPath := sessionFileStorageLockPath(path)
+
+    deadline := time.Now().Add(lockWaitTimeout)
+    retry := sessionFileStorageLockFirstRetry
+
+    lockFile, lockErr := internal.TryExclusiveFileLock(lockPath, fileMode)
+    for true == errors.Is(lockErr, internal.ErrExclusiveFileLockBusy) {
+        remaining := time.Until(deadline)
+        if 0 >= remaining {
+            return nil, exception.NewError(
+                ErrFileStorageLocked.Error(),
+                exceptioncontract.Context{"path": path, "lockPath": lockPath, "field": "FileStorageConfig.LockWaitTimeout", "waited": lockWaitTimeout.String()},
+                ErrFileStorageLocked,
+            )
+        }
+
+        time.Sleep(min(retry, remaining))
+        retry = min(2*retry, sessionFileStorageLockMaxRetry)
+
+        lockFile, lockErr = internal.TryExclusiveFileLock(lockPath, fileMode)
+    }
+
+    if nil != lockErr {
+        return nil, exception.NewError("failed to take the session file storage lock", exceptioncontract.Context{"path": path, "lockPath": lockPath}, lockErr)
+    }
+
+    if false == internal.ExclusiveFileLockSupported {
+        logger.Warning("the session file storage cannot lock its path on this platform: a second process opening the same path is not refused, and the two lose each other's writes", loggingcontract.Context{"path": path})
+    }
+
+    return lockFile, nil
+}
+
+/* canonicalSessionFileStoragePath follows the path while it is a symlink, a dangling one too since the snapshot may not be written yet, up to the kernel's own limit of hops, then resolves the symlinks of its directory; a path it cannot resolve is kept */
+func canonicalSessionFileStoragePath(path string) string {
+    for range sessionFileStorageSymlinkHops {
+        linkInfo, linkErr := os.Lstat(path)
+        if nil != linkErr || 0 == linkInfo.Mode()&os.ModeSymlink {
+            break
+        }
+
+        target, readErr := os.Readlink(path)
+        if nil != readErr {
+            break
+        }
+
+        if false == filepath.IsAbs(target) {
+            target = filepath.Join(filepath.Dir(path), target)
+        }
+
+        path = filepath.Clean(target)
+    }
+
+    resolvedDirectory, directoryErr := filepath.EvalSymlinks(filepath.Dir(path))
+    if nil != directoryErr {
+        return path
+    }
+
+    return filepath.Join(resolvedDirectory, filepath.Base(path))
+}
+
+/* the hops linux follows before ELOOP */
+const sessionFileStorageSymlinkHops = 40
+
+func releaseSessionFileStorageLock(lockFile *os.File) {
+    if nil == lockFile {
+        return
+    }
+
+    _ = lockFile.Close()
+}

@@ -89,7 +89,7 @@ type contextClosingScopedProbe struct {
 }
 
 func (instance *contextClosingScopedProbe) Close() error {
-    instance.plainCalls++
+    instance.plainCalls = instance.plainCalls + 1
 
     return nil
 }

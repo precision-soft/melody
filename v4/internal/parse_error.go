@@ -26,7 +26,8 @@ func ParseError(
     /* the refused value enters the context for the scalar shapes; a secret parameter withholds the whole error from the log on the config path */
     switch typedValue := value.(type) {
     case string:
-        context["value"] = typedValue
+        /* a parameter's text is the operator's, of any length, so the record keeps a bounded cut */
+        context["value"] = BoundDiagnosticText(typedValue)
     case int, int64, float32, float64, time.Duration:
         context["value"] = typedValue
     }

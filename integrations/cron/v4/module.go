@@ -42,6 +42,10 @@ func (instance *Module) Name() string {
 }
 
 func (instance *Module) Description() string {
+    if 0 < len(instance.config.Runner.Commands) {
+        return "registers the crontab generation command and the in-process runner, and declares its MELODY_CRON_* keys"
+    }
+
     return "registers the crontab generation command and declares its MELODY_CRON_* keys"
 }
 

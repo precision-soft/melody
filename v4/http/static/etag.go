@@ -59,30 +59,48 @@ func EtagMatchesIfNoneMatch(ifNoneMatch string, etag string) bool {
     return false
 }
 
-/* entityTag is the tag the server sends. A file that carries a modification time is tagged by GenerateEtag. One that carries none, every file of an embedded filesystem, is tagged by its size and a digest of its bytes: the build version GenerateEtag falls back to is melody's own, and it does not move when an application ships a changed asset of the same size, so a revalidating client would be answered 304 over stale bytes. The digest is kept per path and size, since embedded bytes are fixed for the life of the process; a filesystem without modification times whose bytes change while it serves keeps the first tag, so it must report modification times. A file that cannot be read keeps GenerateEtag's tag. */
-func (instance *FileServer) entityTag(relativePath string, fileInfo fs.FileInfo) string {
-    if nil == fileInfo || false == fileInfo.ModTime().IsZero() {
-        return GenerateEtag(fileInfo, instance.config.weakEtag)
+/* entityTag is the tag the server sends for a representation, a coded one carrying its coding inside the quotes, "<tag>-gzip", so no tag of one representation validates another. A file that carries a modification time is tagged as GenerateEtag tags it. One that carries none, every file of an embedded filesystem, is tagged by its size and a digest of its bytes: the build version GenerateEtag falls back to is melody's own, and it does not move when an application ships a changed asset of the same size, so a revalidating client would be answered 304 over stale bytes. A file that cannot be read keeps GenerateEtag's tag. */
+func (instance *FileServer) entityTag(relativePath string, fileInfo fs.FileInfo, coding string) string {
+    if nil == fileInfo {
+        return ""
     }
 
+    value := ""
+    if false == fileInfo.ModTime().IsZero() {
+        value = entitytag.OfSizeAndModificationTime(fileInfo.Size(), fileInfo.ModTime().UnixNano())
+    } else if digest, found := instance.contentDigest(relativePath, fileInfo); true == found {
+        value = strconv.FormatInt(fileInfo.Size(), 10) + "-" + digest
+    } else {
+        value = digestEtagInput(fmt.Sprintf("%d-%s", fileInfo.Size(), version.BuildVersion()))
+    }
+
+    if "" != coding {
+        value = value + "-" + coding
+    }
+
+    return formatEtag(value, instance.config.weakEtag)
+}
+
+/* contentDigest is a truncated sha256 of a file's bytes, kept per path and size for the life of the server, since the bytes of a filesystem without modification times are fixed while it serves; one whose bytes change keeps the first digest, so such a filesystem must report modification times. */
+func (instance *FileServer) contentDigest(relativePath string, fileInfo fs.FileInfo) (string, bool) {
     cacheKey := relativePath + "\x00" + strconv.FormatInt(fileInfo.Size(), 10)
     if nil != instance.contentTags {
         if cached, found := instance.contentTags.Load(cacheKey); true == found {
-            return cached.(string)
+            return cached.(string), true
         }
     }
 
     content, readErr := fs.ReadFile(instance.fileSystem, relativePath)
     if nil != readErr {
-        return GenerateEtag(fileInfo, instance.config.weakEtag)
+        return "", false
     }
 
     digest := sha256.Sum256(content)
-    etag := formatEtag(strconv.FormatInt(fileInfo.Size(), 10)+"-"+hex.EncodeToString(digest[:8]), instance.config.weakEtag)
+    encoded := hex.EncodeToString(digest[:8])
 
     if nil != instance.contentTags {
-        instance.contentTags.Store(cacheKey, etag)
+        instance.contentTags.Store(cacheKey, encoded)
     }
 
-    return etag
+    return encoded, true
 }

@@ -9,6 +9,7 @@ import (
     "testing"
     "time"
 
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     amqp091 "github.com/rabbitmq/amqp091-go"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -75,6 +76,10 @@ func TestRegisterConnectionAndTransportService_AreNotWalkedAndTheTransportCloses
 
 type containerRegistrar struct {
     serviceContainer containercontract.Container
+}
+
+func (instance *containerRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

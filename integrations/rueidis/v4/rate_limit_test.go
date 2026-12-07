@@ -124,6 +124,91 @@ func TestRateLimiter_ResetClearsTheWindow(t *testing.T) {
     }
 }
 
+func TestRateLimiter_ARefundLeavesTheUnitAConcurrentCallSpent(t *testing.T) {
+    client := rateLimiterTestClient(t)
+    clearCounter(t, client, rateLimiterTestPrefix+"refund:"+t.Name())
+
+    limiter := NewRateLimiter(newTestConnection(client), "refund", 3, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
+
+    allowedBy(t, limiter, t.Name())
+    allowedBy(t, limiter, t.Name())
+
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 1); nil != refundErr {
+        t.Fatalf("unexpected refund failure: %v", refundErr)
+    }
+
+    decision, allowErr := limiter.Allow(rateLimiterTestRuntime(), t.Name(), httpcontract.AllowOptions{})
+    if nil != allowErr || false == decision.Allowed || 1 != decision.Remaining {
+        t.Fatalf("expected the concurrent unit still counted beside the new one, got %+v %v", decision, allowErr)
+    }
+
+    ttl, ttlErr := client.Do(context.Background(), client.B().Pttl().Key(rateLimiterTestPrefix+"refund:"+t.Name()).Build()).AsInt64()
+    if nil != ttlErr || 0 >= ttl || time.Minute.Milliseconds() < ttl {
+        t.Fatalf("expected the refund to keep the counter's window, got %d %v", ttl, ttlErr)
+    }
+}
+
+func TestRateLimiter_ARefundOfAnAbsentCounterLeavesItAbsent(t *testing.T) {
+    client := rateLimiterTestClient(t)
+    fullKey := rateLimiterTestPrefix + "refund:" + t.Name()
+    clearCounter(t, client, fullKey)
+
+    limiter := NewRateLimiter(newTestConnection(client), "refund", 3, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
+
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 1); nil != refundErr {
+        t.Fatalf("unexpected refund failure: %v", refundErr)
+    }
+
+    exists, existsErr := client.Do(context.Background(), client.B().Exists().Key(fullKey).Build()).AsInt64()
+    if nil != existsErr || 0 != exists {
+        t.Fatalf("expected no counter created by a refund, got %d %v", exists, existsErr)
+    }
+}
+
+func TestRateLimiter_ARefundNeverGoesBelowZero(t *testing.T) {
+    client := rateLimiterTestClient(t)
+    clearCounter(t, client, rateLimiterTestPrefix+"refund:"+t.Name())
+
+    limiter := NewRateLimiter(newTestConnection(client), "refund", 3, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
+
+    allowedBy(t, limiter, t.Name())
+
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 100); nil != refundErr {
+        t.Fatalf("unexpected refund failure: %v", refundErr)
+    }
+
+    for index := range 3 {
+        if false == allowedBy(t, limiter, t.Name()) {
+            t.Fatalf("expected call %d of the full budget admitted", index)
+        }
+    }
+
+    if true == allowedBy(t, limiter, t.Name()) {
+        t.Fatalf("expected an over-large refund to give back no more than the budget")
+    }
+}
+
+func TestRateLimiter_RefuseARefundBelowOneUnit(t *testing.T) {
+    limiter := NewRateLimiter(newTestConnection(&stubClient{}), "refund", 1, time.Minute, RateLimiterConfig{})
+
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), "key", 0); false == errors.Is(refundErr, httpcontract.ErrRefundUnitsBelowOne) {
+        t.Fatalf("expected a refund of zero units refused, got %v", refundErr)
+    }
+
+    if nil == limiter.Refund(nil, "key", 1) {
+        t.Fatalf("expected a nil runtime refused")
+    }
+}
+
+func TestRateLimiter_RefundReportsAStoreFailureMarked(t *testing.T) {
+    limiter := NewRateLimiter(newTestConnection(closedTestClient(t)), "refund", 1, time.Minute, RateLimiterConfig{})
+
+    refundErr := limiter.Refund(rateLimiterTestRuntime(), "account:user-2", 1)
+    if false == exception.IsInfrastructureFailure(refundErr) || false == strings.Contains(refundErr.Error(), "redis rate limiter refund failed") {
+        t.Fatalf("expected the failed refund returned marked, got %v", refundErr)
+    }
+}
+
 func TestRateLimiter_WindowExpires(t *testing.T) {
     client := rateLimiterTestClient(t)
     clearCounter(t, client, rateLimiterTestPrefix+"expiry:"+t.Name())

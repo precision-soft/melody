@@ -21,6 +21,7 @@ integrations/bunorm/v4.ProviderDefinition.IsDefault ~ selects the default connec
 integrations/bunorm/v4.TransactionOptions.ReadOnly ~ asks the driver for a read-only transaction; it guards nothing, the unit of work's choice per call
 integrations/bunorm/v4/audit.EntityOptions.CaptureDeleteBeforeImage ~ widens the trail: the delete is recorded either way, on it carries the row's values too
 integrations/bunorm/v4/audit.RecorderConfig.OwnsStorage ~ ownership of a close: who closes the storage, nothing guarded
+integrations/bunorm/v4/encrypt.TableSpecification.Randomize ~ hardens only: a re-encryption re-seals a deterministic seal under a random nonce; the zero value keeps each value in the mode it is sealed in
 integrations/cron/v4.EntryConfig.LogFileNameRaw ~ the spelling of a derived log file name; the name is confined to the logs directory either way
 integrations/cron/v4.RunnerConfig.Dialect ~ selects which scheduler's day-field grammar the schedule follows, RunnerDialectCrontab or RunnerDialectKubernetes; neither runs more than it reads
 integrations/outbox/v4.ModuleConfig.StoreBootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
@@ -46,6 +47,7 @@ v4/exception.FromErrorOptions.Level ~ the journal level of a record, LevelUnknow
 v4/http/middleware/pipeline.HttpMiddlewareDefinition.ReplaceExisting ~ replaces a definition the same deployment declared, refused beside AllowDuplicates; no framework middleware is removed by it
 v4/http/static.Config.Mode ~ selects the file system, a directory (ModeFilesystem) or an embedded tree (ModeEmbedded); both are confined the same way
 v4/http/static.Config.WeakEtag ~ the form of the validator, weak or strong
+v4/http/static.PrecompressedConfig.EncodingList ~ which sibling codings are looked for and in what order; the off-door is PrecompressedConfig.Disabled, and an empty list is refused
 v4/internal/plaintext.Options.LabelKeys ~ the spelling of the keys of a rendered body
 v4/logging.JsonLoggerConfig.MinLevel ~ the lowest level written, LevelUnknown, LevelDebug, LevelInfo, LevelWarning, LevelError or LevelEmergency; redaction applies at every level
 v4/logging.RecoverOptions.PanicAgain ~ what the deferred recovery does with a panic it logged, chosen per call: nothing is guarded either way

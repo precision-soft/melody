@@ -91,7 +91,7 @@ func (instance *Module) buildLoginAuthentication(
     clockInstance melodyclockcontract.Clock,
     replayGuard melodysecuritycontract.NonceGuard,
 ) *security.LoginAuthentication {
-    password := security.NewPasswordAuthenticator(checkLoginPassword)
+    password := instance.withAccountSignInBudget(security.NewPasswordAuthenticator(checkLoginPassword), clockInstance, accountSignInBudgetConfig())
 
     if false == instance.catalogueWired {
         return security.NewLoginAuthentication(melodysecurity.NewAuthenticatorManager([]melodysecuritycontract.Authenticator{password}), nil)
@@ -122,8 +122,9 @@ func (instance *Module) buildSecondFactorBudgetLimiter(clockInstance melodyclock
     }
 
     return melodyhttpmiddleware.NewSlidingWindowLimiter(secondFactorBudgetLimiterName, secondFactorBudgetAllowance, secondFactorBudgetWindow, melodyhttpmiddleware.LimiterConfig{
-        MaxKeys: melodybound.Of(inProcessWriteThrottleMaxAddresses),
-        Clock:   clockInstance,
+        MaxKeys:   melodybound.Of(inProcessWriteThrottleMaxAddresses),
+        FullTable: melodyhttpmiddleware.LimiterFullTableKeepSpent,
+        Clock:     clockInstance,
     })
 }
 

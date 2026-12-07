@@ -171,15 +171,8 @@ func (instance *UserService) Create(
 
     dropErr := instance.dropCachedAccount(detachedRuntime(runtimeInstance, runtimeInstance.Context()), user.Id, user.Username)
 
-    createdEvent := event.NewUserCreatedEvent(user)
-    _, dispatchErr := instance.eventDispatcher.DispatchName(
-        runtimeInstance,
-        event.EventUserCreated,
-        createdEvent,
-    )
-    if nil != dropErr || nil != dispatchErr {
-        return nil, errors.Join(dropErr, dispatchErr)
-    }
+    /* a creation revokes nothing, so its dispatch refuses nothing */
+    _ = dispatchCommittedAfterDrop(runtimeInstance, instance.eventDispatcher, event.EventUserCreated, event.NewUserCreatedEvent(user), user.Id, dropErr)
 
     return user, nil
 }
@@ -273,13 +266,17 @@ func (instance *UserService) Update(
         updatedEvent.MarkPasswordChanged()
     }
 
-    _, dispatchErr := instance.eventDispatcher.DispatchName(
-        runtimeInstance,
-        event.EventUserUpdated,
-        updatedEvent,
-    )
-    if nil != dropErr || nil != dispatchErr {
-        return nil, true, errors.Join(dropErr, dispatchErr)
+    for _, role := range before.Roles {
+        if false == slices.Contains(after.Roles, role) {
+            updatedEvent.MarkRolesReduced()
+
+            break
+        }
+    }
+
+    /* the update committed: a revocation the store refused is answered beside the saved account, never as a refused update */
+    if revokeErr := dispatchCommittedAfterDrop(runtimeInstance, instance.eventDispatcher, event.EventUserUpdated, updatedEvent, after.Id, dropErr); nil != revokeErr {
+        return after, true, revokeErr
     }
 
     return after, true, nil
@@ -301,14 +298,9 @@ func (instance *UserService) DeleteById(
 
     dropErr := instance.dropCachedAccount(detachedRuntime(runtimeInstance, runtimeInstance.Context()), removed.Id, removed.Username)
 
-    deletedEvent := event.NewUserDeletedEvent(removed.Id, removed.Username)
-    _, dispatchErr := instance.eventDispatcher.DispatchName(
-        runtimeInstance,
-        event.EventUserDeleted,
-        deletedEvent,
-    )
-    if nil != dropErr || nil != dispatchErr {
-        return true, errors.Join(dropErr, dispatchErr)
+    /* the deletion committed: a revocation the store refused is answered beside it, never as a refused deletion */
+    if revokeErr := dispatchCommittedAfterDrop(runtimeInstance, instance.eventDispatcher, event.EventUserDeleted, event.NewUserDeletedEvent(removed.Id, removed.Username), removed.Id, dropErr); nil != revokeErr {
+        return true, revokeErr
     }
 
     return true, nil

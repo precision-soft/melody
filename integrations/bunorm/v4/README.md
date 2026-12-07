@@ -8,6 +8,8 @@ The integration is split into independent Go modules so consumers depend only on
 - MySQL provider: [`../mysql/v4/`](../mysql/v4/)
 - PostgreSQL provider: [`../pgsql/v4/`](../pgsql/v4/)
 - Migration CLI commands: [`../migrate/v4/`](../migrate/v4/)
+- Encrypted columns and the bulk `melody:encrypt:database` command, a package of the core module: [`./encrypt/`](./encrypt/)
+- Entity audit trail, a package of the core module: [`./audit/`](./audit/)
 
 Import path: `github.com/precision-soft/melody/integrations/bunorm/v4`
 
@@ -195,8 +197,11 @@ splitter := melodybunorm.NewReadWriteSplitter(registry, ManagerPrimaryName, melo
     ReplicaNames: []string{"replica-1", "replica-2"},
 })
 
-writer, _ := splitter.Writer(runtimeInstance)  // always the primary
-reader, _ := splitter.Reader(runtimeInstance)  // a replica (or the primary if none configured)
+/* always the primary */
+writer, _ := splitter.Writer(runtimeInstance)
+
+/* a replica, or the primary when none is configured */
+reader, _ := splitter.Reader(runtimeInstance)
 ```
 
 `Reader` round-robins the replicas and serves the primary in a replica's place while it is not open yet and when it is **unreachable** — an open failure its provider classified as transient and could not get past, answered by `ErrDatabaseUnreachable`: the outage where reading from the primary is the availability trade the splitter exists to make. Every other failure is refused instead of absorbed — a closed registry, a provider that answered neither a database nor an error, and every refusal the provider or the server gave by name (a parameter left empty, a password the server refused, a database that does not exist): each is a wiring error, permanent by nature, and folding it into the fallback routed every read to the primary forever with no signal. The `pgsql` and `mysql` providers file an outage under the class through `DatabaseUnreachable`; a provider of your own that files nothing has every failure read as a refusal, the direction that surfaces a

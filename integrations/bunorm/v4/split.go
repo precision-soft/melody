@@ -297,31 +297,46 @@ func (instance *ReadWriteSplitter) runReplicaDial(dialRuntime containercontract.
     defer func() {
         if recovered := recover(); nil != recovered {
             dial.err = exception.NewError("read replica dial panicked", map[string]any{"replica": replicaName, "panic": fmt.Sprintf("%v", recovered)}, exception.PanicCause(recovered))
-            instance.rememberRefused(replicaName, dial.err)
+            instance.settleDial(replicaName, func() func() {
+                return instance.rememberRefusedLocked(replicaName, dial.err)
+            })
         }
-
-        instance.unreachableMutex.Lock()
-        delete(instance.dialsInFlight, replicaName)
-        instance.unreachableMutex.Unlock()
 
         close(dial.done)
     }()
 
     dial.database, dial.err = instance.registry.Database(dialRuntime, replicaName)
 
-    switch {
-    case nil == dial.err:
-        /* only a reader that reserved the lapsed replica proves it reachable again; a first open proves nothing about a mark filed meanwhile */
-        if true == reservation.reserved {
-            instance.forgetUnreachable(replicaName)
+    /* the outcome is filed in the same hold of the lock that ends the dial, so a reader arriving between the two neither joins a settled dial nor keeps a reservation nothing will end */
+    instance.settleDial(replicaName, func() func() {
+        switch {
+        case nil == dial.err:
+            /* only a reader that reserved the lapsed replica proves it reachable again; a first open proves nothing about a mark filed meanwhile */
+            if true == reservation.reserved {
+                return instance.forgetUnreachableLocked(replicaName)
+            }
+        case nil != instance.registry.closeSignal.Err(), true == exception.ChainIs(dial.err, container.ErrScopeClosed):
+            /* a closed scope says nothing of the replica, so it is not remembered as refused */
+            instance.clearProbeLocked(replicaName)
+        case true == exception.ChainIs(dial.err, ErrDatabaseUnreachable):
+            return instance.rememberUnreachableLocked(replicaName, dial.err, true)
+        default:
+            return instance.rememberRefusedLocked(replicaName, dial.err)
         }
-    case nil != instance.registry.closeSignal.Err(), true == exception.ChainIs(dial.err, container.ErrScopeClosed):
-        /* a closed scope says nothing of the replica, so it is not remembered as refused */
-        instance.clearProbe(replicaName)
-    case true == exception.ChainIs(dial.err, ErrDatabaseUnreachable):
-        instance.rememberUnreachable(replicaName, dial.err, true)
-    default:
-        instance.rememberRefused(replicaName, dial.err)
+
+        return nil
+    })
+}
+
+/* settleDial ends the replica's dial in flight and files its outcome under one hold of the lock, journaling after the lock is released */
+func (instance *ReadWriteSplitter) settleDial(replicaName string, file func() func()) {
+    instance.unreachableMutex.Lock()
+    delete(instance.dialsInFlight, replicaName)
+    journal := file()
+    instance.unreachableMutex.Unlock()
+
+    if nil != journal {
+        journal()
     }
 }
 
@@ -395,6 +410,10 @@ func (instance *ReadWriteSplitter) clearProbe(replicaName string) {
     instance.unreachableMutex.Lock()
     defer instance.unreachableMutex.Unlock()
 
+    instance.clearProbeLocked(replicaName)
+}
+
+func (instance *ReadWriteSplitter) clearProbeLocked(replicaName string) {
     remembered, isRemembered := instance.unreachableReplicas[replicaName]
     if false == isRemembered {
         return
@@ -407,14 +426,29 @@ func (instance *ReadWriteSplitter) clearProbe(replicaName string) {
 /* rememberUnreachable records the replica's failure and journals the move of its reads to the primary when it was not already remembered; the reader whose own dial failed ends its reservation, and a failure filed beside a dial in flight keeps that dial's, so a second reader does not dial too */
 func (instance *ReadWriteSplitter) rememberUnreachable(replicaName string, replicaErr error, endsOwnProbe bool) {
     instance.unreachableMutex.Lock()
-    remembered, wasRemembered := instance.unreachableReplicas[replicaName]
-    instance.unreachableReplicas[replicaName] = unreachableReplica{failedAt: instance.now(), err: replicaErr, probing: remembered.probing && false == endsOwnProbe}
+    journal := instance.rememberUnreachableLocked(replicaName, replicaErr, endsOwnProbe)
     instance.unreachableMutex.Unlock()
 
+    if nil != journal {
+        journal()
+    }
+}
+
+/* rememberUnreachableLocked files the failure under the held lock and answers the journal record to write once it is released, nil when the replica was already remembered */
+func (instance *ReadWriteSplitter) rememberUnreachableLocked(replicaName string, replicaErr error, endsOwnProbe bool) func() {
+    remembered, wasRemembered := instance.unreachableReplicas[replicaName]
+    instance.unreachableReplicas[replicaName] = unreachableReplica{failedAt: instance.now(), err: replicaErr, probing: remembered.probing && false == endsOwnProbe}
+
     if true == wasRemembered {
-        return
+        return nil
     }
 
+    return func() {
+        instance.journalUnreachable(replicaName, replicaErr)
+    }
+}
+
+func (instance *ReadWriteSplitter) journalUnreachable(replicaName string, replicaErr error) {
     message := "read replica unreachable, reads served by the primary"
     if true == instance.primaryFallbackDisabled {
         message = "read replica unreachable, its reads refused since the primary fallback is disabled"
@@ -431,17 +465,31 @@ func (instance *ReadWriteSplitter) rememberUnreachable(replicaName string, repli
     )
 }
 
-/* rememberRefused records a replica whose dial failed otherwise than unreachable, so its reads are refused with that failure until the interval lapses, and journals the refusal when it was not already remembered */
 func (instance *ReadWriteSplitter) rememberRefused(replicaName string, replicaErr error) {
     instance.unreachableMutex.Lock()
-    _, wasRemembered := instance.unreachableReplicas[replicaName]
-    instance.unreachableReplicas[replicaName] = unreachableReplica{failedAt: instance.now(), err: replicaErr, refused: true}
+    journal := instance.rememberRefusedLocked(replicaName, replicaErr)
     instance.unreachableMutex.Unlock()
 
+    if nil != journal {
+        journal()
+    }
+}
+
+/* rememberRefusedLocked records, under the held lock, a replica whose dial failed otherwise than unreachable, so its reads are refused with that failure until the interval lapses, and answers the journal record of the refusal when it was not already remembered */
+func (instance *ReadWriteSplitter) rememberRefusedLocked(replicaName string, replicaErr error) func() {
+    _, wasRemembered := instance.unreachableReplicas[replicaName]
+    instance.unreachableReplicas[replicaName] = unreachableReplica{failedAt: instance.now(), err: replicaErr, refused: true}
+
     if true == wasRemembered {
-        return
+        return nil
     }
 
+    return func() {
+        instance.journalRefused(replicaName, replicaErr)
+    }
+}
+
+func (instance *ReadWriteSplitter) journalRefused(replicaName string, replicaErr error) {
     instance.registry.logger.Error(
         "read replica open refused, its reads refused",
         map[string]any{
@@ -456,14 +504,28 @@ func (instance *ReadWriteSplitter) rememberRefused(replicaName string, replicaEr
 /* forgetUnreachable drops a replica that answered again and journals that it takes its reads back */
 func (instance *ReadWriteSplitter) forgetUnreachable(replicaName string) {
     instance.unreachableMutex.Lock()
-    _, wasRemembered := instance.unreachableReplicas[replicaName]
-    delete(instance.unreachableReplicas, replicaName)
+    journal := instance.forgetUnreachableLocked(replicaName)
     instance.unreachableMutex.Unlock()
 
+    if nil != journal {
+        journal()
+    }
+}
+
+func (instance *ReadWriteSplitter) forgetUnreachableLocked(replicaName string) func() {
+    _, wasRemembered := instance.unreachableReplicas[replicaName]
+    delete(instance.unreachableReplicas, replicaName)
+
     if false == wasRemembered {
-        return
+        return nil
     }
 
+    return func() {
+        instance.journalReachableAgain(replicaName)
+    }
+}
+
+func (instance *ReadWriteSplitter) journalReachableAgain(replicaName string) {
     instance.registry.logger.Info(
         "read replica reachable again, reads served by it",
         map[string]any{"replica": replicaName, "primary": instance.primaryName},

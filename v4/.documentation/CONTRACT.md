@@ -84,7 +84,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`exception/contract.AlreadyLogged`](../exception/contract/already_logged.go) | framework | a marker the framework's logging sets on an error it already wrote |
 | [`exception/contract.ContextProvider`](../exception/contract/context.go) | application | an application error implements it to add context to the log line |
 | [`http.ServerSentEventBackplane`](../http/server_sent_event_hub.go) | application | a cross-process backplane is written by the application or an integration (amqp and rueidis ship one); its `Publish` takes the caller's runtime and publishes under its context |
-| [`http/contract.RateLimiter`](../http/contract/middleware.go) | application | a shared-store limiter is written by the application or an integration |
+| [`http/contract.RateLimiter`](../http/contract/middleware.go) | application | a shared-store limiter is written by the application or an integration; it implements `Allow`, `Reset` and `Refund` |
 | [`http/contract.Request`](../http/contract/request.go) | framework | the kernel builds every request a handler receives; a test builds one through http.NewRequest |
 | [`http/contract.RequestContext`](../http/contract/request_context.go) | framework | the kernel builds the request context |
 | [`http/contract.Response`](../http/contract/response.go) | framework | the framework ships the response types a handler returns |
@@ -126,7 +126,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.Authenticator`](../security/contract/authenticator.go) | application | every authenticator of an application implements it |
 | [`security/contract.CredentialRefused`](../security/contract/token.go) | application | a token trait the token a source answers implements, an application's included, read off that token as `AuthenticationUnavailable` is |
 | [`security/contract.EntryPoint`](../security/contract/entry_point.go) | application | an application writes the answer an unauthenticated request receives |
-| [`security/contract.EpochRevocableTokenStore`](../security/contract/token_store.go) | application | a token store is written by the application or an integration |
+| [`security/contract.GenerationRevocableTokenStore`](../security/contract/token_store.go) | application | a token store is written by the application or an integration |
 | [`security/contract.FailedAttemptStore`](../security/contract/failed_attempt_store.go) | application | a shared failed-attempt store is written by the application or an integration |
 | [`security/contract.Firewall`](../security/contract/firewall.go) | framework | the framework builds every firewall from its configuration |
 | [`security/contract.FirewallManager`](../security/contract/firewall_manager.go) | framework | the framework's firewall manager |
@@ -140,7 +140,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.PathClaimer`](../security/contract/path_coverage.go) | application | a matcher that selects by the path alone, the framework's prefix matchers or an application's, states its reach at boot |
 | [`security/contract.NonceGuard`](../security/contract/nonce_guard.go) | application | a shared nonce store is written by the application or an integration |
 | [`security/contract.RevocableTokenStore`](../security/contract/token_store.go) | application | a token store is written by the application or an integration |
-| [`security/contract.RevocationEpochStore`](../security/contract/token_store.go) | application | an epoch store is written by the application or an integration |
+| [`security/contract.RevocationGenerationStore`](../security/contract/token_store.go) | application | a generation store is written by the application or an integration |
 | [`security/contract.RoleHierarchy`](../security/contract/role_hierarchy.go) | framework | the framework builds the role hierarchy from its configuration |
 | [`security/contract.RoleHierarchyBinder`](../security/contract/role_hierarchy.go) | framework | the framework binds the role hierarchy |
 | [`security/contract.Rule`](../security/contract/rule.go) | application | an application writes its own access rule |

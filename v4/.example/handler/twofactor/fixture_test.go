@@ -18,6 +18,7 @@ import (
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
     store2fa "github.com/precision-soft/melody/v4/.example/twofactor"
     "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -43,6 +44,10 @@ func useFixtureCipher() melodyencrypt.Cipher {
 
 type fixtureServiceRegistrar struct {
     melodycontainercontract.Container
+}
+
+func (instance fixtureServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance fixtureServiceRegistrar) RegisterService(serviceName string, provider any, options melodycontainercontract.RegisterOptions) {
@@ -286,7 +291,7 @@ func authenticatedTwoFactorRequest(t *testing.T, target string, userIdentifier s
 }
 
 func withCurrentPassword(request *melodyhttp.Request, password string) {
-    encoded, _ := json.Marshal(enrollRequest{CurrentPassword: password})
+    encoded, _ := json.Marshal(EnrollRequest{CurrentPassword: password})
     request.HttpRequest().Header.Set("Content-Type", "application/json")
     request.HttpRequest().Body = io.NopCloser(bytes.NewReader(encoded))
 }

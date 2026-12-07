@@ -31,7 +31,7 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
         }
 
         updateCategory := melodyhttp.JsonHandler(
-            func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateRequest) (melodyhttpcontract.Response, error) {
+            func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto UpdateCategoryRequest) (melodyhttpcontract.Response, error) {
                 dto = dto.trimmed()
                 if refusal := presenter.ApiRefusalOfInvalidBody(runtimeInstance, request, dto); nil != refusal {
                     return refusal, nil
@@ -57,12 +57,12 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
     }
 }
 
-type UpdateRequest struct {
+type UpdateCategoryRequest struct {
     Name string `json:"name" validate:"notBlank,min=2,max=120"`
 }
 
 /* trimmed answers the body as the door stores it, so it is validated in that spelling */
-func (instance UpdateRequest) trimmed() UpdateRequest {
+func (instance UpdateCategoryRequest) trimmed() UpdateCategoryRequest {
     instance.Name = strings.TrimSpace(instance.Name)
 
     return instance

@@ -13,7 +13,7 @@ type currencyEnvelope struct {
     Errors  []string         `json:"errors"`
 }
 
-func TestApiCreateDoorRefusesAUserWithoutTheEditorRole(t *testing.T) {
+func TestApiCreateHandler_RefusesAUserWithoutTheEditorRole(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleUser), nethttp.MethodPost, `{"id":"cur-chf","code":"CHF","name":"Swiss Franc","rate":0.94}`, nil)
@@ -26,7 +26,7 @@ func TestApiCreateDoorRefusesAUserWithoutTheEditorRole(t *testing.T) {
     }
 }
 
-func TestApiCreateDoorAnswersOneErrorPerViolatedField(t *testing.T) {
+func TestApiCreateHandler_AnswersOneErrorPerViolatedField(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"id":"has space","code":"chf","name":"a","rate":0}`, nil)
@@ -45,7 +45,7 @@ func TestApiCreateDoorAnswersOneErrorPerViolatedField(t *testing.T) {
     }
 }
 
-func TestApiCreateDoorRefusesAnUnusableRateAsTheClientsInput(t *testing.T) {
+func TestApiCreateHandler_RefusesAnUnusableRateAsTheClientsInput(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"id":"cur-chf","code":"CHF","name":"Swiss Franc","rate":1e12}`, nil)
@@ -65,7 +65,7 @@ func TestApiCreateDoorRefusesAnUnusableRateAsTheClientsInput(t *testing.T) {
     }
 }
 
-func TestApiCreateDoorCreatesTheCurrency(t *testing.T) {
+func TestApiCreateHandler_CreatesTheCurrency(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"id":"cur-chf","code":"CHF","name":"Swiss Franc","rate":0.94}`, nil)
@@ -86,7 +86,7 @@ func TestApiCreateDoorCreatesTheCurrency(t *testing.T) {
     }
 }
 
-func TestApiCreateDoorMintsTheIdentifierWhenNoneIsGiven(t *testing.T) {
+func TestApiCreateHandler_MintsTheIdentifierWhenNoneIsGiven(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"code":"CHF","name":"Swiss Franc","rate":0.94}`, nil)
@@ -106,7 +106,7 @@ func TestApiCreateDoorMintsTheIdentifierWhenNoneIsGiven(t *testing.T) {
     }
 }
 
-func TestApiCreateDoorAnswersATakenIdentifierAsAConflict(t *testing.T) {
+func TestApiCreateHandler_AnswersATakenIdentifierAsAConflict(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"id":"cur-chf","code":"CHF","name":"Swiss Franc","rate":0.94}`, nil)
@@ -132,7 +132,7 @@ func TestApiCreateDoorAnswersATakenIdentifierAsAConflict(t *testing.T) {
     }
 }
 
-func TestApiCreateDoorAnswersATakenCodeAsAConflictAndStoresNoSecondRow(t *testing.T) {
+func TestApiCreateHandler_AnswersATakenCodeAsAConflictAndStoresNoSecondRow(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"code":"EUR","name":"Euro bis","rate":2}`, nil)
@@ -152,7 +152,7 @@ func TestApiCreateDoorAnswersATakenCodeAsAConflictAndStoresNoSecondRow(t *testin
     }
 }
 
-func TestApiCreateDoorValidatesTheTrimmedBody(t *testing.T) {
+func TestApiCreateHandler_ValidatesTheTrimmedBody(t *testing.T) {
     fixture := newCurrencyDoorFixture(t)
 
     status, body := fixture.call(t, ApiCreateHandler(), fixture.runtimeFor(entity.RoleEditor), nethttp.MethodPost, `{"id":"cur-chf","code":"CHF","name":" X","rate":0.94}`, nil)

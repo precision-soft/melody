@@ -15,6 +15,7 @@ type UserUpdatedEvent struct {
     /* the username the account answered to before this update: the by-username cache is keyed on that spelling, and an invalidation that knows only the new one leaves the previous key serving the pre-rename account */
     previousUsername string
     passwordChanged  bool
+    rolesReduced     bool
 }
 
 func (instance *UserUpdatedEvent) User() *entity.User {
@@ -32,4 +33,13 @@ func (instance *UserUpdatedEvent) MarkPasswordChanged() {
 
 func (instance *UserUpdatedEvent) PasswordChanged() bool {
     return instance.passwordChanged
+}
+
+/* MarkRolesReduced records that the update took a role away, so a token minted under the wider roles ends at the change */
+func (instance *UserUpdatedEvent) MarkRolesReduced() {
+    instance.rolesReduced = true
+}
+
+func (instance *UserUpdatedEvent) RolesReduced() bool {
+    return instance.rolesReduced
 }

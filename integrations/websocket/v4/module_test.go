@@ -39,7 +39,6 @@ type spyKernel struct {
     router *spyRouter
 }
 
-
 func (instance *spyKernel) HttpRouter() httpcontract.Router {
     return instance.router
 }
@@ -64,7 +63,6 @@ func TestModule_RegisterHttpRoutesRefusesAMissingHubAtBoot(t *testing.T) {
     })
 }
 
-/* a valid IdleTimeout deliberately, so NewStreamHandler's own panic cannot answer for the path guard */
 func TestModule_RegisterHttpRoutesRefusesAnEmptyPathAtBoot(t *testing.T) {
     kernel := &spyKernel{router: &spyRouter{}}
 
@@ -259,7 +257,6 @@ func TestModule_TheHubIsResolvedPerConnectionThroughTheConnectionsRuntime(t *tes
         t.Fatalf("expected no hub resolution at the route registration, got %d", calls.Load())
     }
 
-    /* the hub exists only after the routes registered, as a provider built at boot builds it */
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     builtHub.Store(hub)
 
@@ -322,7 +319,7 @@ func TestModule_AHubProviderErrorIsTheRequestsAndANilHubIsRefused(t *testing.T) 
 
             runtimeInstance := runtime.NewRequest(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
             recorder := httptest.NewRecorder()
-            request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/stream", nil), runtimeInstance, melodyhttp.RequestConfig{})
+            request := melodyhttp.NewRequest(newUpgradeRequest("/stream"), runtimeInstance, melodyhttp.RequestConfig{})
 
             _, handlerErr := kernel.router.handlers[0](runtimeInstance, recorder, request)
             if nil == handlerErr || false == strings.Contains(handlerErr.Error(), testCase.expected) {

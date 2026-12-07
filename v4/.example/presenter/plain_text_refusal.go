@@ -16,7 +16,7 @@ import (
 /* renderEnvelopeWith serializes an envelope through the negotiated serializer, except a refusal for a text/plain client, which leads with its status and errors on one line, as the framework's error body does, where the serializer would write the envelope's fields in their order. A success keeps the serializer's rendering. */
 func renderEnvelopeWith(
     statusCode int,
-    payload apiResponse,
+    payload ApiResponse[any],
     serializerInstance serializerInstance,
 ) melodyhttpcontract.Response {
     if false == payload.Success && true == isPlainTextMediaType(serializerInstance.ContentType()) {
@@ -36,20 +36,12 @@ func isPlainTextMediaType(contentType string) bool {
 }
 
 /* plainTextRefusal writes the status and the public errors first, then what the refusal's payload tells the client to present next, then the request id, the time and the rest of the context in key order, and the debug trace one frame per line. */
-func plainTextRefusal(statusCode int, payload apiResponse, contentType string) melodyhttpcontract.Response {
+func plainTextRefusal(statusCode int, payload ApiResponse[any], contentType string) melodyhttpcontract.Response {
     lines := []string{fmt.Sprintf("%d %s", statusCode, escapeEntryText(strings.Join(payload.Errors, "; ")))}
 
-    /* a refusal that tells the client how to go on carries it in its payload, which the text/plain client reads beneath the status line as the json client reads it in the envelope */
-    if refusalPayload, isMap := payload.Payload.(map[string]any); true == isMap {
-        payloadKeys := make([]string, 0, len(refusalPayload))
-        for key := range refusalPayload {
-            payloadKeys = append(payloadKeys, key)
-        }
-        sort.Strings(payloadKeys)
-
-        for _, key := range payloadKeys {
-            lines = appendRefusalEntry(lines, "", key, refusalPayload[key])
-        }
+    /* the text/plain client reads what to present next beneath the status line, as the json client reads it in the envelope */
+    if refusalPayload, isRefusalPayload := payload.Payload.(RefusalPayload); true == isRefusalPayload {
+        lines = appendRefusalEntry(lines, "", "factor", refusalPayload.Factor)
     }
 
     remaining := make(map[string]any, len(payload.Context))

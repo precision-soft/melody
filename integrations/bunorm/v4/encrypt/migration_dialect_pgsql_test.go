@@ -180,7 +180,6 @@ func TestMigrationDialect_PgSqlSendsEveryStoredAndWrittenValueAsBytes(t *testing
             }
         }
 
-        /* the paging key is the one text argument an update carries */
         if (true == isUpdate && 1 != textArguments) || (false == isUpdate && 0 != textArguments) {
             t.Fatalf("expected every value sent as bytes in %s, got %v", recorded.query, recorded.arguments)
         }
@@ -321,6 +320,28 @@ func TestPgSqlMigrationDialect_JudgesThePagingKeyByItsIndexFlagsNotItsName(t *te
 
         if nil == runErr || false == strings.Contains(runErr.Error(), expectation.refused) {
             t.Fatalf("%s: expected %q, got %v", name, expectation.refused, runErr)
+        }
+    }
+}
+
+func TestPgSqlMigrationDialect_AUniqueIndexOverAColumnStoredInAnotherLetterCaseIsNotThePagingKey(t *testing.T) {
+    for name, expectation := range map[string]struct {
+        rows    [][]driver.Value
+        refused bool
+    }{
+        "a unique index over ID beside id": {rows: [][]driver.Value{{"accounts_upper_key", "ID", true, false}}, refused: true},
+        "a unique index over id beside ID": {rows: [][]driver.Value{{"accounts_lower_key", "id", true, false}}},
+    } {
+        migrator, stub := newScriptedMigrator(t, nil)
+        onPgSql(migrator)
+        responses := pgSqlGoldenResponses("")
+        responses[1] = scriptedSqlResponse{fragment: "is_nullable", columns: []string{"column_name", "is_nullable"}, rows: [][]driver.Value{{"id", "NO"}, {"ID", "NO"}, {"notes", "YES"}, {"email", "YES"}}}
+        responses[2] = scriptedSqlResponse{fragment: "pg_index", columns: []string{"relname", "attname", "unique", "indisprimary"}, rows: expectation.rows}
+        stub.responses = responses
+
+        _, runErr := migrator.MigrateEncrypt(testRuntime(), goldenSpecification)
+        if expectation.refused != (nil != runErr && true == strings.Contains(runErr.Error(), "the paging key is not unique")) {
+            t.Fatalf("%s: expected refused %t, got %v", name, expectation.refused, runErr)
         }
     }
 }

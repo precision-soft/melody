@@ -136,7 +136,7 @@ func (instance *MiddlewareCommand) populateDescription(
             "debug.describeFailed",
             "middleware pipeline cannot be assembled",
             output.ErrorConfig{
-                Cause: output.NewErrorCause(describeErr.Error(), nil),
+                Cause: output.NewErrorCause(internal.RedactUrlUserInfoInText(describeErr.Error()), nil),
             },
         )
     }
@@ -270,10 +270,10 @@ func (instance *MiddlewareCommand) populateBuiltChain(
             "middleware chain failed to build",
             output.ErrorConfig{
                 Cause: output.NewErrorCause(
-                    buildErr.Error(),
+                    internal.RedactUrlUserInfoInText(buildErr.Error()),
                     map[string]any{
-                        /* built from the failure with the head dropped, so a joined failure keeps its causes */
-                        "causeChain": resolveErrorCauseChain(buildErr),
+                        /* built from the failure with the head dropped, so a joined failure keeps its causes; the url and dsn passwords redacted as debug:container redacts them */
+                        "causeChain": redactedCauseChain(resolveErrorCauseChain(buildErr)),
                     },
                 ),
             },

@@ -26,7 +26,7 @@
     <p class="text-muted small d-none" id="productViews"></p>
 
     <div class="row g-3">
-        <div class="col-lg-6">
+        <div class="col-lg-8">
             <div class="card shadow-sm">
                 <div class="card-body">
                     <div class="mb-3" id="productIdRow">
@@ -102,14 +102,6 @@
             </div>
         </div>
 
-        <div class="col-lg-6">
-            <div class="card shadow-sm">
-                <div class="card-header"><i class="fa-solid fa-bug me-2"></i>Debug payload</div>
-                <div class="card-body">
-                    <pre class="mb-0" id="debug" style="white-space: pre-wrap"></pre>
-                </div>
-            </div>
-        </div>
     </div>
 </div>
 
@@ -152,7 +144,7 @@
             const stockInput = $('#productStock');
             const createdAtInput = $('#productCreatedAt');
             const updatedAtInput = $('#productUpdatedAt');
-            const debug = $('#debug');
+            const saveButton = $('#saveButton');
             const productViews = $('#productViews');
             const pictureRow = $('#pictureRow');
             const pictureInput = $('#productPicture');
@@ -214,6 +206,9 @@
                 }
             };
 
+            /* the version this page read; a save naming it is refused once another editor saved since */
+            let productVersion = 0;
+
             const renderProduct = (product) => {
                 productIdInput.val(product?.id ?? '');
                 nameInput.val(product?.name ?? '');
@@ -224,6 +219,7 @@
                 stockInput.val(product?.stock ?? 0);
                 createdAtInput.val(product?.createdAt ?? '');
                 updatedAtInput.val(product?.updatedAt ?? '');
+                productVersion = Number(product?.version ?? 0);
             };
 
             /* a page whose nomenclature or product did not load says why and offers no save or delete, rather than a form that writes over what it never read */
@@ -263,17 +259,18 @@
                     renderViews(detail);
                     pictureRow.removeClass('d-none');
                     deleteButton.removeClass('d-none');
-                    debug.text(JSON.stringify(detailResult, null, 2));
                     window.melodyExample.ui.setStatus('');
                 }
             } catch (err) {
-                $('#saveButton').prop('disabled', true);
+                saveButton.prop('disabled', true);
                 deleteButton.addClass('d-none');
                 window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
                 return;
             }
 
-            $('#saveButton').on('click', async () => {
+            saveButton.on('click', async () => {
+                saveButton.prop('disabled', true);
+
                 try {
                     const dto = {
                         name: String(nameInput.val() ?? '').trim(),
@@ -283,6 +280,10 @@
                         currencyId: String(currencyIdInput.val() ?? '').trim(),
                         stock: Number(stockInput.val() ?? 0)
                     };
+
+                    if (false === isCreate) {
+                        dto.version = productVersion;
+                    }
 
                     if (true === isCreate) {
                         const createResult = await window.melodyExample.http.postJson(
@@ -296,7 +297,10 @@
                                 'example.products.update.page',
                                 {id: createdId}
                             );
+                            return;
                         }
+
+                        saveButton.prop('disabled', false);
                         return;
                     }
 
@@ -305,12 +309,19 @@
                         dto
                     );
 
-                    updatedAtInput.val(updateResult?.payload?.updatedAt ?? '');
-                    debug.text(JSON.stringify(updateResult, null, 2));
+                    renderProduct(updateResult?.payload ?? null);
                     window.melodyExample.ui.setStatus('Saved.');
                 } catch (err) {
+                    if (409 === err?.statusCode) {
+                        /* the edits stay in the form; the save reopens on a reload */
+                        window.melodyExample.ui.setStatus(String(err?.message ?? err), 'warning');
+                        return;
+                    }
+
                     window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
                 }
+
+                saveButton.prop('disabled', false);
             });
 
             $('#pictureUploadButton').on('click', async () => {
@@ -344,7 +355,6 @@
                     renderProduct(result?.payload ?? null);
                     renderPicture(result?.payload ?? null);
                     pictureInput.val('');
-                    debug.text(JSON.stringify(result, null, 2));
                     window.melodyExample.ui.setStatus('Picture saved.');
                 } catch (err) {
                     window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');

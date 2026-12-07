@@ -26,7 +26,8 @@ type ProductRepository interface {
 
     Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) error
 
-    Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error)
+    /* Update writes the product's details when the stored version is expectedVersion, raising it by one, and refuses with ErrProductVersionConflict when another save landed since */
+    Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product, expectedVersion int64) (bool, error)
 
     /* DeleteById answers the deleted product's picture key beside whether a product was deleted */
     DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error)
@@ -42,6 +43,8 @@ type ProductRepository interface {
 }
 
 /* ErrPictureKeyNotRecorded marks a ReplacePicture failure known to precede the commit, so the key is recorded on no row */
+var ErrProductVersionConflict = errors.New("the product was saved by another editor since it was read")
+
 var ErrPictureKeyNotRecorded = errors.New("the picture key was not recorded")
 
 type PictureReplacement struct {

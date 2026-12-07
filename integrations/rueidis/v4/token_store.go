@@ -2,12 +2,13 @@ package rueidis
 
 import (
     "context"
+    "crypto/rand"
     "crypto/sha256"
     "encoding/hex"
     "errors"
     "fmt"
-    "math"
     "strconv"
+    "strings"
     "time"
     "unicode/utf8"
 
@@ -26,7 +27,7 @@ const (
     defaultTokenStoreScanCount = 256
 )
 
-const defaultRevocationEpochRetention = 7 * 24 * time.Hour
+const defaultTokenStoreMaximumClockSkew = 30 * time.Second
 
 const defaultTokenStoreCallTimeout = time.Second
 
@@ -36,74 +37,105 @@ const (
     revocationDeviceFieldPrefix = "device:"
 )
 
-var revocationEpochLowerBound = time.Unix(0, 0)
-var revocationEpochUpperBound = time.Unix(0, math.MaxInt64)
+/* the fields of a token's hash: the claims as EncodeClaims writes them, the user and the device the scripts match on, and the generations the token was stamped with */
+const (
+    tokenFieldClaims = "claims"
+
+    tokenFieldUser = "user"
+
+    tokenFieldDevice = "device"
+
+    tokenFieldUserGeneration = "userGeneration"
+
+    tokenFieldDeviceGeneration = "deviceGeneration"
+
+    tokenFieldIncarnation = "incarnation"
+)
 
 /* the index set outlives its longest-lived token, or that token would become unrevocable */
 const tokenIndexExpiryGraceMilliseconds = 1000
 
-/* the index expiry is only ever raised: a set expiring before a listed token would leave that token unrevocable */
+/* the index expiry is only ever raised: a set expiring before a listed token would leave that token unrevocable. The generations are read in the same script as the write, so a RevokeAll lands before the stamp or after the token is stored, never between, and they are read before any write, so a generation key of another type aborts the script with the stored entry intact; a token key of another type, a hand's write, is replaced. The generation hash carries an incarnation, created with the hash and stamped on the token: a hash the server lost comes back under another one, so no token stamped before the loss resolves again. A hash no RevokeAll raised expires with its longest-lived token, as the index does */
 var tokenPutScript = rueidis.NewLuaScript(`
 local indexKey = ARGV[3] .. ARGV[4]
-local existing = redis.call("get", KEYS[1])
-if existing then
-    local decodedOk, decoded = pcall(cjson.decode, existing)
-    if decodedOk and type(decoded) == "table" then
-        local oldUser = decoded["userIdentifier"]
-        if type(oldUser) == "string" and oldUser ~= ARGV[4] then
-            redis.call("srem", ARGV[3] .. oldUser, KEYS[1])
-        end
+local generation = redis.call("hmget", KEYS[2], "user", "incarnation")
+local userGeneration = generation[1] or "0"
+local incarnation = generation[2]
+local deviceGeneration = "0"
+if ARGV[6] ~= "" then
+    deviceGeneration = redis.call("hget", KEYS[2], ARGV[7] .. ARGV[6]) or "0"
+end
+local generationExisted = redis.call("exists", KEYS[2]) == 1
+local existingType = redis.call("type", KEYS[1]).ok
+if existingType == "hash" then
+    local oldUser = redis.call("hget", KEYS[1], "user")
+    if oldUser and oldUser ~= ARGV[4] then
+        redis.call("srem", ARGV[3] .. oldUser, KEYS[1])
     end
 end
-local indexExisted = redis.call("exists", indexKey) == 1
-if ARGV[2] == "0" then
-    redis.call("set", KEYS[1], ARGV[1])
-else
-    redis.call("set", KEYS[1], ARGV[1], "PX", tonumber(ARGV[2]))
+if existingType ~= "none" then
+    redis.call("del", KEYS[1])
 end
+if not incarnation then
+    incarnation = ARGV[8]
+    redis.call("hset", KEYS[2], "incarnation", incarnation)
+end
+redis.call("hset", KEYS[1], "claims", ARGV[1], "user", ARGV[4], "device", ARGV[6], "userGeneration", userGeneration, "deviceGeneration", deviceGeneration, "incarnation", incarnation)
+if ARGV[2] ~= "0" then
+    redis.call("pexpire", KEYS[1], tonumber(ARGV[2]))
+end
+local indexExisted = redis.call("exists", indexKey) == 1
 redis.call("sadd", indexKey, KEYS[1])
 if ARGV[2] == "0" then
     redis.call("persist", indexKey)
+    redis.call("persist", KEYS[2])
 else
     local wantedTtl = tonumber(ARGV[5])
     local indexTtl = redis.call("pttl", indexKey)
     if not indexExisted or (indexTtl >= 0 and indexTtl < wantedTtl) then
         redis.call("pexpire", indexKey, wantedTtl)
     end
-end
-return 1
-`)
-
-var tokenDeleteScript = rueidis.NewLuaScript(`
-local existing = redis.call("get", KEYS[1])
-if not existing then
-    return 0
-end
-local decodedOk, decoded = pcall(cjson.decode, existing)
-redis.call("del", KEYS[1])
-if decodedOk and type(decoded) == "table" then
-    local user = decoded["userIdentifier"]
-    if type(user) == "string" then
-        redis.call("srem", ARGV[1] .. user, KEYS[1])
+    local generationTtl = redis.call("pttl", KEYS[2])
+    if not generationExisted or (generationTtl >= 0 and generationTtl < wantedTtl) then
+        redis.call("pexpire", KEYS[2], wantedTtl)
     end
 end
 return 1
 `)
 
-/* an undecodable record is removed */
+var tokenDeleteScript = rueidis.NewLuaScript(`
+local existingType = redis.call("type", KEYS[1]).ok
+if existingType == "none" then
+    return 0
+end
+local user = false
+if existingType == "hash" then
+    user = redis.call("hget", KEYS[1], "user")
+end
+redis.call("del", KEYS[1])
+if user then
+    redis.call("srem", ARGV[1] .. user, KEYS[1])
+end
+return 1
+`)
+
+/* an entry of another shape is removed */
 var tokenDeleteByUserScript = rueidis.NewLuaScript(`
 local removed = 0
 for index = 2, #KEYS do
-    local value = redis.call("get", KEYS[index])
-    if value then
-        local decodedOk, decoded = pcall(cjson.decode, value)
-        if not decodedOk or type(decoded) ~= "table" or decoded["userIdentifier"] == ARGV[1] then
+    local existingType = redis.call("type", KEYS[index]).ok
+    if existingType == "none" then
+        redis.call("srem", KEYS[1], KEYS[index])
+    else
+        local user = false
+        if existingType == "hash" then
+            user = redis.call("hget", KEYS[index], "user")
+        end
+        if not user or user == ARGV[1] then
             redis.call("del", KEYS[index])
             redis.call("srem", KEYS[1], KEYS[index])
             removed = removed + 1
         end
-    else
-        redis.call("srem", KEYS[1], KEYS[index])
     end
 end
 if redis.call("scard", KEYS[1]) == 0 then
@@ -126,61 +158,72 @@ end
 return pruned
 `)
 
+/* an entry of another shape answers its marker alone, read as revoked; the current generations and incarnation are read in the same script as the entry */
 var tokenLookupScript = rueidis.NewLuaScript(`
-local payload = redis.call("get", KEYS[1])
-if not payload then
+local existingType = redis.call("type", KEYS[1]).ok
+if existingType == "none" then
     return {}
 end
-local userEpoch, deviceEpoch = "", ""
-local decoded = nil
-local ok, result = pcall(cjson.decode, payload)
-if ok and type(result) == "table" then
-    decoded = result
+if existingType ~= "hash" then
+    return {""}
 end
-if decoded then
-    local user = decoded["userIdentifier"]
-    if type(user) == "string" and user ~= "" then
-        local epochKey = ARGV[1] .. user
-        userEpoch = redis.call("hget", epochKey, ARGV[2]) or ""
-        local device = decoded["deviceIdentifier"]
-        if type(device) == "string" and device ~= "" then
-            deviceEpoch = redis.call("hget", epochKey, ARGV[3] .. device) or ""
+local entry = redis.call("hmget", KEYS[1], "claims", "user", "device", "userGeneration", "deviceGeneration", "incarnation")
+local claims, user, device = entry[1] or "", entry[2] or "", entry[3] or ""
+local generationKey = ARGV[1] .. user
+local current = redis.call("hmget", generationKey, "user", "incarnation")
+local currentDevice = "0"
+if device ~= "" then
+    currentDevice = redis.call("hget", generationKey, ARGV[2] .. device) or "0"
+end
+return {claims, entry[4] or "", entry[5] or "", current[1] or "0", currentDevice, entry[6] or "", current[2] or ""}
+`)
+
+/* the hash is made persistent and keeps no expiry: a counter that expired would start again from zero and hand back the tokens issued under the generations it had passed. A device raise is ordered in the devices set by a sequence the hash keeps; past the bound the oldest device counters are dropped and the user's counter raised once, so every token of the user is revoked rather than one handed back by a counter starting again from zero */
+var tokenRevokeAllScript = rueidis.NewLuaScript(`
+redis.call("hsetnx", KEYS[1], "incarnation", ARGV[4])
+redis.call("persist", KEYS[1])
+redis.call("hincrby", KEYS[1], ARGV[1], 1)
+if ARGV[2] ~= "" then
+    local sequence = redis.call("hincrby", KEYS[1], "deviceSequence", 1)
+    redis.call("zadd", KEYS[2], sequence, ARGV[2])
+    local maxDevices = tonumber(ARGV[3])
+    if maxDevices > 0 then
+        local excess = redis.call("zcard", KEYS[2]) - maxDevices
+        if excess > 0 then
+            local oldest = redis.call("zrange", KEYS[2], 0, excess - 1)
+            for _, field in ipairs(oldest) do
+                redis.call("zrem", KEYS[2], field)
+                redis.call("hdel", KEYS[1], field)
+            end
+            redis.call("hincrby", KEYS[1], "user", 1)
         end
     end
 end
-return {payload, userEpoch, deviceEpoch}
+local userGeneration = redis.call("hget", KEYS[1], "user") or "0"
+local deviceGeneration = "0"
+if ARGV[2] ~= "" then
+    deviceGeneration = redis.call("hget", KEYS[1], ARGV[2]) or "0"
+end
+return {userGeneration, deviceGeneration, redis.call("hget", KEYS[1], "incarnation")}
 `)
-var tokenRevokeEpochScript = rueidis.NewLuaScript(`
-local previousTtl = redis.call("pttl", KEYS[1])
-local existing = redis.call("hget", KEYS[1], ARGV[1])
-if existing == false or #ARGV[2] > #existing or (#ARGV[2] == #existing and ARGV[2] > existing) then
-    redis.call("hset", KEYS[1], ARGV[1], ARGV[2])
-end
-if ARGV[3] == "0" then
+
+/* a read that may write creates the hash's incarnation when it is absent and makes the hash persistent: a stateless token carries the incarnation it read, so the hash must outlive it, and a hash recreated after a loss answers another incarnation, revoking every token stamped before. An identifier no write accepts is only read, its incarnation empty when no hash holds one */
+var tokenRevocationGenerationScript = rueidis.NewLuaScript(`
+if ARGV[3] == "1" then
+    redis.call("hsetnx", KEYS[1], "incarnation", ARGV[1])
     redis.call("persist", KEYS[1])
-    return 1
 end
-if previousTtl == -1 then
-    return 1
+local values = redis.call("hmget", KEYS[1], "user", "incarnation")
+local deviceGeneration = false
+if ARGV[2] ~= "" then
+    deviceGeneration = redis.call("hget", KEYS[1], ARGV[2])
 end
-local indexTtl = redis.call("pttl", KEYS[2])
-if indexTtl == -1 then
-    redis.call("persist", KEYS[1])
-    return 1
-end
-local wantedTtl = tonumber(ARGV[3])
-if indexTtl > wantedTtl then
-    wantedTtl = indexTtl
-end
-if previousTtl == -2 or previousTtl < wantedTtl then
-    redis.call("pexpire", KEYS[1], wantedTtl)
-end
-return 1
+return {values[1], deviceGeneration, values[2]}
 `)
 
 /* TokenStoreConfig declares the store's tunables, read once at NewTokenStore. */
 type TokenStoreConfig struct {
-    /* Prefix opens every token, index set and revocation hash, used verbatim: <namespace>:token when empty, the connection's namespace. */
+    /* Prefix opens every token, index set and revocation generation hash, used verbatim, inside one hash tag so every key of the store shares a slot: <namespace>:token when empty, the connection's namespace. */
     Prefix string
 
     /* ScanCount is the COUNT hint and the batch of the SSCAN and SCAN walks: 256 by default, at least 1, unlimited refused. */
@@ -189,17 +232,24 @@ type TokenStoreConfig struct {
     /* CallTimeout bounds one round trip of every door, capping the caller's context so a request without a deadline, as melody's http kernel leaves it, fails fast while a tighter deadline is kept; a round trip it cut answers an infrastructure failure naming this field. 1s by default, at least 1ms, unlimited refused, since unbounded a store that stops answering would hold a write for the client's write deadline and a read forever, the client retrying the SSCAN, SCAN and HMGET read-only commands for as long as the context allows. The bound is per round trip, so a walk over a large index gets one budget per batch. */
     CallTimeout bound.Duration
 
-    /* Clock is where the issue stamps are read; nil is the system clock, and the container's when the store is registered through the module. */
+    /* Clock is where the issue stamps are read; nil is the system clock, and the container's when the store is registered through the module. Revocation reads no clock. */
     Clock clockcontract.Clock
 
-    /* MaximumClockSkew is how far a token's issue instant may sit ahead of the clock before it is refused, and the slack every revocation boundary is widened by: 0 by default, which is no tolerance, at least 0, unlimited refused, since an unbounded tolerance admits any future issue instant. */
+    /* MaximumClockSkew is how far a token's issue instant, stamped by the node that stored it, may sit ahead of the reading node's clock before Lookup refuses it as issued in the future: 30s by default, 0 the strict door, which refuses any issue instant ahead of the clock, at least 0, unlimited refused, since an unbounded tolerance admits any future issue instant. It takes no part in revocation, which compares generations. */
     MaximumClockSkew bound.Duration
 
-    /* RevocationEpochRetention is how long a user's revocation boundary outlives its instant: 7 days by default, at least 1s, unlimited keeping it for ever, as the in-memory store does, at the cost of one hash kept per user that ever revoked. */
-    RevocationEpochRetention bound.Duration
-
-    /* MaxIdentifierBytes bounds the user and the device identifier Put and RevokeBefore accept, each a key or a hash field the store keeps, a boundary held for RevocationEpochRetention: past it the call is refused before any round trip naming the identifier's field and its length, never its bytes. 255 by default, at least 1, unlimited for identifiers the application bounds itself. */
+    /* MaxIdentifierBytes bounds the user and the device identifier Put and RevokeAll accept, each a key or a hash field the store keeps, a generation kept for ever: past it the call is refused before any round trip naming the identifier's field and its length, never its bytes. 255 by default, at least 1, unlimited for identifiers the application bounds itself. */
     MaxIdentifierBytes bound.Count
+
+    /* MaxDeviceGenerations bounds the device revocation counters one user's generation hash keeps: a RevokeAll naming a device past it drops the user's oldest device counters, the ones raised longest ago, and raises the user's counter in the same script, so every token of that user is revoked and none a dropped counter would hand back resolves again. 1,024 by default, at least 1, unlimited for device identifiers the application bounds itself. */
+    MaxDeviceGenerations bound.Count
+}
+
+var tokenStoreMaxDeviceGenerationsRule = bound.Rule[int]{
+    Name:              "TokenStoreConfig.MaxDeviceGenerations",
+    Default:           1024,
+    Minimum:           1,
+    UnlimitedAdmitted: true,
 }
 
 var tokenStoreMaxIdentifierBytesRule = bound.Rule[int]{
@@ -219,25 +269,20 @@ var tokenStoreCallTimeoutRule = callTimeoutRule("TokenStoreConfig.CallTimeout", 
 
 var tokenStoreMaximumClockSkewRule = bound.Rule[time.Duration]{
     Name:    "TokenStoreConfig.MaximumClockSkew",
-    Default: 0,
+    Default: defaultTokenStoreMaximumClockSkew,
     Minimum: 0,
 }
 
-var tokenStoreRevocationEpochRetentionRule = bound.Rule[time.Duration]{
-    Name:              "TokenStoreConfig.RevocationEpochRetention",
-    Default:           defaultRevocationEpochRetention,
-    Minimum:           bound.TtlMinimum,
-    UnlimitedAdmitted: true,
-}
-
 type resolvedTokenStore struct {
-    prefix                     string
-    scanCount                  int
-    callTimeout                time.Duration
-    clock                      clockcontract.Clock
-    maximumClockSkew           time.Duration
-    epochRetentionMilliseconds int64
-    maxIdentifierBytes         int
+    prefix             string
+    scanCount          int
+    callTimeout        time.Duration
+    clock              clockcontract.Clock
+    maximumClockSkew   time.Duration
+    maxIdentifierBytes int
+
+    /* 0 is unlimited */
+    maxDeviceGenerations int
 }
 
 func resolveTokenStoreConfig(config TokenStoreConfig) (resolvedTokenStore, error) {
@@ -261,33 +306,28 @@ func resolveTokenStoreConfig(config TokenStoreConfig) (resolvedTokenStore, error
         return resolvedTokenStore{}, maximumClockSkewErr
     }
 
-    epochRetention, epochRetentionErr := bound.Resolve(config.RevocationEpochRetention, tokenStoreRevocationEpochRetentionRule)
-    if nil != epochRetentionErr {
-        return resolvedTokenStore{}, epochRetentionErr
-    }
-
     maxIdentifierBytes, maxIdentifierBytesErr := bound.Resolve(config.MaxIdentifierBytes, tokenStoreMaxIdentifierBytesRule)
     if nil != maxIdentifierBytesErr {
         return resolvedTokenStore{}, maxIdentifierBytesErr
     }
 
+    maxDeviceGenerations, maxDeviceGenerationsErr := bound.Resolve(config.MaxDeviceGenerations, tokenStoreMaxDeviceGenerationsRule)
+    if nil != maxDeviceGenerationsErr {
+        return resolvedTokenStore{}, maxDeviceGenerationsErr
+    }
+
     /* empty is the connection's default, filled at construction */
     prefix := config.Prefix
 
-    /* 0 is the revoke script's spelling of a boundary kept for ever */
-    epochRetentionMilliseconds := int64(0)
-    if false == epochRetention.Unlimited {
-        epochRetentionMilliseconds = epochRetention.Value.Milliseconds()
-    }
-
     return resolvedTokenStore{
-        prefix:                     prefix,
-        scanCount:                  scanCount.Value,
-        callTimeout:                callTimeout.Value,
-        clock:                      config.Clock,
-        maximumClockSkew:           maximumClockSkew.Value,
-        epochRetentionMilliseconds: epochRetentionMilliseconds,
-        maxIdentifierBytes:         maxIdentifierBytes.Value,
+        prefix:             prefix,
+        scanCount:          scanCount.Value,
+        callTimeout:        callTimeout.Value,
+        clock:              config.Clock,
+        maximumClockSkew:   maximumClockSkew.Value,
+        maxIdentifierBytes: maxIdentifierBytes.Value,
+
+        maxDeviceGenerations: maxDeviceGenerations.Value,
     }, nil
 }
 
@@ -315,35 +355,37 @@ func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenSto
     }
 
     return &RedisTokenStore{
-        connection:                 connection,
-        prefix:                     prefix,
-        scanCount:                  resolved.scanCount,
-        clock:                      clockInstance,
-        epochRetentionMilliseconds: resolved.epochRetentionMilliseconds,
-        maximumClockSkew:           resolved.maximumClockSkew,
-        callTimeout:                resolved.callTimeout,
-        maxIdentifierBytes:         resolved.maxIdentifierBytes,
+        connection:         connection,
+        prefix:             prefix,
+        scanCount:          resolved.scanCount,
+        clock:              clockInstance,
+        maximumClockSkew:   resolved.maximumClockSkew,
+        callTimeout:        resolved.callTimeout,
+        maxIdentifierBytes: resolved.maxIdentifierBytes,
+
+        maxDeviceGenerations: resolved.maxDeviceGenerations,
     }
 }
 
-/* RedisTokenStore holds the connection and the settings of the store — the key prefix, the scan batch, the clock, the retention and skew bounds and the per-call timeout — all fixed at construction. The tokens and the revocation epochs live in redis, so one store serves concurrent callers without a lock. */
+/* RedisTokenStore holds the connection and the settings of the store — the key prefix, the scan batch, the clock, the skew bound and the per-call timeout — all fixed at construction. The tokens and the revocation generations live in redis, so one store serves concurrent callers without a lock. */
 type RedisTokenStore struct {
-    connection                 *Connection
-    prefix                     string
-    scanCount                  int
-    clock                      clockcontract.Clock
-    epochRetentionMilliseconds int64
-    maximumClockSkew           time.Duration
-    callTimeout                time.Duration
-    maxIdentifierBytes         int
+    connection         *Connection
+    prefix             string
+    scanCount          int
+    clock              clockcontract.Clock
+    maximumClockSkew   time.Duration
+    callTimeout        time.Duration
+    maxIdentifierBytes int
+
+    maxDeviceGenerations int
 }
 
 func (instance *RedisTokenStore) runtimeCallContext(parentContext context.Context) (context.Context, context.CancelFunc) {
     return context.WithTimeout(parentContext, instance.callTimeout)
 }
 
-/* a nil call context and a nil cause are a call refused before its round trip because the caller's context had already ended */
-func storeFailure(message string, errorContext map[string]any, parentContext context.Context, callContext context.Context, cause error) error {
+/* a nil call context and a nil cause are a call refused before its round trip because the caller's context had already ended; the caller's own end stays marked, and past it only a store that could not answer is, as storeCouldNotAnswer tells it */
+func (instance *RedisTokenStore) storeFailure(message string, errorContext map[string]any, parentContext context.Context, callContext context.Context, cause error) error {
     if nil == errorContext {
         errorContext = map[string]any{}
     }
@@ -365,6 +407,12 @@ func storeFailure(message string, errorContext map[string]any, parentContext con
 
     if nil != callContext && true == deadlinePassed(callContext) && true == exception.ChainIs(cause, context.DeadlineExceeded) {
         errorContext["bound"] = tokenStoreCallTimeoutRule.Name
+
+        return exception.NewError(message, errorContext, exception.MarkInfrastructureFailure(cause))
+    }
+
+    if false == storeCouldNotAnswer(parentContext, instance.connection, cause) {
+        return exception.NewError(message, errorContext, cause)
     }
 
     return exception.NewError(message, errorContext, exception.MarkInfrastructureFailure(cause))
@@ -403,7 +451,7 @@ func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtim
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return storeFailure("redis token store delete failed", nil, parentContext, nil, nil)
+        return instance.storeFailure("redis token store delete failed", nil, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -411,7 +459,7 @@ func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtim
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return storeFailure("redis token store delete failed", nil, parentContext, callContext, clientErr)
+        return instance.storeFailure("redis token store delete failed", nil, parentContext, callContext, clientErr)
     }
 
     result := tokenDeleteScript.Exec(
@@ -421,13 +469,13 @@ func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtim
         []string{instance.userKeyPrefix()},
     )
     if resultErr := result.Error(); nil != resultErr {
-        return storeFailure("redis token store delete failed", nil, parentContext, callContext, resultErr)
+        return instance.storeFailure("redis token store delete failed", nil, parentContext, callContext, resultErr)
     }
 
     return nil
 }
 
-/* DeleteByUser reclaims what a revocation made unusable; it is not the revocation itself. SSCAN may miss a member added while the walk runs, so a token issued during the call survives it — RevokeBefore is what ends a user's sessions. A walk the store or the caller's context cut answers what it removed before beside the error. */
+/* DeleteByUser reclaims what a revocation made unusable; it is not the revocation itself. SSCAN may miss a member added while the walk runs, so a token issued during the call survives it — RevokeAll is what ends a user's sessions. A walk the store or the caller's context cut answers what it removed before beside the error. */
 func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.Runtime, userIdentifier string) (int, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.DeleteByUser"); nil != runtimeErr {
         return 0, runtimeErr
@@ -445,7 +493,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
     client, clientErr := instance.connection.clientWithContext(dialContext)
     dialCancel()
     if nil != clientErr {
-        return 0, storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, dialContext, clientErr)
+        return 0, instance.storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, dialContext, clientErr)
     }
 
     removed := 0
@@ -453,7 +501,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
 
     for {
         if nil != parentContext.Err() {
-            return removed, storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
+            return removed, instance.storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
         }
 
         scanContext, scanCancel := instance.runtimeCallContext(parentContext)
@@ -463,7 +511,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
         ).AsScanEntry()
         scanCancel()
         if nil != scanErr {
-            return removed, storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, scanContext, scanErr)
+            return removed, instance.storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, scanContext, scanErr)
         }
 
         for offset := 0; offset < len(scan.Elements); offset += instance.scanCount {
@@ -490,7 +538,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
 
 func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, userIdentifier string, members []string) (int, error) {
     if nil != parentContext.Err() {
-        return 0, storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
+        return 0, instance.storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
     }
 
     keys := make([]string, 0, len(members)+1)
@@ -504,7 +552,7 @@ func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context,
 
     removed, resultErr := result.AsInt64()
     if nil != resultErr {
-        return 0, storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
+        return 0, instance.storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
     }
 
     return int(removed), nil
@@ -518,7 +566,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return 0, storeFailure("redis token store purge scan failed", nil, parentContext, nil, nil)
+        return 0, instance.storeFailure("redis token store purge scan failed", nil, parentContext, nil, nil)
     }
 
     /* a lazy dial is waited for within the call timeout */
@@ -526,7 +574,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
     client, clientErr := instance.connection.clientWithContext(dialContext)
     dialCancel()
     if nil != clientErr {
-        return 0, storeFailure("redis token store purge scan failed", nil, parentContext, dialContext, clientErr)
+        return 0, instance.storeFailure("redis token store purge scan failed", nil, parentContext, dialContext, clientErr)
     }
 
     pruned := 0
@@ -538,7 +586,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
 
         for {
             if nil != parentContext.Err() {
-                return pruned, storeFailure("redis token store purge scan failed", nil, parentContext, nil, nil)
+                return pruned, instance.storeFailure("redis token store purge scan failed", nil, parentContext, nil, nil)
             }
 
             scanContext, scanCancel := instance.runtimeCallContext(parentContext)
@@ -548,7 +596,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
             ).AsScanEntry()
             scanCancel()
             if nil != scanErr {
-                return pruned, storeFailure("redis token store purge scan failed", nil, parentContext, scanContext, scanErr)
+                return pruned, instance.storeFailure("redis token store purge scan failed", nil, parentContext, scanContext, scanErr)
             }
 
             for _, setKey := range scan.Elements {
@@ -575,7 +623,7 @@ func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, c
 
     for {
         if nil != parentContext.Err() {
-            return pruned, storeFailure("redis token store purge member scan failed", map[string]any{"set": indexKey}, parentContext, nil, nil)
+            return pruned, instance.storeFailure("redis token store purge member scan failed", instance.userIndexContext(indexKey), parentContext, nil, nil)
         }
 
         scanContext, scanCancel := instance.runtimeCallContext(parentContext)
@@ -585,7 +633,7 @@ func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, c
         ).AsScanEntry()
         scanCancel()
         if nil != scanErr {
-            return pruned, storeFailure("redis token store purge member scan failed", map[string]any{"set": indexKey}, parentContext, scanContext, scanErr)
+            return pruned, instance.storeFailure("redis token store purge member scan failed", instance.userIndexContext(indexKey), parentContext, scanContext, scanErr)
         }
 
         for offset := 0; offset < len(scan.Elements); offset += instance.scanCount {
@@ -612,7 +660,7 @@ func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, c
 
 func (instance *RedisTokenStore) pruneTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, members []string) (int, error) {
     if nil != parentContext.Err() {
-        return 0, storeFailure("redis token store purge failed", map[string]any{"set": indexKey}, parentContext, nil, nil)
+        return 0, instance.storeFailure("redis token store purge failed", instance.userIndexContext(indexKey), parentContext, nil, nil)
     }
 
     keys := make([]string, 0, len(members)+1)
@@ -626,7 +674,7 @@ func (instance *RedisTokenStore) pruneTokenBatch(parentContext context.Context, 
 
     pruned, resultErr := result.AsInt64()
     if nil != resultErr {
-        return 0, storeFailure("redis token store purge failed", map[string]any{"set": indexKey}, parentContext, callContext, resultErr)
+        return 0, instance.storeFailure("redis token store purge failed", instance.userIndexContext(indexKey), parentContext, callContext, resultErr)
     }
 
     return int(pruned), nil
@@ -642,7 +690,7 @@ func (instance *RedisTokenStore) Lookup(
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return securitycontract.Claims{}, false, storeFailure("redis token store lookup failed", nil, parentContext, nil, nil)
+        return securitycontract.Claims{}, false, instance.storeFailure("redis token store lookup failed", nil, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -650,27 +698,36 @@ func (instance *RedisTokenStore) Lookup(
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return securitycontract.Claims{}, false, storeFailure("redis token store lookup failed", nil, parentContext, callContext, clientErr)
+        return securitycontract.Claims{}, false, instance.storeFailure("redis token store lookup failed", nil, parentContext, callContext, clientErr)
     }
 
     values, lookupErr := tokenLookupScript.Exec(
         callContext,
         client,
         []string{instance.tokenKey(tokenString)},
-        []string{instance.epochKeyPrefix(), revocationUserField, revocationDeviceFieldPrefix},
+        []string{instance.generationKeyPrefix(), revocationDeviceFieldPrefix},
     ).ToArray()
 
     if nil != lookupErr {
-        return securitycontract.Claims{}, false, storeFailure("redis token store lookup failed", nil, parentContext, callContext, lookupErr)
+        return securitycontract.Claims{}, false, instance.storeFailure("redis token store lookup failed", nil, parentContext, callContext, lookupErr)
     }
 
     if 0 == len(values) {
         return securitycontract.Claims{}, false, nil
     }
 
+    /* an entry of another shape, or one carrying no generation, is refused as revoked: it was not written by this store's Put */
+    if 7 != len(values) {
+        return securitycontract.Claims{}, false, nil
+    }
+
     payload, payloadErr := values[0].ToString()
     if nil != payloadErr {
         return securitycontract.Claims{}, false, exception.NewError("redis token store lookup returned no payload", nil, payloadErr)
+    }
+
+    if "" == payload {
+        return securitycontract.Claims{}, false, nil
     }
 
     /* an entry without the format marker was written before this major, which keyed it elsewhere, or by a hand outside the store: not a token */
@@ -683,59 +740,68 @@ func (instance *RedisTokenStore) Lookup(
         return securitycontract.Claims{}, false, exception.NewError("redis token store could not decode claims", nil, decodeErr)
     }
 
-    revoked, revokedErr := instance.tokenIsRevoked(claims.IssuedAt, epochValueAt(values, 1), epochValueAt(values, 2))
-    if nil != revokedErr {
-        return securitycontract.Claims{}, false, revokedErr
+    /* stamped by the node that stored it: past the skew it is one whose clock runs too far ahead to trust */
+    if true == claims.IssuedAt.After(instance.clock.Now().Add(instance.maximumClockSkew)) {
+        return securitycontract.Claims{}, false, nil
     }
 
-    if true == revoked {
+    stored, storedValid := generationOf(values[1], values[2])
+    if false == storedValid {
+        return securitycontract.Claims{}, false, nil
+    }
+
+    current, currentValid := generationOf(values[3], values[4])
+    if false == currentValid {
+        return securitycontract.Claims{}, false, exception.NewError("redis token store could not decode a revocation generation", map[string]any{"userLength": len(claims.UserIdentifier)}, nil)
+    }
+
+    if true == stored.RevokedBy(current) {
+        return securitycontract.Claims{}, false, nil
+    }
+
+    /* a lost generation hash restarted its counters from zero, which would hand a revoked token back */
+    storedIncarnation, storedIncarnationErr := values[5].ToString()
+    currentIncarnation, currentIncarnationErr := values[6].ToString()
+    if nil != storedIncarnationErr || nil != currentIncarnationErr || "" == storedIncarnation || storedIncarnation != currentIncarnation {
         return securitycontract.Claims{}, false, nil
     }
 
     return claims, true, nil
 }
 
-func (instance *RedisTokenStore) RevokeBefore(
+/* RevokeAll raises the user's generation, or the device's alone under a DeviceIdentifier, by one HINCRBY, and answers the generation it left current: every token stamped before it is revoked, and every token Put after it carries the new one. The counters never expire. */
+func (instance *RedisTokenStore) RevokeAll(
     runtimeInstance containercontract.Runtime,
     userIdentifier string,
-    instant time.Time,
     options securitycontract.RevocationOptions,
-) error {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.RevokeBefore"); nil != runtimeErr {
-        return runtimeErr
+) (securitycontract.RevocationGeneration, error) {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.RevokeAll"); nil != runtimeErr {
+        return securitycontract.RevocationGeneration{}, runtimeErr
     }
 
     if "" == userIdentifier {
-        return exception.NewError("redis token store revocation needs a user identifier", nil, nil)
+        return securitycontract.RevocationGeneration{}, exception.NewError("redis token store revocation needs a user identifier", nil, nil)
     }
 
     if utf8Err := refuseNonUtf8UserIdentifier(userIdentifier); nil != utf8Err {
-        return utf8Err
+        return securitycontract.RevocationGeneration{}, utf8Err
     }
 
     if utf8Err := refuseNonUtf8DeviceIdentifier(options.DeviceIdentifier, revocationOptionsDeviceField); nil != utf8Err {
-        return utf8Err
+        return securitycontract.RevocationGeneration{}, utf8Err
     }
 
     if lengthErr := refuseOversizedIdentifier(userIdentifier, revocationUserArgument, instance.maxIdentifierBytes); nil != lengthErr {
-        return lengthErr
+        return securitycontract.RevocationGeneration{}, lengthErr
     }
 
     if lengthErr := refuseOversizedIdentifier(options.DeviceIdentifier, revocationOptionsDeviceField, instance.maxIdentifierBytes); nil != lengthErr {
-        return lengthErr
-    }
-
-    if true == instant.IsZero() || true == instant.Before(revocationEpochLowerBound) || true == instant.After(revocationEpochUpperBound) {
-        return exception.NewError(
-            "redis token store revocation instant is not representable",
-            map[string]any{"userLength": len(userIdentifier), "instant": instant.String()},
-            nil,
-        )
+        return securitycontract.RevocationGeneration{}, lengthErr
     }
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
+        return securitycontract.RevocationGeneration{}, instance.storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -743,43 +809,66 @@ func (instance *RedisTokenStore) RevokeBefore(
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, clientErr)
+        return securitycontract.RevocationGeneration{}, instance.storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, clientErr)
     }
 
-    result := tokenRevokeEpochScript.Exec(
+    deviceField := ""
+    if "" != options.DeviceIdentifier {
+        deviceField = revocationField(options.DeviceIdentifier)
+    }
+
+    incarnation, incarnationErr := newGenerationIncarnation()
+    if nil != incarnationErr {
+        return securitycontract.RevocationGeneration{}, incarnationErr
+    }
+
+    values, resultErr := tokenRevokeAllScript.Exec(
         callContext,
         client,
-        []string{instance.epochKey(userIdentifier), instance.userKey(userIdentifier)},
-        []string{
-            revocationField(options.DeviceIdentifier),
-            strconv.FormatInt(instant.UnixNano(), 10),
-            strconv.FormatInt(instance.epochRetentionMilliseconds, 10),
-        },
-    )
-    if resultErr := result.Error(); nil != resultErr {
-        return storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
+        []string{instance.generationKey(userIdentifier), instance.deviceOrderKey(userIdentifier)},
+        []string{revocationField(options.DeviceIdentifier), deviceField, strconv.Itoa(instance.maxDeviceGenerations), incarnation},
+    ).ToArray()
+    if nil != resultErr {
+        return securitycontract.RevocationGeneration{}, instance.storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
     }
 
-    return nil
+    generation, generationValid := generationAt(values, 0, 1, 2)
+    if false == generationValid || "" == generation.Incarnation {
+        return securitycontract.RevocationGeneration{}, exception.NewError("redis token store could not decode a revocation generation", map[string]any{"userLength": len(userIdentifier)}, nil)
+    }
+
+    return generation, nil
 }
 
-func (instance *RedisTokenStore) RevocationEpoch(
+/* RevocationGeneration reads the user's counter, the device's under a DeviceIdentifier, and the hash's incarnation, creating the incarnation when the hash holds none and making the hash persistent, for an identifier a write accepts: a stateless token stamped with it is refused once the hash is lost and recreated. */
+func (instance *RedisTokenStore) RevocationGeneration(
     runtimeInstance containercontract.Runtime,
     userIdentifier string,
     options securitycontract.RevocationOptions,
-) (time.Time, error) {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.RevocationEpoch"); nil != runtimeErr {
-        return time.Time{}, runtimeErr
+) (securitycontract.RevocationGeneration, error) {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.RevocationGeneration"); nil != runtimeErr {
+        return securitycontract.RevocationGeneration{}, runtimeErr
     }
 
-    fields := []string{revocationUserField}
+    deviceField := ""
     if "" != options.DeviceIdentifier {
-        fields = append(fields, revocationDeviceFieldPrefix+options.DeviceIdentifier)
+        deviceField = revocationDeviceFieldPrefix + options.DeviceIdentifier
+    }
+
+    /* an identifier Put and RevokeAll refuse is read and never written, so a read on the request path neither fails nor stores a key no write could have stored */
+    writeAdmitted := "0"
+    if true == instance.identifierWritable(userIdentifier) && true == instance.identifierWritable(options.DeviceIdentifier) {
+        writeAdmitted = "1"
+    }
+
+    incarnation, incarnationErr := newGenerationIncarnation()
+    if nil != incarnationErr {
+        return securitycontract.RevocationGeneration{}, incarnationErr
     }
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return time.Time{}, storeFailure("redis token store revocation epoch read failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
+        return securitycontract.RevocationGeneration{}, instance.storeFailure("redis token store revocation generation read failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -787,21 +876,19 @@ func (instance *RedisTokenStore) RevocationEpoch(
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return time.Time{}, storeFailure("redis token store revocation epoch read failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, clientErr)
+        return securitycontract.RevocationGeneration{}, instance.storeFailure("redis token store revocation generation read failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, clientErr)
     }
 
-    values, readErr := client.Do(
+    values, readErr := tokenRevocationGenerationScript.Exec(
         callContext,
-        client.B().Hmget().Key(instance.epochKey(userIdentifier)).Field(fields...).Build(),
+        client,
+        []string{instance.generationKey(userIdentifier)},
+        []string{incarnation, deviceField, writeAdmitted},
     ).ToArray()
 
     if nil != readErr {
-        if true == rueidis.IsRedisNil(readErr) {
-            return time.Time{}, nil
-        }
-
-        return time.Time{}, storeFailure(
-            "redis token store revocation epoch read failed",
+        return securitycontract.RevocationGeneration{}, instance.storeFailure(
+            "redis token store revocation generation read failed",
             map[string]any{"userLength": len(userIdentifier)},
             parentContext,
             callContext,
@@ -809,23 +896,17 @@ func (instance *RedisTokenStore) RevocationEpoch(
         )
     }
 
-    latest := int64(0)
-    for index := range values {
-        parsed, parseErr := parseRevocationEpoch(epochValueAt(values, index))
-        if nil != parseErr {
-            return time.Time{}, parseErr
-        }
-
-        if latest < parsed {
-            latest = parsed
-        }
+    generation, generationValid := generationAt(values, 0, 1, 2)
+    if false == generationValid || ("1" == writeAdmitted && "" == generation.Incarnation) {
+        return securitycontract.RevocationGeneration{}, exception.NewError("redis token store could not decode a revocation generation", map[string]any{"userLength": len(userIdentifier)}, nil)
     }
 
-    if 0 == latest {
-        return time.Time{}, nil
-    }
+    return generation, nil
+}
 
-    return time.Unix(0, latest), nil
+/* the identifiers Put and RevokeAll accept: valid UTF-8 within MaxIdentifierBytes */
+func (instance *RedisTokenStore) identifierWritable(identifier string) bool {
+    return true == utf8.ValidString(identifier) && nil == refuseOversizedIdentifier(identifier, revocationUserArgument, instance.maxIdentifierBytes)
 }
 
 func revocationField(deviceIdentifier string) string {
@@ -836,59 +917,56 @@ func revocationField(deviceIdentifier string) string {
     return revocationDeviceFieldPrefix + deviceIdentifier
 }
 
-func epochValueAt(values []rueidis.RedisMessage, index int) string {
-    if index >= len(values) {
-        return ""
+/* a field the hash does not hold, a nil reply, is the counter at zero and the incarnation empty */
+func generationAt(values []rueidis.RedisMessage, userIndex int, deviceIndex int, incarnationIndex int) (securitycontract.RevocationGeneration, bool) {
+    user, userValid := counterAt(values, userIndex)
+    device, deviceValid := counterAt(values, deviceIndex)
+
+    incarnation := ""
+    incarnationValid := true
+    if incarnationIndex < len(values) && false == values[incarnationIndex].IsNil() {
+        read, readErr := values[incarnationIndex].ToString()
+        incarnation = read
+        incarnationValid = nil == readErr
+    }
+
+    return securitycontract.RevocationGeneration{User: user, Device: device, Incarnation: incarnation}, true == userValid && true == deviceValid && true == incarnationValid
+}
+
+func counterAt(values []rueidis.RedisMessage, index int) (uint64, bool) {
+    if index >= len(values) || true == values[index].IsNil() {
+        return 0, true
     }
 
     value, valueErr := values[index].ToString()
     if nil != valueErr {
-        return ""
+        return 0, false
     }
 
-    return value
+    return parseCounter(value)
 }
 
-func parseRevocationEpoch(value string) (int64, error) {
-    if "" == value {
-        return 0, nil
-    }
-
-    parsed, parseErr := strconv.ParseInt(value, 10, 64)
+func parseCounter(value string) (uint64, bool) {
+    parsed, parseErr := strconv.ParseUint(value, 10, 64)
     if nil != parseErr {
-        return 0, exception.NewError(
-            "redis token store could not decode a revocation epoch",
-            map[string]any{"epoch": value},
-            parseErr,
-        )
+        return 0, false
     }
 
-    return parsed, nil
+    return parsed, true
 }
 
-func (instance *RedisTokenStore) tokenIsRevoked(issuedAt time.Time, epochValues ...string) (bool, error) {
-    if 0 < instance.maximumClockSkew && true == issuedAt.After(instance.clock.Now().Add(instance.maximumClockSkew)) {
-        return true, nil
+/* the entry's stamped generations: an empty one, an entry that carries none, is not valid */
+func generationOf(userValue rueidis.RedisMessage, deviceValue rueidis.RedisMessage) (securitycontract.RevocationGeneration, bool) {
+    user, userErr := userValue.ToString()
+    device, deviceErr := deviceValue.ToString()
+    if nil != userErr || nil != deviceErr {
+        return securitycontract.RevocationGeneration{}, false
     }
 
-    latest := int64(0)
+    userCounter, userValid := parseCounter(user)
+    deviceCounter, deviceValid := parseCounter(device)
 
-    for _, epochValue := range epochValues {
-        parsed, parseErr := parseRevocationEpoch(epochValue)
-        if nil != parseErr {
-            return true, parseErr
-        }
-
-        if latest < parsed {
-            latest = parsed
-        }
-    }
-
-    if 0 == latest {
-        return false, nil
-    }
-
-    return false == issuedAt.After(time.Unix(0, latest).Add(instance.maximumClockSkew)), nil
+    return securitycontract.RevocationGeneration{User: userCounter, Device: deviceCounter}, true == userValid && true == deviceValid
 }
 
 /* json rewrites an invalid byte, so the scripts would never match a non-UTF-8 user and its tokens would stand */
@@ -957,7 +1035,7 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
         return lengthErr
     }
 
-    /* stamped from the injected clock, not redis's; a RevokeBefore slipping into the round trip fails closed */
+    /* the issue instant is stamped from the injected clock, not redis's, and serves the future check alone; the revocation generation is stamped by the script */
     claims.IssuedAt = instance.clock.Now()
 
     payload, marshalErr := securitycontract.EncodeClaims(claims)
@@ -976,7 +1054,7 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
 
     parentContext := runtimeInstance.Context()
     if nil != parentContext.Err() {
-        return storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, nil, nil)
+        return instance.storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, nil, nil)
     }
 
     callContext, cancel := instance.runtimeCallContext(parentContext)
@@ -984,17 +1062,22 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
 
     client, clientErr := instance.connection.clientWithContext(callContext)
     if nil != clientErr {
-        return storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, callContext, clientErr)
+        return instance.storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, callContext, clientErr)
+    }
+
+    incarnation, incarnationErr := newGenerationIncarnation()
+    if nil != incarnationErr {
+        return incarnationErr
     }
 
     result := tokenPutScript.Exec(
         callContext,
         client,
-        []string{instance.tokenKey(tokenString)},
-        []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl},
+        []string{instance.tokenKey(tokenString), instance.generationKey(claims.UserIdentifier)},
+        []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl, claims.DeviceIdentifier, revocationDeviceFieldPrefix, incarnation},
     )
     if resultErr := result.Error(); nil != resultErr {
-        return storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, callContext, resultErr)
+        return instance.storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, callContext, resultErr)
     }
 
     return nil
@@ -1014,17 +1097,37 @@ func (instance *RedisTokenStore) userKey(userIdentifier string) string {
     return instance.keyspace() + ":user:" + userIdentifier
 }
 
+/* the user's index key carries the raw identifier, so a failure names its length alone, as every other door does */
+func (instance *RedisTokenStore) userIndexContext(indexKey string) map[string]any {
+    return map[string]any{"userLength": len(strings.TrimPrefix(indexKey, instance.userKeyPrefix()))}
+}
+
 func (instance *RedisTokenStore) userKeyPrefix() string {
     return instance.keyspace() + ":user:"
 }
 
-func (instance *RedisTokenStore) epochKey(userIdentifier string) string {
-    return instance.keyspace() + ":epoch:" + userIdentifier
+func (instance *RedisTokenStore) generationKey(userIdentifier string) string {
+    return instance.keyspace() + ":generation:" + userIdentifier
 }
 
-func (instance *RedisTokenStore) epochKeyPrefix() string {
-    return instance.keyspace() + ":epoch:"
+func (instance *RedisTokenStore) generationKeyPrefix() string {
+    return instance.keyspace() + ":generation:"
+}
+
+/* the devices set orders a user's device counters by their last raise, so the bound drops the oldest */
+func (instance *RedisTokenStore) deviceOrderKey(userIdentifier string) string {
+    return instance.keyspace() + ":devices:" + userIdentifier
+}
+
+/* an incarnation is created with a generation hash and only offered to the script, which keeps the one the hash already holds */
+func newGenerationIncarnation() (string, error) {
+    randomBytes := make([]byte, 16)
+    if _, randomErr := rand.Read(randomBytes); nil != randomErr {
+        return "", exception.NewError("redis token store could not draw a generation incarnation", nil, randomErr)
+    }
+
+    return hex.EncodeToString(randomBytes), nil
 }
 
 var _ securitycontract.RevocableTokenStore = (*RedisTokenStore)(nil)
-var _ securitycontract.EpochRevocableTokenStore = (*RedisTokenStore)(nil)
+var _ securitycontract.GenerationRevocableTokenStore = (*RedisTokenStore)(nil)

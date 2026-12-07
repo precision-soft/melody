@@ -159,6 +159,7 @@ func TestFileStorage_Journal_ARecordWrittenBeforeACrashIsReplayed(t *testing.T) 
         _ = storage.Save(sessionRuntime(), "last", map[string]any{"k": "last"}, bound.Of(time.Hour))
     })
 
+    abandonFileStorage(storage)
     reopened := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
     defer reopened.CloseWithContext(context.Background())
 
@@ -193,6 +194,7 @@ func TestFileStorage_Journal_ATornLastRecordIsCutAndReported(t *testing.T) {
     _, _ = journalFile.WriteString("{\"_melody\":4,\"operation\":\"save\",\"id\":\"torn\",\"da")
     _ = journalFile.Close()
 
+    abandonFileStorage(storage)
     reopened := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
     defer reopened.CloseWithContext(context.Background())
 
@@ -446,6 +448,7 @@ func TestFileStorage_Journal_TheDoorOffWritesTheSnapshotAndRetiresALeftJournal(t
     mustSave(t, journaled, "left", map[string]any{"k": "left"})
     _ = journaled.journal.Close()
 
+    abandonFileStorage(journaled)
     storage := newJournalStorage(t, path, FileStorageConfig{JournalDisabled: true})
     defer storage.CloseWithContext(context.Background())
 
@@ -585,6 +588,7 @@ func TestFileStorage_Journal_ALapsedSessionIsDroppedWithoutARecordAndAtTheReplay
 
     _ = storage.journal.Close()
 
+    abandonFileStorage(storage)
     reopened := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
     defer reopened.CloseWithContext(context.Background())
 
@@ -617,6 +621,7 @@ func TestFileStorage_Journal_ConcurrentWritesReplayWhole(t *testing.T) {
     waitGroup.Wait()
     _ = storage.journal.Close()
 
+    abandonFileStorage(storage)
     reopened := newJournalStorage(t, path, FileStorageConfig{})
     defer reopened.CloseWithContext(context.Background())
 
@@ -676,6 +681,7 @@ func TestFileStorage_Journal_AJournalBehindASnapshotAnotherBuildRewroteIsDiscard
         t.Fatalf("could not stand in for the other build: %v", writeErr)
     }
 
+    abandonFileStorage(storage)
     reopened := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
     defer reopened.CloseWithContext(context.Background())
 
@@ -916,6 +922,7 @@ func TestFileStorage_Journal_AWriteAfterAFailedResetLandsUnderTheNewSnapshotsHea
 
         _ = storage.journal.Close()
 
+        abandonFileStorage(storage)
         reopened := newJournalStorage(t, path, FileStorageConfig{})
         data, exists, _ := reopened.Load(sessionRuntime(), "target")
         _ = reopened.CloseWithContext(context.Background())
@@ -946,6 +953,7 @@ func TestFileStorage_Touch_AppendsOneJournalRecordAndTheReplayKeepsTheLaterExpir
 
     frozenClock.Advance(30 * time.Minute)
 
+    abandonFileStorage(storage)
     replayed := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
     defer replayed.CloseWithContext(context.Background())
 
@@ -974,6 +982,7 @@ func TestFileStorage_Journal_AnAdmissionPastTheLimitWritesTheEvictionsAndTheRepl
     mustStore(t, storage, "second", time.Hour)
     mustAdmit(t, storage, "second", "account", bound.Of(1))
 
+    abandonFileStorage(storage)
     replayed := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
     defer replayed.CloseWithContext(context.Background())
 
@@ -1096,7 +1105,6 @@ func TestFileStorage_AFailedJournalRecordSyncIsAnInfrastructureFailure(t *testin
     storage := newJournalStorage(t, path, FileStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    /* the null device takes the write and refuses the sync */
     nullDevice, openErr := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
     if nil != openErr {
         t.Fatalf("unexpected open error: %v", openErr)

@@ -220,7 +220,10 @@ type fakeTransport struct {
     fail        bool
     unavailable bool
     unavailableFor map[any]bool
+    failFor        map[any]bool
     panicMarked    bool
+    panicFor       map[any]bool
+    closingFor     map[any]bool
 }
 
 func (instance *fakeTransport) Send(_ containercontract.Runtime, envelope messagebuscontract.Envelope) error {
@@ -228,11 +231,19 @@ func (instance *fakeTransport) Send(_ containercontract.Runtime, envelope messag
         panic(exception.MarkInfrastructureFailure(errors.New("send panicked")))
     }
 
+    if true == instance.panicFor[envelope.Message()] {
+        panic("send panicked unmarked")
+    }
+
+    if true == instance.closingFor[envelope.Message()] {
+        return fmt.Errorf("the fake transport is closing: %w", messagebus.ErrTransportClosing)
+    }
+
     if true == instance.unavailable || true == instance.unavailableFor[envelope.Message()] {
         return exception.MarkInfrastructureFailure(errors.New("broker unreachable"))
     }
 
-    if true == instance.fail {
+    if true == instance.fail || true == instance.failFor[envelope.Message()] {
         return errors.New("send failed")
     }
 
@@ -588,7 +599,6 @@ func TestRelay_ALostLeaseDrainsTheClaimedBatchThenReportsTheFailure(t *testing.T
         Locker:     &fakeLocker{lock: lock},
         LockName:   "melody:outbox:test",
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     published, runErr := relay.RunOnce(relayTestRuntime())
@@ -622,7 +632,6 @@ func TestRelay_ARepositoryFailureAfterALostLeaseCarriesTheRefreshFailure(t *test
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     published, runErr := relay.RunOnce(relayTestRuntime())
@@ -652,7 +661,6 @@ func TestRelay_RefreshesLeaseAndDrainsWholeBatch(t *testing.T) {
     relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     published, runErr := relay.RunOnce(relayTestRuntime())
@@ -674,7 +682,6 @@ func TestRelay_RefreshesTheLeaseWithItsLockTtl(t *testing.T) {
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
         Locker: &fakeLocker{lock: lock},
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     if _, runErr := relay.RunOnce(relayTestRuntime()); nil != runErr {
@@ -889,14 +896,12 @@ func TestRelay_LeaseRefreshCadenceIsAnchoredAtAcquisitionNotAfterTheClaim(t *tes
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{acquire: true, lock: lock},
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 100 * time.Millisecond
 
     if _, runErr := relay.RunOnce(relayTestRuntime()); nil != runErr {
         t.Fatalf("run: %v", runErr)
     }
 
-    /* 70ms of a 100ms lease refreshed every 50ms: anchored after the claim, the run would never refresh */
     if 0 == lock.refreshCalls {
         t.Fatal("expected the slow claim to count against the refresh cadence, so the first row refreshes the lease")
     }
@@ -1388,7 +1393,6 @@ func TestRelay_ALostLeaseIsReportedAfterABatchAFailedSendEnded(t *testing.T) {
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     _, runErr := relay.RunOnce(relayTestRuntime())
@@ -1414,7 +1418,6 @@ func TestRelay_AFailedHoldWriteAfterALostLeaseCarriesTheRefreshFailure(t *testin
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     _, runErr := relay.RunOnce(relayTestRuntime())
@@ -1669,7 +1672,6 @@ func TestRelay_TheHoldKeepsTheLease(t *testing.T) {
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
         Locker:     &fakeLocker{lock: lock},
     })
-    /* below the rule's minimum on purpose, so the refresh is observable */
     relay.config.LockTtl = 2 * time.Nanosecond
 
     if _, runErr := relay.RunOnce(relayTestRuntime()); nil != runErr {
@@ -1762,12 +1764,110 @@ func TestRelay_AMessageTheBrokerRefusesWhileItAnswersTheNextIsCharged(t *testing
     relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{MaxAttempts: bound.Of(4)})
 
     published, runErr := relay.RunOnce(relayTestRuntime())
-    if nil != runErr || 2 != published {
-        t.Fatalf("expected the probe and the row after it delivered, got %d, %v", published, runErr)
+    if nil != runErr || 1 != published {
+        t.Fatalf("expected the probe alone delivered, got %d, %v", published, runErr)
     }
 
-    if "sent" != repository.calls[0].kind || 8 != repository.calls[0].id || "dead" != repository.calls[1].kind || 7 != repository.calls[1].id || 4 != repository.calls[1].attempts || "sent" != repository.calls[2].kind || 9 != repository.calls[2].id {
-        t.Fatalf("expected the probe sent, the refused row charged to its cap, the batch drained, got %+v", repository.calls)
+    if 3 != len(repository.calls) || "sent" != repository.calls[0].kind || 8 != repository.calls[0].id || "dead" != repository.calls[1].kind || 7 != repository.calls[1].id || 4 != repository.calls[1].attempts || "reschedule" != repository.calls[2].kind || 9 != repository.calls[2].id || 0 != repository.calls[2].attempts {
+        t.Fatalf("expected the probe sent, the refused row charged to its cap and the row after the probe held, got %+v", repository.calls)
+    }
+}
+
+func TestRelay_AProbeDeliveredPastAMarkedFailureHoldsTheRowsAfterItBehindTheFailedRow(t *testing.T) {
+    repository := &fakeRepository{due: []Pending{
+        {Id: 7, TypeName: "string", Payload: []byte("oversize"), Attempts: 0},
+        {Id: 8, TypeName: "string", Payload: []byte("y"), Attempts: 0},
+        {Id: 9, TypeName: "string", Payload: []byte("z"), Attempts: 0},
+        {Id: 10, TypeName: "string", Payload: []byte("w"), Attempts: 2},
+    }}
+    transport := &fakeTransport{unavailableFor: map[any]bool{"oversize": true}}
+
+    relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{MaxAttempts: bound.Of(4)})
+
+    published, runErr := relay.RunOnce(relayTestRuntime())
+    if nil != runErr || 1 != published {
+        t.Fatalf("expected the probe alone delivered, got %d, %v", published, runErr)
+    }
+
+    if false == reflect.DeepEqual([]any{"y"}, transport.sent) {
+        t.Fatalf("expected no row past the probe sent ahead of the failed row, got %v", transport.sent)
+    }
+
+    if 4 != len(repository.calls) || "sent" != repository.calls[0].kind || 8 != repository.calls[0].id || "reschedule" != repository.calls[1].kind || 7 != repository.calls[1].id || 1 != repository.calls[1].attempts {
+        t.Fatalf("expected the probe sent and the failed row charged one attempt, got %+v", repository.calls)
+    }
+
+    for _, held := range repository.calls[2:] {
+        if "reschedule" != held.kind || false == held.availableAt.Equal(repository.calls[1].availableAt) || false == strings.HasPrefix(held.lastError, "held behind outbox row 7") {
+            t.Fatalf("expected every row after the probe held until the failed row is due again, got %+v", repository.calls)
+        }
+    }
+
+    if 9 != repository.calls[2].id || 0 != repository.calls[2].attempts || 10 != repository.calls[3].id || 2 != repository.calls[3].attempts {
+        t.Fatalf("expected the held rows uncharged, in order, got %+v", repository.calls)
+    }
+}
+
+func TestRelay_AMarkedFailureWhoseProbeTheBrokerRefusesIsChargedAsTheMessages(t *testing.T) {
+    repository := &fakeRepository{due: []Pending{
+        {Id: 7, TypeName: "string", Payload: []byte("oversize"), Attempts: 0},
+        {Id: 8, TypeName: "string", Payload: []byte("refused"), Attempts: 0},
+        {Id: 9, TypeName: "string", Payload: []byte("z"), Attempts: 0},
+    }}
+    transport := &fakeTransport{unavailableFor: map[any]bool{"oversize": true}, failFor: map[any]bool{"refused": true}}
+    logger := &recordingLogger{}
+
+    relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{MaxAttempts: bound.Of(4)})
+
+    published, runErr := relay.RunOnce(relayTestRuntimeWithLogger(logger))
+    if nil != runErr || 0 != published {
+        t.Fatalf("expected nothing published and no error, got %d, %v", published, runErr)
+    }
+
+    if 3 != len(repository.calls) || "reschedule" != repository.calls[0].kind || 8 != repository.calls[0].id || 1 != repository.calls[0].attempts || "reschedule" != repository.calls[1].kind || 7 != repository.calls[1].id || 1 != repository.calls[1].attempts {
+        t.Fatalf("expected the refused probe and the failed row each charged one attempt, got %+v", repository.calls)
+    }
+
+    if "reschedule" != repository.calls[2].kind || 9 != repository.calls[2].id || 0 != repository.calls[2].attempts || false == strings.HasPrefix(repository.calls[2].lastError, "held behind outbox row 7") {
+        t.Fatalf("expected the row after the probe held behind the failed row, got %+v", repository.calls[2])
+    }
+
+    for _, record := range logger.errorRecords() {
+        if true == record.logContext["transportUnavailable"] {
+            t.Fatalf("expected no outage record for a transport that answered, got %+v", record)
+        }
+    }
+}
+
+type contextCheckingRecordRepository struct {
+    cancellingRepository
+}
+
+func (instance *contextCheckingRecordRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (int, bool, error) {
+    if contextErr := runtimeInstance.Context().Err(); nil != contextErr {
+        return 0, false, contextErr
+    }
+
+    return instance.fakeRepository.RecordDeliveryAttempt(runtimeInstance, id, claimToken)
+}
+
+func TestRelay_ARunCancelledAfterItsClaimStillRecordsTheFirstRowsDeliveryAttempt(t *testing.T) {
+    runContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    repository := &contextCheckingRecordRepository{cancellingRepository: cancellingRepository{
+        fakeRepository: fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("a")}}},
+        cancel:         cancel,
+    }}
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    published, runErr := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{}).RunOnce(runtime.NewRun(runContext, serviceContainer.NewScope()))
+    if nil != runErr || 1 != published {
+        t.Fatalf("expected the first row's attempt recorded on a context the run's cancellation does not reach, got %d, %v", published, runErr)
+    }
+
+    if 1 != len(repository.calls) || "sent" != repository.calls[0].kind || 1 != repository.calls[0].id {
+        t.Fatalf("expected the row settled, got %+v", repository.calls)
     }
 }
 
@@ -1870,7 +1970,6 @@ func TestRelay_AnOutageWhoseFirstHandBackWriteFailedIsRecordedByTheNextPass(t *t
         t.Fatalf("expected one outage record once a hand-back is written, got %+v", records)
     }
 }
-
 
 func TestRelay_AnOutageAfterARecoveryWritesARecordOfItsOwn(t *testing.T) {
     repository := &fakeRepository{due: []Pending{{Id: 7, TypeName: "string", Payload: []byte("x"), Attempts: 0}}}
@@ -2277,7 +2376,6 @@ func TestRelay_TwoTablesOverOneTransportPublishDistinctMessageIds(t *testing.T) 
     }
 }
 
-
 func TestRelay_AFailedLeaseReleaseWhoseLoggerPanicsDoesNotTakeTheRunDown(t *testing.T) {
     lock := &fakeLock{acquire: true, releaseErr: errors.New("release script failed")}
 
@@ -2515,5 +2613,26 @@ func TestRelay_ARunCancelledBetweenTwoRowsReleasesTheRowsNotReached(t *testing.T
 
     if 1 != len(repository.releases) || false == reflect.DeepEqual([]int64{2, 3}, repository.releases[0].ids) {
         t.Fatalf("expected rows 2 and 3 released at once, got %+v", repository.releases)
+    }
+}
+
+func TestRelay_AMarkedFailureWhoseProbeAnswersNoVerdictStaysAnOutage(t *testing.T) {
+    for name, transport := range map[string]*fakeTransport{
+        "a probe whose send panics":            {unavailableFor: map[any]bool{"oversize": true}, panicFor: map[any]bool{"probe": true}},
+        "a probe on a transport that is closing": {unavailableFor: map[any]bool{"oversize": true}, closingFor: map[any]bool{"probe": true}},
+    } {
+        repository := &fakeRepository{due: []Pending{
+            {Id: 7, TypeName: "string", Payload: []byte("oversize"), Attempts: 0},
+            {Id: 8, TypeName: "string", Payload: []byte("probe"), Attempts: 0},
+        }}
+
+        relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{MaxAttempts: bound.Of(4)})
+        _, _ = relay.RunOnce(relayTestRuntimeWithLogger(&recordingLogger{}))
+
+        for _, call := range repository.calls {
+            if 7 == call.id && "reschedule" == call.kind && 0 != call.attempts {
+                t.Fatalf("%s: expected the marked first row handed back uncharged, got %+v", name, repository.calls)
+            }
+        }
     }
 }

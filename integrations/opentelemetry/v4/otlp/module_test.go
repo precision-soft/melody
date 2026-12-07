@@ -11,6 +11,7 @@ import (
     "time"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -25,6 +26,10 @@ import (
 type moduleSpyRegistrar struct {
     names     []string
     providers []any
+}
+
+func (instance *moduleSpyRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *moduleSpyRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
@@ -340,6 +345,10 @@ func TestModule_TheModulesProviderBuildsUnderTheRuntimeItIsResolvedThrough(t *te
 
 type containerServiceRegistrar struct {
     containercontract.Container
+}
+
+func (instance *containerServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *containerServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {

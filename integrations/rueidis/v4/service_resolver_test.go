@@ -92,6 +92,10 @@ type containerRegistrar struct {
     target containercontract.Container
 }
 
+func (instance *containerRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
+}
+
 func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
     instance.target.MustRegister(serviceName, provider, options)
 }

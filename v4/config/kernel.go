@@ -218,7 +218,14 @@ func (instance *kernelConfiguration) validate() error {
 func (instance *kernelConfiguration) validateDefaultMode() error {
     defaultMode := instance.DefaultMode()
     if "" == defaultMode {
-        return exception.NewError("default mode may not be empty", nil, nil)
+        return exception.NewError(
+            "default mode may not be empty",
+            exceptioncontract.Context{
+                "environmentKey": DefaultModeKey,
+                "parameterName":  KernelDefaultMode,
+            },
+            nil,
+        )
     }
 
     switch defaultMode {
@@ -229,7 +236,10 @@ func (instance *kernelConfiguration) validateDefaultMode() error {
     return exception.NewError(
         "default mode is not supported",
         exceptioncontract.Context{
-            "mode": defaultMode,
+            "mode":            defaultMode,
+            "environmentKey":  DefaultModeKey,
+            "parameterName":   KernelDefaultMode,
+            "supportedValues": []string{ModeHttp, ModeCli},
         },
         nil,
     )
@@ -238,7 +248,14 @@ func (instance *kernelConfiguration) validateDefaultMode() error {
 func (instance *kernelConfiguration) validateProcessRole() error {
     processRole := instance.ProcessRole()
     if "" == processRole {
-        return exception.NewError("process role may not be empty", nil, nil)
+        return exception.NewError(
+            "process role may not be empty",
+            exceptioncontract.Context{
+                "environmentKey": ProcessRoleKey,
+                "parameterName":  KernelProcessRole,
+            },
+            nil,
+        )
     }
 
     switch processRole {
@@ -249,7 +266,10 @@ func (instance *kernelConfiguration) validateProcessRole() error {
     return exception.NewError(
         "process role is not supported",
         exceptioncontract.Context{
-            "processRole": processRole,
+            "processRole":     processRole,
+            "environmentKey":  ProcessRoleKey,
+            "parameterName":   KernelProcessRole,
+            "supportedValues": []string{RoleWeb, RoleWorker, RoleAll},
         },
         nil,
     )
@@ -288,7 +308,13 @@ func (instance *kernelConfiguration) validateEnvironment() error {
 
 func (instance *kernelConfiguration) validateProjectDirectory() error {
     if "" == instance.projectDirectory {
-        return exception.NewError("project directory may not be empty", nil, nil)
+        return exception.NewError(
+            "project directory may not be empty",
+            exceptioncontract.Context{
+                "parameterName": KernelProjectDirectory,
+            },
+            nil,
+        )
     }
 
     return nil
@@ -296,7 +322,13 @@ func (instance *kernelConfiguration) validateProjectDirectory() error {
 
 func (instance *kernelConfiguration) validateLogsDirectory() error {
     if "" == instance.logsDirectory {
-        return exception.NewError("logs directory may not be empty", nil, nil)
+        return exception.NewError(
+            "logs directory may not be empty",
+            exceptioncontract.Context{
+                "parameterName": KernelLogsDirectory,
+            },
+            nil,
+        )
     }
 
     return nil
@@ -304,7 +336,13 @@ func (instance *kernelConfiguration) validateLogsDirectory() error {
 
 func (instance *kernelConfiguration) validateCacheDirectory() error {
     if "" == instance.cacheDirectory {
-        return exception.NewError("cache directory may not be empty", nil, nil)
+        return exception.NewError(
+            "cache directory may not be empty",
+            exceptioncontract.Context{
+                "parameterName": KernelCacheDirectory,
+            },
+            nil,
+        )
     }
 
     return nil
@@ -350,7 +388,10 @@ func parseKernelLogLevel(logLevel string) (loggingcontract.Level, error) {
     if "" == logLevel {
         return loggingcontract.LevelUnknown, exception.NewError(
             "log level may not be empty",
-            nil,
+            exceptioncontract.Context{
+                "environmentKey": LogLevelKey,
+                "parameterName":  KernelLogLevel,
+            },
             nil,
         )
     }
@@ -371,7 +412,10 @@ func parseKernelLogLevel(logLevel string) (loggingcontract.Level, error) {
     return loggingcontract.LevelUnknown, exception.NewError(
         "log level is not supported",
         exceptioncontract.Context{
-            "logLevel": logLevel,
+            "logLevel":        logLevel,
+            "environmentKey":  LogLevelKey,
+            "parameterName":   KernelLogLevel,
+            "supportedValues": []string{string(loggingcontract.LevelDebug), string(loggingcontract.LevelInfo), string(loggingcontract.LevelWarning), string(loggingcontract.LevelError), string(loggingcontract.LevelEmergency)},
         },
         nil,
     )

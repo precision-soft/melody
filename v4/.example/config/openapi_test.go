@@ -1,13 +1,19 @@
 package config
 
 import (
+    "context"
     "reflect"
+    "regexp"
+    "strings"
     "testing"
+    "time"
 
-    handlercategory "github.com/precision-soft/melody/v4/.example/handler/category"
-    handlercurrency "github.com/precision-soft/melody/v4/.example/handler/currency"
+    melodyawss3 "github.com/precision-soft/melody/integrations/aws/s3/v4"
+    handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
     handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/route"
+    melodycontainer "github.com/precision-soft/melody/v4/container"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyopenapi "github.com/precision-soft/melody/v4/openapi"
 )
 
@@ -19,55 +25,175 @@ func TestOpenApiDocument_CarriesTheApplicationVersion(t *testing.T) {
     }
 }
 
-func TestOpenApiRegistry_DescribesTheExampleRoutesWithTheirTypes(t *testing.T) {
-    module := &Module{applicationVersion: "9.9.9"}
-    module.buildOpenApi()
+/* openApiDocumentOverTheRegisteredRoutes generates the document the way /openapi.json does, over every route the application registers */
+func openApiDocumentOverTheRegisteredRoutes(t *testing.T) (*melodyopenapi.Document, *melodyhttp.Router, *Module) {
+    t.Helper()
 
-    expected := map[string]melodyopenapi.Descriptor{
-        route.ProductsApiCreateName: {
-            Summary:     "Create a product",
-            Tags:        []string{OpenApiTagProducts},
-            RequestType: melodyopenapi.TypeOf[handlerproduct.CreateRequest](),
-            Responses:   []melodyopenapi.ResponseDescription{{Status: 201, Type: melodyopenapi.TypeOf[handlerproduct.ProductResponse]()}},
-        },
-        route.CategoriesApiCreateName: {
-            Summary:     "Create a category",
-            Tags:        []string{OpenApiTagCategories},
-            RequestType: melodyopenapi.TypeOf[handlercategory.CreateRequest](),
-            Responses:   []melodyopenapi.ResponseDescription{{Status: 201, Type: melodyopenapi.TypeOf[handlercategory.CategoryResponse]()}},
-        },
-        route.CategoriesApiUpdateName: {
-            Summary:     "Rename a category",
-            Tags:        []string{OpenApiTagCategories},
-            RequestType: melodyopenapi.TypeOf[handlercategory.UpdateRequest](),
-            Responses:   []melodyopenapi.ResponseDescription{{Status: 200, Type: melodyopenapi.TypeOf[handlercategory.CategoryResponse]()}},
-        },
-        route.CategoriesApiDeleteName: {
-            Summary:     "Delete a category",
-            Description: "Refused with 409 while a product sits in the category.",
-            Tags:        []string{OpenApiTagCategories},
-        },
-        route.CurrenciesApiCreateName: {
-            Summary:     "Create a currency",
-            Tags:        []string{OpenApiTagCurrencies},
-            RequestType: melodyopenapi.TypeOf[handlercurrency.CreateRequest](),
-            Responses:   []melodyopenapi.ResponseDescription{{Status: 201, Type: melodyopenapi.TypeOf[handlercurrency.CurrencyResponse]()}},
-        },
-        route.ReportsApiExportName: {
-            Summary:     "Export the reading archive",
-            Description: "The readings of the history door, newest first under the same limit, as a text/csv attachment named catalog-readings-<date>.csv.",
-            Tags:        []string{OpenApiTagReports},
-        },
+    moduleInstance := moduleWithEnvironment(t, map[string]string{})
+    moduleInstance.trustedProxyResolver = newTrustedProxyResolver("", time.Now)
+    moduleInstance.catalogueWired = true
+    moduleInstance.eventStreamSlots = handlerevent.NewStreamSlots(1)
+
+    client, clientErr := melodyawss3.NewClient("127.0.0.1:9", melodyawss3.Config{AccessKey: "test", SecretKey: "test", Region: "us-east-1", Insecure: true})
+    if nil != clientErr {
+        t.Fatalf("client: %v", clientErr)
+    }
+    moduleInstance.storageClient = client
+    moduleInstance.storageBucket = "melody-test"
+
+    router := melodyhttp.NewRouter()
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    moduleInstance.RegisterHttpRoutes(&routeKernel{router: router, container: containerInstance})
+
+    moduleInstance.buildOpenApi()
+
+    if verifyErr := melodyopenapi.VerifyDescriptors(router.RouteDefinitions(), moduleInstance.openApiRegistry); nil != verifyErr {
+        t.Fatalf("expected the descriptors to pass the boot's check, got %v", verifyErr)
     }
 
-    for routeName, expectedDescriptor := range expected {
-        descriptor, exists := module.openApiRegistry.Get(routeName)
-        if false == exists {
-            t.Fatalf("expected %s to be described", routeName)
+    return melodyopenapi.Generate(moduleInstance.openApiDocumentInfo(), router.RouteDefinitions(), moduleInstance.openApiRegistry), router, moduleInstance
+}
+
+func operationsOf(pathItem melodyopenapi.PathItem) map[string]*melodyopenapi.Operation {
+    operations := map[string]*melodyopenapi.Operation{}
+    for method, operation := range map[string]*melodyopenapi.Operation{"get": pathItem.Get, "post": pathItem.Post, "put": pathItem.Put, "delete": pathItem.Delete} {
+        if nil != operation {
+            operations[method] = operation
+        }
+    }
+
+    return operations
+}
+
+func componentOf(t *testing.T, document *melodyopenapi.Document, schema *melodyopenapi.Schema) *melodyopenapi.Schema {
+    t.Helper()
+
+    if nil == schema || false == strings.HasPrefix(schema.Reference, "#/components/schemas/") {
+        t.Fatalf("expected a component reference, got %+v", schema)
+    }
+
+    component := document.Components.Schemas[strings.TrimPrefix(schema.Reference, "#/components/schemas/")]
+    if nil == component {
+        t.Fatalf("expected the component %s", schema.Reference)
+    }
+
+    return component
+}
+
+func TestOpenApiDocument_DescribesEveryRegisteredDoor(t *testing.T) {
+    _, router, moduleInstance := openApiDocumentOverTheRegisteredRoutes(t)
+
+    for _, definition := range router.RouteDefinitions() {
+        if _, described := moduleInstance.openApiRegistry.Get(definition.Name()); false == described {
+            t.Errorf("expected %s (%s) to be described", definition.Name(), definition.Pattern())
+        }
+    }
+}
+
+func TestOpenApiDocument_DescribesEveryJsonAnswerInTheEnvelopeTheDoorsWrite(t *testing.T) {
+    document, _, _ := openApiDocumentOverTheRegisteredRoutes(t)
+
+    bareDoorOperationIds := map[string]bool{
+        route.AccessTokenIssueName:        true,
+        route.AccessTokenRevokeDeviceName: true,
+        route.AccessTokenRevokeUserName:   true,
+        route.PlatformCheckName:           true,
+    }
+
+    for path, pathItem := range document.Paths {
+        for _, operation := range operationsOf(pathItem) {
+            if true == bareDoorOperationIds[operation.OperationId] {
+                continue
+            }
+
+            for status, response := range operation.Responses {
+                if "default" == status {
+                    continue
+                }
+
+                component := componentOf(t, document, response.Content["application/json"].Schema)
+                for _, property := range []string{"success", "payload", "errors"} {
+                    if nil == component.Properties[property] {
+                        t.Errorf("expected %s %s %s described in the envelope, missing %s, got %v", path, operation.OperationId, status, property, component.Properties)
+                    }
+                }
+            }
+        }
+    }
+
+    created := document.Paths["/categories/api/create"].Post.Responses["201"]
+    payload := componentOf(t, document, created.Content["application/json"].Schema).Properties["payload"]
+    if nil == componentOf(t, document, payload).Properties["name"] {
+        t.Fatalf("expected the created category inside the envelope's payload, got %+v", payload)
+    }
+}
+
+func TestOpenApiDocument_DescribesTheRefusalsOfEveryApiDoor(t *testing.T) {
+    document, _, _ := openApiDocumentOverTheRegisteredRoutes(t)
+
+    for path, pathItem := range document.Paths {
+        if false == strings.Contains(path, "/api/") {
+            continue
         }
 
-        if false == reflect.DeepEqual(expectedDescriptor, descriptor) {
-            t.Fatalf("unexpected descriptor of %s:\n got %+v\nwant %+v", routeName, descriptor, expectedDescriptor)
+        for _, operation := range operationsOf(pathItem) {
+            if _, held := operation.Responses["401"]; false == held {
+                t.Errorf("expected %s %s to describe its 401", path, operation.OperationId)
+            }
+
+            if _, held := operation.Responses["403"]; false == held {
+                t.Errorf("expected %s %s to describe its 403", path, operation.OperationId)
+            }
+        }
+    }
+
+    deletion := document.Paths["/categories/api/delete/{id}"].Delete
+    if _, held := deletion.Responses["409"]; false == held {
+        t.Fatalf("expected the category delete to describe its 409, got %v", deletion.Responses)
+    }
+}
+
+func TestOpenApiDocument_DescribesTheSecuritySchemesAndTheCsrfTokenOnEveryWrite(t *testing.T) {
+    document, _, _ := openApiDocumentOverTheRegisteredRoutes(t)
+
+    schemes := document.Components.SecuritySchemes
+    for _, schemeName := range []string{OpenApiSecuritySession, OpenApiSecurityCsrf, OpenApiSecurityJwt, OpenApiSecurityDevice, OpenApiSecurityInternal} {
+        if nil == schemes[schemeName] {
+            t.Fatalf("expected the security scheme %s, got %v", schemeName, schemes)
+        }
+    }
+
+    if "X-CSRF-Token" != schemes[OpenApiSecurityCsrf].Name || "header" != schemes[OpenApiSecurityCsrf].In {
+        t.Fatalf("unexpected csrf scheme %+v", schemes[OpenApiSecurityCsrf])
+    }
+
+    for path, pathItem := range document.Paths {
+        for method, operation := range operationsOf(pathItem) {
+            if "get" == method || strings.HasPrefix(path, route.InternalPrefix) {
+                continue
+            }
+
+            if 1 != len(operation.Security) || nil == operation.Security[0][OpenApiSecurityCsrf] || nil == operation.Security[0][OpenApiSecuritySession] {
+                t.Errorf("expected the write %s %s to require the session and the csrf token, got %v", method, path, operation.Security)
+            }
+        }
+    }
+}
+
+func TestOpenApiDocument_NamesEveryRequestTypeUniquely(t *testing.T) {
+    document, _, _ := openApiDocumentOverTheRegisteredRoutes(t)
+
+    numberedName := regexp.MustCompile(`[A-Za-z]\d+$`)
+    for componentName := range document.Components.Schemas {
+        if true == numberedName.MatchString(componentName) {
+            t.Errorf("expected no component renumbered by registration order, got %s", componentName)
+        }
+    }
+
+    for _, componentName := range []string{"CreateProductRequest", "UpdateProductRequest", "CreateCategoryRequest", "UpdateCategoryRequest", "CreateCurrencyRequest", "UpdateCurrencyRequest", "CreateUserRequest", "UpdateUserRequest"} {
+        if nil == document.Components.Schemas[componentName] {
+            t.Errorf("expected the component %s", componentName)
         }
     }
 }
@@ -89,5 +215,16 @@ func TestOpenApiRegistry_DescribesThePictureUploadAsAMultipartBodyWithItsPicture
     picture := multipart.Schema.Properties[handlerproduct.PictureFormField]
     if nil == picture || "binary" != picture.Format || false == reflect.DeepEqual([]string{handlerproduct.PictureFormField}, multipart.Schema.Required) {
         t.Fatalf("expected the required binary part %s, got %+v", handlerproduct.PictureFormField, multipart.Schema)
+    }
+}
+
+func TestOpenApiRegistry_LeavesTheDoorsOfAnUnwiredCatalogueUndescribed(t *testing.T) {
+    module := &Module{applicationVersion: "9.9.9"}
+    module.buildOpenApi()
+
+    for _, routeName := range []string{route.TwoFactorEnrollName, route.TwoFactorPageName, route.OutboxRelayName} {
+        if _, described := module.openApiRegistry.Get(routeName); true == described {
+            t.Fatalf("expected %s undescribed while the catalogue is not wired", routeName)
+        }
     }
 }

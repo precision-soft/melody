@@ -45,8 +45,6 @@ func ApiDeleteHandler() melodyhttpcontract.Handler {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{
-            "deleted": true,
-        }), nil
+        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, presenter.DeletionPayload{Deleted: true}), nil
     }
 }

@@ -141,8 +141,8 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
             return database, nil
         }
 
-        /* the caller's cancellation is no outage and is not retried; it is read off the context, since the ping budget's own DeadlineExceeded may be the database */
-        if nil != ctx.Err() || true == exception.ChainIs(openErr, context.Canceled) {
+        /* the ping budget's own DeadlineExceeded may be the database, so a cancellation is read off the context alone */
+        if nil != ctx.Err() {
             cancelledErr := exception.FromError(openErr)
             logger.Warning(
                 "database open cancelled by the caller's context",
@@ -156,7 +156,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
         }
 
         if false == instance.isTransientError(openErr) {
-            /* the terminal record is the log of this failure: it is written in full and the returned error carries the mark, so the exit handler and the http exception path do not write the same outage a second time */
+            /* the error carries the logged mark, so the exit handler does not write the outage again */
             terminalErr := exception.FromError(openErr)
             logger.Error(
                 "database connection failed with non-transient error",
@@ -201,7 +201,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
             ),
         )
 
-        /* the sleep watches the caller's context alongside the clock: a shutdown signal arriving mid-retry would otherwise sleep through the whole remaining budget, and the second signal exits with no teardown at all */
+        /* a shutdown signal mid-retry must not sleep through the remaining budget */
         delayTimer := time.NewTimer(delay)
         select {
         case <-ctx.Done():
@@ -210,10 +210,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
             /* marked here, since an unmarked cancellation travelling up is filed at error by whichever writer meets it */
             cancelledErr := exception.NewError(
                 "database connection retry cancelled by the caller's context",
-                exception.LogContext(
-                    exception.FromError(openErr),
-                    exception.LogContextOptions{Extra: map[string]any{"attempt": attempt}},
-                ),
+                lastOpenFailureContext(openErr, attempt),
                 cancellationOf(ctx),
             )
 
@@ -530,6 +527,33 @@ func tlsServerNameOf(host string) string {
     }
 
     return name
+}
+
+/* lastOpenFailureContext lifts the failed open's context under its own names, its message and cause chain prefixed with lastOpen, so a record of the cancellation that followed carries the cancellation as its cause */
+func lastOpenFailureContext(openErr error, attempt int) map[string]any {
+    lifted := exception.LogContext(exception.FromError(openErr), exception.LogContextOptions{})
+
+    failureContext := make(map[string]any, len(lifted)+1)
+    for key, value := range lifted {
+        if renamed, isRenamed := lastOpenFailureKeys[key]; true == isRenamed {
+            failureContext[renamed] = value
+
+            continue
+        }
+
+        failureContext[key] = value
+    }
+
+    failureContext["attempt"] = attempt
+
+    return failureContext
+}
+
+var lastOpenFailureKeys = map[string]string{
+    "error":             "lastOpenError",
+    "cause":             "lastOpenCause",
+    "causeChain":        "lastOpenCauseChain",
+    "causeContextChain": "lastOpenCauseContextChain",
 }
 
 /* cancellationOf answers the context's cause with its error under it, so errors.Is matches both the cause set through WithCancelCause and the cancellation class the classification upstream reads */

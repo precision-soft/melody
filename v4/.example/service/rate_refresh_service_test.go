@@ -3,7 +3,6 @@ package service
 import (
     "context"
     "errors"
-    "fmt"
     "net/http"
     "net/http/httptest"
     "strings"
@@ -838,7 +837,6 @@ func (instance *microsecondCurrencyRepository) UpdateQuote(runtimeInstance melod
     return instance.CurrencyRepository.UpdateQuote(runtimeInstance, id, entity.NewRateQuote(quote.Rate, quote.AsOf.Truncate(time.Microsecond), quote.ProviderAsOf.Truncate(time.Microsecond)))
 }
 
-/* time.Now() serialises nine decimals and the column holds six */
 func TestRateRefreshServiceRefresh_JudgesTheInstantAtTheResolutionTheColumnHolds(t *testing.T) {
     refresh, currencyService, runtimeInstance, _ := rateRefreshUnderTest(t, `{"base":"EUR","asOf":"2026-09-08T08:59:59.123456789Z","rates":{"EUR":1,"USD":1.0842,"RON":4.9761}}`)
     currencyService.currencyRepository = &microsecondCurrencyRepository{CurrencyRepository: currencyService.currencyRepository}
@@ -876,29 +874,17 @@ func TestRateRefreshServiceRefresh_RefusesEveryDocumentUnderAnEmptyCatalogueBase
     }
 }
 
-func TestRateRefreshServiceRefresh_StopsOnABackendFailureInsteadOfBlamingTheProvider(t *testing.T) {
+func TestRateRefreshServiceRefresh_AnswersEveryWrittenQuoteWhenItsListenersFail(t *testing.T) {
     refresh, currencyService, runtimeInstance, recordingRepository := rateRefreshUnderTest(t, `{"base":"EUR","asOf":"2026-09-08T09:00:00Z","rates":{"EUR":1,"USD":1.0842,"RON":4.9761}}`)
     currencyService.eventDispatcher = &refusingDispatcher{EventDispatcher: currencyService.eventDispatcher}
 
     outcome, err := refresh.Refresh(runtimeInstance)
-    if nil == err {
-        t.Fatal("a refused dispatch was swallowed")
+    if nil != err {
+        t.Fatalf("expected the written quotes answered past their listeners' failure, got %v", err)
     }
 
-    if true == strings.Contains(err.Error(), "the catalogue refused") || true == strings.Contains(err.Error(), "could not be written") || false == strings.Contains(err.Error(), "stopped after EUR: the quote was written, but the listeners that drop its cache entries were not told") {
-        t.Fatalf("the failure reads %q, wanted the written quote named as written and the backend named rather than the provider", err.Error())
-    }
-
-    if "written" != exception.LogContext(err, exception.LogContextOptions{})["outcome"] {
-        t.Fatalf("the failure does not carry the outcome the message names: %v", exception.LogContext(err, exception.LogContextOptions{}))
-    }
-
-    if false == strings.Contains(err.Error(), "connection refused") && false == strings.Contains(fmt.Sprint(exception.LogContext(err, exception.LogContextOptions{})), "connection refused") {
-        t.Fatalf("the failure does not carry its cause: %v", err)
-    }
-
-    if 0 != outcome.Refused || 1 != outcome.Updated || 1 != recordingRepository.updates.Load() {
-        t.Fatalf("the sweep reported %+v after %d writes, wanted one written, none refused, and the sweep stopped", outcome, recordingRepository.updates.Load())
+    if 0 != outcome.Refused || 3 != outcome.Updated || 3 != recordingRepository.updates.Load() {
+        t.Fatalf("the sweep reported %+v after %d writes, wanted every quote written and counted", outcome, recordingRepository.updates.Load())
     }
 }
 

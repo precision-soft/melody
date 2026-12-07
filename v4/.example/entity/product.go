@@ -2,6 +2,8 @@ package entity
 
 import "time"
 
+const ProductFirstVersion int64 = 1
+
 func NewProduct(
     id string,
     name string,
@@ -21,6 +23,7 @@ func NewProduct(
         Price:       price,
         CurrencyId:  currencyId,
         Stock:       stock,
+        Version:     ProductFirstVersion,
         CreatedAt:   createdAt,
         UpdatedAt:   updatedAt,
     }
@@ -35,6 +38,9 @@ type Product struct {
     CurrencyId  string
     Stock       int64
     PictureKey  string
-    CreatedAt   time.Time
+
+    /* Version counts the saves of the details; a picture replacement leaves it */
+    Version   int64
+    CreatedAt time.Time
     UpdatedAt   time.Time
 }

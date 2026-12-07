@@ -29,6 +29,7 @@ func DefaultSecretNamePatterns() []string {
         "*CREDENTIAL*",
         "*CREDENTIALS*",
         "*_KEY",
+        "*_KEY_*",
         "*APIKEY*",
         "*PRIVATE_KEY*",
         "*PRIVATEKEY*",

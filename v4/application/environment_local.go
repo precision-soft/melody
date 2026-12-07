@@ -20,7 +20,7 @@ func newEnvironmentSource(
 
     fileSystem := os.DirFS(projectDirectory)
 
-    return config.NewEnvironmentSource(config.EnvironmentSourceConfig{FileSystem: fileSystem, BaseDirectory: ".", MaxLineBytes: maxLineBytes})
+    return config.NewEnvironmentSource(fileSystem, config.EnvironmentSourceConfig{BaseDirectory: ".", MaxLineBytes: maxLineBytes})
 }
 
 /* missingEnvironmentFileHint returns a remedy when the project directory holds no environment file the source would load, and the empty string otherwise. Boot appends it to a configuration-resolution failure, so "undefined environment key" names the real cause; a missing file is never a failure in itself. */

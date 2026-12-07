@@ -10,7 +10,7 @@ Melody is a Go framework focused on building **HTTP applications and CLI command
 
 > **Using Melody for the first time?** **v3 is the stable, actively maintained version.** Start with the
 > module under [`./v3/`](./v3/) and the runnable showcase in [`./v3/.example/`](./v3/.example/). See
-> [Versions & project status](#versions--project-status) for why three versions exist.
+> [Versions & project status](#versions--project-status) for why four version lines exist.
 
 ## Getting started
 
@@ -109,11 +109,11 @@ Melody ships as three parallel Go module lines, with a fourth in development:
 
 Every end-of-support date in the table is that one rule applied to the release dates beside it, so a reader can check it rather than take it: v1 was replaced by v2 on 2026-02-17 and is supported through 2027-08-17, v2 was replaced by v3 on 2026-03-08 and is supported through 2027-09-08. v3 carries no end date because it is the current line — its clock starts the day v4 ships, and Q1 2027 for v4 is a plan rather than a commitment. "Supported until" covers security fixes and patch-level defect fixes; a feature-frozen line receives no new capability whatever remains of its window. An application that wants the v4 vocabulary early adopts the replacements v3 already carries — every deprecated symbol names its successor — and then crosses the cut with no change to its own code.
 
-Three versions exist for historical reasons: earlier major versions introduced changes that were not backwards compatible, and each was maintained in parallel. **v3.14.0 is the last feature release of v3; the next features ship in v4 (planned Q1 2027).** Until then v3 keeps receiving security fixes and patch-level defect fixes, and the day v4 ships it enters the 18-month window v1 and v2 are in now. v1 and v2 are feature-frozen and receive patch-level defect and security fixes through the dates in the table above (see [`SECURITY.md`](./SECURITY.md) and [`CONTRIBUTING.md`](./CONTRIBUTING.md)). An application moving off a frozen major starts at the "Migrating to v3" section of its upgrade guide: [`.documentation/UPGRADE.md`](./.documentation/UPGRADE.md) for v1, [`v2/.documentation/UPGRADE.md`](./v2/.documentation/UPGRADE.md) for v2.
+Four version lines exist for historical reasons: earlier major versions introduced changes that were not backwards compatible, and each was maintained in parallel. **v3.14.0 is the last feature release of v3; the next features ship in v4 (planned Q1 2027).** Until then v3 keeps receiving security fixes and patch-level defect fixes, and the day v4 ships it enters the 18-month window v1 and v2 are in now. v1 and v2 are feature-frozen and receive patch-level defect and security fixes through the dates in the table above (see [`SECURITY.md`](./SECURITY.md) and [`CONTRIBUTING.md`](./CONTRIBUTING.md)). An application moving off a frozen major starts at the "Migrating to v3" section of its upgrade guide: [`.documentation/UPGRADE.md`](./.documentation/UPGRADE.md) for v1, [`v2/.documentation/UPGRADE.md`](./v2/.documentation/UPGRADE.md) for v2.
 
-Within v3, evolution follows the standard Go approach: APIs that need to change are first marked with a `/* Deprecated: ... */` doc comment and kept working, and a future **v4** (planned Q1 2027) will be cut once enough breaking changes have accumulated.
+Within v3, evolution follows the standard Go approach: APIs that need to change are first marked with a `/* Deprecated: ... */` doc comment and kept working, and the breaking changes they lead to land in **v4**, in development under [`./v4/`](./v4/) and planned for Q1 2027.
 
-The three versions are intentionally **self-contained duplicates** rather than shared code, so that every module and integration binds to exactly one framework version. **This duplication is by design and is not to be consolidated.**
+The version lines are intentionally **self-contained duplicates** rather than shared code, so that every module and integration binds to exactly one framework version. **This duplication is by design and is not to be consolidated.**
 
 ## Extensibility
 

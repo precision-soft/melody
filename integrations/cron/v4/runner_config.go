@@ -39,6 +39,9 @@ type RunnerConfig struct {
 
     /* EntryUserIgnored admits an entry naming EntryConfig.User, run in-process as the process user while the generated manifests run it as the configured one; left false, such an entry is refused at construction like the other manifest-only fields. */
     EntryUserIgnored bool
+
+    /* ArgumentsUnredacted writes an entry's arguments whole into the runner's journal line and documents; left false, the value of an argument whose flag name matches a default secret name pattern, --password=... or --api-token ... for instance, is written as <redacted>. The command still receives them whole. */
+    ArgumentsUnredacted bool
 }
 
 var runnerOutputCaptureLimitRule = bound.Rule[int]{

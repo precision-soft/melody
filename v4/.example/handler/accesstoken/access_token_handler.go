@@ -12,7 +12,6 @@ import (
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
     "github.com/precision-soft/melody/v4/bound"
-    melodyclock "github.com/precision-soft/melody/v4/clock"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
@@ -27,16 +26,16 @@ type IssueRequest struct {
     DeviceIdentifier string `json:"deviceIdentifier"`
 }
 
-type issuedToken struct {
+type IssuedToken struct {
     Token            string    `json:"token"`
     DeviceIdentifier string    `json:"deviceIdentifier"`
     IssuedAt         time.Time `json:"issuedAt"`
 }
 
-type revocation struct {
-    UserIdentifier   string    `json:"userIdentifier"`
-    DeviceIdentifier string    `json:"deviceIdentifier,omitempty"`
-    RevokedBefore    time.Time `json:"revokedBefore"`
+type Revocation struct {
+    UserIdentifier   string                                      `json:"userIdentifier"`
+    DeviceIdentifier string                                      `json:"deviceIdentifier,omitempty"`
+    Generation       melodysecuritycontract.RevocationGeneration `json:"generation"`
 }
 
 type RevokeDeviceRequest struct {
@@ -106,7 +105,7 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusInternalServerError, "the minted token did not resolve"), nil
         }
 
-        return melodyhttp.JsonResponse(nethttp.StatusCreated, issuedToken{
+        return melodyhttp.JsonResponse(nethttp.StatusCreated, IssuedToken{
             Token:            tokenString,
             DeviceIdentifier: stored.DeviceIdentifier,
             IssuedAt:         stored.IssuedAt,
@@ -127,7 +126,7 @@ func RevokeDevice(runtimeInstance melodycontainercontract.Runtime, request melod
 
     userIdentifier := token.UserIdentifier()
 
-    return publishBoundary(runtimeInstance, userIdentifier, body.DeviceIdentifier)
+    return revokeAll(runtimeInstance, userIdentifier, body.DeviceIdentifier)
 }
 
 func RevokeUser(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, body RevokeUserRequest) (melodyhttpcontract.Response, error) {
@@ -139,37 +138,29 @@ func RevokeUser(runtimeInstance melodycontainercontract.Runtime, request melodyh
         return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "userIdentifier names no account"), nil
     }
 
-    return publishBoundary(runtimeInstance, body.UserIdentifier, "")
+    return revokeAll(runtimeInstance, body.UserIdentifier, "")
 }
 
-func publishBoundary(
+func revokeAll(
     runtimeInstance melodycontainercontract.Runtime,
     userIdentifier string,
     deviceIdentifier string,
 ) (melodyhttpcontract.Response, error) {
-    /* detached from the request's cancellation, so a client that hangs up cannot leave the revocation undone */
+    /* detached from the request's cancellation, so a client that hangs up cannot leave the Revocation undone */
     store, bindErr := examplesecurity.TokenStoreFromRuntime(examplesecurity.DetachedRuntime(runtimeInstance))
     if nil != bindErr {
         return nil, bindErr
     }
 
-    instant := melodyclock.ClockMustFromRuntime(runtimeInstance).Now()
-
-    options := melodysecuritycontract.RevocationOptions{DeviceIdentifier: deviceIdentifier}
-
-    if revokeErr := store.RevokeBefore(userIdentifier, instant, options); nil != revokeErr {
+    generation, revokeErr := store.RevokeAll(userIdentifier, melodysecuritycontract.RevocationOptions{DeviceIdentifier: deviceIdentifier})
+    if nil != revokeErr {
         return nil, revokeErr
     }
 
-    published, epochErr := store.RevocationEpoch(userIdentifier, options)
-    if nil != epochErr {
-        return nil, epochErr
-    }
-
-    return melodyhttp.JsonResponse(nethttp.StatusOK, revocation{
+    return melodyhttp.JsonResponse(nethttp.StatusOK, Revocation{
         UserIdentifier:   userIdentifier,
         DeviceIdentifier: deviceIdentifier,
-        RevokedBefore:    published,
+        Generation:       generation,
     })
 }
 

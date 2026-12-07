@@ -1,21 +1,13 @@
 package cron
 
 import (
-    "bytes"
-    "errors"
     "fmt"
-    "io"
     "os"
-    "os/user"
     "path/filepath"
-    "slices"
     "sort"
-    "strconv"
     "strings"
     "time"
 
-    "github.com/precision-soft/melody/v4/atomicfile"
-    melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -155,7 +147,7 @@ func (instance *GenerateCommand) ownFlags() []clicontract.Flag {
         },
         &clicontract.StringFlag{
             Name:  HeartbeatPathFlagName,
-            Usage: "if set, a 'touch <path>' entry runs every minute as the default user; overrides the melody.cron.heartbeat_path parameter and the melody.cron.heartbeat.enabled opt-in (which auto-derives <logs-directory>/heartbeat.crontab when neither is set)",
+            Usage: "if set, a 'touch <path>' entry runs every minute as the default user; overrides the melody.cron.heartbeat.path parameter and the melody.cron.heartbeat.enabled opt-in (which auto-derives <logs-directory>/heartbeat.crontab when neither is set)",
         },
         &clicontract.StringSliceFlag{
             Name:  HeartbeatCommandFlagName,
@@ -268,7 +260,7 @@ func (instance *GenerateCommand) runWithConfiguration(
     emptyMessage := ""
     warnings := ([]reportWarning)(nil)
 
-    /* the report is a defer so that no failure path leaves the run without a document: the cli silences the command's own error line under --format=json, so an early return would hand a consumer an empty stream */
+    /* the cli silences the error line under --format=json, so every path must leave a document */
     defer func() {
         runErr = instance.reportWrites(commandContext, option, startedAt, writes, pruned, emptyMessage, warnings, runErr)
     }()
@@ -354,12 +346,12 @@ func (instance *GenerateCommand) resolveRunOptions(
         )
     }
 
-    absoluteOutputPath, outputPathAbsErr := filepath.Abs(outputPath)
-    if nil != outputPathAbsErr {
+    absoluteOutputPath, outputPathAbsoluteErr := filepath.Abs(outputPath)
+    if nil != outputPathAbsoluteErr {
         return nil, exception.NewError(
             "cron: could not resolve absolute path for output",
             exceptioncontract.Context{"path": outputPath},
-            outputPathAbsErr,
+            outputPathAbsoluteErr,
         )
     }
     options.outputPath = absoluteOutputPath
@@ -370,12 +362,12 @@ func (instance *GenerateCommand) resolveRunOptions(
     }
 
     if "" != logsDirectory {
-        absoluteLogsDirectory, logsDirectoryAbsErr := filepath.Abs(logsDirectory)
-        if nil != logsDirectoryAbsErr {
+        absoluteLogsDirectory, logsDirectoryAbsoluteErr := filepath.Abs(logsDirectory)
+        if nil != logsDirectoryAbsoluteErr {
             return nil, exception.NewError(
                 "cron: could not resolve absolute path for logs directory",
                 exceptioncontract.Context{"path": logsDirectory},
-                logsDirectoryAbsErr,
+                logsDirectoryAbsoluteErr,
             )
         }
         logsDirectory = absoluteLogsDirectory
@@ -413,12 +405,12 @@ func (instance *GenerateCommand) resolveRunOptions(
         }
     }
     if "" != heartbeatPath {
-        absoluteHeartbeatPath, heartbeatPathAbsErr := filepath.Abs(heartbeatPath)
-        if nil != heartbeatPathAbsErr {
+        absoluteHeartbeatPath, heartbeatPathAbsoluteErr := filepath.Abs(heartbeatPath)
+        if nil != heartbeatPathAbsoluteErr {
             return nil, exception.NewError(
                 "cron: could not resolve absolute path for heartbeat path",
                 exceptioncontract.Context{"path": heartbeatPath},
-                heartbeatPathAbsErr,
+                heartbeatPathAbsoluteErr,
             )
         }
         heartbeatPath = absoluteHeartbeatPath
@@ -520,268 +512,6 @@ type destinationWrite struct {
     HeartbeatOnly bool   `json:"heartbeatOnly"`
 }
 
-/* writeDestinations answers what it wrote, what there was to say about an empty run and what stopped it, and leaves the report to the caller's defer: destinations are written one by one with no rollback, so the writes before a failure tell the consumer what a partial run left on disk. */
-func (instance *GenerateCommand) writeDestinations(
-    options *runOptions,
-    entries []Entry,
-) ([]destinationWrite, []string, string, error) {
-    /* the k8s namespace is a single global option, so resource-name collisions span every destination file; catch them across the whole set before any manifest is rendered or written */
-    if true == options.rendersK8s() {
-        if uniqueErr := ensureK8sNamesUnique(entries); nil != uniqueErr {
-            return nil, nil, "", uniqueErr
-        }
-    }
-
-    entriesByDestination, groupErr := groupEntriesByDestination(entries, options.outputPath)
-    if nil != groupErr {
-        return nil, nil, "", groupErr
-    }
-
-    /* an empty configuration still sweeps, since every destination an earlier configuration wrote is then stale; it stays a success */
-    if 0 == len(entriesByDestination) && false == options.heartbeatEnabled {
-        pruned, pruneErr := pruneStaleDestinations(options, nil)
-
-        return nil, pruned, "the cron Configuration is empty and no --heartbeat-path or --heartbeat-command was provided; nothing to write", pruneErr
-    }
-
-    if 0 == len(entriesByDestination) && true == options.heartbeatEnabled {
-        /* the k8s template renders no heartbeat, so an empty configuration leaves nothing to render, but the sweep still runs */
-        if true == options.rendersK8s() {
-            pruned, pruneErr := pruneStaleDestinations(options, nil)
-
-            return nil, pruned, "the cron Configuration is empty and the k8s template does not emit heartbeat CronJobs; nothing to write", pruneErr
-        }
-
-        entriesByDestination[options.outputPath] = nil
-    }
-
-    destinationPaths := make([]string, 0, len(entriesByDestination))
-    for destination := range entriesByDestination {
-        destinationPaths = append(destinationPaths, destination)
-    }
-    sort.Strings(destinationPaths)
-
-    /* the k8s template ignores heartbeat options, so the requested heartbeat destinations are dropped for it rather than resolved against the written destinations and refused */
-    heartbeatRequested := options.heartbeatRequested
-    if true == options.rendersK8s() {
-        heartbeatRequested = nil
-    }
-
-    heartbeatDestinations, heartbeatDestinationsErr := resolveHeartbeatDestinations(
-        heartbeatRequested,
-        options.outputPath,
-        destinationPaths,
-    )
-    if nil != heartbeatDestinationsErr {
-        return nil, nil, "", heartbeatDestinationsErr
-    }
-
-    writes := make([]destinationWrite, 0, len(destinationPaths))
-    for _, destination := range destinationPaths {
-        destinationEntries := entriesByDestination[destination]
-
-        renderOptions := RenderOptions{
-            Image:           options.image,
-            Namespace:       options.namespace,
-            RestartPolicy:   options.restartPolicy,
-            ApplicationName: options.applicationName,
-        }
-        if true == options.heartbeatEnabled && true == heartbeatDestinations[destination] {
-            renderOptions.HeartbeatUser = options.defaultUserName
-            renderOptions.HeartbeatPath = options.heartbeatPath
-            renderOptions.HeartbeatCommand = options.heartbeatCommand
-        }
-
-        content, renderErr := options.template.Render(destinationEntries, renderOptions)
-        if nil != renderErr {
-            return writes, nil, "", exception.NewError(
-                fmt.Sprintf("cron: could not render %s content for %s: %s", options.template.Name(), destination, renderErr.Error()),
-                exceptioncontract.Context{
-                    "template":    options.template.Name(),
-                    "destination": destination,
-                },
-                renderErr,
-            )
-        }
-
-        if mkdirErr := os.MkdirAll(filepath.Dir(destination), options.directoryMode); nil != mkdirErr {
-            return writes, nil, "", exception.NewError(
-                "cron: could not create the output directory",
-                exceptioncontract.Context{"directory": filepath.Dir(destination)},
-                mkdirErr,
-            )
-        }
-
-        if writeErr := atomicWriteFile(destination, []byte(content), 0o644); nil != writeErr {
-            return writes, nil, "", writeErr
-        }
-
-        writes = append(writes, destinationWrite{
-            Destination:   destination,
-            Entries:       len(destinationEntries),
-            HeartbeatOnly: 0 == len(destinationEntries) && true == options.heartbeatEnabled,
-        })
-    }
-
-    pruned, pruneErr := pruneStaleDestinations(options, writes)
-
-    return writes, pruned, "", pruneErr
-}
-
-/* pruneStaleDestinations empties the destinations this generator wrote earlier that this run does not produce, so a retired or moved entry does not keep running under crond. Because emptying is irreversible it is opt-in, reads only the output directory without recursing or following an absolute destination, and empties only a file whose leading lines carry, as an exact line, the ownership line of the template generating now for this application; a run with no application name cannot sweep. Emptying renders the template with no entries, so the file keeps its header and marker and stays recognisable to the next run. */
-func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]string, error) {
-    if false == options.prune {
-        return nil, nil
-    }
-
-    /* without a name no line separates this application's destinations from another's, so the sweep is refused before the directory is read */
-    if "" == options.applicationName {
-        return nil, exception.NewError(
-            "cron: --prune needs the name the application runs under to tell its own destinations from another application's, and the cli configuration carries none",
-            exceptioncontract.Context{"flag": PruneFlagName},
-            nil,
-        )
-    }
-
-    marker := options.template.OwnershipMarker(options.applicationName)
-    if "" == strings.TrimSpace(marker) {
-        return nil, nil
-    }
-
-    /* the sweep runs only on a line that names this application: a custom dialect that ignores the name answers a line another application may write as well, so for it the destination is written and the sweep is refused, naming the line */
-    if false == strings.HasSuffix(marker, " for "+options.applicationName) {
-        return nil, exception.NewError(
-            "cron: --prune sweeps only on an ownership line that names this application, and the template's line does not; give the dialect a line ending in \" for \" and the application's cli name, or generate without --prune",
-            exceptioncontract.Context{"flag": PruneFlagName, "ownershipMarker": marker, "application": options.applicationName},
-            nil,
-        )
-    }
-
-    written := make(map[string]bool, len(writes))
-    for _, write := range writes {
-        written[write.Destination] = true
-    }
-
-    outputDirectory := filepath.Dir(options.outputPath)
-
-    directoryEntries, readDirErr := os.ReadDir(outputDirectory)
-    if nil != readDirErr {
-        return nil, exception.NewError(
-            "cron: could not read the output directory to prune it",
-            exceptioncontract.Context{"directory": outputDirectory},
-            readDirErr,
-        )
-    }
-
-    emptyContent, renderErr := options.template.Render(nil, RenderOptions{ApplicationName: options.applicationName})
-    if nil != renderErr {
-        return nil, exception.NewError(
-            fmt.Sprintf("cron: could not render the empty %s content used to prune", options.template.Name()),
-            exceptioncontract.Context{"template": options.template.Name()},
-            renderErr,
-        )
-    }
-
-    pruned := make([]string, 0)
-
-    for _, directoryEntry := range directoryEntries {
-        /* only a regular file is a candidate: opening a fifo with no writer blocks forever, and a device, socket or symlink is not something this generator wrote */
-        if false == directoryEntry.Type().IsRegular() {
-            continue
-        }
-
-        candidate := filepath.Join(outputDirectory, directoryEntry.Name())
-        if true == written[candidate] {
-            continue
-        }
-
-        /* a temporary file a generator writes beside its destination carries the marker too; a young one may belong to a run still in flight, which would rename the emptied file over its live destination */
-        if true == isGeneratorTemporaryFile(directoryEntry.Name()) {
-            info, infoErr := directoryEntry.Info()
-            if nil != infoErr || time.Since(info.ModTime()) < pruneTemporaryFileGrace {
-                continue
-            }
-        }
-
-        owned, ownershipErr := fileCarriesOwnershipMarker(candidate, marker)
-        if nil != ownershipErr {
-            return pruned, ownershipErr
-        }
-
-        if false == owned {
-            continue
-        }
-
-        if writeErr := atomicWriteFile(candidate, []byte(emptyContent), 0o644); nil != writeErr {
-            return pruned, writeErr
-        }
-
-        pruned = append(pruned, candidate)
-    }
-
-    return pruned, nil
-}
-
-/* pruneTemporaryFileGrace is how old a generator's temporary file must be before a prune treats it as a leftover: a run writes and renames within seconds, so one younger than this may still be in flight */
-const pruneTemporaryFileGrace = 5 * time.Minute
-
-/* the temporary file atomicWriteFile leaves beside a destination is named by these, so --prune recognises its own leftovers */
-const (
-    generatorTemporaryPrefix = ".melody-cron-"
-    generatorTemporarySuffix = ".tmp"
-)
-
-/* isGeneratorTemporaryFile answers whether a name is one atomicWriteFile creates beside a destination */
-func isGeneratorTemporaryFile(name string) bool {
-    return true == strings.HasPrefix(name, generatorTemporaryPrefix) && true == strings.HasSuffix(name, generatorTemporarySuffix)
-}
-
-/* ownershipMarkerReadLimit bounds what is read to decide ownership: the marker rides in the header block every rendered destination opens with, and a file large enough to push it past this is not one this generator wrote. */
-const ownershipMarkerReadLimit = 8 * 1024
-
-/* ownershipMarkerLineLimit bounds where in that head the marker may stand: every builtin template renders it inside the leading comment block, so a file that merely quotes the marker further down is not emptied. */
-const ownershipMarkerLineLimit = 10
-
-/* fileCarriesOwnershipMarker recognises ownership by an exact marker line among the file's leading lines. Exactness keeps apart a marker that extends another, a custom dialect suffixing the builtin marker, one application's line and another's, and the bare prefix of a line that names no application. */
-func fileCarriesOwnershipMarker(path string, marker string) (bool, error) {
-    fileInstance, openErr := os.Open(path)
-    if nil != openErr {
-        return false, exception.NewError(
-            "cron: could not read a candidate destination while pruning",
-            exceptioncontract.Context{"destination": path},
-            openErr,
-        )
-    }
-    defer fileInstance.Close()
-
-    head := make([]byte, ownershipMarkerReadLimit)
-
-    read, readErr := io.ReadFull(fileInstance, head)
-    if nil != readErr && io.ErrUnexpectedEOF != readErr && io.EOF != readErr {
-        return false, exception.NewError(
-            "cron: could not read a candidate destination while pruning",
-            exceptioncontract.Context{"destination": path},
-            readErr,
-        )
-    }
-
-    remaining := head[:read]
-    for lineIndex := 0; lineIndex < ownershipMarkerLineLimit; lineIndex++ {
-        line, rest, _ := bytes.Cut(remaining, []byte("\n"))
-        if marker == string(bytes.TrimSpace(line)) {
-            return true, nil
-        }
-
-        if 0 == len(rest) {
-            break
-        }
-
-        remaining = rest
-    }
-
-    return false, nil
-}
-
 /* reportWrites is the generator's one report door, reached from the run's defer on every path: text lines, or the single machine-readable document under --format=json carrying the failure beside what was already written. The summary is the command's whole result, so --quiet does not silence it. The run's failure stays the returned verdict; a rendering failure becomes one only when the run succeeded, and in text mode the failure travels alone for the cli entry point to print. */
 func (instance *GenerateCommand) reportWrites(
     commandContext *clicontract.CommandContext,
@@ -879,28 +609,6 @@ func printPrunedDestinations(commandContext *clicontract.CommandContext, pruned 
     }
 }
 
-/* atomicWriteFile writes the content through atomicfile.Write: a temporary file beside the destination, renamed into place and removed on every failure before the rename. The mode applies to a new destination; an existing one keeps its permission bits, without setuid, setgid and sticky, so a crontab narrowed to 0600 is not widened. A process killed before the rename leaves the temporary file carrying the ownership marker, which a later --prune empties and reports. */
-func atomicWriteFile(destination string, content []byte, mode os.FileMode) error {
-    writeErr := atomicfile.Write(destination, content, atomicfile.WriteConfig{NewFileMode: mode, TemporaryPattern: generatorTemporaryPrefix + "*" + generatorTemporarySuffix})
-    if true == errors.Is(writeErr, atomicfile.ErrDirectorySync) {
-        return exception.NewError(
-            "cron: the destination was written and its directory could not be fsynced",
-            exceptioncontract.Context{"destination": destination},
-            writeErr,
-        )
-    }
-
-    if nil != writeErr {
-        return exception.NewError(
-            "cron: could not write the destination atomically",
-            exceptioncontract.Context{"destination": destination},
-            writeErr,
-        )
-    }
-
-    return nil
-}
-
 func resolveBinaryPath(explicit string) (string, error) {
     if "" == explicit {
         resolved, resolveErr := os.Executable()
@@ -925,383 +633,6 @@ func resolveBinaryPath(explicit string) (string, error) {
     }
 
     return absolute, nil
-}
-
-func groupEntriesByDestination(entries []Entry, defaultDestination string) (map[string][]Entry, error) {
-    grouped := make(map[string][]Entry)
-    defaultDir := filepath.Dir(defaultDestination)
-
-    for _, entry := range entries {
-        destination, resolveErr := resolveEntryDestination(entry.DestinationFile, defaultDestination, defaultDir)
-        if nil != resolveErr {
-            return nil, resolveErr
-        }
-
-        grouped[destination] = append(grouped[destination], entry)
-    }
-
-    return grouped, nil
-}
-
-func resolveEntryDestination(entryDestination string, defaultDestination string, defaultDir string) (string, error) {
-    if "" == entryDestination {
-        return defaultDestination, nil
-    }
-
-    if true == filepath.IsAbs(entryDestination) {
-        return filepath.Clean(entryDestination), nil
-    }
-
-    joined := filepath.Join(defaultDir, entryDestination)
-    cleanedDir := filepath.Clean(defaultDir)
-
-    if false == isWithinDirectory(joined, cleanedDir) {
-        return "", exception.NewError(
-            "cron: EntryConfig.DestinationFile escapes the default destination directory; use an absolute path if the destination must live elsewhere",
-            exceptioncontract.Context{
-                "destinationFile":  entryDestination,
-                "resolvedPath":     joined,
-                "defaultDirectory": cleanedDir,
-            },
-            ErrDestinationEscape,
-        )
-    }
-
-    return joined, nil
-}
-
-/* isWithinDirectory answers on the cleaned names deliberately: it refuses a DestinationFile that walks out of dir(--out) with "..", while a symbolic link inside the directory is the operator's layout and is allowed, as an absolute path is. */
-func isWithinDirectory(candidate string, parent string) bool {
-    if candidate == parent {
-        return true
-    }
-
-    parentWithSep := parent
-    if false == strings.HasSuffix(parentWithSep, string(filepath.Separator)) {
-        parentWithSep += string(filepath.Separator)
-    }
-
-    return strings.HasPrefix(candidate, parentWithSep)
-}
-
-func resolveHeartbeatDestinations(
-    requested []string,
-    outputPath string,
-    destinationPaths []string,
-) (map[string]bool, error) {
-    selected := make(map[string]bool, len(destinationPaths))
-
-    if 0 == len(requested) {
-        for _, destination := range destinationPaths {
-            selected[destination] = true
-        }
-
-        return selected, nil
-    }
-
-    destinationSet := make(map[string]bool, len(destinationPaths))
-    for _, destination := range destinationPaths {
-        destinationSet[destination] = true
-    }
-
-    defaultDir := filepath.Dir(outputPath)
-
-    for _, value := range requested {
-        if heartbeatDestinationDefault == value {
-            if false == destinationSet[outputPath] {
-                return nil, exception.NewError(
-                    "cron: --heartbeat-destination=default requested but the default destination has no entries and would not be written",
-                    exceptioncontract.Context{"defaultDestination": outputPath},
-                    ErrHeartbeatDestinationDefaultMissing,
-                )
-            }
-
-            selected[outputPath] = true
-            continue
-        }
-
-        candidate := value
-        if false == filepath.IsAbs(candidate) {
-            candidate = filepath.Join(defaultDir, candidate)
-        } else {
-            candidate = filepath.Clean(candidate)
-        }
-
-        if false == destinationSet[candidate] {
-            return nil, exception.NewError(
-                fmt.Sprintf("cron: --%s=%q resolves to %q, which is not among the destinations being written (%s)", HeartbeatDestinationFlagName, value, candidate, strings.Join(destinationPaths, ", ")),
-                exceptioncontract.Context{
-                    "requested":         value,
-                    "resolved":          candidate,
-                    "validDestinations": destinationPaths,
-                },
-                ErrHeartbeatDestinationUnmatched,
-            )
-        }
-
-        selected[candidate] = true
-    }
-
-    return selected, nil
-}
-
-func expandEntriesForCommand(
-    commandName string,
-    config *EntryConfig,
-    binary string,
-    defaultUserName string,
-    logsDirectory string,
-    requiresLogPath bool,
-    ownership *logDirectoryOwnership,
-    directoryMode os.FileMode,
-) ([]Entry, error) {
-    user := config.User
-    if "" == user {
-        user = defaultUserName
-    }
-
-    instances, instancesErr := resolveEntryInstances(commandName, config.Instances)
-    if nil != instancesErr {
-        return nil, instancesErr
-    }
-
-    /* a user column runs the entry as that user, so the log directories created for it are that user's */
-    logDirectoryOwner := ""
-    if nil != ownership && true == ownership.rendersUserColumn {
-        logDirectoryOwner = user
-    }
-
-    entries := make([]Entry, 0, instances)
-    for index := 1; index <= instances; index++ {
-        logPath, unownedDirectory, logPathErr := resolveEntryLogPath(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
-        if nil != logPathErr {
-            return nil, logPathErr
-        }
-
-        if "" != unownedDirectory && nil != ownership {
-            ownership.unowned = append(ownership.unowned, unownedLogDirectory{command: commandName, directory: unownedDirectory, user: logDirectoryOwner})
-        }
-
-        /* every entry carries its own schedule copy: Render is userland and Schedule.Defaults mutates in place, so a template calling it would otherwise rewrite the schedule of every sibling entry */
-        entry := Entry{
-            Name:            commandName,
-            User:            user,
-            Schedule:        copySchedule(config.Schedule),
-            Command:         config.Command,
-            LogPath:         logPath,
-            DestinationFile: config.DestinationFile,
-            InstanceIndex:   index,
-            InstanceCount:   instances,
-        }
-
-        if 0 == len(config.Command) {
-            arguments := []string{commandName}
-            if 1 < instances {
-                arguments = append(arguments,
-                    fmt.Sprintf("--%s=%d", melodycli.MaxInstancesFlagName, instances),
-                    fmt.Sprintf("--%s=%d", melodycli.InstanceIndexFlagName, index),
-                )
-            }
-
-            /* the entry's own arguments come after the instance flags, so the manifest line runs the command line the in-process runner hands the child */
-            arguments = append(arguments, config.Arguments...)
-
-            entry.Binary = binary
-            entry.Arguments = arguments
-        }
-
-        entries = append(entries, entry)
-    }
-
-    return entries, nil
-}
-
-func resolveEntryLogPath(
-    commandName string,
-    config *EntryConfig,
-    logsDirectory string,
-    instances int,
-    index int,
-    requiresLogPath bool,
-    logDirectoryOwner string,
-    directoryMode os.FileMode,
-) (logPath string, unownedDirectory string, err error) {
-    joined, joinErr := entryLogPath(commandName, config, logsDirectory, instances, index, requiresLogPath)
-    if nil != joinErr || "" == joined {
-        return "", "", joinErr
-    }
-
-    cleanedLogsDirectory := filepath.Clean(logsDirectory)
-
-    /* a LogFileName with a subdirectory stays within the logs directory but nothing else creates that subdirectory, and under system cron the shell aborts the command when the >> redirection cannot create its file */
-    handOff := &logDirectoryHandOff{commandName: commandName, owner: logDirectoryOwner}
-
-    if mkdirErr := makeDirectoriesBelow(cleanedLogsDirectory, filepath.Dir(joined), directoryMode, handOff.hand); nil != mkdirErr {
-        /* a refusal of the hand-off names the entry's user already */
-        var handOffErr *exception.Error
-        if true == errors.As(mkdirErr, &handOffErr) {
-            return "", "", mkdirErr
-        }
-
-        return "", "", exception.NewError(
-            "cron: could not create the log file directory",
-            exceptioncontract.Context{
-                "command":   commandName,
-                "directory": filepath.Dir(joined),
-            },
-            mkdirErr,
-        )
-    }
-
-    return joined, handOff.unownedDirectory, nil
-}
-
-/* entryLogPath answers the log file an entry instance writes, creating nothing; "" for an entry that writes none */
-func entryLogPath(
-    commandName string,
-    config *EntryConfig,
-    logsDirectory string,
-    instances int,
-    index int,
-    requiresLogPath bool,
-) (string, error) {
-    if true == config.LogDisabled {
-        return "", nil
-    }
-
-    /* the active template does not redirect output to a log file (k8s), so there is no log path to resolve and no logs-directory to demand */
-    if false == requiresLogPath {
-        return "", nil
-    }
-
-    if "" == logsDirectory {
-        return "", exception.NewError(
-            "cron: command wants log redirection but no logs directory is configured; set --logs-directory, set the MELODY_CRON_LOGS_DIRECTORY key, or set EntryConfig.LogDisabled=true",
-            exceptioncontract.Context{
-                "command":   commandName,
-                "flag":      LogsDirectoryFlagName,
-                "parameter": ParameterLogsDirectory,
-            },
-            ErrNoLogsDirectory,
-        )
-    }
-
-    logFileName := config.LogFileName
-    if "" == logFileName {
-        if true == config.LogFileNameRaw {
-            logFileName = rawLogFileName(commandName) + ".log"
-        } else {
-            logFileName = sanitizeLogFileName(commandName) + ".log"
-        }
-    }
-
-    if 1 < instances {
-        /* the extension is cut from the file's own name, so a dotted subdirectory is kept whole and the instances share it */
-        base, extension := splitLogFileExtension(filepath.Base(logFileName))
-        logFileName = filepath.Join(filepath.Dir(logFileName), fmt.Sprintf("%s-%d%s", base, index, extension))
-    }
-
-    joined := filepath.Join(logsDirectory, logFileName)
-    cleanedLogsDirectory := filepath.Clean(logsDirectory)
-
-    if false == isWithinDirectory(joined, cleanedLogsDirectory) {
-        return "", exception.NewError(
-            "cron: EntryConfig.LogFileName resolves to a path that escapes the logs directory; use a file name that stays within the logs directory",
-            exceptioncontract.Context{
-                "command":       commandName,
-                "logFileName":   config.LogFileName,
-                "resolvedPath":  joined,
-                "logsDirectory": cleanedLogsDirectory,
-            },
-            ErrDestinationEscape,
-        )
-    }
-
-    return joined, nil
-}
-
-/* logDirectoryOwnership is what a run knows of the owners of the log directories it creates: whether its template runs every entry as a user, and the directories it left root's for a user the host does not know */
-type logDirectoryOwnership struct {
-    rendersUserColumn bool
-    unowned           []unownedLogDirectory
-}
-
-type unownedLogDirectory struct {
-    command   string
-    directory string
-    user      string
-}
-
-func (instance unownedLogDirectory) warningMessage() string {
-    return fmt.Sprintf("cron: the log directory %s created for %q stays owned by root: its user %q is not known on this host, so under system cron the entry may not be able to create its log file there; create the directory for that user on the host that runs it", instance.directory, instance.command, instance.user)
-}
-
-/* doors so a pin drives the hand-off without running as root */
-var (
-    logDirectoryEffectiveUserId = os.Geteuid
-    logDirectoryLookupUser      = user.Lookup
-)
-
-/* a user the generating host does not know is the ordinary build-host case: the directories stay root's and the run warns */
-type logDirectoryHandOff struct {
-    commandName      string
-    owner            string
-    resolved         bool
-    hands            bool
-    userId           int
-    groupId          int
-    unownedDirectory string
-}
-
-func (instance *logDirectoryHandOff) hand(directory string, descriptor int) error {
-    if false == instance.resolved {
-        instance.resolved = true
-
-        if "" == instance.owner || 0 != logDirectoryEffectiveUserId() {
-            return nil
-        }
-
-        ownerAccount, lookupErr := logDirectoryLookupUser(instance.owner)
-        if nil != lookupErr {
-            instance.unownedDirectory = directory
-
-            return nil
-        }
-
-        userId, userIdErr := strconv.Atoi(ownerAccount.Uid)
-        groupId, groupIdErr := strconv.Atoi(ownerAccount.Gid)
-        if nil != userIdErr || nil != groupIdErr {
-            return exception.NewError(
-                "cron: the log directory created for the entry cannot be handed to its user, whose ids are not numeric",
-                exceptioncontract.Context{
-                    "command":   instance.commandName,
-                    "directory": directory,
-                    "user":      instance.owner,
-                },
-                errors.Join(userIdErr, groupIdErr),
-            )
-        }
-
-        instance.hands, instance.userId, instance.groupId = true, userId, groupId
-    }
-
-    if false == instance.hands {
-        return nil
-    }
-
-    if chownErr := logDirectoryChown(directory, descriptor, instance.userId, instance.groupId); nil != chownErr {
-        return exception.NewError(
-            "cron: could not hand the log directory created for the entry to its user",
-            exceptioncontract.Context{
-                "command":   instance.commandName,
-                "directory": directory,
-                "user":      instance.owner,
-            },
-            chownErr,
-        )
-    }
-
-    return nil
 }
 
 /* configurationFromRuntime resolves through the run's scope with the container as the fallback, so a scope-level substitution of the configuration is honoured. */
@@ -1401,7 +732,7 @@ func isHeartbeatAutoEnabled(configuration configcontract.Configuration) (bool, e
         return false, nil
     }
 
-    parameter := configuration.Get(ParameterHeartbeatAutoEnabled)
+    parameter := configuration.Get(ParameterHeartbeatEnabled)
     if nil == parameter {
         return false, nil
     }
@@ -1411,7 +742,7 @@ func isHeartbeatAutoEnabled(configuration configcontract.Configuration) (bool, e
         return false, exception.NewError(
             "cron: the heartbeat opt-in parameter does not hold a boolean",
             exceptioncontract.Context{
-                "parameter": ParameterHeartbeatAutoEnabled,
+                "parameter": ParameterHeartbeatEnabled,
             },
             parameterBoolErr,
         )
@@ -1445,280 +776,4 @@ func errorCauseOf(runErr error) *output.ErrorCause {
     }
 
     return output.NewErrorCause(causeChain[0], map[string]any{"chain": causeChain})
-}
-
-/* createTheLogsRoot creates the logs directory before anything is rendered, since under system cron a shell whose redirection cannot create its file aborts the command, once the entries are known: a generator running as root refuses, before creating anything, a root its entries' users could not use, since the root it would create is root's and nothing hands it over. Only a template that runs every entry as a user is judged, and GeneratorConfig.LogsDirectoryCheckDisabled skips the judgement. */
-func createTheLogsRoot(scheduledCommands []*ScheduledCommand, options *runOptions, requiresLogPath bool) error {
-    root := options.logsDirectory
-    if "" == root || false == requiresLogPath {
-        return nil
-    }
-
-    if false == options.logsDirectoryCheckOff && 0 == logDirectoryEffectiveUserId() && true == requiresLogPath && true == options.logDirectoryOwnership.rendersUserColumn {
-        if refusalErr := judgeTheLogsRoot(root, logsRootWriters(root, scheduledCommands, options, requiresLogPath), options.directoryMode&^logDirectoryUmask()); nil != refusalErr {
-            return refusalErr
-        }
-    }
-
-    /* creating it is idempotent, so a run that fails later leaves it behind */
-    if mkdirErr := os.MkdirAll(root, options.directoryMode); nil != mkdirErr {
-        return exception.NewError(
-            "cron: could not create the logs directory",
-            exceptioncontract.Context{"directory": root},
-            mkdirErr,
-        )
-    }
-
-    return nil
-}
-
-/* logsRootWriter is one user's use of the logs root: the files it writes directly in it, whether one of its entries logs in a subdirectory, which needs search on the root, and the commands behind both */
-type logsRootWriter struct {
-    user          string
-    directFiles   []string
-    throughRoot   bool
-    commands      []string
-}
-
-/* logsRootWriters answers, sorted by user, the users other than root an entry runs as and what they need of the root; the heartbeat, a file the default user touches, counts as a direct writer when it sits in the root; an entry the expansion will refuse is left to that refusal */
-func logsRootWriters(root string, scheduledCommands []*ScheduledCommand, options *runOptions, requiresLogPath bool) []logsRootWriter {
-    cleanedRoot := filepath.Clean(root)
-    byUser := map[string]*logsRootWriter{}
-
-    record := func(entryUser string, commandName string, path string) {
-        if "" == entryUser || "root" == entryUser || false == isWithinDirectory(path, cleanedRoot) {
-            return
-        }
-
-        writer, known := byUser[entryUser]
-        if false == known {
-            writer = &logsRootWriter{user: entryUser}
-            byUser[entryUser] = writer
-        }
-
-        if cleanedRoot == filepath.Dir(path) {
-            writer.directFiles = append(writer.directFiles, path)
-        } else {
-            writer.throughRoot = true
-        }
-
-        if false == slices.Contains(writer.commands, commandName) {
-            writer.commands = append(writer.commands, commandName)
-        }
-    }
-
-    for _, scheduled := range scheduledCommands {
-        config := scheduled.Config
-
-        entryUser := config.User
-        if "" == entryUser {
-            entryUser = options.defaultUserName
-        }
-
-        instances, instancesErr := resolveEntryInstances(scheduled.CommandName, config.Instances)
-        if nil != instancesErr {
-            continue
-        }
-
-        for index := 1; index <= instances; index++ {
-            logPath, logPathErr := entryLogPath(scheduled.CommandName, &config, root, instances, index, requiresLogPath)
-            if nil == logPathErr && "" != logPath {
-                record(entryUser, scheduled.CommandName, logPath)
-            }
-        }
-    }
-
-    if true == options.heartbeatEnabled && "" != options.heartbeatPath {
-        record(options.defaultUserName, "heartbeat", options.heartbeatPath)
-    }
-
-    writers := make([]logsRootWriter, 0, len(byUser))
-    for _, writer := range byUser {
-        sort.Strings(writer.commands)
-        writers = append(writers, *writer)
-    }
-    sort.Slice(writers, func(left int, right int) bool { return writers[left].user < writers[right].user })
-
-    return writers
-}
-
-/* the doors judgeTheLogsRoot reads the directory, a user's groups and an access control list through, so a pin drives it without running as root */
-var (
-    logDirectoryStat                 = os.Stat
-    logDirectoryGroupIds             = func(account *user.User) ([]string, error) { return account.GroupIds() }
-    logDirectoryHasAccessControlList = hasAccessControlList
-    logDirectoryUmask                = processUmask
-)
-
-/* processUmask reads the umask from /proc/self/status, since setting it to read it races every file the process creates meanwhile; where it cannot be read it answers none, judging the mode as configured. */
-func processUmask() os.FileMode {
-    status, readErr := os.ReadFile("/proc/self/status")
-    if nil != readErr {
-        return 0
-    }
-
-    for _, line := range strings.Split(string(status), "\n") {
-        value, found := strings.CutPrefix(line, "Umask:")
-        if false == found {
-            continue
-        }
-
-        umask, parseErr := strconv.ParseUint(strings.TrimSpace(value), 8, 32)
-        if nil != parseErr {
-            return 0
-        }
-
-        return os.FileMode(umask).Perm()
-    }
-
-    return 0
-}
-
-const (
-    accessWrite  = 0o2
-    accessSearch = 0o1
-)
-
-/* judgeTheLogsRoot refuses a root a user an entry runs as could not use: a missing one, which root would create as its own under createMode, for a user that writes a file directly in it or that logs in a subdirectory and could not enter it; an existing one that user cannot write and enter, or, for a user logging in a subdirectory, cannot enter. A user the host does not know, uid 0 under any name, a user whose groups cannot be read and a directory carrying an access control list are not judged, since its mode bits do not tell; a direct writer whose log file exists already is judged on that file. */
-func judgeTheLogsRoot(root string, writers []logsRootWriter, createMode os.FileMode) error {
-    known := make([]logsRootWriter, 0, len(writers))
-    accounts := map[string]*user.User{}
-    for _, writer := range writers {
-        account, lookupErr := logDirectoryLookupUser(writer.user)
-        if nil != lookupErr || "0" == account.Uid {
-            continue
-        }
-
-        accounts[writer.user] = account
-        known = append(known, writer)
-    }
-
-    if 0 == len(known) {
-        return nil
-    }
-
-    information, statErr := logDirectoryStat(root)
-    if nil != statErr {
-        if false == errors.Is(statErr, os.ErrNotExist) {
-            return exception.NewError("cron: could not read the logs directory "+root, exceptioncontract.Context{"directory": root}, statErr)
-        }
-
-        missingUsers, missingCommands := make([]string, 0), make([]string, 0)
-        unenterableUsers, unenterableCommands := make([]string, 0), make([]string, 0)
-        for _, writer := range known {
-            if 0 < len(writer.directFiles) {
-                missingUsers = append(missingUsers, writer.user)
-                missingCommands = append(missingCommands, writer.commands...)
-
-                continue
-            }
-
-            if false == writer.throughRoot {
-                continue
-            }
-
-            groups, groupsKnown := accountGroups(accounts[writer.user])
-            if true == groupsKnown && false == holdsAccess(createMode, "0", "0", accounts[writer.user], groups, accessSearch) {
-                unenterableUsers = append(unenterableUsers, writer.user)
-                unenterableCommands = append(unenterableCommands, writer.commands...)
-            }
-        }
-
-        if 0 == len(missingUsers) {
-            if 0 == len(unenterableUsers) {
-                return nil
-            }
-
-            return logsRootRefusal("cron: the logs directory "+root+" does not exist, and created by a generator running as root it would be root's with the mode "+createMode.String()+", which "+strings.Join(unenterableUsers, ", ")+" could not enter to reach their log subdirectories; create it beforehand with an owner or a mode they can enter, or set GeneratorConfig.DirectoryMode to a mode granting others search", root, unenterableUsers, unenterableCommands, createMode.String())
-        }
-
-        return logsRootRefusal("cron: the logs directory "+root+" does not exist, and created by a generator running as root it would be root's, where "+strings.Join(missingUsers, ", ")+" write their log files directly; create it beforehand with an owner or a mode they can write, or give those entries log file names in directories of their own", root, missingUsers, missingCommands, "")
-    }
-
-    if false == information.IsDir() {
-        return exception.NewError("cron: the logs directory "+root+" is not a directory", exceptioncontract.Context{"directory": root}, ErrLogsDirectoryNotWritable)
-    }
-
-    ownerUserId, ownerGroupId, ownerKnown := directoryOwner(information)
-    if false == ownerKnown || true == logDirectoryHasAccessControlList(root) {
-        return nil
-    }
-
-    blockedUsers, blockedCommands := make([]string, 0), make([]string, 0)
-    for _, writer := range known {
-        groups, groupsKnown := accountGroups(accounts[writer.user])
-        if false == groupsKnown {
-            continue
-        }
-
-        needed := os.FileMode(0)
-        if 0 < len(writer.directFiles) && false == directFilesWritable(writer.directFiles, accounts[writer.user], groups) {
-            needed = accessWrite | accessSearch
-        }
-
-        if 0 == needed && true == writer.throughRoot {
-            needed = accessSearch
-        }
-
-        if 0 != needed && false == holdsAccess(information.Mode().Perm(), ownerUserId, ownerGroupId, accounts[writer.user], groups, needed) {
-            blockedUsers = append(blockedUsers, writer.user)
-            blockedCommands = append(blockedCommands, writer.commands...)
-        }
-    }
-
-    if 0 == len(blockedUsers) {
-        return nil
-    }
-
-    return logsRootRefusal("cron: the logs directory "+root+" ("+information.Mode().Perm().String()+") cannot be used by "+strings.Join(blockedUsers, ", ")+", who write their log files in it; give it an owner or a mode they can write and enter, or give those entries log file names in directories of their own", root, blockedUsers, blockedCommands, information.Mode().Perm().String())
-}
-
-func logsRootRefusal(message string, root string, users []string, commands []string, mode string) error {
-    sort.Strings(commands)
-    context := exceptioncontract.Context{"directory": root, "users": users, "commands": slices.Compact(commands)}
-    if "" != mode {
-        context["mode"] = mode
-    }
-
-    return exception.NewError(message, context, ErrLogsDirectoryNotWritable)
-}
-
-/* accountGroups answers the account's primary group and its supplementary ones, false when they cannot be read */
-func accountGroups(account *user.User) ([]string, bool) {
-    extraGroups, groupsErr := logDirectoryGroupIds(account)
-    if nil != groupsErr {
-        return nil, false
-    }
-
-    return append([]string{account.Gid}, extraGroups...), true
-}
-
-/* directFilesWritable answers whether every log file the user writes directly in the root exists already and can be appended to by it: the redirection then needs only search on the directory */
-func directFilesWritable(paths []string, account *user.User, groups []string) bool {
-    for _, path := range paths {
-        information, statErr := logDirectoryStat(path)
-        if nil != statErr || false == information.Mode().IsRegular() {
-            return false
-        }
-
-        ownerUserId, ownerGroupId, ownerKnown := directoryOwner(information)
-        if false == ownerKnown || false == holdsAccess(information.Mode().Perm(), ownerUserId, ownerGroupId, account, groups, accessWrite) {
-            return false
-        }
-    }
-
-    return true
-}
-
-/* holdsAccess answers whether the account holds the access bits on a file of the mode and owner, read from the one class it falls in: the owner's, else the owning group's among its groups, else the others' */
-func holdsAccess(mode os.FileMode, ownerUserId string, ownerGroupId string, account *user.User, groups []string, needed os.FileMode) bool {
-    if account.Uid == ownerUserId {
-        return needed == (mode>>6)&needed
-    }
-
-    if true == slices.Contains(groups, ownerGroupId) {
-        return needed == (mode>>3)&needed
-    }
-
-    return needed == mode&needed
 }

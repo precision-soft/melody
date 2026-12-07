@@ -21,6 +21,9 @@ const (
     HeaderNameMaximumLength = 255
 )
 
+/* ErrTransportClosing is in the chain of a send a transport refused because its close began: neither an outage nor a verdict on the message, so a relay probing the transport with it learns nothing about the broker. */
+var ErrTransportClosing = errors.New("messagebus: the transport is closing")
+
 /* ErrHeadersRefused is the cause of every refusal ValidateHeaders answers, so a caller tells a refused message from an unreachable transport. */
 var ErrHeadersRefused = errors.New("messagebus: the envelope's headers are refused")
 

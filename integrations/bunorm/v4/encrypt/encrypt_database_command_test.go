@@ -223,7 +223,6 @@ func (instance refusingConnector) Driver() driver.Driver {
     return fakeDriver{}
 }
 
-/* with the engine's inferred base --batch=010 would read as eight and --batch=08 would be refused */
 func TestEncryptDatabaseCommand_IntegerFlagsParseInBaseTen(t *testing.T) {
     for _, flagName := range []string{"batch"} {
         for spelling, expected := range map[string]int{"010": 10, "08": 8} {
@@ -524,7 +523,6 @@ func TestEncryptDatabaseCommand_LogsAnUnboundRunAsBindingNothing(t *testing.T) {
     t.Fatalf("expected the closing record, got %v", logger.records)
 }
 
-/* MySQL folds the case of a column name and the label does not, so a --column spelled otherwise is refused rather than run unbound */
 func TestEncryptDatabaseCommand_RefusesAColumnDifferingFromItsLabelByCase(t *testing.T) {
     cipherInstance := newRotationCipher(t)
     command, stub := newScriptedNotesCommand(t, cipherInstance, [][]driver.Value{{"1", "plain"}}, SealBindingConfig{Reference: accountsNotesBinding{}})
@@ -684,7 +682,6 @@ func (instance capitalisedNotesBinding) SealBinding() string {
     return "Accounts.Notes"
 }
 
-
 func TestEncryptDatabaseCommand_ASuccessfulRunWritesWhatItDidToTheCommandsWriter(t *testing.T) {
     cipherInstance := newRotationCipher(t)
     command, _ := newScriptedNotesCommand(t, cipherInstance, [][]driver.Value{{"1", "plain"}, {"2", "other"}})
@@ -758,5 +755,99 @@ func TestModule_HandsThePgdriverWarningDoorToEveryCommand(t *testing.T) {
                 t.Fatalf("expected the command's pgdriver warning silenced %v", silenced)
             }
         }
+    }
+}
+
+func TestEncryptDatabaseCommand_OnMySql_ARepeatedRotationLeavesADeterministicColumnByteIdenticalAndSearchable(t *testing.T) {
+    table := "encrypt_command_repeated_rotation_probe"
+    plaintexts := []string{"alice@example.com", "bob@example.com", "carol@example.com"}
+    database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id BIGINT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)", plaintexts)
+
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    command := NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{Database: database})
+    base := []string{command.Name(), "--table=" + table, "--column=secret"}
+
+    runCommand := func(arguments ...string) {
+        t.Helper()
+
+        if runErr := runEncryptCommand(t, command, append(append([]string{}, base...), arguments...)); nil != runErr {
+            t.Fatalf("run %v: %v", arguments, runErr)
+        }
+    }
+
+    assertSearchable := func(values []string, keyId string, searchable bool) {
+        t.Helper()
+
+        for index, plaintext := range plaintexts {
+            if storedKeyId, _, _ := keyIdOf(values[index]); keyId != storedKeyId {
+                t.Fatalf("expected row %d under %s, got %q", index+1, keyId, storedKeyId)
+            }
+
+            if opened, decryptErr := cipher.Decrypt(values[index]); nil != decryptErr || plaintext != opened {
+                t.Fatalf("expected row %d to decrypt to %q, got %q %v", index+1, plaintext, opened, decryptErr)
+            }
+
+            if searchable != deterministicCandidateMatches(t, cipher, plaintext, values[index]) {
+                t.Fatalf("expected row %d searchable %t", index+1, searchable)
+            }
+        }
+    }
+
+    runCommand("--deterministic")
+    runCommand("--mode="+EncryptDatabaseModeReencrypt, "--target-key=v2")
+    rotated := liveMySqlProbeValues(t, database, table)
+    assertSearchable(rotated, "v2", true)
+
+    runCommand("--mode="+EncryptDatabaseModeReencrypt, "--target-key=v2")
+    repeated := liveMySqlProbeValues(t, database, table)
+    for index := range plaintexts {
+        if rotated[index] != repeated[index] {
+            t.Fatalf("expected the repeated rotation to leave row %d byte-identical, got %q after %q", index+1, repeated[index], rotated[index])
+        }
+    }
+
+    runCommand("--mode="+EncryptDatabaseModeReencrypt, "--target-key=v2", "--"+EncryptDatabaseRandomizeFlagName)
+    randomized := liveMySqlProbeValues(t, database, table)
+    assertSearchable(randomized, "v2", false)
+}
+
+func TestEncryptDatabaseCommand_RefusesItsFlagsBeforeTheResolverRuns(t *testing.T) {
+    for name, arguments := range map[string][]string{
+        "randomize with deterministic": {"--table=accounts", "--column=email", "--mode=" + EncryptDatabaseModeReencrypt, "--target-key=v2", "--" + EncryptDatabaseRandomizeFlagName, "--" + EncryptDatabaseDeterministicFlagName},
+        "randomize outside reencrypt":  {"--table=accounts", "--column=email", "--" + EncryptDatabaseRandomizeFlagName},
+        "an unknown mode":              {"--table=accounts", "--column=email", "--mode=rotate"},
+        "no table":                     {"--column=email"},
+    } {
+        resolveCount := 0
+        command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{
+            DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+                resolveCount = resolveCount + 1
+
+                return newMysqlDatabase(), nil
+            },
+        })
+
+        if runErr := runEncryptCommand(t, command, append([]string{command.Name()}, arguments...)); nil == runErr {
+            t.Fatalf("%s: expected the run refused", name)
+        }
+
+        if 0 != resolveCount {
+            t.Fatalf("%s: expected the resolver untouched by a refused invocation, got %d calls", name, resolveCount)
+        }
+    }
+}
+
+func TestEncryptDatabaseCommand_AResolverAnsweringNoDatabaseAndNoErrorIsRefusedNamingTheField(t *testing.T) {
+    command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{
+        DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+            return nil, nil
+        },
+    })
+
+    runErr := runEncryptCommand(t, command, []string{command.Name(), "--table=accounts", "--column=email"})
+
+    var exceptionErr *exception.Error
+    if false == errors.As(runErr, &exceptionErr) || "EncryptDatabaseCommandConfig.DatabaseResolver" != exceptionErr.Context()["field"] {
+        t.Fatalf("expected the nil database refused naming the resolver, got %v", runErr)
     }
 }

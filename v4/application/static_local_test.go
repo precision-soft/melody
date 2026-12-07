@@ -20,6 +20,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/http/static"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
 )
@@ -350,4 +351,19 @@ func TestNewStaticFileServerConfig_AnOverriddenMissingPublicDirectoryNamesTheOve
     }()
 
     refuseAnUnservablePublicDirectory(configuration, config.ModeHttp)
+}
+
+func TestBoot_ACompressedCacheInsideTheServedDirectoryIsRefusedAtBoot(t *testing.T) {
+    applicationInstance := newServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, "", ApplicationConfig{
+        RuntimeFlags:          NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
+        StaticCompressedCache: static.CompressedCacheConfig{Enabled: true, Directory: "public/cache"},
+    }, nil)
+
+    defer func() {
+        if nil == recover() {
+            t.Fatal("expected the boot refused for a compressed cache inside the served directory")
+        }
+    }()
+
+    applicationInstance.refuseHttpServingLimitsAtBoot()
 }

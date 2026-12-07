@@ -41,7 +41,7 @@ func (instance *TwoFactorEnrollmentSubscriber) onUserDeleted() melodyeventcontra
             return nil
         }
 
-        if _, deleteErr := store.DeleteEnrollment(runtimeInstance, payloadInstance.UserId()); nil != deleteErr {
+        if _, deleteErr := store.DeleteEnrollment(runtimeInstance, payloadInstance.UserId(), nil); nil != deleteErr {
             journalUnreleasedEnrollment(runtimeInstance, payloadInstance.UserId(), deleteErr)
         }
 

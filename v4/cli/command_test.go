@@ -425,6 +425,38 @@ func TestRegister_ActionHonoursQuietForTheBanner(t *testing.T) {
     }
 }
 
+func TestRegister_ACommandsOwnOffsetFlagIsNeverRefusedByTheOutputRules(t *testing.T) {
+    runtimeInstance := newTestRuntime(t)
+
+    buffer := &bytes.Buffer{}
+    rootCommand := NewRoot("app", "desc", RootConfig{Writer: buffer, ErrorWriter: buffer})
+
+    readOffset := 0
+    command := &testCommand{
+        nameValue:        "shift",
+        descriptionValue: "shift command",
+        flagsValue: []clicontract.Flag{
+            &clicontract.IntFlag{Name: output.FlagNameOffset},
+        },
+        runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+            readOffset = commandContext.Int(output.FlagNameOffset)
+
+            return nil
+        },
+    }
+
+    rootCommand.Register(command, runtimeInstance)
+
+    runErr := rootCommand.Run(context.Background(), []string{"app", "shift", "--offset=-5"})
+    if nil != runErr {
+        t.Fatalf("expected the command's own negative offset to reach it, got %v", runErr)
+    }
+
+    if -5 != readOffset {
+        t.Fatalf("expected the command to read -5, got %d", readOffset)
+    }
+}
+
 func TestRegister_ActionEmitsTheBannerInTableFormat(t *testing.T) {
     written := runRegisteredCommand(t, []string{"--format=table"})
 
@@ -694,7 +726,6 @@ func TestRegister_ActionLeavesTheContainerOpenOnThePanicPath(t *testing.T) {
 
     func() {
         defer func() {
-            /* a nil recover means the panic was swallowed below, and the test would pass whatever happened */
             if nil == recover() {
                 t.Fatalf("expected the action's panic to reach the test")
             }
@@ -882,7 +913,6 @@ func TestAggregateCliErrors_ARealExitLinkKeepsItsCode(t *testing.T) {
     }
 }
 
-/* under --no-color every escape byte in the output can only come from the data */
 func TestRegister_ActionEscapesTheCommandErrorInTheStatusLine(t *testing.T) {
     runtimeInstance := newTestRuntime(t)
 

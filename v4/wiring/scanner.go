@@ -12,6 +12,8 @@ import (
     "sort"
     "strconv"
     "strings"
+    "unicode"
+    "unicode/utf8"
 
     "github.com/precision-soft/melody/v4/exception"
 )
@@ -221,7 +223,7 @@ func scanFile(
     buildTags []string,
     result *ScanResult,
 ) error {
-    /* a file the build excludes contributes no constructors to the binary, so scanning it would register phantom or duplicate services. The scan is told the binary's tags, so the generated source is specific to that tag set. */
+    /* a file the build excludes adds no constructors, so the scan takes the binary's tags */
     buildContext := build.Default
     buildContext.BuildTags = buildTags
     isIncluded, matchErr := buildContext.MatchFile(filepath.Dir(currentPath), filepath.Base(currentPath))
@@ -421,11 +423,23 @@ func isConstructorCandidate(functionDeclaration *ast.FuncDecl) bool {
         return false
     }
 
-    if false == strings.HasPrefix(functionDeclaration.Name.Name, constructorPrefix) {
+    return hasConstructorPrefix(functionDeclaration.Name.Name)
+}
+
+/* hasConstructorPrefix answers whether the name is New alone or New followed by an upper-case letter, so NewsFeed and NewestOrder are not constructors */
+func hasConstructorPrefix(name string) bool {
+    if false == strings.HasPrefix(name, constructorPrefix) {
         return false
     }
 
-    return true
+    rest := name[len(constructorPrefix):]
+    if "" == rest {
+        return true
+    }
+
+    following, _ := utf8.DecodeRuneInString(rest)
+
+    return true == unicode.IsUpper(following)
 }
 
 type constructorDirectives struct {
@@ -564,7 +578,7 @@ func parseDirectives(
             )
         }
 
-        /* any other spelling under the directive prefix is a typo of one of the five directives, and each fails open when dropped: a mistyped scoped makes a singleton, a mistyped ignore registers the constructor */
+        /* any other spelling under the prefix is a typo that would fail open when dropped */
         if true == strings.HasPrefix(text, directivePrefix) {
             return nil, exception.NewError(
                 "an unknown melody directive is not one of bind, ignore, keeps-context, service or scoped",
@@ -941,7 +955,7 @@ func collectImports(fileNode *ast.File) map[string]string {
         }
     }
 
-    /* the qualifier is the package name, which the last path segment does not always spell (melody/v4, yaml.v3, go-redis); the conventional names are added as fallbacks, an alias or an exact base always winning, and a guess two imports produce is added for neither */
+    /* the package name is not always the last path segment, so the conventional names are fallbacks */
     candidatePathByName := make(map[string]string)
     candidateCountByName := make(map[string]int)
 

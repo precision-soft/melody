@@ -143,13 +143,10 @@ func (instance *RateRefreshService) Refresh(runtimeInstance melodycontainercontr
 
         _, updateOutcome, updateErr := instance.currencyService.UpdateRate(runtimeInstance, currency.Id, entity.NewRateQuote(rate, quoteAsOf, document.AsOf))
         if nil != updateErr {
-            /* a refused quote is counted and named and the sweep goes on; any other error is the backend's, stops the sweep and is answered as itself. The message names what the write door did: a quote written before its dispatch failed counts as written */
+            /* a refused quote is counted and named and the sweep goes on; any other error is the backend's, stops the sweep and is answered as itself. The message names what the write door did */
             if false == errors.Is(updateErr, ErrUnusableRate) {
                 message := "the rate refresh stopped at " + currency.Code + ": the quote could not be written"
                 switch updateOutcome {
-                case RateUpdateWritten:
-                    outcome.Updated++
-                    message = "the rate refresh stopped after " + currency.Code + ": the quote was written, but the listeners that drop its cache entries were not told; the entries stand until the next tick"
                 case RateUpdateUnchanged:
                     outcome.Unchanged++
                     message = "the rate refresh stopped at " + currency.Code + ": the cache entries of an unchanged quote could not be dropped"

@@ -231,7 +231,7 @@ func (instance valueCloser) CloseWithContext(closeContext context.Context) error
     instance.lock.Lock()
     defer instance.lock.Unlock()
 
-    *instance.counter++
+    *instance.counter = *instance.counter + 1
 
     return nil
 }
@@ -276,7 +276,7 @@ func (instance unhashableValueCloser) CloseWithContext(closeContext context.Cont
     instance.lock.Lock()
     defer instance.lock.Unlock()
 
-    *instance.counter++
+    *instance.counter = *instance.counter + 1
 
     return nil
 }
@@ -321,7 +321,7 @@ func (instance nonComparableValueCloser) CloseWithContext(closeContext context.C
     instance.lock.Lock()
     defer instance.lock.Unlock()
 
-    *instance.counter++
+    *instance.counter = *instance.counter + 1
 
     return nil
 }
@@ -569,7 +569,7 @@ func (instance overrideValueCloser) CloseWithContext(closeContext context.Contex
     instance.lock.Lock()
     defer instance.lock.Unlock()
 
-    *instance.counter++
+    *instance.counter = *instance.counter + 1
 
     return nil
 }
@@ -869,7 +869,7 @@ func (instance *firstFieldOuterCloser) CloseWithContext(closeContext context.Con
     instance.lock.Lock()
     defer instance.lock.Unlock()
 
-    *instance.counter++
+    *instance.counter = *instance.counter + 1
 
     return nil
 }
@@ -941,7 +941,6 @@ func (instance *sameTypeZeroSizeCloser) CloseWithContext(closeContext context.Co
     return nil
 }
 
-/* two services of one zero-size type share an address, so address and type alone cannot tell them apart */
 func TestContainer_Close_DistinctServicesOfOneZeroSizeTypeEachClose(t *testing.T) {
     sameTypeZeroSizeCloseCount.Store(0)
 
@@ -2206,7 +2205,6 @@ func TestContainer_Close_ASharedDependencyWaitsForEveryDependent(t *testing.T) {
         t.Fatalf("unexpected register error: %v", registerErr)
     }
 
-    /* both holders carry the same Go type, so neither files a type node: the stamps below are the name nodes alone */
     if registerErr := serviceContainer.Register(
         "app.holder.first",
         func(resolver containercontract.Resolver) (*labelledLazyHolder, error) {
@@ -2794,7 +2792,7 @@ func TestTeardownCloseOrder_TheWaveIndexesHaveNoHole(t *testing.T) {
         }
     }
 
-    for waveIndex := 0; waveIndex <= highest; waveIndex++ {
+    for waveIndex := 0; waveIndex <= highest; waveIndex = waveIndex + 1 {
         if _, closesSomething := populated[waveIndex]; false == closesSomething {
             t.Fatalf("expected every wave up to %d to close something, wave %d closes nothing: %v", highest, waveIndex, closeWaveIndexOf)
         }
@@ -2878,7 +2876,7 @@ func TestTeardownCloseOrder_HundredsOfRingsCloseInMilliseconds(t *testing.T) {
     edges := make(map[string]map[string]struct{}, 2*ringCount)
     creationOrderOf := make(map[string]int, 2*ringCount)
 
-    for ringIndex := 0; ringIndex < ringCount; ringIndex++ {
+    for ringIndex := 0; ringIndex < ringCount; ringIndex = ringIndex + 1 {
         first := fmt.Sprintf("service:ring.%d.a", ringIndex)
         second := fmt.Sprintf("service:ring.%d.b", ringIndex)
         nodeKeys = append(nodeKeys, first, second)
@@ -4139,7 +4137,7 @@ type typedNilCloseErrorService struct {
 }
 
 func (instance *typedNilCloseErrorService) CloseWithContext(closeContext context.Context) error {
-    instance.closeCount++
+    instance.closeCount = instance.closeCount + 1
 
     var refusal *exception.Error
 
@@ -4187,7 +4185,6 @@ func TestRecordCloseFailureDetails_ATypedNilErrorWritesIntoNoNilMap(t *testing.T
 }
 
 func TestBoundedCloseFailureDetail_CutsOnARuneBoundary(t *testing.T) {
-    /* one filler byte short of the limit, then a three-byte rune straddling it */
     detail := strings.Repeat("a", CloseFailureStackBytesRule().Default-1) + strings.Repeat("\u4e16", 64)
 
     bounded, isText := boundedCloseFailureDetail(detail, defaultCloseFailureStackBytes()).(string)
@@ -4821,7 +4818,7 @@ func TestRegister_ACloseOnlyTypeIsAdmittedWithACloserAndClosedThroughIt(t *testi
             return service, nil
         },
         RegisterOptions{Closer: NewCloser(func(_ context.Context, value *plainCloseOnlyService) error {
-            closerCalls++
+            closerCalls = closerCalls + 1
 
             return nil
         })},
@@ -5425,7 +5422,7 @@ func TestClose_ACollapsedNodeUsesTheCloserThatTakesItsValueWhateverTheNamesSort(
     MustRegister[*otherCloserlessService](serviceContainer, "c", func(_ containercontract.Resolver) (*otherCloserlessService, error) {
         return shared, nil
     }, RegisterOptions{Closer: NewCloser(func(_ context.Context, value *otherCloserlessService) error {
-        closedByOther++
+        closedByOther = closedByOther + 1
 
         return nil
     })})
@@ -5452,7 +5449,7 @@ type ownDoorService struct {
 }
 
 func (instance *ownDoorService) CloseWithContext(context.Context) error {
-    instance.ownCloses++
+    instance.ownCloses = instance.ownCloses + 1
 
     return nil
 }
@@ -5466,7 +5463,7 @@ func TestClose_ADeclaredCloserWinsOverTheDoorASecondNameReachesTheValueBy(t *tes
         return original, nil
     }, RegisterOptions{TypeRegistrationDisabled: true, Closer: NewCloser(func(_ context.Context, value *ownDoorService) error {
         if value == original {
-            declared++
+            declared = declared + 1
         }
 
         return nil
@@ -5545,7 +5542,7 @@ func TestClose_ACollapsedNodeUsesTheCloserThatTakesItsValueInEitherSortOrder(t *
         MustRegister[*otherCloserlessService](serviceContainer, names[1], func(_ containercontract.Resolver) (*otherCloserlessService, error) {
             return shared, nil
         }, RegisterOptions{Closer: NewCloser(func(_ context.Context, value *otherCloserlessService) error {
-            closedByOther++
+            closedByOther = closedByOther + 1
 
             return nil
         })})
@@ -5582,7 +5579,6 @@ func TestWithDeclarationRefusal_AForeignErrorKeepsTheDeadlineRecordAndIsReachabl
         t.Fatalf("expected the foreign declaration error reachable with the deadline record beside it, got %v", answered)
     }
 }
-
 
 func TestClose_ANameWithoutACloserIsNotClosedThroughTheTypeNodesCloser(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})

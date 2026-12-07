@@ -218,7 +218,7 @@ func (instance *LocalStorage) Put(
         return exception.NewError("could not create the storage object", map[string]any{"key": key}, createErr)
     }
 
-    /* a declared size bounds the copy at one byte past it, so a reader that runs longer is refused once that byte arrives instead of being read, and written to disk, to its end; the largest size admits no byte past it and is left unbounded */
+    /* bounded one byte past the declared size, so a longer reader is refused without being written to its end */
     source := reader
     if 0 <= size && math.MaxInt64 > size {
         source = io.LimitReader(reader, size+1)
@@ -260,7 +260,7 @@ func (instance *LocalStorage) Put(
     if renameErr := root.Rename(temporaryKey, relativeKey); nil != renameErr {
         removeStorageTemporaryObject(root, temporaryKey)
 
-        /* a temporary object gone before its rename, on a write that lasted longer than the stale age, was swept as stale by a concurrent Put in its directory; a shorter write lost it to something else, the temporary or its directory removed under it */
+        /* a temporary gone before its rename was swept as stale by a concurrent Put or removed under it */
         if true == os.IsNotExist(renameErr) && false == instance.temporaryStaleAge.Unlimited && instance.temporaryStaleAge.Value <= time.Since(writeStartedAt) {
             return exception.NewError("could not store the storage object: its temp object was swept as stale while this write stalled", map[string]any{"key": key, "staleAge": instance.temporaryStaleAge.Value.String()}, renameErr)
         }
@@ -268,7 +268,7 @@ func (instance *LocalStorage) Put(
         return exception.NewError("could not store the storage object", map[string]any{"key": key}, renameErr)
     }
 
-    /* the content type is stored after the object it describes, so a failed rename above leaves the previous object and its content type as they were; until it lands, the previous metadata describes another write and reads as none */
+    /* stored after the object, so a failed rename leaves the previous object and its type together */
     var metadataErr error
     if "" == options.ContentType {
         _ = root.Remove(storageMetadataKey(relativeKey))
@@ -282,7 +282,7 @@ func (instance *LocalStorage) Put(
     }
 
     if nil != metadataErr {
-        return exception.NewError("could not store the storage object's content type", map[string]any{"key": key}, metadataErr)
+        return exception.NewError("could not store the storage object's content type", map[string]any{"key": key}, errors.Join(storagecontract.ErrContentTypeNotStored, metadataErr))
     }
 
     if false == instance.temporaryStaleAge.Unlimited && true == instance.claimDirectorySweep(directory) {
@@ -734,7 +734,7 @@ func (instance *LocalStorage) Delete(
     }
     defer root.Close()
 
-    /* a directory is a prefix of other keys, not an object, so the key it names is refused and nothing is removed, as Get refuses it; the leaf is read without following a symlink, which Remove deletes itself */
+    /* a directory is a prefix, not an object, and the leaf is read without following a symlink */
     if info, lstatErr := root.Lstat(relativeKey); nil == lstatErr && true == info.IsDir() {
         return exception.NewError("could not delete the storage object", map[string]any{"key": key}, storagecontract.ErrKeyIsDirectory)
     }

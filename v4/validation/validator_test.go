@@ -1878,7 +1878,6 @@ func (instance *settlementProbeCodec) UnmarshalJSON(data []byte) error {
 func TestValidator_TimeCodecVerdictSettlesOnTheFirstStored(t *testing.T) {
     structType := reflect.TypeOf(settlementProbeCodec{})
 
-    /* the memo is process-global, so a -count rerun finds the verdict already settled */
     if cached, exists := validationTimeCodecCache.Load(structType); true == exists {
         if true == cached.(bool) {
             t.Fatalf("expected the settled verdict to remain the first stored one")
@@ -2263,7 +2262,6 @@ func buildSharedSubtree(levels int) *sharedSubtreeNode {
     return node
 }
 
-/* the 500 ms bound fails a walk per path, 2^20 walks on twenty levels of two pointers */
 func TestValidator_ASharedSubtreeIsWalkedOnceAndReportedUnderEveryPath(t *testing.T) {
     validatorInstance := NewValidator(ValidatorConfig{})
 
@@ -2315,7 +2313,6 @@ func TestValidator_ASharedPointerReachedAtTwoDepthsIsWalkedAtEach(t *testing.T) 
 
     holder := &sharedDepthHolder{Inner: &sharedDepthItem{Name: ""}}
 
-    /* the holder pointer sits at depth 63: each link costs a pointer and a struct */
     deep := &sharedDepthLink{Holder: holder}
     for link := 0; link < 30; link++ {
         deep = &sharedDepthLink{Next: deep}
@@ -2671,7 +2668,6 @@ func TestValidator_AMapKeyTruncatedInsideARuneIsCutOnTheRuneBoundary(t *testing.
         Groups map[string][]testPayload `json:"groups"`
     }
 
-    /* one ASCII byte and then two-byte runes, so the bound falls on the second byte of a rune */
     key := "a" + strings.Repeat("é", maxRenderedMapKeyLength)
     errors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), &payload{Groups: map[string][]testPayload{key: {{}}}}, ValidateOptions{}))
 
@@ -2721,7 +2717,6 @@ func deepLongKeyDocument(levels int, element string, count int) ([]byte, string)
     return []byte(builder.String()), path
 }
 
-/* thirty levels leave the list at depth 63 */
 func TestValidator_ADeepListOfTruncatedListsAnswersOneDepthCutUnderTheListsPathWithinTheAllocationCeiling(t *testing.T) {
     type payload struct {
         Metadata any `json:"metadata"`
@@ -2761,7 +2756,6 @@ func buildFreeFormNestingAbove(levels int, members map[string]any) (map[string]a
     return current, path
 }
 
-/* thirty-two maps under the metadata field leave the deepest at depth 63 */
 func TestValidator_ATruncatedMapOfNonEmptyMembersAnswersOneEntryUnderTheMapsPath(t *testing.T) {
     metadata, mapPath := buildFreeFormNestingAbove(32, map[string]any{
         "first":  map[string]any{"leaf": "value"},
@@ -2949,7 +2943,6 @@ func TestBoundedPath_KeepsAPathWithinTheBoundWholeAndCutsALongerOneAtItsHead(t *
         t.Fatalf("expected a path one byte past the bound cut at its head, got %q", boundedPath(pastTheBound, maxRenderedPathLength))
     }
 
-    /* one byte past the bound lands the cut inside the first two-byte rune, which is dropped whole */
     multiByte := strings.Repeat("é", maxRenderedPathLength/2) + "x"
     cut := boundedPath(multiByte, maxRenderedPathLength)
     if false == utf8.ValidString(cut) || truncatedPathMarker+strings.Repeat("é", maxRenderedPathLength/2-1)+"x" != cut {
@@ -3162,6 +3155,33 @@ func TestValidate_TheClosingEntryOfACutAnswerCarriesTheExportedCode(t *testing.T
     errors := requireValidationErrors(t, NewValidator(ValidatorConfig{MaxErrors: bound.Of(1)}).Validate(testValidationRuntime(), budgetPayload{Items: make([]budgetElement, 2)}, ValidateOptions{}))
     if 2 != len(errors) || ErrorLimitExceededCode != errors[1].Code() || "errorLimitExceeded" != errors[1].Code() {
         t.Fatalf("expected the closing entry to carry the exported code, got %d entries", len(errors))
+    }
+}
+
+type budgetMapPayload struct {
+    Entries map[string]budgetElement `json:"entries"`
+}
+
+func TestValidate_AMapCutByMaxErrorsKeepsTheSameEntriesInKeyOrderOnEveryCall(t *testing.T) {
+    entries := make(map[string]budgetElement, 40)
+    for index := 0; index < 40; index = index + 1 {
+        entries[fmt.Sprintf("key%02d", index)] = budgetElement{}
+    }
+
+    validator := NewValidator(ValidatorConfig{MaxErrors: bound.Of(3)})
+
+    for round := 0; round < 20; round = round + 1 {
+        errors := requireValidationErrors(t, validator.Validate(testValidationRuntime(), budgetMapPayload{Entries: entries}, ValidateOptions{}))
+        if 4 != len(errors) {
+            t.Fatalf("expected three entries and the closing one, got %d", len(errors))
+        }
+
+        for index, expectedKey := range []string{"key00", "key01", "key02"} {
+            expectedField := "entries[" + expectedKey + "].name"
+            if expectedField != errors[index].Field() {
+                t.Fatalf("round %d: expected entry %d at %q, got %q", round, index, expectedField, errors[index].Field())
+            }
+        }
     }
 }
 

@@ -41,7 +41,7 @@ type accessTokenDoorCall struct {
     path           string
     body           string
     userIdentifier string
-    tokenStore     melodysecuritycontract.EpochRevocableTokenStore
+    tokenStore     melodysecuritycontract.GenerationRevocableTokenStore
     handlerErr     *error
 }
 
@@ -58,7 +58,7 @@ func callAccessTokenDoor(t *testing.T, call accessTokenDoorCall) int {
     melodycontainer.MustRegister(containerInstance, repository.ServiceUserRepository, func(resolver melodycontainercontract.Resolver) (repository.UserRepository, error) {
         return userRepository, nil
     }, melodycontainer.RegisterOptions{})
-    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.EpochRevocableTokenStore, error) {
+    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.GenerationRevocableTokenStore, error) {
         return call.tokenStore, nil
     }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(containerInstance, melodylogging.ServiceLogger, func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
@@ -393,45 +393,41 @@ type contextRefusingTokenStore struct {
     *melodysecurity.InMemoryTokenStore
 }
 
-func (instance *contextRefusingTokenStore) RevokeBefore(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, instant time.Time, options melodysecuritycontract.RevocationOptions) error {
+func (instance *contextRefusingTokenStore) RevokeAll(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, options melodysecuritycontract.RevocationOptions) (melodysecuritycontract.RevocationGeneration, error) {
     if contextErr := runtimeInstance.Context().Err(); nil != contextErr {
-        return contextErr
+        return melodysecuritycontract.RevocationGeneration{}, contextErr
     }
 
-    return instance.InMemoryTokenStore.RevokeBefore(runtimeInstance, userIdentifier, instant, options)
+    return instance.InMemoryTokenStore.RevokeAll(runtimeInstance, userIdentifier, options)
 }
 
-func TestPublishBoundary_ADevicesRevocationPublishesTheDevicesBoundaryAlone(t *testing.T) {
+func TestRevokeAll_ADevicesRevocationRaisesTheDevicesGenerationAlone(t *testing.T) {
     store := melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
-    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.EpochRevocableTokenStore, error) {
+    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.GenerationRevocableTokenStore, error) {
         return store, nil
     }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(containerInstance, melodyclock.ServiceClock, func(resolver melodycontainercontract.Resolver) (melodyclockcontract.Clock, error) {
         return melodyclock.NewSystemClock(), nil
     }, melodycontainer.RegisterOptions{})
 
-    if _, publishErr := publishBoundary(melodyruntime.NewRequest(context.Background(), containerInstance.NewScope()), "user-9", "phone"); nil != publishErr {
-        t.Fatalf("expected the device's boundary published, got %v", publishErr)
+    if _, revokeErr := revokeAll(melodyruntime.NewRequest(context.Background(), containerInstance.NewScope()), "user-9", "phone"); nil != revokeErr {
+        t.Fatalf("expected the device's generation raised, got %v", revokeErr)
     }
 
-    if epoch, _ := store.RevocationEpoch(accessTokenTestRuntime(), "user-9", melodysecuritycontract.RevocationOptions{DeviceIdentifier: "phone"}); true == epoch.IsZero() {
-        t.Fatalf("expected the device's boundary published")
-    }
-
-    if epoch, _ := store.RevocationEpoch(accessTokenTestRuntime(), "user-9", melodysecuritycontract.RevocationOptions{}); false == epoch.IsZero() {
-        t.Fatalf("expected no user-wide boundary from a device's revocation, got %v", epoch)
+    if generation, _ := store.RevocationGeneration(accessTokenTestRuntime(), "user-9", melodysecuritycontract.RevocationOptions{DeviceIdentifier: "phone"}); (melodysecuritycontract.RevocationGeneration{Device: 1}) != (melodysecuritycontract.RevocationGeneration{User: generation.User, Device: generation.Device}) {
+        t.Fatalf("expected the device's generation alone raised, got %+v", generation)
     }
 }
 
-func TestPublishBoundary_ACancelledRequestStillPublishesTheRevocation(t *testing.T) {
+func TestRevokeAll_ACancelledRequestStillRaisesTheGeneration(t *testing.T) {
     store := &contextRefusingTokenStore{InMemoryTokenStore: melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})}
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
-    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.EpochRevocableTokenStore, error) {
+    melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.GenerationRevocableTokenStore, error) {
         return store, nil
     }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(containerInstance, melodyclock.ServiceClock, func(resolver melodycontainercontract.Resolver) (melodyclockcontract.Clock, error) {
@@ -441,12 +437,12 @@ func TestPublishBoundary_ACancelledRequestStillPublishesTheRevocation(t *testing
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    if _, publishErr := publishBoundary(melodyruntime.NewRequest(cancelledContext, containerInstance.NewScope()), "user-9", ""); nil != publishErr {
-        t.Fatalf("expected the boundary published although the request was cancelled, got %v", publishErr)
+    if _, revokeErr := revokeAll(melodyruntime.NewRequest(cancelledContext, containerInstance.NewScope()), "user-9", ""); nil != revokeErr {
+        t.Fatalf("expected the generation raised although the request was cancelled, got %v", revokeErr)
     }
 
-    epoch, epochErr := store.RevocationEpoch(accessTokenTestRuntime(), "user-9", melodysecuritycontract.RevocationOptions{})
-    if nil != epochErr || true == epoch.IsZero() {
-        t.Fatalf("expected the revocation epoch published, got %v %v", epoch, epochErr)
+    generation, generationErr := store.RevocationGeneration(accessTokenTestRuntime(), "user-9", melodysecuritycontract.RevocationOptions{})
+    if nil != generationErr || 1 != generation.User {
+        t.Fatalf("expected the user's generation raised, got %+v %v", generation, generationErr)
     }
 }

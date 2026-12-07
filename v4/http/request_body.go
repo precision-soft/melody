@@ -151,10 +151,10 @@ func boundBodyValidationAnswer(validationError error) error {
 
     httpException := exception.BadRequest("validation failed")
 
-    /* the validationErrors key is the public half of the exception's context, which the exception listener projects into the response body */
+    /* the ContextKeyValidationErrors key is the public half of the exception's context, which the exception listener projects into the response body */
     httpException.SetContext(
         map[string]any{
-            "validationErrors": validationErrors,
+            exception.ContextKeyValidationErrors: validationErrors,
         },
     )
 

@@ -1,6 +1,7 @@
 package internal
 
 import (
+    "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -51,5 +52,20 @@ func TestParseError_MessageNamesValidityWithCause(t *testing.T) {
     withCause := ParseError("probe", "int", "x", exception.NewError("cause", nil, nil))
     if "parameter is not a valid 'int'" != withCause.Error() {
         t.Fatalf("unexpected message with cause: %q", withCause.Error())
+    }
+}
+
+func TestParseError_ARefusedTextIsBoundedInTheContext(t *testing.T) {
+    refused := strings.Repeat("x", 4*DiagnosticTextMaxLength)
+
+    parseErr := ParseError("app.timeout", "duration", refused, nil)
+
+    value, isString := parseErr.Context()["value"].(string)
+    if false == isString {
+        t.Fatalf("expected the refused text in the context, got %#v", parseErr.Context()["value"])
+    }
+
+    if BoundDiagnosticText(refused) != value || DiagnosticTextMaxLength+64 < len(value) {
+        t.Fatalf("expected the refused text cut at %d bytes, got %d bytes", DiagnosticTextMaxLength, len(value))
     }
 }

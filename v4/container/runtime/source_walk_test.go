@@ -90,7 +90,6 @@ func TestSourceWalk_NoProductionFileRebuildsARuntimeFromAnothersScope(t *testing
 }
 
 func TestSourceWalk_NoFileNamesTheRemovedResolutionContextDoors(t *testing.T) {
-    /* spelled in pieces so this file does not match itself */
     removed := regexp.MustCompile(`(^|[^A-Za-z0-9_])(Context` + `Of\b|Resolution` + `Context\b)`)
 
     for _, source := range fourthMajorSourceList(t) {
@@ -121,7 +120,7 @@ var accessorWithoutRuntimeForm = map[string]string{
     "v4/cache:CacheMustFromResolver":                                "provider",
     "v4/storage:StorageMustFromResolver":                            "provider",
     "integrations/rueidis/v4:TokenStoreMustFromResolver":            "provider",
-    "integrations/rueidis/v4:EpochRevocableTokenStoreMustFromResolver": "provider",
+    "integrations/rueidis/v4:GenerationRevocableTokenStoreMustFromResolver": "provider",
 }
 
 func TestSourceWalk_EveryNamedResolverAccessorHasARuntimeFormOrADecision(t *testing.T) {
@@ -170,7 +169,6 @@ func TestSourceWalk_EveryNamedResolverAccessorHasARuntimeFormOrADecision(t *test
     }
 
     for key := range accessorWithoutRuntimeForm {
-        /* a tree without the integrations cannot judge their decisions */
         if nil != integrationErr && true == strings.HasPrefix(key, "integrations/") {
             continue
         }
@@ -437,7 +435,7 @@ func TestSourceWalk_NoFourthMajorFileHandsARuntimesContextAndScopeToAResolverDoo
         for _, call := range callList {
             key := file + ":" + call.callee
             if _, allowed := runtimeHeldResolverCallAllowed[key]; true == allowed {
-                seen[key]++
+                seen[key] = seen[key] + 1
 
                 continue
             }

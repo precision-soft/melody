@@ -109,3 +109,6 @@ var ErrLazyHandleTypeIsAmbiguous = errors.New("a lazy handle names a type more t
 
 /* ErrLazyHandleTypeMismatch is the cause of a VerifyLazyNames refusal for a Lazy or LazyByType handle whose service's built value or declared concrete type is not the type the handle asserts. */
 var ErrLazyHandleTypeMismatch = errors.New("a lazy handle asserts a type its service is not")
+
+/* errResolutionLeftWithoutAnswer is a resolution's answer until one of its returns writes another; it is read only by the release of the dependency edges, never answered. */
+var errResolutionLeftWithoutAnswer = errors.New("the resolution left without answering")

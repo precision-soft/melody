@@ -66,7 +66,7 @@ func TestBuildTokenAuth_OutsideDevelopmentRefusesATokenSignedWithTheCommittedSec
     issuedAt := time.Unix(1700000000, 0).UTC()
     config := exampleJwtConfig()
     config.Clock = melodyclock.NewFrozenClock(issuedAt.Add(time.Minute))
-    config.RevocationEpochStore = fixedRevocationEpochStore{}
+    config.RevocationGenerationStore = fixedRevocationGenerationStore{}
     validator := melodysecurity.NewJwtTokenValidator(melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{Keys: moduleInstance.jwtKeys, CurrentKeyId: moduleInstance.jwtCurrentKeyId}), config)
 
     tokenSignedWith := func(secret string) string {
@@ -75,6 +75,7 @@ func TestBuildTokenAuth_OutsideDevelopmentRefusesATokenSignedWithTheCommittedSec
             "scope": map[string]any{"roles": []string{"ROLE_ADMIN", "ROLE_ALLOWED_TO_SWITCH"}},
             "iat":   issuedAt.Unix(),
             "exp":   issuedAt.Add(time.Hour).Unix(),
+            melodysecurity.JwtClaimRevocationGeneration: map[string]any{"user": 0, "device": 0, "incarnation": ""},
         })
     }
 

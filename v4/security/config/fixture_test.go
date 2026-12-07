@@ -151,6 +151,10 @@ func (instance *allowingRateLimiter) Reset(runtimeInstance containercontract.Run
     return nil
 }
 
+func (instance *allowingRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+    return nil
+}
+
 /* openAccessControl keeps every path open on purpose: the fallback a compiled access control must hold */
 func openAccessControl() *security.AccessControl {
     return security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}})})

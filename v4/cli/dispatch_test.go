@@ -156,7 +156,6 @@ func TestDispatchCommand_WritesTheCommandsOutputToTheGivenWriter(t *testing.T) {
 func TestDispatchCommand_AddsNoBannerAndClosesNoScope(t *testing.T) {
     buffer := &bytes.Buffer{}
 
-    /* built here, not through the fixture, so the test owns its close */
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     scope := serviceContainer.NewScope()
     defer scope.CloseWithContext(context.Background())
@@ -291,6 +290,32 @@ func TestDispatchCommand_RewritesTheRepeatedVerbosityFlag(t *testing.T) {
 
     if 2 != observedVerbosity {
         t.Fatalf("expected verbosity level 2, got %d", observedVerbosity)
+    }
+}
+
+func TestDispatchCommand_AValueTakingFlagKeepsAVerbosityShapedValue(t *testing.T) {
+    observedPattern := ""
+    observedVerbosity := -1
+
+    command := &testCommand{
+        nameValue:        "probe",
+        descriptionValue: "probe",
+        flagsValue:       append(output.StandardFlags(), &clicontract.StringFlag{Name: "pattern"}),
+        runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+            observedPattern = commandContext.String("pattern")
+            observedVerbosity = commandContext.Int(output.FlagNameVerbosity)
+
+            return nil
+        },
+    }
+
+    runErr := DispatchCommand(context.Background(), command, newTestRuntime(t), []string{"probe", "--pattern", "-vv", "-v"}, nil, DispatchOptions{})
+    if nil != runErr {
+        t.Fatalf("expected the line accepted, got %v", runErr)
+    }
+
+    if "-vv" != observedPattern || 1 != observedVerbosity {
+        t.Fatalf("expected the pattern -vv and verbosity 1, got %q and %d", observedPattern, observedVerbosity)
     }
 }
 

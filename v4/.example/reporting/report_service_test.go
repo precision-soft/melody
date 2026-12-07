@@ -4,7 +4,6 @@ import (
     "context"
     "errors"
     "fmt"
-    melodycache "github.com/precision-soft/melody/v4/cache"
     "reflect"
     "testing"
     "time"
@@ -13,6 +12,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/service"
     melodybound "github.com/precision-soft/melody/v4/bound"
+    melodycache "github.com/precision-soft/melody/v4/cache"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     melodycontainer "github.com/precision-soft/melody/v4/container"
@@ -356,7 +356,7 @@ func (instance *emptyProductRepository) Create(runtimeInstance melodycontainerco
     return nil
 }
 
-func (instance *emptyProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
+func (instance *emptyProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product, expectedVersion int64) (bool, error) {
     return false, nil
 }
 

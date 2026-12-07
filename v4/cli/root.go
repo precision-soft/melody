@@ -81,6 +81,35 @@ func (instance *Root) Run(ctx context.Context, arguments []string) error {
     return instance.command.Run(ctx, arguments)
 }
 
+/* NormalizeVerbosityArguments runs cli.NormalizeVerbosityArguments over a command line of this tree, arguments[0] being the program name, with the root's flags and those of the command the line names: the first argument after the program name that is no flag, the root's own flags taking no value. A line naming no registered command is rewritten with the root's flags alone. */
+func (instance *Root) NormalizeVerbosityArguments(arguments []string) []string {
+    flags := append([]clicontract.Flag(nil), instance.command.Flags...)
+
+    for index := 1; index < len(arguments); index = index + 1 {
+        argument := arguments[index]
+        if "--" == argument {
+            break
+        }
+
+        if true == strings.HasPrefix(argument, "-") {
+            continue
+        }
+
+        commandName := strings.TrimSpace(argument)
+        for _, registered := range instance.command.Commands {
+            if commandName == registered.Name {
+                flags = append(flags, registered.Flags...)
+
+                break
+            }
+        }
+
+        break
+    }
+
+    return NormalizeVerbosityArguments(arguments, flags)
+}
+
 /* CommandNames answers the names registered on the tree, in registration order. */
 func (instance *Root) CommandNames() []string {
     names := make([]string, 0, len(instance.command.Commands))

@@ -6,6 +6,7 @@ import (
     "fmt"
     nethttp "net/http"
     "runtime/debug"
+    "strings"
     "sync/atomic"
     "time"
 
@@ -193,6 +194,15 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
     config := resolved.config
 
     return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        /* a request asking no upgrade is answered 426 before the hub is read or a slot taken, and unrecorded, so a scanner's plain GETs cost no slot and no journal line */
+        if false == asksWebsocketUpgrade(request.HttpRequest()) {
+            writer.Header().Set("Connection", "Upgrade")
+            writer.Header().Set("Upgrade", "websocket")
+            writer.WriteHeader(nethttp.StatusUpgradeRequired)
+
+            return nil, nil
+        }
+
         hub, hubErr := hubProvider(runtimeInstance)
         if nil != hubErr {
             return nil, hubErr
@@ -232,7 +242,7 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
             connectionWriteTimeout = resolvedWriteTimeout
         }
 
-        /* the logger is resolved here, while the request scope is alive: the read loop runs past the handler's return when a callback outlives the close grace, and a resolution against a scope the kernel closed answers nothing */
+        /* the read loop can outlive the request scope, so the logger is resolved while it is alive */
         logger := newConnectionLogger(runtimeInstance)
 
         /* subscribed before the upgrade, so the slot is held when the 101 goes out and a full hub is refused with no upgrade spent */
@@ -345,7 +355,7 @@ func readLoop(
             failed := dispatchOnMessage(runtimeInstance, config, stream, message, logger)
             liveness.leaveCallback()
 
-            /* the connection context is left alive: cancelling it would make the library drop the transport under a broadcast frame still being written, so the peer would read 1006 where the handler loop, once that frame has left, sends 1011 */
+            /* cancelling would drop the transport under a frame being written, the peer reading 1006 instead of 1011 */
             if true == failed {
                 stream.closeStatus.Store(int32(coderwebsocket.StatusInternalError))
                 stream.closed.Store(true)
@@ -450,7 +460,7 @@ func pingLoop(
         case <-ctx.Done():
             return
         case <-ticker.C:
-            /* sampled before the ping, not in the timeout branch: only at this instant can a data frame queue the ping behind itself, and a later read would excuse a frame that did not block the ping while losing the excuse of the one that did */
+            /* only at this instant can a data frame queue the ping behind itself */
             writeInFlight := liveness.writeInFlight()
 
             pingContext, pingCancel := context.WithTimeout(ctx, interval)
@@ -653,6 +663,22 @@ func (instance connectionLogger) error(message string, err error, context except
     }
 
     logger.Error(message, exception.LogContext(err, exception.LogContextOptions{Extra: context}))
+}
+
+func asksWebsocketUpgrade(request *nethttp.Request) bool {
+    return true == headerCarriesToken(request.Header, "Connection", "upgrade") && true == headerCarriesToken(request.Header, "Upgrade", "websocket")
+}
+
+func headerCarriesToken(header nethttp.Header, name string, token string) bool {
+    for _, value := range header.Values(name) {
+        for _, part := range strings.Split(value, ",") {
+            if true == strings.EqualFold(token, strings.TrimSpace(part)) {
+                return true
+            }
+        }
+    }
+
+    return false
 }
 
 func (instance connectionLogger) warning(message string, err error) {

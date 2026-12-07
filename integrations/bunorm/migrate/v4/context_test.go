@@ -160,3 +160,16 @@ func TestEffectiveOptions_TheUnlockTimeoutInheritsFromTheBaseUnlessTheContextSet
         t.Fatalf("expected the context's own unlock timeout to win, got %s", own.UnlockTimeout)
     }
 }
+
+func TestEffectiveOptions_TheCreateTemplatePathInheritsFromTheBaseUnlessTheContextSetsIt(t *testing.T) {
+    baseConfig := CommandConfig{CreateTemplatePath: "migrations/base.tmpl"}
+
+    if inherited := effectiveConfig(ContextConfig{Name: "billing", Migrations: migrate.NewMigrations()}, baseConfig); "migrations/base.tmpl" != inherited.CreateTemplatePath {
+        t.Fatalf("expected the base template inherited, got %q", inherited.CreateTemplatePath)
+    }
+
+    own := effectiveConfig(ContextConfig{Name: "billing", Migrations: migrate.NewMigrations(), Command: CommandConfig{CreateTemplatePath: "migrations/billing.tmpl"}}, baseConfig)
+    if "migrations/billing.tmpl" != own.CreateTemplatePath {
+        t.Fatalf("expected the context's own template kept, got %q", own.CreateTemplatePath)
+    }
+}

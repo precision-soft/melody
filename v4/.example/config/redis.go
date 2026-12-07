@@ -30,7 +30,7 @@ const (
     inProcessWriteThrottleMaxAddresses = 10000
 )
 
-/* every key this application writes opens with the application namespace, MELODY_NAMESPACE, which carries the major: the three example applications share one redis in development, the cache holds gob-encoded entities whose wire format is keyed on the fully qualified type name, which carries the major, and the rate-limit counter is asserted on exactly by the end-to-end harness. The components inherit it from the connection; the two names below are written out because something else shares them or carries more. */
+/* every key this application writes opens with the application namespace, MELODY_NAMESPACE, which carries the major: the four example applications share one redis in development, the cache holds gob-encoded entities whose wire format is keyed on the fully qualified type name, which carries the major, and the rate-limit counter is asserted on exactly by the end-to-end harness. The components inherit it from the connection; the two names below are written out because something else shares them or carries more. */
 
 /* redisTokenStoreKeyPrefix is the token store's default, written out because the token namespace reads the same keys */
 func redisTokenStoreKeyPrefix(namespace string) string {
@@ -49,7 +49,7 @@ func (instance *Module) buildRedis() {
         return
     }
 
-    /* retry the initial connection with backoff so a cold-start race against the redis container does not hard-fail the boot, mirroring the database wiring. Only transient errors (connection refused) retry, and the boot's context ends the wait. */
+    /* a cold-start race against the redis container retries transient errors within the boot's context */
     instance.redisProvider = melodyrueidis.NewProvider(instance.namespace(), melodyrueidis.ProviderConfig{
         Retry: melodyrueidis.RetryConfig{
             MaxAttempts: bound.Of(10),
@@ -141,6 +141,15 @@ func (instance *runtimeResolvedRateLimiter) Reset(runtimeInstance melodycontaine
     return limiter.Reset(runtimeInstance, key)
 }
 
+func (instance *runtimeResolvedRateLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
+    limiter, resolveErr := melodyruntime.FromRuntime[melodyhttpcontract.RateLimiter](runtimeInstance, instance.serviceName)
+    if nil != resolveErr {
+        return resolveErr
+    }
+
+    return limiter.Refund(runtimeInstance, key, units)
+}
+
 var _ melodyhttpcontract.RateLimiter = (*runtimeResolvedRateLimiter)(nil)
 
 /* runtimeResolvedNonceGuard is a redis nonce guard as a firewall built at wiring holds it, resolved through each call's runtime */
@@ -162,6 +171,7 @@ var _ melodysecuritycontract.NonceGuard = (*runtimeResolvedNonceGuard)(nil)
 const (
     serviceCatalogWriteLimiter        = "service.example.redis.catalog_write_limiter"
     serviceSecondFactorBudgetLimiter  = "service.example.redis.second_factor_budget_limiter"
+    serviceAccountSignInBudgetLimiter = "service.example.redis.account_sign_in_budget_limiter"
     serviceSecondFactorReplayGuard    = "service.example.redis.second_factor_replay_guard"
     serviceInternalNonceGuard         = "service.example.redis.internal_nonce_guard"
 )
@@ -193,6 +203,7 @@ func (instance *Module) registerRedisServices(registrar melodyapplicationcontrac
     }{
         {serviceCatalogWriteLimiter, catalogWriteLimiterName, catalogWriteAllowance, catalogWriteWindow},
         {serviceSecondFactorBudgetLimiter, secondFactorBudgetLimiterName, secondFactorBudgetAllowance, secondFactorBudgetWindow},
+        {serviceAccountSignInBudgetLimiter, accountSignInBudgetLimiterName, accountSignInBudgetAllowance, accountSignInBudgetWindow},
     } {
         registrar.RegisterService(
             limiter.serviceName,

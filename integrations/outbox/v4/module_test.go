@@ -8,6 +8,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -33,6 +34,10 @@ func assertPanicsWithMessage(t *testing.T, expected string, callback func()) {
 type spyServiceRegistrar struct {
     names   []string
     options map[string]containercontract.RegisterOptions
+}
+
+func (instance *spyServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *spyServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
@@ -132,6 +137,10 @@ func TestModule_RegisterCliCommandsSkipsWithoutRelay(t *testing.T) {
 
 type containerServiceRegistrar struct {
     containercontract.Container
+}
+
+func (instance *containerServiceRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
 }
 
 func (instance *containerServiceRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
@@ -248,8 +257,27 @@ func TestModule_TheStoreIsBuiltAtBootWithItsFailureMode(t *testing.T) {
     }
 }
 
-func TestModule_ARelayCommandConfigurationBesideARelayIsAdmitted(t *testing.T) {
-    NewModule(ModuleConfig{Relay: newModuleTestRelayFactory(), RelayCommand: RelayCommandConfig{ErrorBackoff: bound.Backoff{Max: bound.Of(3 * time.Second)}}}).RegisterServices(&spyServiceRegistrar{})
+func TestModule_ARelayCommandConfigurationBesideARelayReachesTheCommand(t *testing.T) {
+    module := NewModule(ModuleConfig{Relay: newModuleTestRelayFactory(), RelayCommand: RelayCommandConfig{ErrorBackoff: bound.Backoff{Max: bound.Of(3 * time.Second)}}})
+    module.RegisterServices(&spyServiceRegistrar{})
+
+    commands := module.RegisterCliCommands(nil)
+    if 1 != len(commands) {
+        t.Fatalf("expected the relay command alone, got %d commands", len(commands))
+    }
+
+    relayCommand, isRelayCommand := commands[0].(*RelayCommand)
+    if false == isRelayCommand {
+        t.Fatalf("expected the relay command, got %T", commands[0])
+    }
+
+    if 3*time.Second != relayCommand.errorBackoff.Max {
+        t.Fatalf("expected the configured ErrorBackoff.Max to reach the command, got %s", relayCommand.errorBackoff.Max)
+    }
+
+    if 3*time.Second != relayCommand.runErrorBackoff(time.Minute).Initial {
+        t.Fatalf("expected a run polling past the cap to start its backoff at the configured Max, got %s", relayCommand.runErrorBackoff(time.Minute).Initial)
+    }
 }
 
 func (instance *spyServiceRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {

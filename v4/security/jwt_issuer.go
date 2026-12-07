@@ -26,8 +26,11 @@ var jwtIssueTtlRule = bound.Rule[time.Duration]{
     Minimum: bound.TtlMinimum,
 }
 
+/* JwtClaimRevocationGeneration is the claim JwtIssuer writes JwtIssueOptions.RevocationGeneration under, {"user": n, "device": n, "incarnation": s}, and JwtConfig.RevocationGenerationStore reads. */
+const JwtClaimRevocationGeneration = "revocation_generation"
+
 /* jwtRegisteredClaims are the claims the issuer writes itself beside its subject claim; a caller's claim of one of these names is refused, not overwritten */
-var jwtRegisteredClaims = []string{"iat", "nbf", "exp", "iss", "aud"}
+var jwtRegisteredClaims = []string{"iat", "nbf", "exp", "iss", "aud", JwtClaimRevocationGeneration}
 
 type JwtIssuerConfig struct {
     /* Issuer is written as iss when set. */
@@ -51,8 +54,11 @@ type JwtIssueOptions struct {
     /* Subject is written under the issuer's SubjectClaim, sub when left out; empty is refused. */
     Subject string
 
-    /* Claims are written beside the registered ones; a claim named iat, nbf, exp, iss, aud or the issuer's SubjectClaim is refused. */
+    /* Claims are written beside the registered ones; a claim named iat, nbf, exp, iss, aud, revocation_generation or the issuer's SubjectClaim is refused. */
     Claims map[string]any
+
+    /* RevocationGeneration is written under JwtClaimRevocationGeneration when set: the generation the token's user and device stand at, read from the store the validator's JwtConfig.RevocationGenerationStore names through RevocationGeneration before the issue, so a RevokeAll landing between the read and the signature revokes the token; nil writes no claim, which a validator under a store refuses. */
+    RevocationGeneration *securitycontract.RevocationGeneration
 
     /* Ttl replaces the issuer's for this token: absent is the issuer's, at least 1s, unlimited refused. */
     Ttl bound.Duration
@@ -151,6 +157,10 @@ func (instance *JwtIssuer) Issue(runtimeInstance containercontract.Runtime, opti
     payload["iat"] = issuedAt
     payload["nbf"] = issuedAt
     payload["exp"] = issuedAt + int64(ttl.Value/time.Second)
+
+    if nil != options.RevocationGeneration {
+        payload[JwtClaimRevocationGeneration] = *options.RevocationGeneration
+    }
 
     if "" != instance.issuer {
         payload["iss"] = instance.issuer

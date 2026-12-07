@@ -8,8 +8,7 @@ import (
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* bound by the openapi descriptor in config; keep it exported */
-type CreateRequest struct {
+type CreateUserRequest struct {
     Username string   `json:"username"`
     Email    string   `json:"email"`
     Password string   `json:"password"`

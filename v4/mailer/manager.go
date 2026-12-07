@@ -5,6 +5,7 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
 )
 
@@ -79,17 +80,17 @@ func validateAddresses(message mailercontract.Message) error {
         if nil != parseErr {
             return exception.NewError(
                 "mailer message has an invalid address",
-                map[string]any{"email": address.Email},
+                map[string]any{"email": internal.BoundDiagnosticText(address.Email)},
                 parseErr,
             )
         }
 
         /* Email is written bare by the renderer and the SMTP envelope, so the parser's wider grammar is refused; a display name belongs in Name */
-        /* a quoted local part (`"bob smith"@example.com`) is unquoted by the parser, so the input is compared with the parsed address re-quoted as the renderer would write it as well as with the parsed address itself */
+        /* the parser unquotes a quoted local part, so the input is compared re-quoted as well */
         if "" != parsed.Name || (parsed.Address != address.Email && (&mail.Address{Address: parsed.Address}).String() != "<"+address.Email+">") {
             return exception.NewError(
                 "mailer message address is not a bare addr-spec; put a display name in Name",
-                map[string]any{"email": address.Email},
+                map[string]any{"email": internal.BoundDiagnosticText(address.Email)},
                 nil,
             )
         }

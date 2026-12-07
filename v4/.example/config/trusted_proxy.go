@@ -19,7 +19,7 @@ import (
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* exampleForwardedHeadersPolicy is the list the kernel believes a forwarded scheme and a trace context from (the balancer clears the client's trace headers, .dev/docker/load-balancer/vhost.conf), and the default client list of the login door's limiter, which the example overrides; the scheme decides whether the session cookie is marked Secure behind a proxy that terminates tls. It is a static list of the private ranges and loopback, read at boot, where the rate limit's key goes through trustedProxyResolver, which trusts the balancer alone by name: a peer that forges X-Forwarded-Proto marks only its own cookie Secure, so the scheme can take the wide list a restarted balancer keeps matching, while a forged client address would choose whose budget a request spends and takes the narrow one. */
+/* exampleForwardedHeadersPolicy is the list the kernel believes a forwarded scheme and a trace context from (the balancer clears the client's trace headers, .dev/docker/load-balancer/vhost.conf), and the default client list of the login door's limiter, which the example overrides */
 func exampleForwardedHeadersPolicy() melodyhttpcontract.ForwardedHeadersPolicy {
     return melodyhttpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
@@ -33,19 +33,19 @@ func exampleForwardedHeadersPolicy() melodyhttpcontract.ForwardedHeadersPolicy {
     }
 }
 
-/* trustedProxyRefreshInterval is how long a resolved list is believed before its names are looked up again: the compose balancer keeps its service name across a restart and loses its address. A minute is the longest a restarted balancer goes untrusted, for one lookup a minute on the request path, off the lock. */
+/* trustedProxyRefreshInterval is how long a resolved list is believed before its names are looked up again */
 const trustedProxyRefreshInterval = time.Minute
 
-/* trustedProxyFailedLookupRetryInterval is how soon a list holding a name that resolved to nothing is looked up again. While a name cannot be resolved no forwarded header is believed from it, so every client behind that balancer spends ONE budget, the balancer's address: the lookup is retried every five seconds rather than held for the minute a resolved list is. */
+/* trustedProxyFailedLookupRetryInterval is how soon a list holding a name that resolved to nothing is looked up again */
 const trustedProxyFailedLookupRetryInterval = 5 * time.Second
 
-/* trustedProxyWarningLogger reports an entry of the list that names nothing when the resolving request carries no logger of its own. The entry is skipped rather than refused, so a cli command without the balancer beside it still runs, and the list trusts one hop fewer, which fails closed onto the peer address; a variable so a test can capture it. */
+/* trustedProxyWarningLogger reports an entry of the list that names nothing when the resolving request carries no logger of its own */
 var trustedProxyWarningLogger = melodylogging.EmergencyLogger
 
 /* trustedProxyClientIpAttribute is the request attribute the first answer about a request is kept under. */
 const trustedProxyClientIpAttribute = "example.trustedProxy.clientIp"
 
-/* trustedProxyLookupTimeout bounds one resolution of a trusted proxy name: the first lookup and the minute's refresh run in line on the request that finds the list stale, the retry of a failed lookup off it, and the system resolver retries for seconds. A lookup that does not answer in time is skipped and reported for this interval. */
+/* trustedProxyLookupTimeout bounds one resolution of a trusted proxy name */
 const trustedProxyLookupTimeout = 2 * time.Second
 
 /* trustedProxyLookup is the name resolution the list goes through; a variable so a test can hand it a table. */
@@ -56,7 +56,7 @@ var trustedProxyLookup = func(host string) ([]string, error) {
     return net.DefaultResolver.LookupHost(ctx, host)
 }
 
-/* trustedProxyResolver answers which client a request came from: behind a trusted proxy the X-Forwarded-For client, on a direct hit the peer address, and a header from a peer outside the list is ignored; an empty list trusts no header. Both budgets share one resolver so their trusted lists cannot drift, and the list is the balancer itself, from configuration, because trusting the whole private range would let any container choose its own key. Names are re-resolved once the interval passes, outside the lock on the request that finds the list stale; for that interval a restarted balancer is a stranger and its former address is believed, and a failed lookup leaves the list without that name, which fails closed: every client behind it is charged to the balancer's one budget until a lookup, retried every five seconds, answers. */
+/* trustedProxyResolver answers which client a request came from */
 type trustedProxyResolver struct {
     entryList []string
 
@@ -73,7 +73,7 @@ type trustedProxyResolver struct {
     now    func() time.Time
 }
 
-/* Close starts no retry off the request path from here on and waits for the one running, bounded by the lookup's own timeout; the request paths keep the list in hand */
+/* Close starts no retry off the request path from here on and waits for the one running, bounded by the lookup's own timeout */
 func (instance *trustedProxyResolver) Close() {
     instance.mutex.Lock()
     instance.closed = true
@@ -82,7 +82,7 @@ func (instance *trustedProxyResolver) Close() {
     instance.retries.Wait()
 }
 
-/* newTrustedProxyResolver reads the comma-separated list and refuses an entry that can be nothing (an address with a port, a bracketed address, a prefix without its length), because skipped on every request it would narrow the list in silence. A name that does not resolve right now is skipped and reported by the resolution. */
+/* newTrustedProxyResolver reads the comma-separated list and refuses an entry that can be nothing (an address with a port, a bracketed address, a prefix without its length), because skipped on every request it would narrow the list in silence */
 func newTrustedProxyResolver(rawList string, now func() time.Time) *trustedProxyResolver {
     var entryList []string
 
@@ -116,7 +116,7 @@ func isPrefixOrAddress(entry string) bool {
     return nil == addressErr
 }
 
-/* Resolve is the ClientIpResolver both budgets are handed. The first answer about a request is kept on the request, so a re-resolution of the list between the two budgets' asks cannot charge one request to two different keys. */
+/* Resolve is the ClientIpResolver both budgets are handed */
 func (instance *trustedProxyResolver) Resolve(request melodyhttpcontract.Request) string {
     attributes := request.Attributes()
     if nil != attributes {
@@ -127,7 +127,7 @@ func (instance *trustedProxyResolver) Resolve(request melodyhttpcontract.Request
         }
     }
 
-    /* the logger is resolved by the one request that re-resolves the list, so an entry that names nothing reaches the application's journal rather than standard error without costing every request a resolution */
+    /* resolved by the one request that re-resolves the list, so not every request pays for it */
     clientIp := instance.current(
         func() melodyloggingcontract.Logger {
             return examplejournal.LoggerOr(request.RuntimeInstance(), trustedProxyWarningLogger())
@@ -144,7 +144,7 @@ func (instance *trustedProxyResolver) Resolve(request melodyhttpcontract.Request
     return clientIp
 }
 
-/* current hands back the resolver over the list last resolved, resolving it when there is none or when its interval has passed: the refresh interval for a list whose names all resolved, the retry interval for one where a name did not. The resolution runs outside the lock on the one request that found the list missing or stale; every other request keeps the last list, or before the first one a list that trusts nothing, which fails closed. The retry of a failed lookup runs off the request path, the request keeping the list in hand: a resolver that does not answer would otherwise hold a request for the lookup's timeout every five seconds for as long as it is down. */
+/* current hands back the resolver over the list last resolved, resolving it when there is none or when its interval has passed */
 func (instance *trustedProxyResolver) current(loggerOf func() melodyloggingcontract.Logger, retryLoggerOf func() melodyloggingcontract.Logger) melodyhttpmiddleware.ClientIpResolver {
     instance.mutex.Lock()
 
@@ -213,7 +213,7 @@ func (instance *trustedProxyResolver) refresh(logger melodyloggingcontract.Logge
     return resolved
 }
 
-/* resolvedList is the list as the middleware reads it: an address or a prefix is taken as written, and any other entry is a host name looked up now — the compose balancer is reachable by its service name and nothing else about it is stable, so naming it is the one spelling that survives a restart of the stack. A name that resolves to nothing is skipped and reported, never refused: a cli command boots without the balancer beside it; lookupFailed says so, for the retry. */
+/* resolvedList is the list as the middleware reads it */
 func (instance *trustedProxyResolver) resolvedList(logger melodyloggingcontract.Logger) (trustedProxyList []string, lookupFailed bool) {
 
     for _, entry := range instance.entryList {
@@ -225,8 +225,7 @@ func (instance *trustedProxyResolver) resolvedList(logger melodyloggingcontract.
 
         addressList, lookupErr := trustedProxyLookup(entry)
         if nil != lookupErr || 0 == len(addressList) {
-            /* the lookup's error travels only when there is one: a name that resolved to an empty list failed
-               nothing, and an "error" of nil beside it read as a failure nobody could name */
+            /* the lookup's error travels only when there is one */
             reportContext := melodyloggingcontract.Context{"key": environmentKeyTrustedProxyList, "entry": entry}
             if nil != lookupErr {
                 reportContext["error"] = lookupErr.Error()
@@ -245,7 +244,7 @@ func (instance *trustedProxyResolver) resolvedList(logger melodyloggingcontract.
     return trustedProxyList, lookupFailed
 }
 
-/* applicationLoggerOr answers the application's logger, resolved from the container rather than the request's scope, for a record written after the request is answered; the fallback when there is none */
+/* applicationLoggerOr answers the application's logger, resolved from the container rather than the request's scope, for a record written after the request is answered */
 func applicationLoggerOr(runtimeInstance melodycontainercontract.Runtime, fallback melodyloggingcontract.Logger) melodyloggingcontract.Logger {
     logger, resolveErr := melodyruntime.FromRuntime[melodyloggingcontract.Logger](runtimeInstance, melodylogging.ServiceLogger)
     if nil != resolveErr || nil == logger {
@@ -269,7 +268,7 @@ func forwardedClientIpResolver(trustedProxyList []string) melodyhttpmiddleware.C
     })
 }
 
-/* buildTrustedProxyResolver reads the list at build and resolves nothing: the names on it are looked up at the first request, which arrives through the balancer and therefore after the balancer exists. */
+/* buildTrustedProxyResolver reads the list at build and resolves nothing */
 func (instance *Module) buildTrustedProxyResolver() {
     instance.trustedProxyResolver = newTrustedProxyResolver(instance.parameterValue(parameterTrustedProxyList), time.Now)
 }

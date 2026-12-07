@@ -108,12 +108,15 @@ func (instance *inMemoryProductRepository) Create(runtimeInstance melodycontaine
         return ErrIdAlreadyExists
     }
 
-    now := time.Now()
+    now := kernelNow(runtimeInstance)
     if true == product.CreatedAt.IsZero() {
         product.CreatedAt = now
     }
     if true == product.UpdatedAt.IsZero() {
         product.UpdatedAt = now
+    }
+    if 0 == product.Version {
+        product.Version = entity.ProductFirstVersion
     }
 
     instance.products = append(instance.products, product)
@@ -121,7 +124,7 @@ func (instance *inMemoryProductRepository) Create(runtimeInstance melodycontaine
     return nil
 }
 
-func (instance *inMemoryProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (bool, error) {
+func (instance *inMemoryProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product, expectedVersion int64) (bool, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryProductRepository.Update"); nil != refuseErr {
         return false, refuseErr
     }
@@ -148,12 +151,18 @@ func (instance *inMemoryProductRepository) Update(runtimeInstance melodycontaine
             continue
         }
 
+        if expectedVersion != existing.Version {
+            return true, ErrProductVersionConflict
+        }
+
+        product.Version = expectedVersion + 1
+
         if true == product.CreatedAt.IsZero() {
             product.CreatedAt = existing.CreatedAt
         }
 
         if true == product.UpdatedAt.IsZero() {
-            product.UpdatedAt = time.Now()
+            product.UpdatedAt = kernelNow(runtimeInstance)
         }
 
         /* the picture is ReplacePicture's to write */
@@ -216,7 +225,7 @@ func (instance *inMemoryProductRepository) ReplacePicture(runtimeInstance melody
         /* the stored entity is shared with concurrent readers, so the change lands on a copy */
         modified := *existing
         modified.PictureKey = pictureKey
-        modified.UpdatedAt = time.Now()
+        modified.UpdatedAt = kernelNow(runtimeInstance)
         instance.products[index] = &modified
 
         return PictureReplacement{Product: &modified, PreviousPictureKey: existing.PictureKey}, true, nil

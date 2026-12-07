@@ -18,6 +18,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/persistence"
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -189,9 +190,9 @@ func newRecordingResetStorage(location string) (*persistence.CatalogStorage, *re
 func TestDatabaseResetCommandRefusesWhenNoDatabaseIsConfigured(t *testing.T) {
     runtimeInstance := newResetRuntime(t, persistence.NewCatalogStorage(nil))
 
-    runErr := NewDatabaseResetCommand().Run(
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(
         runtimeInstance,
-        newBoolFlagContext(databaseResetFlagForce, true, nil),
+        newBoolFlagContext(DatabaseResetFlagForce, true, nil),
     )
     if nil == runErr {
         t.Fatalf("expected the command to refuse without a configured database")
@@ -204,9 +205,9 @@ func TestDatabaseResetCommandRefusesWhenNoDatabaseIsConfigured(t *testing.T) {
 func TestDatabaseResetCommandWithoutForceNamesWhatItWouldDropAndTouchesNothing(t *testing.T) {
     buffer := &bytes.Buffer{}
 
-    runErr := NewDatabaseResetCommand().Run(
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(
         newResetRuntime(t, newUndialedResetStorage()),
-        newBoolFlagContext(databaseResetFlagForce, false, buffer),
+        newBoolFlagContext(DatabaseResetFlagForce, false, buffer),
     )
     if nil != runErr {
         t.Fatalf("expected the command to touch nothing without --force, got %v", runErr)
@@ -230,9 +231,9 @@ func TestDatabaseResetCommandWithoutForceNamesWhatItWouldDropAndTouchesNothing(t
 }
 
 func TestDatabaseResetCommandWithForceReachesTheDatabase(t *testing.T) {
-    runErr := NewDatabaseResetCommand().Run(
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(
         newResetRuntime(t, persistence.NewCatalogStorageAt(newUndialedResetStorage().Database(), "mysql:3306/melody_example_v4")),
-        newBoolFlagContext(databaseResetFlagForce, true, nil),
+        newBoolFlagContext(DatabaseResetFlagForce, true, nil),
     )
     if nil == runErr {
         t.Fatalf("expected --force to reach the undialed database and fail")
@@ -251,7 +252,7 @@ func TestDatabaseResetCommandWithForceDropsThenEmptiesTheTrailThenReseeds(t *tes
     storage, recorder := newRecordingResetStorage("mysql:3306/melody_example_v4")
     runtimeInstance, _ := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorage(nil))
 
-    if runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, &bytes.Buffer{})); nil != runErr {
+    if runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{})); nil != runErr {
         t.Fatalf("expected the reset over the recording handle to complete, got %v", runErr)
     }
 
@@ -325,9 +326,9 @@ func TestDatabaseResetCommandWithoutForceNamesTheArchiveWhenOneIsWired(t *testin
 
     runtimeInstance, _ := newResetRuntimeWithArchive(t, newUndialedResetStorage(), persistence.NewArchiveStorage(newUndialedResetStorage().Database()))
 
-    runErr := NewDatabaseResetCommand().Run(
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(
         runtimeInstance,
-        newBoolFlagContext(databaseResetFlagForce, false, buffer),
+        newBoolFlagContext(DatabaseResetFlagForce, false, buffer),
     )
     if nil != runErr {
         t.Fatalf("expected the command to touch nothing without --force, got %v", runErr)
@@ -344,7 +345,7 @@ func TestDatabaseResetCommandArchiveOnlyEnvironmentResetsTheArchiveAlone(t *test
     buffer := &bytes.Buffer{}
     runtimeInstance, _ := newResetRuntimeWithArchive(t, persistence.NewCatalogStorage(nil), persistence.NewArchiveStorageAt(newUndialedResetStorage().Database(), "postgres:5432/melody_example_v4_archive"))
 
-    planErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, false, buffer))
+    planErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, false, buffer))
     if nil != planErr {
         t.Fatalf("expected the archive-only plan to be printed, got %v", planErr)
     }
@@ -359,7 +360,7 @@ func TestDatabaseResetCommandArchiveOnlyEnvironmentResetsTheArchiveAlone(t *test
         }
     }
 
-    forceErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, nil))
+    forceErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, nil))
     if nil == forceErr {
         t.Fatalf("expected --force to reach the undialed archive and fail")
     }
@@ -373,7 +374,7 @@ func TestDatabaseResetCommandReseedsTheCatalogueBeforeTouchingTheArchive(t *test
     storage, recorder := newRecordingResetStorage("mysql:3306/melody_example_v4")
     runtimeInstance, cacheInstance := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorageAt(newUndialedResetStorage().Database(), "postgres:5432/melody_example_v4_archive"))
 
-    runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, buffer))
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, buffer))
     if nil == runErr {
         t.Fatalf("expected the undialed archive to fail the run")
     }
@@ -417,7 +418,7 @@ func TestDatabaseResetCommandClearsTheCacheOnceAfterTheReseed(t *testing.T) {
     }
 
     buffer := &bytes.Buffer{}
-    runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, buffer))
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, buffer))
     if nil != runErr {
         t.Fatalf("expected the reset over the recording handle to complete, got %v", runErr)
     }
@@ -446,12 +447,11 @@ func TestDatabaseResetCommandHonoursTheRuntimeContext(t *testing.T) {
         t.Fatalf("expected the cancelled child run, got %v", childErr)
     }
 
-    runErr := NewDatabaseResetCommand().Run(cancelledRuntime, newBoolFlagContext(databaseResetFlagForce, true, nil))
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(cancelledRuntime, newBoolFlagContext(DatabaseResetFlagForce, true, nil))
     if nil == runErr {
         t.Fatalf("expected the cancelled context to refuse the reset")
     }
 
-    /* the dialect's version discovery runs at the handle's construction under its own context, so a cancelled reset still records it */
     for _, statement := range recorder.recorded() {
         if false == strings.Contains(statement, "version()") {
             t.Fatalf("expected no statement of the reset under a cancelled context, recorded %v", recorder.recorded())
@@ -464,7 +464,7 @@ func TestDatabaseResetCommandArchiveOnlyEnvironmentClearsTheCacheToo(t *testing.
     runtimeInstance, cacheInstance := newResetRuntimeWithArchive(t, persistence.NewCatalogStorage(nil), persistence.NewArchiveStorageAt(archiveStorage.Database(), "postgres:5432/melody_example_v4_archive"))
 
     buffer := &bytes.Buffer{}
-    if runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, buffer)); nil != runErr {
+    if runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, buffer)); nil != runErr {
         t.Fatalf("expected the archive-only reset over the recording handle to complete, got %v", runErr)
     }
 
@@ -479,7 +479,7 @@ func TestDatabaseResetCommandNamesTheUntouchedArchiveWhenTheClearFails(t *testin
     runtimeInstance, cacheInstance := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorageAt(archiveStorage.Database(), "postgres:5432/melody_example_v4_archive"))
     cacheInstance.refusal = errors.New("redis: connection refused")
 
-    runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, nil))
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, nil))
     if nil == runErr || false == strings.Contains(runErr.Error(), "the archive was not touched") {
         t.Fatalf("expected the failed clear to name the untouched archive, got %v", runErr)
     }
@@ -498,7 +498,7 @@ func TestDatabaseResetCommandClearsTheCacheWhenAStepFailsAfterTheResetBegan(t *t
         persistence.NewArchiveStorage(nil),
     )
 
-    runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, &bytes.Buffer{}))
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{}))
     if nil == runErr || false == strings.Contains(runErr.Error(), "deleting the products' pictures from the object store did not complete") {
         t.Fatalf("expected the first step's failure, got %v", runErr)
     }
@@ -517,7 +517,7 @@ func TestDatabaseResetCommandJoinsAFailedClearToTheStepThatFailed(t *testing.T) 
     cacheRefusal := errors.New("the cache refused the clear")
     cacheInstance.refusal = cacheRefusal
 
-    runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, &bytes.Buffer{}))
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{}))
     if nil == runErr || false == strings.HasPrefix(runErr.Error(), "database reset: deleting the products' pictures from the object store did not complete") || false == errors.Is(runErr, cacheRefusal) {
         t.Fatalf("expected the first step's failure first with the failed clear joined, got %v", runErr)
     }
@@ -545,7 +545,7 @@ func TestDatabaseResetCommandRefusesBeforeTouchingAnythingWhenTheCacheCannotBeRe
     )
     runtimeInstance := melodyruntime.NewRun(context.Background(), serviceContainer.NewScope())
 
-    runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, &bytes.Buffer{}))
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{}))
     if nil == runErr {
         t.Fatalf("expected the reset to refuse a cache it cannot resolve")
     }
@@ -561,7 +561,7 @@ func TestDatabaseResetCommandGroupsTheReseedUnderOneAuditTransaction(t *testing.
     storage, recorder := newRecordingResetStorage("mysql:3306/melody_example_v4")
     runtimeInstance, _ := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorage(nil))
 
-    if runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, &bytes.Buffer{})); nil != runErr {
+    if runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{})); nil != runErr {
         t.Fatalf("expected the reset over the recording handle to complete, got %v", runErr)
     }
 
@@ -582,7 +582,6 @@ func TestDatabaseResetCommandGroupsTheReseedUnderOneAuditTransaction(t *testing.
             firstSeededRow = index
         }
 
-        /* the recording driver answers every insert's id as 1, so the transaction's id is 1 */
         if true == strings.HasPrefix(statement, "INSERT INTO "+persistence.AuditTable+" ") && true == strings.Contains(statement, "VALUES (DEFAULT, 1, ") && true == strings.Contains(statement, "'INSERT'") {
             groupedEntries++
         }
@@ -592,8 +591,8 @@ func TestDatabaseResetCommandGroupsTheReseedUnderOneAuditTransaction(t *testing.
         t.Fatalf("expected the audit transaction naming the actor and the command opened before the first seeded row, got transaction %d, first row %d", transactionOpened, firstSeededRow)
     }
 
-    if 8 != groupedEntries {
-        t.Fatalf("expected the five products and three users seeded each with an insert entry in the transaction, got %d", groupedEntries)
+    if 15 != groupedEntries {
+        t.Fatalf("expected the four categories, three currencies, five products and three users seeded each with an insert entry in the transaction, got %d", groupedEntries)
     }
 }
 
@@ -601,12 +600,12 @@ func TestDatabaseResetPlanNamesWhatHappensToTheDeviceTokens(t *testing.T) {
     catalogue := newUndialedResetStorage()
 
     shared := strings.Join(databaseResetPlanLineList(catalogue, persistence.NewArchiveStorage(nil), examplesecurity.NewTokenNamespace(nil, "melody-example-v4:token")), "\n")
-    if false == strings.Contains(shared, "every device token and revocation epoch of the token store on the shared redis") {
+    if false == strings.Contains(shared, "every device token and revocation generation of the token store on the shared redis") {
         t.Fatalf("expected the plan to name the release of the device tokens, got %q", shared)
     }
 
     local := strings.Join(databaseResetPlanLineList(catalogue, persistence.NewArchiveStorage(nil), nil), "\n")
-    if false == strings.Contains(local, "they stay valid there until it restarts") || true == strings.Contains(local, "every device token and revocation epoch") {
+    if false == strings.Contains(local, "they stay valid there until it restarts") || true == strings.Contains(local, "every device token and revocation generation") {
         t.Fatalf("expected the plan to say the device tokens stay in the server's memory, got %q", local)
     }
 }
@@ -615,7 +614,7 @@ func TestDatabaseResetCommandWithForceEmptiesTheOutboxBeforeTheReseed(t *testing
     storage, recorder := newRecordingResetStorage("mysql:3306/melody_example_v4")
     runtimeInstance, _ := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorage(nil))
 
-    if runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, &bytes.Buffer{})); nil != runErr {
+    if runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{})); nil != runErr {
         t.Fatalf("expected the reset over the recording handle to complete, got %v", runErr)
     }
 
@@ -652,7 +651,7 @@ func TestDatabaseResetCommandWithForceDeletesThePicturesTheProductsNameBeforeThe
     }
 
     output := &bytes.Buffer{}
-    if runErr := NewDatabaseResetCommand().Run(runtimeInstance, newBoolFlagContext(databaseResetFlagForce, true, output)); nil != runErr {
+    if runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, output)); nil != runErr {
         t.Fatalf("expected the reset to complete, got %v", runErr)
     }
 
@@ -683,5 +682,47 @@ func TestDatabaseResetPlanNamesTheOutbox(t *testing.T) {
 
     if false == strings.Contains(plan, outbox.DefaultTableName) {
         t.Fatalf("expected the plan to name %s, got %q", outbox.DefaultTableName, plan)
+    }
+}
+
+func TestDatabaseResetCommand_OutsideDevelopmentRefusesAForcedResetThatDoesNotNameTheEnvironment(t *testing.T) {
+    for _, confirmed := range []string{"", "development", "staging"} {
+        storage, connector := newRecordingResetStorage("mysql:3306/melody_example_v4")
+        buffer := &bytes.Buffer{}
+
+        runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentProduction).Run(
+            newResetRuntime(t, storage),
+            parsedContextValues{
+                BoolValues:   map[string]bool{DatabaseResetFlagForce: true},
+                StringValues: map[string]string{DatabaseResetFlagConfirmEnvironment: confirmed},
+                WriterValue:  buffer,
+            }.parse(),
+        )
+        if nil == runErr || false == strings.Contains(runErr.Error(), "--confirm-environment=prod") {
+            t.Fatalf("confirmed %q: expected the forced reset refused naming the environment, got %v", confirmed, runErr)
+        }
+
+        for _, statement := range connector.recorded() {
+            if "SELECT version()" != statement {
+                t.Fatalf("confirmed %q: expected nothing touched, got %q", confirmed, connector.recorded())
+            }
+        }
+
+        if false == strings.Contains(buffer.String(), "catalogue") {
+            t.Fatalf("confirmed %q: expected the plan printed before the refusal, got %q", confirmed, buffer.String())
+        }
+    }
+}
+
+func TestDatabaseResetCommand_OutsideDevelopmentAForcedResetNamingTheEnvironmentReachesTheDatabase(t *testing.T) {
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentProduction).Run(
+        newResetRuntime(t, persistence.NewCatalogStorageAt(newUndialedResetStorage().Database(), "mysql:3306/melody_example_v4")),
+        parsedContextValues{
+            BoolValues:   map[string]bool{DatabaseResetFlagForce: true},
+            StringValues: map[string]string{DatabaseResetFlagConfirmEnvironment: melodyconfig.EnvironmentProduction},
+        }.parse(),
+    )
+    if nil == runErr || false == strings.Contains(runErr.Error(), "deleting the products' pictures from the object store did not complete") {
+        t.Fatalf("expected the confirmed reset to reach the undialed database, got %v", runErr)
     }
 }

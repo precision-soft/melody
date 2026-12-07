@@ -55,7 +55,8 @@ func NewModule(config ModuleConfig) *Module {
 const ModuleName = "bunorm.encrypt"
 
 type Module struct {
-    config ModuleConfig
+    config    ModuleConfig
+    installed bool
 }
 
 func (instance *Module) Name() string {
@@ -66,9 +67,11 @@ func (instance *Module) Description() string {
     return "installs the ciphers the encrypted columns read and registers the melody:encrypt:database command for bulk encrypt, re-encrypt and decrypt"
 }
 
-/* RegisterServices installs the module's ciphers, the default one and one per context, and its seal bindings for the columns of this process, replacing the whole tables an earlier registration installed, and publishes the default cipher as ServiceCipher. A config outside the rules on ModuleConfig and CommandContextConfig panics naming the field. */
+/* RegisterServices installs the module's ciphers, the default one and one per context, and its seal bindings for the columns of this process, replacing the whole tables an earlier registration installed, and publishes the default cipher as ServiceCipher. A config outside the rules on ModuleConfig and CommandContextConfig panics naming the field, and so does a fake cipher outside the development environment the registrar answers, each before anything is installed. */
 func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
     instance.validateConfig()
+
+    instance.refuseFakeCipherOutsideDevelopment(registrar.Environment())
 
     if nil != instance.config.Cipher {
         cipher := instance.config.Cipher
@@ -97,12 +100,13 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     }
 
     replaceRegistries(ciphers, bindings)
+    instance.installed = true
 }
 
-/* RegisterCliCommands runs in every process at boot, so it refuses a fake cipher outside the development environment there, naming the field, before any command or column uses it. */
+/* RegisterCliCommands runs in every process at boot, so it refuses a fake cipher outside the development environment there too, naming the field, before any command or column uses it; RegisterServices already refused it in a boot whose registrar and kernel read one environment, so this refusal guards a registrar of another environment, and it withdraws the tables this module's RegisterServices installed, so a process that recovers the boot panic seals through no fake. */
 func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     instance.validateConfig()
-    instance.refuseFakeCipherOutsideDevelopment(kernelInstance)
+    instance.refuseFakeCipherOutsideDevelopmentWithdrawing(kernelInstance)
 
     commands := make([]clicontract.Command, 0)
 
@@ -145,34 +149,56 @@ func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel
     return commands
 }
 
-/* the fake writes columns in clear: admitted in development alone, and nowhere when the environment is unknown */
-func (instance *Module) refuseFakeCipherOutsideDevelopment(kernelInstance kernelcontract.Kernel) {
+func (instance *Module) refuseFakeCipherOutsideDevelopmentWithdrawing(kernelInstance kernelcontract.Kernel) {
     environment := ""
     if false == isNilKernel(kernelInstance) {
         environment = kernelInstance.Environment()
     }
 
-    if melodyconfig.EnvironmentDevelopment == environment {
+    refusal := instance.fakeCipherRefusal(environment)
+    if nil == refusal {
         return
     }
 
-    refuse := func(context map[string]any) {
+    if true == instance.installed {
+        replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+        instance.installed = false
+    }
+
+    exception.Panic(refusal)
+}
+
+func (instance *Module) refuseFakeCipherOutsideDevelopment(environment string) {
+    if refusal := instance.fakeCipherRefusal(environment); nil != refusal {
+        exception.Panic(refusal)
+    }
+}
+
+/* the fake writes columns in clear: admitted in development alone, and nowhere when the environment is unknown */
+func (instance *Module) fakeCipherRefusal(environment string) *exception.Error {
+    if melodyconfig.EnvironmentDevelopment == environment {
+        return nil
+    }
+
+    refusal := func(context map[string]any) *exception.Error {
         context["cipher"] = fakeCipherConstructorName
         context["environment"] = environment
         context["admitted"] = melodyconfig.EnvironmentDevelopment
 
-        exception.Panic(exception.NewError(fakeCipherOutsideDevelopmentMessage, context, nil))
+        return exception.NewError(fakeCipherOutsideDevelopmentMessage, context, nil)
     }
 
     if true == isFakeCipher(instance.config.Cipher) {
-        refuse(map[string]any{"field": "ModuleConfig.Cipher"})
+        return refusal(map[string]any{"field": "ModuleConfig.Cipher"})
     }
 
     for position, contextConfig := range instance.config.Contexts {
         if true == isFakeCipher(contextConfig.Cipher) {
-            refuse(map[string]any{"field": "CommandContextConfig.Cipher", "index": position, "context": contextConfig.Name})
+            return refusal(map[string]any{"field": "CommandContextConfig.Cipher", "index": position, "context": contextConfig.Name})
         }
     }
+
+    return nil
 }
 
 func isNilKernel(kernelInstance kernelcontract.Kernel) bool {

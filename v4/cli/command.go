@@ -121,8 +121,16 @@ func runCommandAction(
         writer = commandContext.Writer
     }
 
-    /* in json mode the command writes one machine-readable document to this stream, so there is no banner; output.Meta carries the command, arguments, start time and duration. The final status is the exit code, since a shutdown failure found after the document was written cannot enter it. */
-    resolvedOption, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
+    /* in json mode the output stream carries one document, so there is no banner */
+    /* only the three choices the banner reads are taken: a command's own --limit, --offset or --table-width is its business, never refused here under the output rules */
+    parsedOption := output.ParseOptionsFromCommand(commandContext)
+    resolvedOption, normalizeOptionErr := output.NormalizeOptions(
+        output.Options{
+            Format:  parsedOption.Format,
+            NoColor: parsedOption.NoColor,
+            Quiet:   parsedOption.Quiet,
+        },
+    )
     if nil != normalizeOptionErr {
         return normalizeOptionErr
     }
@@ -187,7 +195,7 @@ func runCommandAction(
         banner.printFullLine()
     }()
 
-    /* a panic in the command leaves the path that assigns commandErr, so the finish banner reads it here; the panic is re-raised unchanged, keeping an *exception.ExitError's code. Nothing is closed on this path: the caller's defer closes the scope, and the recover handler that owns the exit closes the container after resolving its logger. */
+    /* the panic is re-raised unchanged so an *exception.ExitError keeps its code */
     defer func() {
         recoveredValue := recover()
         if nil == recoveredValue {
@@ -205,12 +213,12 @@ func runCommandAction(
         panic(recoveredValue)
     }()
 
-    /* normalized through the interface: a command returning a concrete typed nil pointer hands over a non-nil interface; the scope's CloseWithContext result, from the substitutable runtime contract, gets the same reading */
+    /* a concrete typed nil pointer is a non-nil interface */
     runErr := normalizeCliError(command.Run(runtimeInstance, commandContext))
 
     closeErrorByName := map[string]error{}
 
-    /* the container is not closed here on either outcome: the recover handler that owns the exit resolves the final record's logger through it and closes it between the record and os.Exit. The scope is this action's to close and report. */
+    /* the recover handler resolves the final record's logger through the container, so it closes it */
     scopeCloseErr := normalizeCliError(runtimeInstance.Scope().CloseWithContext(context.Background()))
     if nil != scopeCloseErr {
         closeErrorByName["scope"] = scopeCloseErr
@@ -219,7 +227,7 @@ func runCommandAction(
     aggregatedErr := aggregateCliErrors(runErr, closeErrorByName)
     if nil != aggregatedErr {
         commandErr = aggregatedErr
-        /* the error line is written whatever quiet says and whatever the format: quiet governs decoration, StandardFlags defaults it to true, and for a failing command this line is its one answer on the terminal, so it goes to the error stream, never into the document on the output stream; the error itself still returns to the exit path */
+        /* for a failing command this line is its one answer on the terminal, so quiet does not silence it */
         errorBanner := commandBanner{writer: commandErrorWriter(commandContext), noColor: resolvedOption.NoColor}
         causeChainDepth := errorLineCauseChainDepth(commandContext)
         causeChain, _ := exception.LogContext(aggregatedErr, exception.LogContextOptions{CauseChainDepth: 2 * causeChainDepth})["causeChain"].([]string)
@@ -425,7 +433,7 @@ func aggregateCliErrors(runErr error, closeErrorByName map[string]error) error {
         runErr,
     )
 
-    /* the search matches the outermost ExitError in the chain, so the aggregate is returned wrapped and the shutdown failures it alone carries reach the log; a typed-nil link would answer code 0, which NewExitError refuses, so the aggregate is returned plainly then */
+    /* a typed-nil ExitError link would answer code 0, which NewExitError refuses */
     if exitError, isExit := internal.ExitErrorInChain(runErr); true == isExit {
         return exception.NewExitError(exitError.ExitCode(), aggregatedErr)
     }

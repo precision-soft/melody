@@ -159,6 +159,6 @@ func TokenStoreMustFromResolver(ctx context.Context, resolver containercontract.
     return container.MustFromResolver[securitycontract.RevocableTokenStore](ctx, resolver, ServiceTokenStore)
 }
 
-func EpochRevocableTokenStoreMustFromResolver(ctx context.Context, resolver containercontract.Resolver) securitycontract.EpochRevocableTokenStore {
-    return container.MustFromResolver[securitycontract.EpochRevocableTokenStore](ctx, resolver, ServiceTokenStore)
+func GenerationRevocableTokenStoreMustFromResolver(ctx context.Context, resolver containercontract.Resolver) securitycontract.GenerationRevocableTokenStore {
+    return container.MustFromResolver[securitycontract.GenerationRevocableTokenStore](ctx, resolver, ServiceTokenStore)
 }

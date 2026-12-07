@@ -115,12 +115,12 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
 
         normalizedKey := strings.ToLower(key)
         if otherSpelling, isRepeated := spellingByName[normalizedKey]; true == isRepeated {
-            return nil, exception.NewError("mailer message header is set under two spellings", map[string]any{"header": key, "otherSpelling": otherSpelling}, nil)
+            return nil, exception.NewError("mailer message header is set under two spellings", map[string]any{"header": internal.BoundDiagnosticText(key), "otherSpelling": internal.BoundDiagnosticText(otherSpelling)}, nil)
         }
         spellingByName[normalizedKey] = key
 
         if _, reserved := reservedHeaders[normalizedKey]; true == reserved {
-            return nil, exception.NewError("mailer message header is written from the message's own fields and cannot be set in Headers", map[string]any{"header": key}, nil)
+            return nil, exception.NewError("mailer message header is written from the message's own fields and cannot be set in Headers", map[string]any{"header": internal.BoundDiagnosticText(key)}, nil)
         }
         /* a blank Message-ID is the caller's absent one, the minted id written above in its place */
         if "message-id" == normalizedKey && "" == strings.TrimSpace(value) {

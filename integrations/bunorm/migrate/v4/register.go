@@ -21,7 +21,7 @@ func RegisterCommands(
         NewRollbackCommand(migrations, config),
         NewStatusCommand(migrations, config),
         NewUnlockCommand(migrations, config),
-        NewCreateGoCommand(migrations, config),
+        NewCreateCommand(migrations, config),
     }
 }
 

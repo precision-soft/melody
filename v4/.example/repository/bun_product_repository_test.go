@@ -22,7 +22,7 @@ func picturedProductRowAnswering(present bool, pictureKey string) func(query str
             return []string{"id", "name", "picture_key"}, [][]driver.Value{{"prod-7", "Probe", pictureKey}}, nil
         }
 
-        return []string{"id", "name"}, [][]driver.Value{{"prod-7", "Probe"}}, nil
+        return []string{"id", "name", "version"}, [][]driver.Value{{"prod-7", "Probe", int64(3)}}, nil
     }
 }
 
@@ -118,13 +118,35 @@ func TestBunProductRepository_UpdateOfTheDetailsLeavesThePictureKeyUnwritten(t *
     instant := time.Date(2026, 12, 6, 1, 0, 0, 0, time.UTC)
     product := entity.NewProduct("prod-7", "Renamed", "A probe", "cat-1", 1, "cur-1", 1, instant, instant)
 
-    updated, updateErr := newBunProductRepository(persistence.NewCatalogStorage(database)).Update(exampleTestRuntime(), product)
+    updated, updateErr := newBunProductRepository(persistence.NewCatalogStorage(database)).Update(exampleTestRuntime(), product, 3)
     if nil != updateErr || false == updated {
         t.Fatalf("expected the product updated, got %t, %v", updated, updateErr)
     }
 
     update := recorder.firstMatching(func(query string) bool { return true == strings.HasPrefix(query, "UPDATE `melody_example_v4_product`") })
-    if false == strings.Contains(update, "`name` = 'Renamed'") || true == strings.Contains(update, "picture_key") {
-        t.Fatalf("expected the details written and the picture key left, got %s", update)
+    if false == strings.Contains(update, "`name` = 'Renamed'") || true == strings.Contains(update, "picture_key") || false == strings.Contains(update, "`version` = 4") {
+        t.Fatalf("expected the details written under the next version and the picture key left, got %s", update)
+    }
+}
+
+func TestBunProductRepository_AnUpdateNamingAnOlderVersionIsRefusedUnderTheRowLockAndWritesNothing(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = picturedProductRowAnswering(true, "")
+
+    instant := time.Date(2026, 12, 6, 1, 0, 0, 0, time.UTC)
+    product := entity.NewProduct("prod-7", "Renamed", "A probe", "cat-1", 1, "cur-1", 1, instant, instant)
+
+    updated, updateErr := newBunProductRepository(persistence.NewCatalogStorage(database)).Update(exampleTestRuntime(), product, 2)
+    if false == errors.Is(updateErr, ErrProductVersionConflict) || false == updated {
+        t.Fatalf("expected the stale version refused on a found product, got %t, %v", updated, updateErr)
+    }
+
+    queries := recorder.recordedQueries()
+    if 0 > indexOfFirstQuery(queries, func(query string) bool { return true == strings.Contains(query, "FOR UPDATE") }) {
+        t.Fatalf("expected the version read under the row lock, got %q", queries)
+    }
+
+    if 0 <= indexOfFirstQuery(queries, func(query string) bool { return true == strings.HasPrefix(query, "UPDATE `melody_example_v4_product`") }) {
+        t.Fatalf("expected no write for a stale version, got %q", queries)
     }
 }

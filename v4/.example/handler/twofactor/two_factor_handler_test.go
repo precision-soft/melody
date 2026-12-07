@@ -417,7 +417,6 @@ func TestTheSecondFactorDoorsSpendTheAccountsBudgetOnEveryPresentedFactor(t *tes
         return EnrollHandler(storeSource, replayGuard, budget, fixturePasswordCheck)
     }
 
-    /* an enrollment spends the budget on its password and again on the current factor, so its allowance is twice the verification's */
     for name, door := range map[string]struct {
         build     func(store2fa.StoreSource, melodysecuritycontract.NonceGuard, FactorBudget) melodyhttpcontract.Handler
         allowance int
@@ -619,7 +618,6 @@ func TestStatusHandlerAnswersBothStates(t *testing.T) {
     }
 }
 
-
 func TestConfirmEnrollmentRefusesAPendingSecretReplacedSinceTheCodeWasVerified(t *testing.T) {
     store, connector, _ := pendingFixture(t)
 
@@ -754,7 +752,6 @@ func TestEnrollHandlerRecordsTheReplacementGrant(t *testing.T) {
         t.Fatalf("expected a pending row without the grant, got %q", inserts)
     }
 }
-
 
 func TestPendingReadsAskForARowWithinItsLifetime(t *testing.T) {
     store, connector, secret := pendingFixture(t)
@@ -891,6 +888,7 @@ func TestEnrollHandler_RefusesWithoutTheCurrentPasswordAndWritesNothing(t *testi
         passwordCheck PasswordCheck
     }{
         "absent":         {password: "", passwordCheck: fixturePasswordCheck},
+        "blank":          {password: "   ", passwordCheck: fixturePasswordCheck},
         "wrong":          {password: "not-the-password", passwordCheck: fixturePasswordCheck},
         "no check wired": {password: fixturePassword, passwordCheck: nil},
         "in a header":    {password: "", headerOnly: true, passwordCheck: fixturePasswordCheck},
@@ -910,5 +908,16 @@ func TestEnrollHandler_RefusesWithoutTheCurrentPasswordAndWritesNothing(t *testi
         if insertList := insertStatements(connector.recorded()); 0 != len(insertList) {
             t.Fatalf("%s: expected no enrollment written, got %q", name, insertList)
         }
+    }
+}
+
+func TestEnrollHandler_TrimsTheCurrentPasswordAsTheSignInDoes(t *testing.T) {
+    store, _ := enrolledStore(t, "", "")
+    request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", nil)
+    withCurrentPassword(request, " "+fixturePassword+"\t")
+
+    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
+        t.Fatalf("expected the padded password accepted as the sign-in accepts it, got %v, %v", response, handlerErr)
     }
 }

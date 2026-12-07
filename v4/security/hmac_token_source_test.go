@@ -224,7 +224,6 @@ func TestHmacTokenSource_CrossApplicationClaimWithValidKeyIsAnonymous(t *testing
     })
     source := NewHmacTokenSource(hmacTestSecrets(), applications, HmacTokenSourceConfig{NonceGuard: NewMemoryNonceGuard(MemoryNonceGuardConfig{})})
 
-    /* forged directly: the real signer refuses to sign for an application its key is not bound to */
     forged := craftHmacHeaderValue(t, "key-current", []byte("current-shared-secret-value-0001"), "admin-service", "GET", "/internal/ping", nil)
 
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, forged))
@@ -392,7 +391,6 @@ func TestHmacTokenSource_NonceIsNamespacedAwayFromTotpGuard(t *testing.T) {
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{NonceGuard: guard})
 
-    /* the exact key the TOTP authenticator would record for alice's next accepted code */
     totpGuardKey := "2fa:alice:000000"
 
     forged := craftHmacHeaderValueWithNonce(t, "key-current", []byte("current-shared-secret-value-0001"), "wms-service", "GET", "/internal/ping", nil, totpGuardKey)
@@ -859,7 +857,6 @@ func TestHmacTokenSource_QueryMismatchContextCarriesNamesButNoValues(t *testing.
     }
 }
 
-/* decades from the real clock, so the envelope verifies only on the injected clocks */
 func TestHmacTokenSource_TimeWindowRunsOnTheInjectedClock(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
 
@@ -976,7 +973,6 @@ func TestHmacTokenSource_TheTimeWindowAdmitsTheDeadlineTheNonceGuardRefuses(t *t
     now := time.Unix(1_700_000_000, 0)
     frozen := clock.NewFrozenClock(now)
 
-    /* injected: guardNonce measures the ttl against the source's clock, not the instant verifyTimeWindow is handed */
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
         NonceGuard:   NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen}),
         Clock:        frozen,
@@ -1097,7 +1093,6 @@ func TestHmacTokenSource_AnEnvelopeIssuedMoreThanTheResolutionAheadIsRefused(t *
     }
 }
 
-/* the tolerance is exactly one second: accepted at the start of the receiver's second, refused a millisecond before */
 func TestHmacTokenSource_TheIssuedAtToleranceIsExactlyOneSecond(t *testing.T) {
     source := hmacStrictTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
 
@@ -1620,5 +1615,19 @@ func TestHmacTokenSource_EveryMismatchFilesItsValuesBounded(t *testing.T) {
                 t.Fatalf("%s: expected the %s value bounded, got %d bytes", name, key, len(value))
             }
         }
+    }
+}
+
+func TestHmacTokenSource_OnlyTheDefaultNonceGuardIsCountedForTheBootWarning(t *testing.T) {
+    before := internal.InMemoryHmacNonceGuardsBuilt()
+    hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    if before != internal.InMemoryHmacNonceGuardsBuilt() {
+        t.Fatalf("expected a guard of the application's own not counted")
+    }
+
+    hmacTestSource(nil)
+    t.Cleanup(internal.ForgetInMemoryHmacNonceGuardBuilt)
+    if before+1 != internal.InMemoryHmacNonceGuardsBuilt() {
+        t.Fatalf("expected the default in-process guard counted once")
     }
 }

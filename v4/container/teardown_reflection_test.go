@@ -385,7 +385,7 @@ func TestHeldPointerIdentities_TheTypeShieldHoldsThroughAnAtomicPointer(t *testi
 }
 
 func TestHeldPointerIdentities_AnAtomicPointerSwappedWhileWalkedIsNoRace(t *testing.T) {
-    for attempt := 0; 20 > attempt; attempt++ {
+    for attempt := 0; 20 > attempt; attempt = attempt + 1 {
         serviceContainer := NewContainer(ContainerConfig{})
         stopSwapping := make(chan struct{})
         swapperDone := make(chan struct{})
@@ -588,7 +588,6 @@ func oddDepthChain(length int, held *closeOrderServiceB) *oddDepthLink {
     return head
 }
 
-/* three links put the held pointer at depth eleven, four at thirteen, one past the limit */
 func TestHeldPointerIdentities_DoesNotReadAPointerOnePastTheDepthLimit(t *testing.T) {
     held := &closeOrderServiceB{}
     heldIdentity, _ := pointerKeyOf(held)
@@ -700,7 +699,6 @@ func TestHeldPointerIdentities_KeepsAHeldCollaboratorAlive(t *testing.T) {
         t.Fatalf("expected the record to hold the collaborator")
     }
 
-    /* the length above is the last read of the slice; without this the compiler lets the record die before the collection it is meant to survive */
     runtime.KeepAlive(identities)
 
     identities = nil
@@ -1391,7 +1389,6 @@ type peerFirstCodec struct {
 
 func (instance *peerFirstCodec) CloseWithContext(closeContext context.Context) error { return nil }
 
-/* sixty-four kibibytes at one budget unit per byte is the whole budget */
 func TestHeldPointerIdentities_CountsAnArrayOfScalarsAsOneNode(t *testing.T) {
     held := &closeOrderServiceB{}
     heldIdentity, _ := pointerKeyOf(held)
@@ -1464,7 +1461,6 @@ func TestHeldPointerIdentities_ChargesTheBudgetWhenAnItemIsQueued(t *testing.T) 
 
     runtime.KeepAlive(table)
 
-    /* a million cells: about two hundred megabytes charged at the taking, under four charged at the queue */
     allocated := after.TotalAlloc - before.TotalAlloc
     if 16<<20 < allocated {
         t.Fatalf("expected the walk over a million pointer-holding cells to queue no more than the budget, it allocated %d bytes", allocated)
@@ -1701,7 +1697,6 @@ func TestContainer_Close_WavesTwoListenersHoldingTheirBusBackStillCloseTogether(
 
     serviceContainer := NewContainer(ContainerConfig{})
 
-    /* the bus is allocated before the listeners, so each listener holds it when it is filed and walked */
     bus := &listenerBus{}
 
     for _, name := range []string{"app.p", "app.q"} {
@@ -1907,7 +1902,7 @@ func TestHeldPointerIdentities_MatchesTheBoundedReachabilityOfARandomGraph(t *te
 
     random := rand.New(rand.NewSource(20260911))
 
-    for sample := 0; sample < 500; sample++ {
+    for sample := 0; sample < 500; sample = sample + 1 {
         nodes := make([]*reflectionGraphNode, nodeCount)
         for index := range nodes {
             nodes[index] = &reflectionGraphNode{value: index}
@@ -1930,7 +1925,7 @@ func TestHeldPointerIdentities_MatchesTheBoundedReachabilityOfARandomGraph(t *te
         }
         distances[0] = 0
         pending := []int{0}
-        for head := 0; head < len(pending); head++ {
+        for head := 0; head < len(pending); head = head + 1 {
             current := pending[head]
             for _, next := range edges[current] {
                 if 0 <= next && 0 > distances[next] {
@@ -1943,7 +1938,6 @@ func TestHeldPointerIdentities_MatchesTheBoundedReachabilityOfARandomGraph(t *te
         held := walkHeldPointers(nodes[0], nil, nil)
         for index, node := range nodes {
             identity, _ := pointerKeyOf(node)
-            /* each link is a pointer and a struct, two levels of the walk */
             wanted := 0 <= distances[index] && 2*distances[index] <= TeardownWalkDepthRule().Default
             if wanted != holdsIdentity(held, identity) {
                 t.Fatalf("sample %d node %d at distance %d: expected held=%v over the edges %v", sample, index, distances[index], wanted, edges)
@@ -2137,7 +2131,6 @@ type reflectionBusyHolder struct {
     busy *reflectionBusyService
 }
 
-/* a data race is visible only under -race, which the gate's race lane runs */
 func TestContainer_Waves_ABusyServiceRegisteredWithTeardownReflectionDisabledIsNeverRead(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
     verifyDeclaredTeardownDependencies(t, serviceContainer)
@@ -2259,5 +2252,25 @@ func TestHeldPointerIdentities_TheElementBoundCutsTheArrayElementsEntered(t *tes
 
     if found, _ := heldPointerIdentities(&arrayHolder{items: [3]*closeOrderServiceB{nil, nil, held}}, nil, nil, limits); false == holdsIdentity(found, heldIdentity) {
         t.Fatalf("expected an element bound of 3 to enter the third element")
+    }
+}
+
+func TestContainer_Waves_AValueAnOverrideReplacedUnderANameRegisteredWithTeardownReflectionDisabledIsNoLongerKept(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    verifyDeclaredTeardownDependencies(t, serviceContainer)
+
+    _ = registerStorageFiledBeforeItsCapturingHolder(t, serviceContainer, true)
+
+    for index := 0; 5 > index; index = index + 1 {
+        serviceContainer.MustOverrideInstance("app.storage", &reflectionStorage{inner: &reflectionStorageInner{}}, OverrideOptions{})
+    }
+
+    concrete := serviceContainer.(*container)
+    concrete.mutex.RLock()
+    kept := len(concrete.opaqueIdentities)
+    concrete.mutex.RUnlock()
+
+    if 1 != kept {
+        t.Fatalf("expected only the value the name files now kept, got %d", kept)
     }
 }

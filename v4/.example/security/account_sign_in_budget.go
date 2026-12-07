@@ -1,0 +1,140 @@
+package security
+
+import (
+    "crypto/sha256"
+    "encoding/hex"
+    "errors"
+    "fmt"
+    "time"
+
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
+)
+
+/* ErrAccountSignInBudgetSpent is the refusal of a sign-in whose account has spent its budget of refused passwords; the door answers it 429 before the password is checked. */
+var ErrAccountSignInBudgetSpent = errors.New("account sign-in budget spent")
+
+/* AccountSignInBudgetSpentError reads as ErrAccountSignInBudgetSpent and carries the decision's RetryAfter, which the door serves as Retry-After on its 429. */
+type AccountSignInBudgetSpentError struct {
+    RetryAfter time.Duration
+}
+
+func (instance *AccountSignInBudgetSpentError) Error() string {
+    return ErrAccountSignInBudgetSpent.Error()
+}
+
+func (instance *AccountSignInBudgetSpentError) Is(target error) bool {
+    return ErrAccountSignInBudgetSpent == target
+}
+
+/* ErrAccountSignInBudgetUnavailable is the refusal of a sign-in whose account budget could not be read, marked with exception.MarkInfrastructureFailure, so the door answers it 503 with Retry-After. */
+var ErrAccountSignInBudgetUnavailable = errors.New("account sign-in budget unavailable")
+
+/* UsernameFold is the spelling under which the directory finds an account, so every spelling of one account spends one budget. */
+type UsernameFold func(username string) string
+
+/* AccountSignInBudgetConfig declares the per-account budget; Disabled leaves the password unmetered per account, the per-address budget of the door still in front of it. */
+type AccountSignInBudgetConfig struct {
+    Disabled bool
+}
+
+/* NewAccountSignInBudget fronts the password with a budget per account, keyed on a digest of the folded username, never the name itself. Every attempt spends one unit before the password is checked, an accepted password gives the account its whole budget back, and a check that failed, the directory unreachable, refunds its unit, so only refused passwords count; once the budget is spent the sign-in is refused 429 before the password is read, a right one included. */
+func NewAccountSignInBudget(
+    primary melodysecuritycontract.Authenticator,
+    limiter melodyhttpcontract.RateLimiter,
+    fold UsernameFold,
+    config AccountSignInBudgetConfig,
+) *AccountSignInBudget {
+    return &AccountSignInBudget{
+        primary:  primary,
+        limiter:  limiter,
+        fold:     fold,
+        disabled: config.Disabled,
+    }
+}
+
+type AccountSignInBudget struct {
+    primary  melodysecuritycontract.Authenticator
+    limiter  melodyhttpcontract.RateLimiter
+    fold     UsernameFold
+    disabled bool
+}
+
+func (instance *AccountSignInBudget) Supports(request melodyhttpcontract.Request) bool {
+    return instance.primary.Supports(request)
+}
+
+func (instance *AccountSignInBudget) Authenticate(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodysecuritycontract.Token, error) {
+    if true == instance.disabled {
+        return instance.primary.Authenticate(runtimeInstance, request)
+    }
+
+    username, _ := loginCredentials(request)
+    key := AccountSignInBudgetKey(instance.fold(username))
+
+    decision, spendErr := instance.spend(runtimeInstance, key)
+    if nil != spendErr {
+        return nil, spendErr
+    }
+
+    token, authenticateErr := instance.primary.Authenticate(runtimeInstance, request)
+    if nil != authenticateErr {
+        instance.refundUnchecked(runtimeInstance, key, decision)
+
+        return nil, authenticateErr
+    }
+
+    if nil != token && true == token.IsAuthenticated() {
+        /* a failed release never refuses the sign-in it follows */
+        if releaseErr := instance.limiter.Reset(runtimeInstance, key); nil != releaseErr {
+            journalBudgetFailure(runtimeInstance, "account sign-in budget release failed", releaseErr)
+        }
+    }
+
+    return token, nil
+}
+
+/* a check that failed, the directory unreachable, refused no password, so its unit alone is refunded */
+func (instance *AccountSignInBudget) refundUnchecked(runtimeInstance melodycontainercontract.Runtime, key string, decision melodyhttpcontract.RateLimitDecision) {
+    if false == decision.Allowed {
+        return
+    }
+
+    if refundErr := instance.limiter.Refund(runtimeInstance, key, 1); nil != refundErr {
+        journalBudgetFailure(runtimeInstance, "account sign-in budget refund after a failed password check failed", refundErr)
+    }
+}
+
+func (instance *AccountSignInBudget) spend(runtimeInstance melodycontainercontract.Runtime, key string) (melodyhttpcontract.RateLimitDecision, error) {
+    decision, allowErr := instance.limiter.Allow(runtimeInstance, key, melodyhttpcontract.AllowOptions{})
+    if nil != allowErr {
+        if true == decision.Allowed {
+            journalBudgetFailure(runtimeInstance, "account sign-in budget unreadable, the password is checked uncounted", allowErr)
+
+            return melodyhttpcontract.RateLimitDecision{}, nil
+        }
+
+        if false == exception.AnswersUnavailable(allowErr) {
+            return decision, allowErr
+        }
+
+        return decision, exception.MarkInfrastructureFailure(fmt.Errorf("%w: %w", ErrAccountSignInBudgetUnavailable, allowErr))
+    }
+
+    if false == decision.Allowed {
+        return decision, &AccountSignInBudgetSpentError{RetryAfter: decision.RetryAfter}
+    }
+
+    return decision, nil
+}
+
+/* AccountSignInBudgetKey is the limiter key of a folded username: a sha-256 digest, so the counter store never holds an account name. */
+func AccountSignInBudgetKey(foldedUsername string) string {
+    digest := sha256.Sum256([]byte(foldedUsername))
+
+    return "account:" + hex.EncodeToString(digest[:])
+}
+
+var _ melodysecuritycontract.Authenticator = (*AccountSignInBudget)(nil)

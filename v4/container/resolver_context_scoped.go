@@ -105,52 +105,6 @@ func (instance *resolverContext) scopedServiceByName(
     )
 }
 
-/* scopedServiceByType is scopedServiceByName for a scoped registration reached only by type. */
-func (instance *resolverContext) scopedServiceByType(
-    ctx context.Context,
-    scopeInstance *scope,
-    typeKey string,
-    canonicalType reflect.Type,
-    provider providerAny,
-) (any, error) {
-    return instance.containerInstance.serviceWithCreationGuardLocked(
-        guardedCreation{
-            waitContext:  ctx,
-            requestedKey: instance.rootRequestedKey,
-            creatingKey:  scopedTypeNodeKey(typeKey),
-            ownerNodeKey: scopedTypeNodeKey(typeKey),
-            getCreatingState: func() (*creationState, bool) {
-                state, exists := scopeInstance.creatingByType[typeKey]
-
-                return state, exists
-            },
-            setCreatingState: func(state *creationState) {
-                scopeInstance.creatingByType[typeKey] = state
-            },
-            clearCreatingState: func() {
-                delete(scopeInstance.creatingByType, typeKey)
-            },
-            lookup: func() (any, bool) {
-                value, exists, lookupErr := scopeInstance.lookupInstanceByType(canonicalType)
-                if nil != lookupErr {
-                    return nil, false
-                }
-
-                return value, exists
-            },
-            create: scopedProviderCreateFunc(provider),
-            store: instanceStore{
-                keep: func(value any) (any, bool, error) {
-                    return scopeInstance.storeCreatedInstance("", canonicalType, value)
-                },
-            },
-            suspendsScope:    false,
-            scopeDoneChannel: scopeInstance.doneChannel,
-        },
-        instance,
-    )
-}
-
 /* refuseScopedDependencyRingLocked refuses the scoped edge from dependentKey to dependencyKey when the dependency already reaches the dependent in the scope's graph, as refuseDependencyRingLocked does for the container; a scoped type standing for one name is keyed by that name, so no fold is needed. The container mutex is held. */
 func refuseScopedDependencyRingLocked(scopeInstance *scope, dependentKey string, dependencyKey string) error {
     if "" == dependentKey || "" == dependencyKey || dependentKey == dependencyKey || true == hasDependencyEdge(scopeInstance.dependencyGraph, dependentKey, dependencyKey) {

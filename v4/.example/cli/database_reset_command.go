@@ -15,6 +15,7 @@ import (
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
@@ -23,13 +24,19 @@ import (
     melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
-const databaseResetFlagForce = "force"
+const (
+    DatabaseResetFlagForce              = "force"
+    DatabaseResetFlagConfirmEnvironment = "confirm-environment"
+)
 
 /* DatabaseResetCommand brings the example's databases back to a fresh volume's state: the owned tables dropped, the bun bookkeeping and the schema recreated, the audit trail and the outbox emptied, since the reseed hands the identifiers out again, and the nomenclature reseeded. */
-type DatabaseResetCommand struct{}
+type DatabaseResetCommand struct {
+    environment string
+}
 
-func NewDatabaseResetCommand() *DatabaseResetCommand {
-    return &DatabaseResetCommand{}
+/* NewDatabaseResetCommand takes the running environment: outside development a forced reset also names it through --confirm-environment. */
+func NewDatabaseResetCommand(environment string) *DatabaseResetCommand {
+    return &DatabaseResetCommand{environment: environment}
 }
 
 func (instance *DatabaseResetCommand) Name() string {
@@ -44,8 +51,12 @@ func (instance *DatabaseResetCommand) Description() string {
 func (instance *DatabaseResetCommand) Flags() []melodyclicontract.Flag {
     return []melodyclicontract.Flag{
         &melodyclicontract.BoolFlag{
-            Name:  databaseResetFlagForce,
+            Name:  DatabaseResetFlagForce,
             Usage: "actually perform the reset; without it the command only prints what it would drop",
+        },
+        &melodyclicontract.StringFlag{
+            Name:  DatabaseResetFlagConfirmEnvironment,
+            Usage: "outside development, the running environment's name, required beside --force",
         },
     }
 }
@@ -77,7 +88,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         )
     }
 
-    /* a nil writer falls back to stdout rather than to the io.Discard the framework's own banner uses: what this command prints is the list of what it is about to destroy, and a plan nobody sees is worse than no plan. */
+    /* the output is the list of what is about to be destroyed, so a nil writer prints to stdout */
     writer := commandContext.Writer
     if nil == writer {
         writer = os.Stdout
@@ -88,10 +99,14 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
     printDatabaseResetPlan(writer, storage, archiveStorage, tokenNamespace)
 
-    if false == commandContext.Bool(databaseResetFlagForce) {
+    if false == commandContext.Bool(DatabaseResetFlagForce) {
         fmt.Fprintln(writer, "nothing was touched; pass --force to perform the reset")
 
         return nil
+    }
+
+    if refusal := instance.refuseAnUnconfirmedEnvironment(commandContext.String(DatabaseResetFlagConfirmEnvironment)); nil != refusal {
+        return refusal
     }
 
     /* resolved before the first drop and cleared on every exit, since a failed reset leaves the cache holding rows the database lost */
@@ -136,14 +151,14 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
         fmt.Fprintln(writer, "catalogue reset: the schema was dropped and recreated on "+databaseLocationLabel(storage.Location()))
 
-        /* the accounts went with the schema through no door that publishes their deletion, and the reseed hands their identifiers out again, so the tokens that name them go now, before anything can fail between the drop and the reseed */
+        /* the reseed hands the account identifiers out again, so their tokens go before anything can fail */
         if nil != tokenNamespace {
             released, releaseErr := tokenNamespace.Clear(runtimeInstance)
             if nil != releaseErr {
                 return databaseResetStepFailure("releasing the device tokens of the removed accounts", "catalogue", databaseLocationLabel(storage.Location()), releaseErr)
             }
 
-            fmt.Fprintf(writer, "catalogue reset: the token store released %d keys, every device token and revocation epoch of the removed accounts\n", released)
+            fmt.Fprintf(writer, "catalogue reset: the token store released %d keys, every device token and revocation generation of the removed accounts, so a bearer token minted before the reset is refused under the incarnation a later read creates\n", released)
         }
 
         if trailErr := clearAuditTrail(runtimeInstance, storage); nil != trailErr {
@@ -158,7 +173,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
         fmt.Fprintln(writer, "catalogue reset: the outbox was emptied")
 
-        /* the reseed is one audited operation: every seeded row's insert entry joins one audit transaction naming the console run as its actor and this command as what it ran, so the trail a reset leaves is the reseed and says who performed it */
+        /* one audited operation, so the trail names the console run as the reseed's actor */
         actor := service.ActorFromRuntime(runtimeInstance)
         seedCtx, _, transactionErr := melodyaudit.BeginTransaction(persistence.WithActor(ctx, actor), storage.Database(), melodyaudit.TransactionOptions{Actor: actor, Extras: map[string]any{"command": instance.Name()}})
         if nil != transactionErr {
@@ -171,7 +186,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
         fmt.Fprintln(writer, "catalogue reset: the nomenclature was reseeded")
 
-        /* the cache is cleared here, as the catalogue's last step, because the entities it holds are the catalogue's: a clear placed after the archive would leave every stale entry standing when the archive refuses, the removed account still authenticating from the cache */
+        /* cleared before the archive, so a refused archive leaves no removed account authenticating from the cache */
         if clearErr := clearTheCache(); nil != clearErr {
             /* the exit names what the failed clear left undone: the archive after it was not touched, and the
                catalogue before it was */
@@ -192,8 +207,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         fmt.Fprintln(writer, "archive reset: the reading archive was dropped and recreated on "+databaseLocationLabel(archiveStorage.Location()))
     }
 
-    /* an environment that wired the archive alone has no catalogue to reseed and nothing of its own in the cache;
-       the cache is cleared all the same, so a reset leaves the same state whichever halves are wired */
+    /* cleared without a catalogue too, so a reset leaves the same state whichever halves are wired */
     if false == storage.IsPersistent() {
         if clearErr := clearTheCache(); nil != clearErr {
             return clearErr
@@ -233,9 +247,9 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
             "  - the product pictures the products name, in the object store under product/",
         )
 
-        /* the accounts are removed with their table, so the tokens naming them are named too: on redis they are released, and in a server's own memory the plan says they stay, since a console command cannot reach them */
+        /* a console command cannot reach a server's own memory, so the plan says those tokens stay */
         if nil != tokenNamespace {
-            lineList = append(lineList, "  - every device token and revocation epoch of the token store on the shared redis, since the accounts they name are removed")
+            lineList = append(lineList, "  - every device token and revocation generation of the token store on the shared redis, since the accounts they name are removed; a bearer token minted before the reset is refused afterwards")
         } else {
             lineList = append(lineList, "  the device tokens live in the running server's own memory (no REDIS_ADDRESS): they stay valid there until it restarts")
         }
@@ -252,8 +266,7 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
         }
     }
 
-    /* the cache holds the catalogue's entities and is cleared as the catalogue's last step; an environment that
-       wired the archive alone has no catalogue half, and the plan says the clear on its own line */
+    /* without a catalogue half the plan names the clear on its own line */
     if false == storage.IsPersistent() {
         lineList = append(lineList, "and then clear the cache")
     }
@@ -268,6 +281,18 @@ func databaseLocationLabel(location string) string {
     }
 
     return location
+}
+
+func (instance *DatabaseResetCommand) refuseAnUnconfirmedEnvironment(confirmedEnvironment string) error {
+    if melodyconfig.EnvironmentDevelopment == instance.environment || instance.environment == confirmedEnvironment {
+        return nil
+    }
+
+    return exception.NewError(
+        "outside development the reset also asks for --"+DatabaseResetFlagConfirmEnvironment+"="+instance.environment+"; nothing was touched",
+        exceptioncontract.Context{"environment": instance.environment, "confirmedEnvironment": confirmedEnvironment},
+        nil,
+    )
 }
 
 func printDatabaseResetPlan(writer io.Writer, storage *persistence.CatalogStorage, archiveStorage *persistence.ArchiveStorage, tokenNamespace *examplesecurity.TokenNamespace) {

@@ -1609,7 +1609,6 @@ func TestLocalStorage_GetRefusesANegativeRangeBeforeLookingForTheObject(t *testi
     }
 }
 
-/* the format marker and the longest size and modification time spend 99 metadata bytes, leaving 3997 for the content type */
 func TestLocalStorage_PutRefusesAContentTypeTooLongToBeReadBack(t *testing.T) {
     base := t.TempDir()
     local := NewLocalStorage(base, LocalStorageConfig{})
@@ -1710,7 +1709,7 @@ func TestLocalStorage_AFailedObjectRenameKeepsThePreviousContentType(t *testing.
     }
 }
 
-func TestLocalStorage_AMetadataWriteThatFailsAnswersAnErrorOverTheStoredObject(t *testing.T) {
+func TestLocalStorage_AMetadataWriteThatFailsAnswersErrContentTypeNotStoredOverTheStoredObject(t *testing.T) {
     base := t.TempDir()
     local := NewLocalStorage(base, LocalStorageConfig{})
     runtimeInstance := testRuntime()
@@ -1722,6 +1721,10 @@ func TestLocalStorage_AMetadataWriteThatFailsAnswersAnErrorOverTheStoredObject(t
     putErr := local.Put(runtimeInstance, "labels/awb-1.pdf", strings.NewReader("%PDF"), 4, storagecontract.PutOptions{ContentType: "application/pdf"})
     if nil == putErr || false == strings.Contains(putErr.Error(), "could not store the storage object's content type") {
         t.Fatalf("expected the content type failure answered, got %v", putErr)
+    }
+
+    if false == errors.Is(putErr, storagecontract.ErrContentTypeNotStored) {
+        t.Fatalf("expected the failure marked as an object stored without its content type, got %v", putErr)
     }
 
     objectInfo, statErr := local.Stat(runtimeInstance, "labels/awb-1.pdf", storagecontract.StatOptions{})

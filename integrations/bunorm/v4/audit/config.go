@@ -112,12 +112,12 @@ func (instance *Registry) EnsureSchema(runtimeInstance containercontract.Runtime
         return instance.ensureSchemaOn(ctx, database, database.Dialect().Name())
     }
 
-    return database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-        if _, lockErr := tx.NewRaw("SELECT pg_advisory_xact_lock(?)", auditSchemaLockKey).Exec(ctx); nil != lockErr {
+    return database.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+        if _, lockErr := transaction.NewRaw("SELECT pg_advisory_xact_lock(?)", auditSchemaLockKey).Exec(ctx); nil != lockErr {
             return exception.NewError("could not take the audit schema lock", nil, lockErr)
         }
 
-        return instance.ensureSchemaOn(ctx, tx, dialect.PG)
+        return instance.ensureSchemaOn(ctx, transaction, dialect.PG)
     })
 }
 

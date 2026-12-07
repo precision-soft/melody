@@ -16,7 +16,7 @@ func TestLazyService_DefersResolutionUntilFirstGet(t *testing.T) {
 
     resolveCount := 0
     MustRegister[string](serviceContainer, "service.lazy.value", func(resolver containercontract.Resolver) (string, error) {
-        resolveCount++
+        resolveCount = resolveCount + 1
 
         return "resolved", nil
     }, RegisterOptions{})
@@ -69,7 +69,7 @@ func TestLazyService_RetriesResolutionAfterFailure(t *testing.T) {
 
     resolveCount := 0
     MustRegister[string](serviceContainer, "service.lazy.flaky", func(resolver containercontract.Resolver) (string, error) {
-        resolveCount++
+        resolveCount = resolveCount + 1
 
         if 1 == resolveCount {
             return "", errors.New("store not reachable yet")
@@ -108,7 +108,7 @@ func TestLazyService_ResolverReachingBackIntoTheHandleIsNotDeadlocked(t *testing
     var handle *LazyService[string]
     handle = &LazyService[string]{
         resolve: func(runtimeInstance containercontract.Runtime) (string, error) {
-            depth++
+            depth = depth + 1
             if 1 < depth {
                 return "", errors.New("cycle detected by the resolution stack")
             }
@@ -146,7 +146,7 @@ func TestLazyService_NilYieldIsNotMemoized(t *testing.T) {
     resolveCount := 0
     handle := &LazyService[*lazyProbeItem]{
         resolve: func(runtimeInstance containercontract.Runtime) (*lazyProbeItem, error) {
-            resolveCount++
+            resolveCount = resolveCount + 1
             if 1 == resolveCount {
                 return nil, nil
             }
@@ -182,7 +182,6 @@ func TestLazyService_NilYieldIsNotMemoized(t *testing.T) {
     }
 }
 
-/* asserts race-freedom only: the value assertion holds whether or not Resolve synchronizes its memo */
 func TestLazyService_GetIsSafeForConcurrentUse(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
@@ -193,7 +192,7 @@ func TestLazyService_GetIsSafeForConcurrentUse(t *testing.T) {
     lazy := Lazy[string](serviceContainer, "service.lazy.concurrent")
 
     var waitGroup sync.WaitGroup
-    for index := 0; index < 32; index++ {
+    for index := 0; index < 32; index = index + 1 {
         waitGroup.Add(1)
         go func() {
             defer waitGroup.Done()
@@ -267,7 +266,7 @@ func TestLazyByType_ResolvesTheServiceOnFirstUse(t *testing.T) {
     registerErr := RegisterType[*registerScopedProbe](
         serviceContainer,
         func(resolver containercontract.Resolver) (*registerScopedProbe, error) {
-            resolutionCount++
+            resolutionCount = resolutionCount + 1
 
             return &registerScopedProbe{value: "lazy by type"}, nil
         },
@@ -674,7 +673,6 @@ func TestLazyService_AScopedProviderResolverBackedHandleTurnsTerminalWithTheScop
         return &lazyProbeItem{name: "per-request"}, nil
     }, RegisterOptions{})
 
-    /* the holder carries its own type: two scoped registrations of one type collide on the canonical key */
     capturedHandle := (*LazyService[*lazyProbeItem])(nil)
     MustRegisterScoped[string](serviceContainer, "scoped.holder", func(resolver containercontract.Resolver) (string, error) {
         capturedHandle = Lazy[*lazyProbeItem](resolver, "scoped.unit")
@@ -754,7 +752,7 @@ type lazyRaceOther string
 type lazyRaceWorker string
 
 func TestLazyService_AGoroutineStartedByAProviderDoesNotRaceItsChain(t *testing.T) {
-    for attempt := 0; 20 > attempt; attempt++ {
+    for attempt := 0; 20 > attempt; attempt = attempt + 1 {
         serviceContainer := NewContainer(ContainerConfig{})
 
         MustRegister[lazyRaceDependency](serviceContainer, "service.dependency", func(resolver containercontract.Resolver) (lazyRaceDependency, error) {
@@ -773,7 +771,7 @@ func TestLazyService_AGoroutineStartedByAProviderDoesNotRaceItsChain(t *testing.
                 _, _ = handle.resolveOver(resolver.Runtime().Context())
             }()
 
-            for resolution := 0; 50 > resolution; resolution++ {
+            for resolution := 0; 50 > resolution; resolution = resolution + 1 {
                 if _, otherErr := FromResolver[lazyRaceOther](resolver.Runtime().Context(), resolver, "service.other"); nil != otherErr {
                     return "", otherErr
                 }

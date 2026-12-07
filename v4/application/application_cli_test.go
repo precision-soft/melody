@@ -3,7 +3,9 @@ package application
 import (
     "bytes"
     "context"
+    "encoding/json"
     "errors"
+    "io"
     "os"
     "reflect"
     "strings"
@@ -155,6 +157,7 @@ func (instance *paddedNameProbeCommand) Run(
 
 func TestSuggestCliCommand_ReturnsTheRefusalUnmarked(t *testing.T) {
     suggestErr := suggestCliCommand(
+        io.Discard,
         []string{"app", "product"},
         []commandSuggestion{
             {Name: "example:product", Description: "lists the products"},
@@ -179,6 +182,7 @@ func TestSuggestCliCommand_ReturnsTheRefusalUnmarked(t *testing.T) {
 
 func TestSuggestCliCommand_ReturnsTheZeroMatchRefusalUnmarked(t *testing.T) {
     suggestErr := suggestCliCommand(
+        io.Discard,
         []string{"app", "nosuchthing"},
         []commandSuggestion{
             {Name: "example:product", Description: "lists the products"},
@@ -724,5 +728,38 @@ func TestRunCli_DispatchesTheArgumentsTheHostHandedInNeverOsArgs(t *testing.T) {
 
     if "host:command" != os.Args[1] || 2 != len(os.Args) {
         t.Fatalf("expected os.Args untouched, got %v", os.Args)
+    }
+}
+
+func TestSuggestCliCommand_WritesTheEnvelopeAloneInTheFormatTheArgumentsAsk(t *testing.T) {
+    availableCommands := []commandSuggestion{{Name: "example:product", Description: "lists the products"}}
+
+    for _, arguments := range [][]string{
+        {"app", "product", "--format=json"},
+        {"app", "nosuchthing", "--format", "json-pretty"},
+        {"app", "product", "-format=json"},
+    } {
+        buffer := &bytes.Buffer{}
+        if suggestErr := suggestCliCommand(buffer, arguments, availableCommands, clock.NewSystemClock()); nil == suggestErr {
+            t.Fatalf("%v: expected the refusal", arguments)
+        }
+
+        decoded := struct {
+            Error struct {
+                Code string `json:"code"`
+            } `json:"error"`
+        }{}
+        if decodeErr := json.Unmarshal(buffer.Bytes(), &decoded); nil != decodeErr || "cli.commandNotFound" != decoded.Error.Code {
+            t.Fatalf("%v: expected the json envelope alone, got %v over %q", arguments, decodeErr, buffer.String())
+        }
+    }
+
+    for _, arguments := range [][]string{{"app", "product"}, {"app", "product", "--format=yaml"}, {"app", "product", "--", "--format=json"}} {
+        buffer := &bytes.Buffer{}
+        _ = suggestCliCommand(buffer, arguments, availableCommands, clock.NewSystemClock())
+
+        if false == strings.Contains(buffer.String(), "[command not found]") {
+            t.Fatalf("%v: expected the table under its header, got %q", arguments, buffer.String())
+        }
     }
 }

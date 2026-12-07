@@ -470,7 +470,6 @@ func TestResolveDatabase_TheReleaseEndsTheDedicatedMigrationConnection(t *testin
 
             releaseDatabase()
 
-            /* the memo is gone, so this dials the provider a second time */
             if _, _, _, secondErr := base.resolveDatabase(runtimeInstance, commandContext, resolveOutput); nil != secondErr {
                 t.Errorf("unexpected resolve error on the second call: %s", secondErr.Error())
             }
@@ -804,5 +803,28 @@ func TestResolveDatabase_ACancelledRunRefusesBeforeTheDial(t *testing.T) {
 
     if 0 != provider.migrationOpens {
         t.Fatalf("expected no dial under a cancelled run, got %d opens", provider.migrationOpens)
+    }
+}
+
+func TestCommandConstructors_RefuseANilMigrationSetAtConstruction(t *testing.T) {
+    for name, construct := range map[string]func(){
+        "initialize": func() { NewInitializeCommand(nil, CommandConfig{}) },
+        "migrate":    func() { NewMigrateCommand(nil, CommandConfig{}) },
+        "rollback":   func() { NewRollbackCommand(nil, CommandConfig{}) },
+        "status":     func() { NewStatusCommand(nil, CommandConfig{}) },
+        "unlock":     func() { NewUnlockCommand(nil, CommandConfig{}) },
+        "create":     func() { NewCreateCommand(nil, CommandConfig{}) },
+    } {
+        func() {
+            defer func() {
+                recovered := recover()
+                recoveredErr, isError := recovered.(error)
+                if false == isError || false == strings.Contains(recoveredErr.Error(), "migrations are nil") {
+                    t.Fatalf("%s: expected the nil migration set refused at construction, got %v", name, recovered)
+                }
+            }()
+
+            construct()
+        }()
     }
 }

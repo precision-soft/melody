@@ -2,6 +2,7 @@ package subscriber
 
 import (
     "context"
+
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/event"
     "github.com/precision-soft/melody/v4/.example/repository"

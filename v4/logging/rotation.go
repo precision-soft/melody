@@ -320,8 +320,12 @@ func (instance *ReopenableFileWriter) followPath() error {
     instance.size = descriptorInfo.Size()
 
     origin, originFound := readGenerationOrigin(rotationLockPath(instance.path))
-    if true == originFound && origin.After(instance.generationStartedAt) {
-        instance.generationStartedAt = origin
+    if true == originFound {
+        if true == origin.After(instance.generationStartedAt) || true == origin.Before(instance.followedOrigin) {
+            instance.generationStartedAt = origin
+        }
+
+        instance.followedOrigin = origin
     }
 
     return nil

@@ -17,7 +17,6 @@ import (
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
 )
 
 var environmentKeyCountRule = bound.Rule[int]{Default: 3, Minimum: 1}
@@ -137,7 +136,6 @@ func errorChainHolds(err error, message string) *exception.Error {
 
 const environmentKeyOrderChildVariable = "MELODY_TEST_ENVIRONMENT_KEY_ORDER_CHILD"
 
-/* Boot exits the process at the report, so it runs in a child of the test binary */
 func TestBoot_AModuleKeyIsDeclaredBeforeAnyParameterHook(t *testing.T) {
     if "1" == os.Getenv(environmentKeyOrderChildVariable) {
         applicationInstance := newEnvironmentKeyBootApplication(t, nil)
@@ -185,7 +183,6 @@ const environmentKeyRefusalChildVariable = "MELODY_TEST_ENVIRONMENT_KEY_REFUSAL_
 
 const environmentKeyServicesRanMarker = "the module's services were registered"
 
-/* Boot exits the process at the refusal, so it runs in a child of the test binary */
 func TestBoot_RefusesAModuleKeyOutsideItsRule(t *testing.T) {
     if projectDirectory := os.Getenv(environmentKeyRefusalChildVariable); "" != projectDirectory {
         applicationInstance := newEnvironmentKeyBootApplicationIn(t, map[string]string{"MELODY_X_COUNT": "%env(APP_X_SOURCE)%", "APP_X_SOURCE": "-424242"}, projectDirectory)
@@ -380,7 +377,6 @@ func TestRefuseUndeclaredEnvironmentKeys_NamesTheUndeclaredMelodyKeysInOneRefusa
 
 const undeclaredEnvironmentKeyBootChildVariable = "MELODY_TEST_UNDECLARED_ENVIRONMENT_KEY_BOOT_CHILD"
 
-/* Boot exits the process at the refusal, so it runs in a child of the test binary */
 func TestBoot_RefusesAnUndeclaredMelodyKey(t *testing.T) {
     if projectDirectory := os.Getenv(undeclaredEnvironmentKeyBootChildVariable); "" != projectDirectory {
         applicationInstance := newEnvironmentKeyBootApplicationIn(t, map[string]string{"MELODY_TYPO": "424242"}, projectDirectory)
@@ -592,28 +588,6 @@ func TestBoot_RetiredKey_RefusedBeforeAnyModuleHook(t *testing.T) {
 
     if false == strings.Contains(output, "MELODY_PUBLIC_DIR is retired") || true == strings.Contains(output, retiredEnvironmentKeyHookRanMarker) {
         t.Fatalf("expected the refusal before the parameter hook, got: %s", output[max(0, len(output)-1500):])
-    }
-}
-
-func TestBoot_TheRetiredCliIgnoreKeyRefusesAnHttpBootNamingTheOneKey(t *testing.T) {
-    output, _, isChild := bootRetiredEnvironmentKeyChildInMode(t, config.ModeHttp, map[string]string{"MELODY_CLI_BOOT_WARNINGS_IGNORED": internal.BootWarningNameFirewallDoorReachUnknown})
-    if true == isChild {
-        return
-    }
-
-    if false == strings.Contains(output, "after unrecovered error: the environment key MELODY_CLI_BOOT_WARNINGS_IGNORED is retired: rename it to MELODY_BOOT_WARNINGS_IGNORED") {
-        t.Fatalf("expected the retired refusal naming the one key, got: %s", output[max(0, len(output)-1500):])
-    }
-}
-
-func TestBoot_TheRetiredCliDisabledKeyRefusesACliBootNamingTheOneKeyAndItsNote(t *testing.T) {
-    output, _, isChild := bootRetiredEnvironmentKeyChildInMode(t, config.ModeCli, map[string]string{"MELODY_CLI_BOOT_WARNINGS_DISABLED": "true"})
-    if true == isChild {
-        return
-    }
-
-    if false == strings.Contains(output, "MELODY_CLI_BOOT_WARNINGS_DISABLED is retired: rename it to MELODY_BOOT_WARNINGS_IGNORED") || false == strings.Contains(output, "no key silences every boot warning") {
-        t.Fatalf("expected the retired refusal naming the one key and the note, got: %s", output[max(0, len(output)-1500):])
     }
 }
 

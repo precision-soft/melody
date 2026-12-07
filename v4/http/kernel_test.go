@@ -3932,19 +3932,14 @@ func TestKernel_MatchesTheRouteOnThePathAsSpelled(t *testing.T) {
 
     handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
 
-    for rawPath, expected := range map[string]string{
-        "/admin%2Fusers":         "one-segment:admin/users",
-        "/admin%2Fusers{":        "one-segment:admin/users{",
-        "/admin%2Fusers|x":       "one-segment:admin/users|x",
-        "/admin%2Fusers\xc3\xa9": "one-segment:admin/users\xc3\xa9",
-    } {
+    for _, rawPath := range []string{"/admin%2Fusers", "/admin%2Fusers{", "/admin%2Fusers|x", "/admin%2Fusers\xc3\xa9"} {
         reached = ""
 
-        httpRequest := httptest.NewRequest(nethttp.MethodGet, rawPath, nil)
-        handler.ServeHTTP(httptest.NewRecorder(), httpRequest)
+        recorder := httptest.NewRecorder()
+        handler.ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, rawPath, nil))
 
-        if expected != reached {
-            t.Fatalf("the encoded separator of %q was read as a path separator: reached %q", rawPath, reached)
+        if "" != reached || nethttp.StatusNotFound != recorder.Code {
+            t.Fatalf("the encoded separator of %q was read as a path separator or bound to one segment: %d reaching %q", rawPath, recorder.Code, reached)
         }
     }
 }
@@ -3989,8 +3984,8 @@ func TestKernel_RefusesARawPathAFrontHandlerLeftStale(t *testing.T) {
     recorder = httptest.NewRecorder()
     nethttp.StripPrefix("/api", kernelHandler).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/api/admin%2Fusers", nil))
 
-    if nethttp.StatusOK != recorder.Code || "one-segment:admin/users" != reached {
-        t.Fatalf("expected a front handler rewriting both fields to be served as the one segment, got %d reaching %q", recorder.Code, reached)
+    if nethttp.StatusNotFound != recorder.Code || "" != reached {
+        t.Fatalf("expected a front handler rewriting both fields to be routed on the encoded spelling, which no route takes, got %d reaching %q", recorder.Code, reached)
     }
 }
 
@@ -7294,7 +7289,6 @@ func TestKernel_EveryRequestInFlightAcrossAReLoginOnAnotherInstanceKeepsTheNewCo
                 return nil, sessionReadErr
             }
 
-            /* a second request of the same cookie, in flight on this instance across the re-login and the lifetime's end */
             innerRequest := httptest.NewRequest(nethttp.MethodGet, "/inner", nil)
             innerRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: signedIn.Id()})
             innerRecorder = httptest.NewRecorder()
@@ -7557,5 +7551,50 @@ func TestKernel_TheKernelWideJsonMediaTypeDoorReachesAKernelRequestDoorAndAnUnma
                 t.Fatalf("%s: expected the default to refuse the media type, got %v", name, bindErr)
             }
         }
+    }
+}
+
+func TestKernel_TheMethodIsUpperCasedOnceAtTheEntry(t *testing.T) {
+    reachedMethod := ""
+
+    router := NewRouter()
+    router.Handle("/orders", func(
+        runtimeInstance containercontract.Runtime,
+        writer nethttp.ResponseWriter,
+        request httpcontract.Request,
+    ) (httpcontract.Response, error) {
+        reachedMethod = request.HttpRequest().Method
+
+        return NewResponse(nethttp.StatusOK, []byte("ok")), nil
+    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
+
+    httpRequest := httptest.NewRequest("get", "/orders", nil)
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, httpRequest)
+
+    if nethttp.StatusOK != recorder.Code || nethttp.MethodGet != reachedMethod {
+        t.Fatalf("expected the lower-case method served as GET, got %d reaching %q", recorder.Code, reachedMethod)
+    }
+
+    if "get" != httpRequest.Method {
+        t.Fatalf("expected the caller's request left as it was sent, got %q", httpRequest.Method)
+    }
+}
+
+func TestKernel_PublishForwardedHeadersPolicyHandsADecoratorTheMethodTheKernelRoutes(t *testing.T) {
+    kernel := NewKernel(NewRouter(), KernelConfig{})
+
+    seen := ""
+    request := httptest.NewRequest(nethttp.MethodPost, "/", nil)
+    request.Method = "post"
+
+    kernel.PublishForwardedHeadersPolicy(nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, request *nethttp.Request) {
+        seen = request.Method
+    })).ServeHTTP(httptest.NewRecorder(), request)
+
+    if nethttp.MethodPost != seen {
+        t.Fatalf("expected a decorator outside the kernel to read POST, got %q", seen)
     }
 }

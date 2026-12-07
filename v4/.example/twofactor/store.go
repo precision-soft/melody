@@ -344,10 +344,14 @@ func enrollmentUpsert(database bun.IDB, model any) *bun.InsertQuery {
         Set("created_at = VALUES(created_at)")
 }
 
-/* DeleteEnrollment removes an account's second factor, secret and recovery codes together, and an enrollment it has pending, in one transaction; it answers whether either was there. Deleting nothing is not a failure. */
+/* RemovalRecord runs inside the removal's transaction once something was removed, so a record it writes, an audit entry, commits or rolls back with the removal. */
+type RemovalRecord func(transactionRuntime melodycontainercontract.Runtime) error
+
+/* DeleteEnrollment removes an account's second factor, secret and recovery codes together, and an enrollment it has pending, in one transaction, running record in it when either was there; it answers whether either was there. Deleting nothing is not a failure. A nil record writes nothing beside the removal. */
 func (instance *Store) DeleteEnrollment(
     runtimeInstance melodycontainercontract.Runtime,
     userIdentifier string,
+    record RemovalRecord,
 ) (bool, error) {
     removed := false
 
@@ -374,7 +378,11 @@ func (instance *Store) DeleteEnrollment(
             removed = removed || 0 < affected
         }
 
-        return nil
+        if false == removed || nil == record {
+            return nil
+        }
+
+        return record(transactionRuntime)
     })
     if nil != txErr {
         return false, txErr

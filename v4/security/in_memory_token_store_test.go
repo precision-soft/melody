@@ -17,6 +17,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    "github.com/precision-soft/melody/v4/security/tokenstoretest"
 )
 
 func tokenStoreRuntime() containercontract.Runtime {
@@ -295,240 +296,21 @@ func TestInMemoryTokenStore_ClonedClaimsCarryEveryField(t *testing.T) {
     }
 }
 
-func TestInMemoryTokenStore_RevokeBeforeRejectsAnOlderTokenWithoutDeletingIt(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
-
-    frozen.Advance(time.Minute)
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    if _, found, err := store.Lookup(runtimeInstance, "tok"); true == found || nil != err {
-        t.Fatalf("expected the revoked token to stop resolving, got found=%v err=%v", found, err)
-    }
-
-    if removed, _ := store.DeleteByUser(newTestRuntime(), "u1"); 1 != removed {
-        t.Fatalf("the entry is already gone, so the miss proves it was DELETED rather than that the boundary refused it; DeleteByUser reported %d", removed)
-    }
-}
-
-func TestInMemoryTokenStore_RevocationEpochOnlyEverMovesForward(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    later := time.Unix(5000, 0)
-    store.RevokeBefore(newTestRuntime(), "u1", later, securitycontract.RevocationOptions{})
-    store.RevokeBefore(newTestRuntime(), "u1", later.Add(-time.Minute), securitycontract.RevocationOptions{})
-
-    published, err := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
-    if nil != err {
-        t.Fatalf("revocation epoch: %v", err)
-    }
-
-    if false == published.Equal(later) {
-        t.Fatalf("expected the later boundary %v to stand, got %v", later, published)
-    }
-}
-
-func TestInMemoryTokenStore_DeviceRevocationSparesAnotherDeviceOfTheSameUser(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.Put(newTestRuntime(), "tok-phone", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
-    store.Put(newTestRuntime(), "tok-laptop", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "laptop"}, bound.UnlimitedDuration())
-
-    frozen.Advance(time.Minute)
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
-
-    if _, found, _ := store.Lookup(runtimeInstance, "tok-phone"); true == found {
-        t.Fatalf("expected the revoked device's token to stop resolving")
-    }
-
-    if _, found, err := store.Lookup(runtimeInstance, "tok-laptop"); false == found || nil != err {
-        t.Fatalf("revoking one device ended another device's token, got found=%v err=%v", found, err)
-    }
-}
-
-func TestInMemoryTokenStore_RevocationEpochReadsTheLaterOfTheUserAndTheDevice(t *testing.T) {
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    userInstant := time.Unix(1000, 0)
-    deviceInstant := time.Unix(2000, 0)
-
-    store.RevokeBefore(newTestRuntime(), "u1", userInstant, securitycontract.RevocationOptions{})
-    store.RevokeBefore(newTestRuntime(), "u1", deviceInstant, securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
-
-    if epoch, _ := store.RevocationEpoch(newTestRuntime(), "u1", securitycontract.RevocationOptions{DeviceIdentifier: "phone"}); false == deviceInstant.Equal(epoch) {
-        t.Fatalf("expected the device's later boundary, got %v", epoch)
-    }
-
-    if epoch, _ := store.RevocationEpoch(newTestRuntime(), "u1", securitycontract.RevocationOptions{}); false == userInstant.Equal(epoch) {
-        t.Fatalf("expected the whole user's boundary when the device is left out, got %v", epoch)
-    }
-
-    if epoch, _ := store.RevocationEpoch(newTestRuntime(), "u1", securitycontract.RevocationOptions{DeviceIdentifier: "laptop"}); false == userInstant.Equal(epoch) {
-        t.Fatalf("expected another device to read the user's boundary alone, got %v", epoch)
-    }
-}
-
-func TestInMemoryTokenStore_UserRevocationCoversEveryDevice(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.Put(newTestRuntime(), "tok-phone", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
-    store.Put(newTestRuntime(), "tok-laptop", securitycontract.Claims{UserIdentifier: "u1", DeviceIdentifier: "laptop"}, bound.UnlimitedDuration())
-
-    frozen.Advance(time.Minute)
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    for _, tokenString := range []string{"tok-phone", "tok-laptop"} {
-        if _, found, _ := store.Lookup(runtimeInstance, tokenString); true == found {
-            t.Fatalf("a user-wide revocation left %q alive", tokenString)
-        }
-    }
-}
-
 func TestInMemoryTokenStore_PutAlwaysStampsTheIssueInstant(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
     runtimeInstance := tokenStoreRuntime()
 
-    store.RevokeBefore(newTestRuntime(), "u1", time.Unix(900, 0), securitycontract.RevocationOptions{})
     store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1", IssuedAt: time.Unix(500, 0)}, bound.UnlimitedDuration())
 
     claims, found, err := store.Lookup(runtimeInstance, "tok")
     if false == found || nil != err {
-        t.Fatalf("the caller's stale issue instant was kept, so the refreshed token was born already revoked: found=%v err=%v", found, err)
+        t.Fatalf("expected the token found: found=%v err=%v", found, err)
     }
 
     if false == claims.IssuedAt.Equal(frozen.Now()) {
         t.Fatalf("expected the store's clock to stamp %v, got %v", frozen.Now(), claims.IssuedAt)
     }
-}
-
-func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryWhileATokenRemains(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.Put(newTestRuntime(), "tok-short", securitycontract.Claims{UserIdentifier: "u1"}, bound.Of(time.Second))
-    store.Put(newTestRuntime(), "tok-long", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
-
-    frozen.Advance(time.Minute)
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    store.PurgeExpired(newTestRuntime())
-
-    published, err := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
-    if nil != err {
-        t.Fatalf("revocation epoch: %v", err)
-    }
-
-    if true == published.IsZero() {
-        t.Fatalf("the purge dropped a boundary while a token it refuses is still held, so that token would resolve again")
-    }
-}
-
-func TestInMemoryTokenStore_PurgeExpiredKeepsTheBoundaryOfAUserWithNoStoredTokens(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1"}, bound.Of(time.Second))
-
-    frozen.Advance(time.Minute)
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    frozen.Advance(time.Minute)
-    store.PurgeExpired(newTestRuntime())
-
-    published, err := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
-    if nil != err {
-        t.Fatalf("revocation epoch: %v", err)
-    }
-
-    if true == published.IsZero() {
-        t.Fatal("the purge dropped the boundary of a user holding no stored tokens, so every outstanding stateless JWT of that user was silently un-revoked")
-    }
-}
-
-func TestInMemoryTokenStore_PurgeExpiredHonorsTheRevocationEpochRetentionWindow(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen, RevocationEpochRetention: bound.Of(time.Hour)})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    frozen.Advance(30 * time.Minute)
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
-
-    frozen.Advance(45 * time.Minute)
-    store.PurgeExpired(newTestRuntime())
-
-    userBoundary, userErr := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{})
-    if nil != userErr {
-        t.Fatalf("revocation epoch: %v", userErr)
-    }
-
-    if false == userBoundary.IsZero() {
-        t.Fatalf("expected the user boundary published beyond the retention window to be purged, got %v", userBoundary)
-    }
-
-    deviceBoundary, deviceErr := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
-    if nil != deviceErr {
-        t.Fatalf("revocation epoch: %v", deviceErr)
-    }
-
-    if true == deviceBoundary.IsZero() {
-        t.Fatal("the purge dropped a device boundary still inside the retention window")
-    }
-}
-
-func TestInMemoryTokenStore_KeepsARevocationBoundarySevenDaysByDefault(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    frozen.Advance(7*24*time.Hour - time.Minute)
-    store.PurgeExpired(newTestRuntime())
-
-    if kept, _ := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{}); true == kept.IsZero() {
-        t.Fatal("the default retention dropped a boundary younger than seven days")
-    }
-
-    frozen.Advance(2 * time.Minute)
-    store.PurgeExpired(newTestRuntime())
-
-    if dropped, _ := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{}); false == dropped.IsZero() {
-        t.Fatalf("expected the default retention to drop a boundary older than seven days, got %v", dropped)
-    }
-}
-
-func TestInMemoryTokenStore_AnUnlimitedRetentionKeepsTheBoundary(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen, RevocationEpochRetention: bound.UnlimitedDuration()})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    frozen.Advance(365 * 24 * time.Hour)
-    store.PurgeExpired(newTestRuntime())
-
-    if kept, _ := store.RevocationEpoch(runtimeInstance, "u1", securitycontract.RevocationOptions{}); true == kept.IsZero() {
-        t.Fatal("an unlimited retention dropped the boundary")
-    }
-}
-
-func TestNewInMemoryTokenStore_RefusesARetentionUnderASecond(t *testing.T) {
-    expectPanicNamingField(t, "InMemoryTokenStoreConfig.RevocationEpochRetention", func() {
-        NewInMemoryTokenStore(InMemoryTokenStoreConfig{RevocationEpochRetention: bound.Of(500 * time.Millisecond)})
-    })
 }
 
 func TestNewInMemoryTokenStore_ANilClockIsTheSystemClock(t *testing.T) {
@@ -578,7 +360,7 @@ func (instance *gateClock) NewTimer(duration time.Duration) clockcontract.Timer 
     return clock.NewSystemClock().NewTimer(duration)
 }
 
-func TestInMemoryTokenStore_PutStampsAndInsertsAtomicallyAgainstRevokeBefore(t *testing.T) {
+func TestInMemoryTokenStore_PutStampsAndInsertsAtomicallyAgainstRevokeAll(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     gate := &gateClock{inner: frozen, entered: make(chan struct{}), release: make(chan struct{})}
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: gate})
@@ -593,19 +375,23 @@ func TestInMemoryTokenStore_PutStampsAndInsertsAtomicallyAgainstRevokeBefore(t *
 
     revokeDone := make(chan struct{})
     go func() {
-        store.RevokeBefore(newTestRuntime(), "u1", frozen.Now().Add(time.Second), securitycontract.RevocationOptions{})
+        store.RevokeAll(newTestRuntime(), "u1", securitycontract.RevocationOptions{})
         close(revokeDone)
     }()
 
     select {
     case <-revokeDone:
-        t.Fatal("RevokeBefore completed while put held its clock read, so a boundary could still be published between the stamp and the insert")
+        t.Fatal("RevokeAll completed while put held the store's lock, so a generation could still move between the stamp and the insert")
     case <-time.After(50 * time.Millisecond):
     }
 
     close(gate.release)
     <-putDone
     <-revokeDone
+
+    if _, found, _ := store.Lookup(newTestRuntime(), "tok"); true == found {
+        t.Fatal("expected the token stored before the revoke-all revoked")
+    }
 }
 
 func TestInMemoryTokenStore_ConcurrentRevokeAndLookupIsRaceFree(t *testing.T) {
@@ -624,7 +410,7 @@ func TestInMemoryTokenStore_ConcurrentRevokeAndLookupIsRaceFree(t *testing.T) {
             defer waitGroup.Done()
 
             for round := 0; round < 200; round++ {
-                if revokeErr := store.RevokeBefore(newTestRuntime(), "u1", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone"}); nil != revokeErr {
+                if _, revokeErr := store.RevokeAll(newTestRuntime(), "u1", securitycontract.RevocationOptions{DeviceIdentifier: "phone"}); nil != revokeErr {
                     failures.Add(1)
                 }
             }
@@ -647,30 +433,12 @@ func TestInMemoryTokenStore_ConcurrentRevokeAndLookupIsRaceFree(t *testing.T) {
         t.Fatalf("expected every concurrent revoke and lookup answered without an error, got %d errors", failures.Load())
     }
 
+    if generation, _ := store.RevocationGeneration(runtimeInstance, "u1", securitycontract.RevocationOptions{DeviceIdentifier: "phone"}); 1600 != generation.Device {
+        t.Fatalf("expected the 1,600 revocations counted, got %+v", generation)
+    }
+
     if _, found, lookupErr := store.Lookup(runtimeInstance, "tok"); true == found || nil != lookupErr {
         t.Fatalf("expected the token revoked once the revocations settled, found %v, error %v", found, lookupErr)
-    }
-}
-
-/* stamped exactly at the boundary: a minute away, a comparison written either way answers the same */
-func TestInMemoryTokenStore_ATokenIssuedExactlyAtTheRevocationBoundaryIsRevoked(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen})
-    runtimeInstance := tokenStoreRuntime()
-
-    store.Put(newTestRuntime(), "tok", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
-
-    store.RevokeBefore(newTestRuntime(), "u1", frozen.Now(), securitycontract.RevocationOptions{})
-
-    if _, found, err := store.Lookup(runtimeInstance, "tok"); true == found || nil != err {
-        t.Fatalf("expected a token stamped at the boundary instant to be revoked, got found=%v err=%v", found, err)
-    }
-
-    frozen.Advance(time.Nanosecond)
-    store.Put(newTestRuntime(), "fresh", securitycontract.Claims{UserIdentifier: "u1"}, bound.UnlimitedDuration())
-
-    if _, found, err := store.Lookup(runtimeInstance, "fresh"); false == found || nil != err {
-        t.Fatalf("expected a token stamped one unit after the boundary to survive it, got found=%v err=%v", found, err)
     }
 }
 
@@ -689,21 +457,19 @@ func TestInMemoryTokenStore_PutForAnotherUserLeavesThePreviousUsersIndex(t *test
     }
 }
 
-func TestInMemoryTokenStore_PurgeExpiredKeepsARevokedTokenRevokedOnceItsBoundaryIsDropped(t *testing.T) {
+func TestInMemoryTokenStore_PurgeExpiredDropsTheRevokedTokensAndKeepsEveryGeneration(t *testing.T) {
     frozenClock := clock.NewFrozenClock(time.Now())
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozenClock})
 
     store.Put(newTestRuntime(), "revoked", securitycontract.Claims{UserIdentifier: "user"}, bound.UnlimitedDuration())
     store.Put(newTestRuntime(), "other-device", securitycontract.Claims{UserIdentifier: "device-user", DeviceIdentifier: "phone"}, bound.UnlimitedDuration())
 
-    frozenClock.Advance(time.Second)
-    store.RevokeBefore(newTestRuntime(), "user", frozenClock.Now(), securitycontract.RevocationOptions{})
-    store.RevokeBefore(newTestRuntime(), "device-user", frozenClock.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "tablet"})
+    store.RevokeAll(newTestRuntime(), "user", securitycontract.RevocationOptions{})
+    store.RevokeAll(newTestRuntime(), "device-user", securitycontract.RevocationOptions{DeviceIdentifier: "tablet"})
 
-    frozenClock.Advance(time.Second)
     store.Put(newTestRuntime(), "after", securitycontract.Claims{UserIdentifier: "user"}, bound.UnlimitedDuration())
 
-    frozenClock.Advance(8 * 24 * time.Hour)
+    frozenClock.Advance(365 * 24 * time.Hour)
     if purged, _ := store.PurgeExpired(newTestRuntime()); 1 != purged {
         t.Fatalf("expected the revoked token alone purged, got %d", purged)
     }
@@ -712,6 +478,10 @@ func TestInMemoryTokenStore_PurgeExpiredKeepsARevokedTokenRevokedOnceItsBoundary
         if _, found, _ := store.Lookup(tokenStoreRuntime(), token); wanted != found {
             t.Fatalf("token %q: expected found %t after the purge", token, wanted)
         }
+    }
+
+    if generation, _ := store.RevocationGeneration(newTestRuntime(), "user", securitycontract.RevocationOptions{}); 1 != generation.User {
+        t.Fatalf("expected the purge to keep the user's generation, a counter dropped would start again from zero, got %+v", generation)
     }
 }
 
@@ -757,27 +527,23 @@ func TestNewInMemoryTokenStore_RefusesASweepIntervalUnderAMillisecond(t *testing
     })
 }
 
-func TestInMemoryTokenStore_ARevocationAloneSweepsTheLapsedTokensAndKeepsEveryBoundary(t *testing.T) {
+func TestInMemoryTokenStore_ARevocationAloneSweepsTheLapsedTokensAndKeepsEveryGeneration(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen, SweepInterval: bound.Of(time.Minute), RevocationEpochRetention: bound.Of(time.Second)})
+    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: frozen, SweepInterval: bound.Of(time.Minute)})
 
     store.Put(newTestRuntime(), "lapsing", securitycontract.Claims{UserIdentifier: "u1"}, bound.Of(time.Second))
-    store.RevokeBefore(newTestRuntime(), "u2", frozen.Now(), securitycontract.RevocationOptions{})
+    store.RevokeAll(newTestRuntime(), "u2", securitycontract.RevocationOptions{})
 
     frozen.Advance(2 * time.Minute)
-    store.RevokeBefore(newTestRuntime(), "u3", frozen.Now(), securitycontract.RevocationOptions{})
+    store.RevokeAll(newTestRuntime(), "u3", securitycontract.RevocationOptions{})
 
     if _, held := store.entriesByToken["lapsing"]; true == held {
         t.Fatal("expected a revocation to sweep the lapsed token")
     }
 
-    if _, kept := store.epochsByUser["u2"]; false == kept {
-        t.Fatal("expected the sweep to keep a boundary past its retention, which only PurgeExpired drops")
-    }
-
     store.PurgeExpired(newTestRuntime())
-    if _, kept := store.epochsByUser["u2"]; true == kept {
-        t.Fatal("expected PurgeExpired to drop the boundary past its retention")
+    if _, kept := store.generationsByUser["u2"]; false == kept {
+        t.Fatal("expected the sweep and the purge to keep every generation")
     }
 }
 
@@ -877,7 +643,7 @@ func TestInMemoryTokenStore_TheCeilingSweepsLapsedAndRevokedTokensBeforeRefusing
 
     frozen.Advance(time.Second)
 
-    if revokeErr := revoking.RevokeBefore(newTestRuntime(), "u-revoked", frozen.Now(), securitycontract.RevocationOptions{}); nil != revokeErr {
+    if _, revokeErr := revoking.RevokeAll(newTestRuntime(), "u-revoked", securitycontract.RevocationOptions{}); nil != revokeErr {
         t.Fatalf("revoke: %v", revokeErr)
     }
 
@@ -905,17 +671,17 @@ func TestInMemoryTokenStore_ARefusedPutEvictsNothing(t *testing.T) {
     }
 }
 
-func TestInMemoryTokenStore_RevokeBeforeAtTheCeilingIsAdmitted(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxEntries: bound.Of(1), Clock: frozen})
+func TestInMemoryTokenStore_RevokeAllAtTheCeilingIsAdmitted(t *testing.T) {
+    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxEntries: bound.Of(1)})
     fillTokenStore(t, store, bound.UnlimitedDuration(), "a")
 
-    if revokeErr := store.RevokeBefore(newTestRuntime(), "someone-else", frozen.Now(), securitycontract.RevocationOptions{}); nil != revokeErr {
+    generation, revokeErr := store.RevokeAll(newTestRuntime(), "someone-else", securitycontract.RevocationOptions{})
+    if nil != revokeErr {
         t.Fatalf("expected a revocation at the ceiling admitted, got %v", revokeErr)
     }
 
-    if epoch, _ := store.RevocationEpoch(newTestRuntime(), "someone-else", securitycontract.RevocationOptions{}); false == epoch.Equal(frozen.Now()) {
-        t.Fatalf("expected the boundary published, got %v", epoch)
+    if 1 != generation.User {
+        t.Fatalf("expected the generation raised, got %+v", generation)
     }
 }
 
@@ -969,8 +735,11 @@ func TestInMemoryTokenStore_ArgumentRefusalsAreUnmarkedErrors(t *testing.T) {
         "ttl absent": func() error {
             return store.Put(runtimeInstance, "t", securitycontract.Claims{UserIdentifier: "u"}, bound.Duration{})
         },
-        "empty user":   func() error { return store.RevokeBefore(runtimeInstance, "", time.Now(), securitycontract.RevocationOptions{}) },
-        "zero instant": func() error { return store.RevokeBefore(runtimeInstance, "u", time.Time{}, securitycontract.RevocationOptions{}) },
+        "empty user": func() error {
+            _, revokeErr := store.RevokeAll(runtimeInstance, "", securitycontract.RevocationOptions{})
+
+            return revokeErr
+        },
         "non-UTF-8 user at Put": func() error {
             return store.Put(runtimeInstance, "t", securitycontract.Claims{UserIdentifier: "\xff"}, bound.UnlimitedDuration())
         },
@@ -979,12 +748,10 @@ func TestInMemoryTokenStore_ArgumentRefusalsAreUnmarkedErrors(t *testing.T) {
 
             return deleteErr
         },
-        "non-UTF-8 user at RevokeBefore": func() error { return store.RevokeBefore(runtimeInstance, "\xff", time.Now(), securitycontract.RevocationOptions{}) },
-        "instant before 1970": func() error {
-            return store.RevokeBefore(runtimeInstance, "u", time.Date(1960, time.January, 1, 0, 0, 0, 0, time.UTC), securitycontract.RevocationOptions{})
-        },
-        "instant past 2262": func() error {
-            return store.RevokeBefore(runtimeInstance, "u", time.Date(2300, time.January, 1, 0, 0, 0, 0, time.UTC), securitycontract.RevocationOptions{})
+        "non-UTF-8 user at RevokeAll": func() error {
+            _, revokeErr := store.RevokeAll(runtimeInstance, "\xff", securitycontract.RevocationOptions{})
+
+            return revokeErr
         },
     } {
         if refusalErr := call(); nil == refusalErr || true == exception.IsInfrastructureFailure(refusalErr) {
@@ -1002,7 +769,9 @@ func TestInMemoryTokenStore_ANonUtf8DeviceIdentifierIsRefusedNamingTheField(t *t
             return store.Put(runtimeInstance, "t", securitycontract.Claims{UserIdentifier: "u", DeviceIdentifier: "phone\xff"}, bound.UnlimitedDuration())
         },
         "RevocationOptions.DeviceIdentifier": func() error {
-            return store.RevokeBefore(runtimeInstance, "u", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"})
+            _, revokeErr := store.RevokeAll(runtimeInstance, "u", securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"})
+
+            return revokeErr
         },
     } {
         refusal := call()
@@ -1020,8 +789,8 @@ func TestInMemoryTokenStore_ANonUtf8DeviceIdentifierIsRefusedNamingTheField(t *t
         t.Fatalf("expected the refused put to store nothing")
     }
 
-    if epoch, _ := store.RevocationEpoch(runtimeInstance, "u", securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"}); false == epoch.IsZero() {
-        t.Fatalf("expected the refused revocation to publish no boundary, got %v", epoch)
+    if generation, _ := store.RevocationGeneration(runtimeInstance, "u", securitycontract.RevocationOptions{DeviceIdentifier: "phone\xff"}); (securitycontract.RevocationGeneration{}) != (securitycontract.RevocationGeneration{User: generation.User, Device: generation.Device}) {
+        t.Fatalf("expected the refused revocation to raise no generation, got %+v", generation)
     }
 }
 
@@ -1040,10 +809,14 @@ func TestInMemoryTokenStore_AnIdentifierPastMaxIdentifierBytesIsRefusedNamingThe
             return store.Put(runtimeInstance, "t", securitycontract.Claims{UserIdentifier: "u", DeviceIdentifier: oversized}, bound.UnlimitedDuration())
         },
         "userIdentifier": func() error {
-            return store.RevokeBefore(runtimeInstance, oversized, time.Now(), securitycontract.RevocationOptions{})
+            _, revokeErr := store.RevokeAll(runtimeInstance, oversized, securitycontract.RevocationOptions{})
+
+            return revokeErr
         },
         "RevocationOptions.DeviceIdentifier": func() error {
-            return store.RevokeBefore(runtimeInstance, "u", time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: oversized})
+            _, revokeErr := store.RevokeAll(runtimeInstance, "u", securitycontract.RevocationOptions{DeviceIdentifier: oversized})
+
+            return revokeErr
         },
     } {
         refusal := call()
@@ -1069,7 +842,7 @@ func TestInMemoryTokenStore_AnIdentifierPastMaxIdentifierBytesIsRefusedNamingThe
         t.Fatalf("expected identifiers of 255 bytes admitted, got %v", putErr)
     }
 
-    if revokeErr := store.RevokeBefore(runtimeInstance, longest, time.Now(), securitycontract.RevocationOptions{DeviceIdentifier: longest}); nil != revokeErr {
+    if _, revokeErr := store.RevokeAll(runtimeInstance, longest, securitycontract.RevocationOptions{DeviceIdentifier: longest}); nil != revokeErr {
         t.Fatalf("expected identifiers of 255 bytes admitted at the revocation, got %v", revokeErr)
     }
 
@@ -1089,23 +862,22 @@ func TestInMemoryTokenStore_AnIdentifierPastMaxIdentifierBytesIsRefusedNamingThe
     }
 }
 
-func TestInMemoryTokenStore_RevocationEpochAnswersTheUsersBoundaryForADeviceNoWriteAccepts(t *testing.T) {
+func TestInMemoryTokenStore_RevocationGenerationAnswersTheUsersForADeviceNoWriteAccepts(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
     runtimeInstance := newTestRuntime()
 
-    instant := time.Now().Add(-time.Minute)
-    if revokeErr := store.RevokeBefore(runtimeInstance, "u", instant, securitycontract.RevocationOptions{}); nil != revokeErr {
+    if _, revokeErr := store.RevokeAll(runtimeInstance, "u", securitycontract.RevocationOptions{}); nil != revokeErr {
         t.Fatalf("revoke: %v", revokeErr)
     }
 
     for _, device := range []string{"phone\xff", strings.Repeat("a", 256)} {
-        epoch, epochErr := store.RevocationEpoch(runtimeInstance, "u", securitycontract.RevocationOptions{DeviceIdentifier: device})
-        if nil != epochErr {
-            t.Fatalf("expected the read to answer for a device no write accepts, got %v", epochErr)
+        generation, generationErr := store.RevocationGeneration(runtimeInstance, "u", securitycontract.RevocationOptions{DeviceIdentifier: device})
+        if nil != generationErr {
+            t.Fatalf("expected the read to answer for a device no write accepts, got %v", generationErr)
         }
 
-        if false == epoch.Equal(instant) {
-            t.Fatalf("expected the user's boundary %v, got %v", instant, epoch)
+        if (securitycontract.RevocationGeneration{User: 1}) != (securitycontract.RevocationGeneration{User: generation.User, Device: generation.Device}) {
+            t.Fatalf("expected the user's generation alone, got %+v", generation)
         }
     }
 }
@@ -1145,11 +917,15 @@ func TestInMemoryTokenStore_RefusesADoneContextAtEveryDoorMarked(t *testing.T) {
 
             return purgeErr
         },
-        "RevokeBefore": func() error { return store.RevokeBefore(cancelledRuntime, "u-kept", time.Now(), securitycontract.RevocationOptions{}) },
-        "RevocationEpoch": func() error {
-            _, epochErr := store.RevocationEpoch(cancelledRuntime, "u-kept", securitycontract.RevocationOptions{})
+        "RevokeAll": func() error {
+            _, revokeErr := store.RevokeAll(cancelledRuntime, "u-kept", securitycontract.RevocationOptions{})
 
-            return epochErr
+            return revokeErr
+        },
+        "RevocationGeneration": func() error {
+            _, generationErr := store.RevocationGeneration(cancelledRuntime, "u-kept", securitycontract.RevocationOptions{})
+
+            return generationErr
         },
     } {
         doorErr := call()
@@ -1162,8 +938,8 @@ func TestInMemoryTokenStore_RefusesADoneContextAtEveryDoorMarked(t *testing.T) {
         t.Fatalf("expected the refused calls to change nothing, got %+v (found=%t)", claims, found)
     }
 
-    if epoch, _ := store.RevocationEpoch(newTestRuntime(), "u-kept", securitycontract.RevocationOptions{}); false == epoch.IsZero() {
-        t.Fatalf("expected no boundary published by a refused revocation, got %v", epoch)
+    if generation, _ := store.RevocationGeneration(newTestRuntime(), "u-kept", securitycontract.RevocationOptions{}); (securitycontract.RevocationGeneration{}) != (securitycontract.RevocationGeneration{User: generation.User, Device: generation.Device}) {
+        t.Fatalf("expected no generation raised by a refused revocation, got %+v", generation)
     }
 }
 
@@ -1180,30 +956,7 @@ func TestInMemoryTokenStore_TheCeilingSweepsAShortTokenStoredAfterALongOne(t *te
     }
 }
 
-func TestInMemoryTokenStore_TheCeilingSweepsATokenBornUnderAFutureBoundary(t *testing.T) {
-    frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxEntries: bound.Of(1), SweepInterval: bound.UnlimitedDuration(), Clock: frozen})
-
-    if revokeErr := store.RevokeBefore(newTestRuntime(), "u-born", frozen.Now().Add(time.Hour), securitycontract.RevocationOptions{}); nil != revokeErr {
-        t.Fatalf("revoke: %v", revokeErr)
-    }
-
-    if _, purgeErr := store.PurgeExpired(newTestRuntime()); nil != purgeErr {
-        t.Fatalf("purge: %v", purgeErr)
-    }
-
-    fillTokenStore(t, store, bound.UnlimitedDuration(), "born")
-
-    if _, found, _ := store.Lookup(newTestRuntime(), "born"); true == found {
-        t.Fatalf("expected the token born under the future boundary refused")
-    }
-
-    if putErr := store.Put(newTestRuntime(), "other", securitycontract.Claims{UserIdentifier: "u-other"}, bound.UnlimitedDuration()); nil != putErr {
-        t.Fatalf("expected the token revoked at birth swept to make room, got %v", putErr)
-    }
-}
-
-func TestInMemoryTokenStore_ABoundaryOfAUserWithNoStoredTokenForcesNoWalk(t *testing.T) {
+func TestInMemoryTokenStore_ARevocationOfAUserWithNoStoredTokenForcesNoWalk(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxEntries: bound.Of(2), SweepInterval: bound.UnlimitedDuration(), Clock: frozen})
     fillTokenStore(t, store, bound.UnlimitedDuration(), "a", "b")
@@ -1211,7 +964,7 @@ func TestInMemoryTokenStore_ABoundaryOfAUserWithNoStoredTokenForcesNoWalk(t *tes
     for range 2 {
         frozen.Advance(time.Minute)
 
-        if revokeErr := store.RevokeBefore(newTestRuntime(), "nobody", frozen.Now(), securitycontract.RevocationOptions{}); nil != revokeErr {
+        if _, revokeErr := store.RevokeAll(newTestRuntime(), "nobody", securitycontract.RevocationOptions{}); nil != revokeErr {
             t.Fatalf("revoke: %v", revokeErr)
         }
 
@@ -1220,7 +973,37 @@ func TestInMemoryTokenStore_ABoundaryOfAUserWithNoStoredTokenForcesNoWalk(t *tes
         }
 
         if false == store.lastSweep.IsZero() {
-            t.Fatalf("expected no sweep for a boundary that frees nothing, got one at %v", store.lastSweep)
+            t.Fatalf("expected no sweep for a revocation that frees nothing, got one at %v", store.lastSweep)
         }
     }
+}
+
+/* leadClock reads the frozen clock moved ahead by the lead, as a node whose clock runs ahead would */
+type leadClock struct {
+    inner *clock.FrozenClock
+    lead  atomic.Int64
+}
+
+func (instance *leadClock) Now() time.Time {
+    return instance.inner.Now().Add(time.Duration(instance.lead.Load()))
+}
+
+func (instance *leadClock) NewTicker(interval time.Duration) clockcontract.Ticker {
+    return instance.inner.NewTicker(interval)
+}
+
+func (instance *leadClock) NewTimer(duration time.Duration) clockcontract.Timer {
+    return instance.inner.NewTimer(duration)
+}
+
+func TestInMemoryTokenStore_PassesTheTokenStoreConformanceTable(t *testing.T) {
+    tokenstoretest.Run(t, func(t *testing.T) tokenstoretest.Harness {
+        storeClock := &leadClock{inner: clock.NewFrozenClock(time.Unix(1000, 0))}
+
+        return tokenstoretest.Harness{
+            Store:                NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: storeClock, MaxDeviceGenerations: bound.Of(4)}),
+            ClockLead:            func(lead time.Duration) { storeClock.lead.Store(int64(lead)) },
+            MaxDeviceGenerations: 4,
+        }
+    })
 }

@@ -45,7 +45,7 @@ func main() {
             writer nethttp.ResponseWriter,
             request melodyhttpcontract.Request,
         ) (melodyhttpcontract.Response, error) {
-            return melodyhttp.NewResponse(nethttp.StatusOK, []byte(`{"status":"ok"}`)), nil
+            return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
         },
         melodyhttpcontract.RouteOptions{Methods: []string{nethttp.MethodGet}},
     )
@@ -82,8 +82,8 @@ Melody is designed for teams that want:
 At a high level, a Melody application is assembled as follows:
 
 - **Application** ([code](./application/)) wires modules and services into a **container** ([code](./container/)).
-- A **runtime** ([code](./container/runtime/)) owns the lifecycle (boot/compile/run/shutdown) and creates request/command scopes.
-- **HTTP** ([code](./http/)) uses the runtime + container scopes to run middleware and dispatch handlers.
+- A **runtime** ([code](./container/runtime/)) carries one phase's context and scope (the boot, one http request, one cli run) to the code that runs in it; the application owns the lifecycle and closes the scopes.
+- **HTTP** ([code](./http/)) runs middleware and dispatches handlers under a request runtime over a request scope.
 - **CLI** ([code](./cli/)) runs commands inside the same runtime/container infrastructure.
 - Cross-cutting packages are wired as services: [logging](./logging/), [event](./event/), [validation](./validation/), [cache](./cache/), [session](./session/), [security](./security/).
 
@@ -272,7 +272,7 @@ Each package below links to its source folder and its package documentation.
   OpenAPI 3.0.3 document generation from routes and Go types.
 
 - **RUNTIME** — [code](./container/runtime/) | [docs](.documentation/package/RUNTIME.md)\
-  Application runtime lifecycle, boot/compile/run, and wiring orchestration.
+  The runtime a phase hands its code: its context, its scope and its kind.
 
 - **SECURITY** — [code](./security/) | [docs](.documentation/package/SECURITY.md)\
   Access control rules, authentication integration points, and security wiring.

@@ -41,7 +41,7 @@ func NewCurrencyRepository(storage *persistence.CatalogStorage, catalogSchema *p
         return newInMemoryCurrencyRepository(storage.SeedsNomenclature()), nil
     }
 
-    return newBunCurrencyRepository(storage.Database()), nil
+    return newBunCurrencyRepository(storage), nil
 }
 
 func validateCurrency(currency *entity.Currency) error {

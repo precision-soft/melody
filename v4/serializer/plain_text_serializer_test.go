@@ -24,6 +24,28 @@ func TestPlainTextSerializer_Serialize_String(t *testing.T) {
     }
 }
 
+func TestPlainTextSerializer_ALiteralZeroValueWritesAsTheConstructorsDefaults(t *testing.T) {
+    value := map[string]any{"name": "melody", "nested": map[string]any{"count": 3}}
+
+    expected, expectedErr := NewPlainTextSerializer(PlainTextSerializerConfig{}).Serialize(value)
+    if nil != expectedErr {
+        t.Fatalf("unexpected error: %v", expectedErr)
+    }
+
+    written, writeErr := (&PlainTextSerializer{}).Serialize(value)
+    if nil != writeErr {
+        t.Fatalf("unexpected error: %v", writeErr)
+    }
+
+    if string(expected) != string(written) {
+        t.Fatalf("expected the zero value to write %q, got %q", expected, written)
+    }
+
+    if false == strings.Contains(string(written), "count: 3") {
+        t.Fatalf("expected the nested value written, got %q", written)
+    }
+}
+
 func TestPlainTextSerializer_Serialize_Bytes(t *testing.T) {
     serializer := NewPlainTextSerializer(PlainTextSerializerConfig{})
 

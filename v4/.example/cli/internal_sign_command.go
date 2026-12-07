@@ -6,6 +6,7 @@ import (
     "time"
     "unicode"
 
+    "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/bound"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
@@ -160,8 +161,8 @@ func internalSignTtl(ttl time.Duration) error {
 const (
     internalSignFlagTtl = "ttl"
 
-    defaultInternalSignActorRoles      = "ROLE_BUYER"
-    defaultInternalSignActorAttributes = "tenant=acme"
+    defaultInternalSignActorRoles      = entity.RoleUser
+    defaultInternalSignActorAttributes = ""
 )
 
 func flagOrDefault(commandContext *melodyclicontract.CommandContext, name string, defaultValue string) string {

@@ -6,9 +6,7 @@ IFS=$'\n\t'
 # the v3 and v4 examples' service wiring (generated/wiring_gen.go), without which the example does not compile. It needs go
 # and nothing else — no backend, since the generator reads the source, not a running application — so it runs in
 # the dev container or on a ci runner: the container's entrypoint runs it at start, all.sh before its lanes, and the
-# ci job that builds the example before the build. The example's route manifest (assets/routes.json) is not written
-# here: exporting it boots the application against its backends, and only `npm run typecheck` reads it, which
-# generates it first. The three dev containers start this at once over one bind-mounted tree, so the runs take a lock
+# ci job that builds the example before the build. The four dev containers start this at once over one bind-mounted tree, so the runs take a lock
 # in its scratch.
 
 REPOSITORY_ROOT_DIRECTORY_STRING="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

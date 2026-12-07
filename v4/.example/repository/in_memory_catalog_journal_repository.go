@@ -35,7 +35,7 @@ func (instance *inMemoryCatalogJournalRepository) Append(runtimeInstance melodyc
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
-    return instance.appendLocked(entry), nil
+    return instance.appendLocked(entry, kernelNow(runtimeInstance)), nil
 }
 
 func (instance *inMemoryCatalogJournalRepository) AppendBatch(runtimeInstance melodycontainercontract.Runtime, entryList []*CatalogJournalEntry) error {
@@ -58,13 +58,13 @@ func (instance *inMemoryCatalogJournalRepository) AppendBatch(runtimeInstance me
     defer instance.mutex.Unlock()
 
     for _, entry := range entryList {
-        instance.appendLocked(entry)
+        instance.appendLocked(entry, kernelNow(runtimeInstance))
     }
 
     return nil
 }
 
-func (instance *inMemoryCatalogJournalRepository) appendLocked(entry *CatalogJournalEntry) *CatalogJournalEntry {
+func (instance *inMemoryCatalogJournalRepository) appendLocked(entry *CatalogJournalEntry, now time.Time) *CatalogJournalEntry {
     instance.nextId = instance.nextId + 1
 
     stored := &CatalogJournalEntry{
@@ -82,7 +82,7 @@ func (instance *inMemoryCatalogJournalRepository) appendLocked(entry *CatalogJou
     }
 
     if true == stored.RecordedAt.IsZero() {
-        stored.RecordedAt = time.Now()
+        stored.RecordedAt = now
     }
 
     instance.entries = append(instance.entries, stored)
