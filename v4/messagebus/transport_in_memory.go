@@ -47,7 +47,7 @@ var inMemoryTransportSendTimeoutRule = bound.Rule[time.Duration]{
 /* ErrInMemoryTransportSendTimedOut is in the chain of a send that waited past InMemoryTransportConfig.SendTimeout for room in the queue. */
 var ErrInMemoryTransportSendTimedOut = errors.New("in-memory transport send timed out waiting for room in the queue")
 
-/* NewInMemoryTransport builds a transport over a queue of BufferSize messages, refusing a size below 0 or unlimited by name. An unbuffered queue makes a send wait for a receiver, and a requeue, which the consumer asks for while it is the receiver, is handed to a goroutine that waits for the next receive the same way, or for the transport's close, which journals the drop. */
+/* NewInMemoryTransport builds a transport over a queue of BufferSize messages, refusing a size below 0 or unlimited by name; on an unbuffered queue a requeue waits on a goroutine for the next receive. */
 func NewInMemoryTransport(config InMemoryTransportConfig) *InMemoryTransport {
     bufferSize, bufferSizeErr := bound.Resolve(config.BufferSize, inMemoryTransportBufferSizeRule)
     if nil != bufferSizeErr {
@@ -86,7 +86,7 @@ type InMemoryTransport struct {
     done      chan struct{}
     closeOnce sync.Once
 
-    /* sendMutex lets CloseWithContext close the queue without racing a send: every send holds it as a reader across its closed-check and the send, and CloseWithContext holds it as the writer around close(queue), after closing done. The queue is closed so every subscription's stream sees the end of stream. */
+    /* every send holds it as a reader across its closed-check and the send, so CloseWithContext can close the queue without racing one */
     sendMutex sync.RWMutex
 
     /* requeues counts the delayed requeues and the hand-backs still waiting on a goroutine, each added under sendMutex as a reader after the closed check, so CloseWithContext, which takes the writer after closing done, waits for every one it can see */
@@ -267,7 +267,7 @@ func (instance *inMemorySubscription) Err() error {
     return nil
 }
 
-/* CloseWithContext ends the transport at once: a parked send leaves through its done case, and the queue closes once the sends in flight release their lock, which none holds past a send. It then waits, under closeContext, for the delayed requeues it dropped to journal their drop, answering the context's cause when it ends first; a nil context waits without a deadline. */
+/* CloseWithContext ends the transport at once, then waits under closeContext for the dropped delayed requeues to journal their drop, answering the context's cause when it ends first. */
 func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context) error {
     instance.closeOnce.Do(func() {
         /* done is closed first, outside the write lock, so a send parked on the queue leaves through its done case and releases its read lock; the write lock then waits for every in-flight send before the queue is closed */
@@ -361,7 +361,7 @@ func (instance *InMemoryTransport) requeue(envelopeInstance messagebuscontract.E
     }
 }
 
-/* requeueWhenReceived is the requeue of an unbuffered queue and of a delivery handed back: it waits for a receiver or for room, or for the transport's close */
+/* requeueWhenReceived is the requeue of an unbuffered queue, of a delayed requeue and of a delivery handed back: it waits for a receiver or for room, or for the transport's close */
 func (instance *InMemoryTransport) requeueWhenReceived(envelopeInstance messagebuscontract.Envelope) error {
     /* held across both selects for the reason Send holds it */
     instance.sendMutex.RLock()
@@ -422,12 +422,8 @@ func (instance *InMemoryTransport) requeueAfter(
 
     select {
     case <-timer.C:
-        requeue := instance.requeue
-        if 0 == cap(instance.queue) {
-            requeue = instance.requeueWhenReceived
-        }
-
-        if requeueErr := requeue(envelopeInstance); nil != requeueErr {
+        /* a full queue is waited out as a hand-back is, since a delayed requeue has no caller left to answer a refusal */
+        if requeueErr := instance.requeueWhenReceived(envelopeInstance); nil != requeueErr {
             logger.Error("in-memory transport dropped a delayed requeue", exception.LogContext(requeueErr, exception.LogContextOptions{}))
         }
     case <-instance.done:

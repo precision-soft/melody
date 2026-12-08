@@ -22,7 +22,21 @@ type RateLimitDecision struct {
 
     /* Limit is the budget of the window. */
     Limit int
+
+    /* Window names the window an admitted call was counted in, for the Refund of its units; empty when the call was not counted. */
+    Window RateLimitWindow
 }
+
+/* RateLimitWindow is a limiter's opaque name of one window of one key, compared for equality only. */
+type RateLimitWindow string
+
+/* RefundOptions is what one Refund declares beside its key and units. Window is the RateLimitDecision.Window of the calls given back, required: a refund whose window is not the key's current one is left as it is, so it never reaches a newer window. */
+type RefundOptions struct {
+    Window RateLimitWindow
+}
+
+/* ErrRefundWindowMissing is the refusal of a RateLimiter.Refund that names no window. */
+var ErrRefundWindowMissing = errors.New("the refund names no window")
 
 /* AllowOptions is what one Allow declares beside its key; it has no field yet, so that one can be added after the tag where a parameter could not. */
 type AllowOptions struct{}
@@ -30,12 +44,12 @@ type AllowOptions struct{}
 /* ErrRefundUnitsBelowOne is the refusal of a RateLimiter.Refund asked for fewer than one unit. */
 var ErrRefundUnitsBelowOne = errors.New("the refund units are below 1")
 
-/* RateLimiter charges one call to a key and answers the decision. Both doors take the caller's runtime first and refuse a nil one. A store that could not answer returns an error carrying exception.MarkInfrastructureFailure beside the decision its failure policy gives; a denial beside such an error is answered 503 with Retry-After by the framework, never 429, and any other error beside a denial keeps 429. A limiter that makes no round trip need not read the runtime's context. Reset gives a key its whole budget back and Refund gives back units the caller charged and did not spend, both reporting a failure to do so. */
+/* RateLimiter charges one call to a key and answers the decision; a store failure carries exception.MarkInfrastructureFailure, and a denial beside it is answered 503 with Retry-After, never 429. Reset gives a key its whole budget back, Refund the units the caller charged and did not spend. */
 type RateLimiter interface {
     Allow(runtimeInstance containercontract.Runtime, key string, options AllowOptions) (RateLimitDecision, error)
 
     Reset(runtimeInstance containercontract.Runtime, key string) error
 
-    /* Refund takes back up to units calls counted against the key in its current window, never below zero and never into another window: a key the limiter does not hold, or whose window has lapsed, is left as it is. A units below 1 is refused. */
-    Refund(runtimeInstance containercontract.Runtime, key string, units int) error
+    /* Refund takes back up to units calls counted against the key in the window options.Window names, never below zero and never into another window: a key the limiter does not hold, or whose current window is not that one, is left as it is. A units below 1 and an empty window are refused. */
+    Refund(runtimeInstance containercontract.Runtime, key string, units int, options RefundOptions) error
 }

@@ -1979,3 +1979,51 @@ func TestNewServerSentEventBackplane_RefusesASupportedFormatVersionWithoutATrans
         NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{SupportedFormatVersions: []serializercontract.FormatVersion{2}})
     })
 }
+
+func TestServerSentEventBackplane_ClosingAReplacedBackplaneLeavesItsSuccessorInstalled(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    replaced := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+
+    if clearErr := hub.ClearBackplane(context.Background()); nil != clearErr {
+        t.Fatalf("clear: %v", clearErr)
+    }
+
+    successor := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+    defer successor.CloseWithContext(context.Background())
+
+    if closeErr := replaced.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close of the replaced backplane: %v", closeErr)
+    }
+
+    hub.Broadcast(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "probe"})
+    if 0 == hub.BackplaneFailures() {
+        t.Fatalf("expected the replaced backplane's close to leave its successor installed, but no broadcast reached it")
+    }
+}
+
+func TestServerSentEventBackplane_ABroadcastWaitingForItsTurnWhenTheCloseBeginsIsRefusedAsClosing(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, _ := dialGated(t, dsn)
+
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+        Exchange:    "melody.sse.test.wedge",
+        CallTimeout: bound.Of(10 * time.Second),
+    })
+    awaitBackplaneSubscribed(t, backplane)
+    defer backplane.CloseWithContext(context.Background())
+
+    releaseBackplanePublish := holdPublishMutex(t, &backplane.publishMutex)
+    defer releaseBackplanePublish()
+
+    publishOutcome := make(chan error, 1)
+    go func() { publishOutcome <- backplane.Publish(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "queued"}) }()
+
+    time.Sleep(100 * time.Millisecond)
+    backplane.cancel()
+
+    publishErr := awaitOutcome(t, "broadcast queued when the close began", publishOutcome, 3*time.Second)
+    if nil == publishErr || false == errorChainContains(publishErr, "amqp sse backplane is closing") || true == errorChainContains(publishErr, "within the call timeout") {
+        t.Fatalf("expected the refusal to name the close rather than the call timeout, got: %v", publishErr)
+    }
+}

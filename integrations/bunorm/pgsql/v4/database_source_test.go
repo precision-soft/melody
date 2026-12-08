@@ -3,6 +3,8 @@ package pgsql
 import (
     "context"
     "errors"
+    goruntime "runtime"
+    "strings"
     "sync/atomic"
     "testing"
     "time"
@@ -159,5 +161,86 @@ func awaitDatabaseSourceWaiters(t *testing.T, source *databaseSource, waiters in
         }
 
         time.Sleep(time.Millisecond)
+    }
+}
+
+func TestDatabaseSource_AWaiterOfAPanickingFactoryReceivesThePanicValueAsTheCause(t *testing.T) {
+    driverPanic := errors.New("the driver blew up")
+    release := make(chan struct{})
+    entered := make(chan struct{})
+    source := &databaseSource{databaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        close(entered)
+        <-release
+
+        panic(driverPanic)
+    }}
+
+    leaderPanic := make(chan any, 1)
+    go func() {
+        defer func() {
+            leaderPanic <- recover()
+        }()
+
+        _, _ = source.resolve(testRuntime())
+    }()
+    <-entered
+
+    waiterDone := make(chan error, 1)
+    go func() {
+        _, waiterErr := source.resolve(testRuntime())
+        waiterDone <- waiterErr
+    }()
+
+    awaitDatabaseSourceWaiters(t, source, 1)
+    close(release)
+
+    if recovered := <-leaderPanic; driverPanic != recovered {
+        t.Fatalf("expected the panic to travel on to the opening acquire, got %v", recovered)
+    }
+
+    waiterErr := <-waiterDone
+    if nil == waiterErr || "the driver blew up" != exception.FromError(waiterErr).Context()["panic"] || false == errors.Is(waiterErr, driverPanic) {
+        t.Fatalf("expected the waiter's refusal to carry the panic value, got %v", waiterErr)
+    }
+}
+
+func TestDatabaseSource_AWaiterOfAFactoryLeavingThroughGoexitIsRefusedWithoutAPanic(t *testing.T) {
+    release := make(chan struct{})
+    entered := make(chan struct{})
+    source := &databaseSource{databaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        close(entered)
+        <-release
+
+        goruntime.Goexit()
+
+        return nil, nil
+    }}
+
+    leaderPanic := make(chan any, 1)
+    go func() {
+        defer func() {
+            leaderPanic <- recover()
+        }()
+
+        _, _ = source.resolve(testRuntime())
+    }()
+    <-entered
+
+    waiterDone := make(chan error, 1)
+    go func() {
+        _, waiterErr := source.resolve(testRuntime())
+        waiterDone <- waiterErr
+    }()
+
+    awaitDatabaseSourceWaiters(t, source, 1)
+    close(release)
+
+    if recovered := <-leaderPanic; nil != recovered {
+        t.Fatalf("expected the goroutine to leave without a panic, got %v", recovered)
+    }
+
+    waiterErr := <-waiterDone
+    if nil == waiterErr || false == strings.Contains(waiterErr.Error(), "left its goroutine without returning") {
+        t.Fatalf("expected the waiter refused naming the factory that left, got %v", waiterErr)
     }
 }

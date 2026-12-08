@@ -15,6 +15,7 @@ import (
     melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodyhttpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
@@ -55,6 +56,7 @@ func (instance *Module) registerTwoFactorStoreService(registrar melodyapplicatio
             return twofactor.NewStore(database, twofactor.StoreConfig{
                 Clock:                     melodyclock.ClockMustFromResolver(resolver.Runtime().Context(), resolver),
                 PendingEnrollmentLifetime: pendingLifetime,
+                ChangeRecord:              recordTwoFactorChange,
             }), nil
         },
         melodycontainer.RegisterOptions{},
@@ -134,4 +136,14 @@ func checkLoginPassword(runtimeInstance melodycontainercontract.Runtime, usernam
 
 func checkEnrollmentPassword(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, password string) (bool, error) {
     return service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).PasswordMatchesById(runtimeInstance, userIdentifier, password)
+}
+
+/* the web doors act on the caller's own factor, so the account is the actor */
+func recordTwoFactorChange(transactionRuntime melodycontainercontract.Runtime, userIdentifier string, change twofactor.Change) error {
+    storage, resolveErr := melodyruntime.FromRuntime[*persistence.CatalogStorage](transactionRuntime, persistence.ServiceCatalogStorage)
+    if nil != resolveErr {
+        return resolveErr
+    }
+
+    return storage.RecordTwoFactorChange(transactionRuntime.Context(), userIdentifier, userIdentifier, string(change), twofactor.ChangeFactorEnrolled == change)
 }

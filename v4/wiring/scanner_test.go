@@ -809,3 +809,41 @@ func TestHasConstructorPrefix_ReadsNewAsAWord(t *testing.T) {
         }
     }
 }
+
+func TestScan_RefusesADirectiveOnAFunctionTheScanDoesNotTakeAsAConstructor(t *testing.T) {
+    for name, source := range map[string]string{
+        "a method":                "package domain\n\ntype Named struct {\n}\n\n//melody:scoped\nfunc (instance *Named) NewCopy() *Named {\n    return instance\n}\n",
+        "an unexported function":  "package domain\n\ntype Named struct {\n}\n\n//melody:scoped\nfunc newNamed() *Named {\n    return &Named{}\n}\n",
+        "a function without New":  "package domain\n\ntype Named struct {\n}\n\n//melody:service ServiceNamed\nfunc BuildNamed() *Named {\n    return &Named{}\n}\n",
+    } {
+        projectDirectory := t.TempDir()
+
+        writeFixtureFile(t, projectDirectory, "domain/service.go", source)
+
+        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+
+        var directiveErr *exception.Error
+        if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "does not take as a constructor") {
+            t.Fatalf("expected %s refused, got %v", name, scanErr)
+        }
+    }
+}
+
+func TestScan_RefusesASecondServiceDirectiveAndASecondBindOfOneArgument(t *testing.T) {
+    for directives, expected := range map[string]string{
+        "//melody:service ServiceA\n//melody:service ServiceB": "one service directive",
+        "//melody:bind name=a.one\n//melody:bind name=a.two":   "binds an argument once",
+        "//melody:bind name=a.one name=a.two":                  "binds an argument once",
+    } {
+        projectDirectory := t.TempDir()
+
+        writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+directives+"\nfunc NewNamed(name string) *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
+
+        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+
+        var directiveErr *exception.Error
+        if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), expected) || "NewNamed" != directiveErr.Context()["constructor"] {
+            t.Fatalf("expected %q refused with %q, got %v", directives, expected, scanErr)
+        }
+    }
+}

@@ -96,7 +96,20 @@ const DefaultPendingEnrollmentLifetime = 15 * time.Minute
 type StoreConfig struct {
     Clock                     clockcontract.Clock
     PendingEnrollmentLifetime time.Duration
+    /* ChangeRecord runs inside the transaction of every confirmed enrollment and every redeemed recovery code, so the record it writes, an audit entry, commits or rolls back with the change; nil records nothing */
+    ChangeRecord ChangeRecord
 }
+
+/* Change names what a write did to an account's second factor, never its secret */
+type Change string
+
+const (
+    ChangeFactorEnrolled       Change = "factorEnrolled"
+    ChangeFactorReplaced       Change = "factorReplaced"
+    ChangeRecoveryCodeRedeemed Change = "recoveryCodeRedeemed"
+)
+
+type ChangeRecord func(transactionRuntime melodycontainercontract.Runtime, userIdentifier string, change Change) error
 
 func NewStore(database *bun.DB, config StoreConfig) *Store {
     clockInstance, clockErr := melodyclock.ResolveOptionalClock(config.Clock, "two-factor store", "StoreConfig.Clock")
@@ -119,7 +132,7 @@ func NewStore(database *bun.DB, config StoreConfig) *Store {
         )
     }
 
-    return &Store{database: database, clock: clockInstance, pendingLifetime: pendingLifetime}
+    return &Store{database: database, clock: clockInstance, pendingLifetime: pendingLifetime, changeRecord: config.ChangeRecord}
 }
 
 /* ServiceStore is the container name of the store the two doors and the enrollment release read. */
@@ -146,6 +159,15 @@ type Store struct {
     database        *bun.DB
     clock           clockcontract.Clock
     pendingLifetime time.Duration
+    changeRecord    ChangeRecord
+}
+
+func (instance *Store) record(transactionRuntime melodycontainercontract.Runtime, userIdentifier string, change Change) error {
+    if nil == instance.changeRecord {
+        return nil
+    }
+
+    return instance.changeRecord(transactionRuntime, userIdentifier, change)
 }
 
 /* Clock is the clock the doors verify a code against, the one the sign-in's authenticator reads */
@@ -153,7 +175,7 @@ func (instance *Store) Clock() clockcontract.Clock {
     return instance.clock
 }
 
-/* Enroll generates a fresh secret and recovery codes for a user, persists them encrypted as a PENDING enrollment, and answers the secret, the otpauth URI to render as a QR code and the plaintext recovery codes to show once. A pending enrollment is no factor: the active one, if any, keeps verifying until ConfirmEnrollment moves this one in. Enrolling again while one is pending replaces the pending one, the case of a response its owner never received. replacesFactor records that the caller presented the active factor, the only grant under which the confirmation may replace one. */
+/* Enroll persists a PENDING enrollment, which is no factor until ConfirmEnrollment moves it in; replacesFactor records that the caller presented the active factor, the only grant under which the confirmation may replace one. */
 func (instance *Store) Enroll(
     ctx context.Context,
     userIdentifier string,
@@ -234,7 +256,7 @@ const (
     ConfirmFactorBecameActive
 )
 
-/* ConfirmEnrollment moves the user's pending enrollment into the active table in one transaction holding the pending row and the active one; the caller verified a code against the pending secret first. A pending enrollment started without presenting a factor replaces none: when a factor became active since, the move is refused, so a session alone never displaces a factor it did not present. */
+/* ConfirmEnrollment refuses to replace a factor that became active after a pending enrollment started without presenting one. */
 func (instance *Store) ConfirmEnrollment(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, verifiedSecret string) (ConfirmOutcome, error) {
     outcome := ConfirmNothingPending
 
@@ -264,18 +286,17 @@ func (instance *Store) ConfirmEnrollment(runtimeInstance melodycontainercontract
             return nil
         }
 
-        if false == pending.ReplacesFactor {
-            var activeIdentifier string
-            activeErr := tx.NewSelect().Table("melody_example_v4_two_factor").Column("user_identifier").Where("user_identifier = ?", userIdentifier).For("UPDATE").Limit(1).Scan(ctx, &activeIdentifier)
-            if nil == activeErr {
-                outcome = ConfirmFactorBecameActive
+        var activeIdentifier string
+        activeErr := tx.NewSelect().Table("melody_example_v4_two_factor").Column("user_identifier").Where("user_identifier = ?", userIdentifier).For("UPDATE").Limit(1).Scan(ctx, &activeIdentifier)
+        if nil != activeErr && false == errors.Is(activeErr, sql.ErrNoRows) {
+            return activeErr
+        }
 
-                return nil
-            }
+        factorActive := nil == activeErr
+        if true == factorActive && false == pending.ReplacesFactor {
+            outcome = ConfirmFactorBecameActive
 
-            if false == errors.Is(activeErr, sql.ErrNoRows) {
-                return activeErr
-            }
+            return nil
         }
 
         enrollment := &Enrollment{
@@ -291,6 +312,15 @@ func (instance *Store) ConfirmEnrollment(runtimeInstance melodycontainercontract
 
         if _, deleteErr := tx.NewDelete().Model((*PendingEnrollment)(nil)).Where("user_identifier = ?", userIdentifier).Exec(ctx); nil != deleteErr {
             return deleteErr
+        }
+
+        change := ChangeFactorEnrolled
+        if true == factorActive {
+            change = ChangeFactorReplaced
+        }
+
+        if recordErr := instance.record(transactionRuntime, userIdentifier, change); nil != recordErr {
+            return recordErr
         }
 
         outcome = ConfirmMoved
@@ -422,7 +452,7 @@ func (instance *Store) FindTotpSecret(
     return string(enrollment.Secret), true, nil
 }
 
-/* RedeemRecoveryCode implements securitycontract.TwoFactorRecoveryStore. Inside a transaction it loads the enrollment FOR UPDATE and, on a constant-time match, removes the code and writes the re-encrypted remainder back, so a code is never redeemed twice even under concurrent requests. The code is compared in its canonical form: case, spaces and the hyphen do not count. It reports false with a nil error when there is no enrollment or the code is not an unused one. */
+/* RedeemRecoveryCode removes a code matched in constant time under a FOR UPDATE lock, so a code is never redeemed twice; case, spaces and the hyphen do not count. */
 func (instance *Store) RedeemRecoveryCode(
     runtimeInstance melodycontainercontract.Runtime,
     userIdentifier string,
@@ -485,13 +515,15 @@ func (instance *Store) RedeemRecoveryCode(
 
             enrollment.RecoveryCodes = melodyencrypt.EncryptedStringFor[RecoveryCodesColumn](encodedCodes)
 
-            _, updateErr := tx.NewUpdate().
+            if _, updateErr := tx.NewUpdate().
                 Model(enrollment).
                 Column("recovery_codes").
                 WherePK().
-                Exec(ctx)
+                Exec(ctx); nil != updateErr {
+                return updateErr
+            }
 
-            return updateErr
+            return instance.record(transactionRuntime, userIdentifier, ChangeRecoveryCodeRedeemed)
         },
     )
     if nil != txErr {

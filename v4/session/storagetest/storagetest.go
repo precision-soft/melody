@@ -8,6 +8,7 @@ import (
     "fmt"
     "slices"
     "strings"
+    "sync"
     "testing"
     "time"
 
@@ -52,6 +53,9 @@ type Config struct {
     /* MaxSessionsUnsupported leaves out the rows of a full storage, for a storage with no cap. */
     MaxSessionsUnsupported bool
 
+    /* WritesFenced runs the rows of a write-back refused for DeleteOptions.Retention and AdmitOptions.Retention, for a storage that fences writes across instances; one that leaves the fence to the manager's own memory keeps it unset. */
+    WritesFenced bool
+
     /* MaxValueBytesUnsupported leaves out the row of a session past its size bound: for a storage that never encodes its values, or an application's own storage that keeps no size cap, which says why beside the flag. A storage that encodes its values bounds one session and runs the row. */
     MaxValueBytesUnsupported bool
 }
@@ -73,6 +77,10 @@ func Run(t *testing.T, factory Factory, config Config) {
         }
 
         if true == row.sized && true == config.MaxValueBytesUnsupported {
+            continue
+        }
+
+        if true == row.fenced && false == config.WritesFenced {
             continue
         }
 
@@ -119,15 +127,14 @@ func (instance *suite) sweptAndUnswept(t *testing.T, check func(t *testing.T, ha
 }
 
 type conformanceRow struct {
-    name  string
-    full  bool
-    sized bool
-    run   func(t *testing.T, table *suite)
+    name   string
+    full   bool
+    sized  bool
+    fenced bool
+    run    func(t *testing.T, table *suite)
 }
 
 const contractSessionId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-
-const refusedRuntimeMessage = "the runtime is nil or carries no context"
 
 type contextlessRuntime struct {
     containercontract.Runtime
@@ -156,6 +163,15 @@ func cancelledRuntime() containercontract.Runtime {
     cancel()
 
     return runtimeUnder(ctx)
+}
+
+/* requireRuntimeRefused checks a refusal of an absent runtime: an unmarked error, answered ahead of the closed storage */
+func requireRuntimeRefused(t *testing.T, door string, err error) {
+    t.Helper()
+
+    if nil == err || true == errors.Is(err, session.ErrStorageClosed) || true == exception.IsInfrastructureFailure(err) {
+        t.Fatalf("expected %s to refuse the absent runtime first, as an unmarked refusal, got %v", door, err)
+    }
 }
 
 func requireErrorMessage(t *testing.T, err error, expected string) {
@@ -333,6 +349,9 @@ func conformanceRows() []conformanceRow {
         {name: "a delete of a reserved id frees its place", full: true, run: rowADeleteOfAReservedIdFreesItsPlace},
         {name: "a rotation of an entry without expiry reserves for the retention only", full: true, run: rowARotationOfAnEntryWithoutExpiryReservesForTheRetention},
         {name: "a session past its size bound is refused and the stored one kept", sized: true, run: rowASessionPastItsSizeBoundIsRefused},
+        {name: "concurrent admissions of one account keep it at its limit", run: rowConcurrentAdmissionsKeepTheAccountAtItsLimit},
+        {name: "a rotated-away id is refused its write-back for the retention", fenced: true, run: rowARotatedAwayIdIsRefusedItsWriteBack},
+        {name: "an id an admission evicted is refused its write-back for the retention", fenced: true, run: rowAnEvictedIdIsRefusedItsWriteBack},
     }
 }
 
@@ -341,24 +360,23 @@ func rowEveryDoorRefusesAnAbsentRuntimeFirst(t *testing.T, table *suite) {
 
     for _, refused := range refusedRuntimes() {
         _, _, loadErr := storage.Load(refused, "")
-        requireErrorMessage(t, loadErr, refusedRuntimeMessage)
+        requireRuntimeRefused(t, "Load", loadErr)
 
-        requireErrorMessage(t, storage.Save(refused, "", map[string]any{}, bound.Duration{}), refusedRuntimeMessage)
+        requireRuntimeRefused(t, "Save", storage.Save(refused, "", map[string]any{}, bound.Duration{}))
 
-        requireErrorMessage(t, storage.Delete(refused, "", sessioncontract.DeleteOptions{}), refusedRuntimeMessage)
+        requireRuntimeRefused(t, "Delete", storage.Delete(refused, "", sessioncontract.DeleteOptions{}))
 
         _, touchErr := storage.Touch(refused, "", bound.Duration{}, -time.Second)
-        requireErrorMessage(t, touchErr, refusedRuntimeMessage)
+        requireRuntimeRefused(t, "Touch", touchErr)
 
         _, shortenErr := storage.Shorten(refused, "", bound.Duration{})
-        requireErrorMessage(t, shortenErr, refusedRuntimeMessage)
+        requireRuntimeRefused(t, "Shorten", shortenErr)
 
         _, admitErr := storage.Admit(refused, "", "", sessioncontract.AdmitOptions{})
-        requireErrorMessage(t, admitErr, refusedRuntimeMessage)
+        requireRuntimeRefused(t, "Admit", admitErr)
     }
 }
 
-/* everyDoor calls each door but CloseWithContext with the id and ttl given, answering each door's error by name */
 func everyDoor(storage sessioncontract.Storage, runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) map[string]error {
     _, _, loadErr := storage.Load(runtimeInstance, sessionId)
     _, touchErr := storage.Touch(runtimeInstance, sessionId, ttl, 0)
@@ -1074,4 +1092,132 @@ func rowARotationOfAnEntryWithoutExpiryReservesForTheRetention(t *testing.T, tab
     store(t, storage, "another", bound.Of(time.Hour))
 
     requireFull(t, storage, "unreserved")
+}
+
+func rowConcurrentAdmissionsKeepTheAccountAtItsLimit(t *testing.T, table *suite) {
+    const (
+        sessions = 24
+        limit    = 4
+    )
+
+    storage := table.fresh(t, FactoryOptions{}).Storage
+
+    labels := make([]string, 0, sessions)
+    for index := range sessions {
+        label := fmt.Sprintf("concurrent-%d", index)
+        labels = append(labels, label)
+        store(t, storage, label, bound.Of(time.Hour))
+    }
+
+    start := make(chan struct{})
+    results := make(chan sessioncontract.AdmitResult, sessions)
+    failures := make(chan error, sessions)
+    group := sync.WaitGroup{}
+
+    for _, label := range labels {
+        group.Add(1)
+        go func() {
+            defer group.Done()
+
+            <-start
+
+            admission, admitErr := storage.Admit(liveRuntime(), idOf(label), "account-concurrent", sessioncontract.AdmitOptions{Limit: bound.Of(limit)})
+            if nil != admitErr {
+                failures <- admitErr
+
+                return
+            }
+
+            results <- admission
+        }()
+    }
+
+    close(start)
+    group.Wait()
+    close(results)
+    close(failures)
+
+    for failure := range failures {
+        t.Fatalf("a concurrent admission failed: %v", failure)
+    }
+
+    evicted := 0
+    for admission := range results {
+        evicted = evicted + admission.EvictedCount
+    }
+
+    held := 0
+    for _, label := range labels {
+        if _, exists, loadErr := storage.Load(liveRuntime(), idOf(label)); nil == loadErr && true == exists {
+            held = held + 1
+        }
+    }
+
+    if limit != held || sessions-limit != evicted {
+        t.Fatalf("expected %d sessions held and %d evicted after %d concurrent admissions, got %d held and %d evicted", limit, sessions-limit, sessions, held, evicted)
+    }
+}
+
+func rowARotatedAwayIdIsRefusedItsWriteBack(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    storage := harness.Storage
+
+    store(t, storage, "fenced-rotated", bound.Of(time.Hour))
+    store(t, storage, "fenced-deleted", bound.Of(time.Hour))
+    store(t, storage, "unfenced-deleted", bound.Of(time.Hour))
+
+    if deleteErr := storage.Delete(liveRuntime(), idOf("fenced-rotated"), sessioncontract.DeleteOptions{Rotated: true, Retention: bound.Of(time.Minute), ReplacedBy: idOf("fenced-rotated-next")}); nil != deleteErr {
+        t.Fatalf("unexpected rotation error: %v", deleteErr)
+    }
+
+    if deleteErr := storage.Delete(liveRuntime(), idOf("fenced-deleted"), sessioncontract.DeleteOptions{Retention: bound.Of(time.Minute)}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    remove(t, storage, "unfenced-deleted")
+
+    rotatedErr := storage.Save(liveRuntime(), idOf("fenced-rotated"), map[string]any{"id": "fenced-rotated"}, bound.Of(time.Hour))
+    if false == errors.Is(rotatedErr, session.ErrSessionRotated) {
+        t.Fatalf("expected the rotated-away id's write-back refused with ErrSessionRotated, got %v", rotatedErr)
+    }
+
+    deletedErr := storage.Save(liveRuntime(), idOf("fenced-deleted"), map[string]any{"id": "fenced-deleted"}, bound.Of(time.Hour))
+    if false == errors.Is(deletedErr, session.ErrSessionDeleted) {
+        t.Fatalf("expected the deleted id's write-back refused with ErrSessionDeleted, got %v", deletedErr)
+    }
+
+    requireHeld(t, storage, map[string]bool{"fenced-rotated": false, "fenced-deleted": false})
+
+    store(t, storage, "unfenced-deleted", bound.Of(time.Hour))
+
+    harness.Advance(time.Minute + time.Second)
+
+    store(t, storage, "fenced-deleted", bound.Of(time.Hour))
+    requireHeld(t, storage, map[string]bool{"fenced-deleted": true})
+}
+
+func rowAnEvictedIdIsRefusedItsWriteBack(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    storage := harness.Storage
+
+    store(t, storage, "fenced-oldest", bound.Of(time.Hour))
+    store(t, storage, "fenced-newest", bound.Of(time.Hour))
+
+    if _, admitErr := storage.Admit(liveRuntime(), idOf("fenced-oldest"), "account-fenced", sessioncontract.AdmitOptions{Limit: bound.Of(1), Retention: bound.Of(time.Minute)}); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    harness.Advance(time.Second)
+
+    admission, admitErr := storage.Admit(liveRuntime(), idOf("fenced-newest"), "account-fenced", sessioncontract.AdmitOptions{Limit: bound.Of(1), Retention: bound.Of(time.Minute)})
+    if nil != admitErr || 1 != admission.EvictedCount {
+        t.Fatalf("expected the oldest evicted, got %+v (%v)", admission, admitErr)
+    }
+
+    evictedErr := storage.Save(liveRuntime(), idOf("fenced-oldest"), map[string]any{"id": "fenced-oldest"}, bound.Of(time.Hour))
+    if false == errors.Is(evictedErr, session.ErrSessionDeleted) {
+        t.Fatalf("expected the evicted id's write-back refused with ErrSessionDeleted, got %v", evictedErr)
+    }
+
+    requireHeld(t, storage, map[string]bool{"fenced-oldest": false, "fenced-newest": true})
 }

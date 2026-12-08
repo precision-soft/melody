@@ -2,6 +2,7 @@ package awss3
 
 import (
     "context"
+    "encoding/json"
     "encoding/xml"
     "errors"
     "fmt"
@@ -461,5 +462,22 @@ func TestStorageConfigOperationTimeoutBelowItsMinimumIsRefusedNamingTheField(t *
 
     if _, unlimitedErr := resolveStorageConfig(StorageConfig{OperationTimeout: bound.UnlimitedDuration()}); nil != unlimitedErr {
         t.Fatalf("expected unlimited admitted, got %v", unlimitedErr)
+    }
+}
+
+func TestConfig_RedactsCredentialsWhenMarshalledAsJson(t *testing.T) {
+    for _, value := range []any{
+        Config{AccessKey: "access-key-value", SecretKey: "secret-key-value", Region: "eu-west-1"},
+        &Config{AccessKey: "access-key-value", SecretKey: "secret-key-value", Region: "eu-west-1"},
+        struct{ Storage Config }{Storage: Config{AccessKey: "access-key-value", SecretKey: "secret-key-value", Region: "eu-west-1"}},
+    } {
+        encoded, encodeErr := json.Marshal(value)
+        if nil != encodeErr || true == strings.Contains(string(encoded), "access-key-value") || true == strings.Contains(string(encoded), "secret-key-value") || false == strings.Contains(string(encoded), `"AccessKey":"[redacted]"`) || false == strings.Contains(string(encoded), `"Region":"eu-west-1"`) {
+            t.Fatalf("expected the credentials redacted and the region kept, got %s %v", encoded, encodeErr)
+        }
+    }
+
+    if encoded, _ := json.Marshal(Config{}); `{"AccessKey":"","SecretKey":"","Insecure":false,"Region":""}` != string(encoded) {
+        t.Fatalf("expected an unset secret written empty, got %s", encoded)
     }
 }

@@ -164,7 +164,7 @@ C1 block the encoder leaves raw as `\u00NN` escapes; a byte that is not valid UT
 
 The verbose `DATABASE` block is answered for MySQL and for PostgreSQL. Over a unix socket — the connection a local migration is most likely to take — PostgreSQL reports no server address, so the host reads `<local socket>`.
 
-All six commands run on the migration connection the registry's provider opens through `bunorm.Provider.OpenForMigration`, handed the run's runtime, so a run cancelled before it reaches the database refuses before the dial: the request pool carries driver deadlines sized for requests, and a DDL statement that legitimately runs past them is cut mid-statement. The manager label says so — `(dedicated migration connection)`.
+The five commands that reach the database, every one but `db:create`, run on the migration connection the registry's provider opens through `bunorm.Provider.OpenForMigration`, handed the run's runtime, so a run cancelled before it reaches the database refuses before the dial: the request pool carries driver deadlines sized for requests, and a DDL statement that legitimately runs past them is cut mid-statement. The manager label says so — `(dedicated migration connection)`.
 
 The manager can be selected with `--<managerFlagName>`. Without the flag the `ManagerName` pin from the registration options is used, and only an empty pin falls back to the registry default — which is the point of pinning one manager per command set, so a multi-context binary cannot migrate the wrong database by omitting the flag.
 
@@ -175,7 +175,7 @@ With the default prefix (`db`):
 - `db:rollback` — rolls back the last migration group. It is refused while a marker stands, naming the migrations and the remedy, until run with `--force`, which deletes the markers and rolls back. A rollback whose `Down` ran and whose un-mark in the migrations table failed is reported under `data.migrations.rolledBackStillRecorded`, with a warning not to roll it back again, and the run writes a marker for it, `rolledBackStillRecorded:<migrations table>:<name>`, which `db:migrate` refuses on too: delete its row from the migrations table or apply its change again by hand, then run with `--force`.
 - `db:status` — shows applied and pending migrations, and the standing markers under `ranNotRecorded` and `rolledBackStillRecorded`, with the remedy in a warning.
 - `db:unlock` — unlocks the migrations table. A refused migration lock reads as held only from bun's own row for this migrations table, never from a marker or another set's lock, and a locks table that cannot be read names `db:init` for a database whose tables were never created. It clears the lock whatever holds it, so it is run only once no migration is running against the database: a lock a live run holds, cleared, lets a second run apply the same set beside it. The failure of a run that could not release its lock names the table and this command.
-- `db:create <migration-name>` — creates a Go migrations file.
+- `db:create <migration-name>` — creates a Go migrations file; the name is one argument, a name given in several words refused.
 
 `db:create`, `db:init`, `db:migrate`, `db:rollback` and `db:unlock` journal a report the writer lost after their result landed, the file written or the change made, and exit 0, since a re-run would create a second migration or act a second time; `db:status`, whose report is its result, fails on it.
 

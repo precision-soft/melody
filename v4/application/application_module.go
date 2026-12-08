@@ -188,7 +188,9 @@ func (instance *Application) bootModulesPostConfigurationResolve() {
     instance.bootHookPhase = "RegisterHttpMiddlewares"
     for _, moduleInstance := range instance.modules {
         if httpMiddlewareModule, isHttpMiddlewareModule := moduleInstance.(applicationcontract.HttpMiddlewareModule); true == isHttpMiddlewareModule {
-            httpMiddlewareModule.RegisterHttpMiddlewares(instance.kernel, instance.httpMiddlewares.forModule(moduleInstance.Name()))
+            middlewareRegistrar := instance.httpMiddlewares.forModule(moduleInstance.Name())
+            httpMiddlewareModule.RegisterHttpMiddlewares(instance.kernel, middlewareRegistrar)
+            middlewareRegistrar.sealed = true
         }
     }
 

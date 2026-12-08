@@ -35,6 +35,10 @@ type failingReader struct {
     failAfter int
 }
 
+func acceptsGzip(acceptEncoding string) bool {
+    return compression.AcceptsCoding(acceptEncoding, compression.CodingGzip)
+}
+
 func newFailingReader(data string, failAfter int) *failingReader {
     return &failingReader{
         data:      []byte(data),

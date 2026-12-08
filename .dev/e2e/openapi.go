@@ -88,8 +88,8 @@ func assertOpenApiDescribesTheEnvelopeRefusalsAndSecurity(document map[string]an
 
     securitySchemes, _ := components["securitySchemes"].(map[string]any)
     csrf, _ := securitySchemes["csrf"].(map[string]any)
-    if 5 != len(securitySchemes) || "X-CSRF-Token" != csrf["name"] {
-        fail("%s: the document describes the security schemes %v, wanted session, csrf, jwt, deviceToken and internalSignature", openApiLabel, openApiSortedKeys(securitySchemes))
+    if 6 != len(securitySchemes) || "X-CSRF-Token" != csrf["name"] || nil == securitySchemes["metricsBearer"] {
+        fail("%s: the document describes the security schemes %v, wanted session, csrf, jwt, deviceToken, internalSignature and metricsBearer", openApiLabel, openApiSortedKeys(securitySchemes))
     }
 
     paths, _ := document["paths"].(map[string]any)

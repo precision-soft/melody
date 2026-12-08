@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `audit/recorder.go`: **Behavioural change**: `Recorder.RecordUpdate`, `RecordInsert` and `RecordDelete` refuse a before and an after of different struct types, naming both, and store nothing, where the pair was stored as the before's fields with no after, the shape of a delete; `ChangeSet` documents that it reads the before's type.
 - **Breaking** — `encrypt/module.go`: `RegisterServices` reads the environment through the typed `applicationcontract.ServiceRegistrar.Environment()` and refuses the fake cipher under every registrar, one answering no development environment included, where it read an unnamed `Configuration()` door and skipped the check under a registrar without it. See `UPGRADE.md`.
 - **Breaking** — `encrypt/migrate.go`, `encrypt/encrypt_database_command.go`: a `reencrypt` leaves a value already under the target key as it is, whatever its mode, where without `--deterministic` it re-sealed a deterministic one with a random nonce, so a repeated or resumed rotation over a searchable column left the rows it had already rotated unsearchable; the conversion of a searchable column to random now takes `--randomize` / `TableSpecification.Randomize`. See the encrypt `README.md`.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
@@ -99,6 +100,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `split.go`: a reader's lapsed-interval reservation that joined a replica dial started by a reader without one is ended when that dial succeeds, so the next lapsed interval pings the replica and forgets its mark, where the mark stayed probing and, under `HealthProbeDisabled`, answered its old failure until the process restarted.
 - `README.md`: the module list names the `encrypt` and `audit` packages with their readmes, and the splitter sample follows the project style.
 - `split.go`: a replica dial's outcome is filed in the same hold of the splitter's lock that ends the dial, where a reader arriving between the two, its retry interval already lapsed, reserved the replica's probe and joined the settled dial, a reservation nothing ended, so the replica took no read until a restart.
 - `encrypt/module.go`: the fake cipher outside the development environment is refused by `RegisterServices` before anything is installed, the environment read through `ServiceRegistrar.Environment()`, where `RegisterServices` installed it in the process-wide registry and only `RegisterCliCommands` refused it, so a process that recovered the boot panic kept sealing in clear, under every registrar, one answering no development environment included.

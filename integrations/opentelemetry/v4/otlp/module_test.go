@@ -5,6 +5,7 @@ import (
     "fmt"
     nethttp "net/http"
     "net/http/httptest"
+    "os"
     "reflect"
     "strings"
     "testing"
@@ -110,6 +111,33 @@ func TestModule_RegisterBootWarningsNamesTheIgnoredEnvironmentKeysWithoutTheirVa
     rendered := fmt.Sprint(registrar.warnings[0].Context)
     if false == strings.Contains(rendered, "OTEL_EXPORTER_OTLP_HEADERS") || false == strings.Contains(rendered, "OTEL_EXPORTER_OTLP_TRACES_INSECURE") || true == strings.Contains(rendered, "secret") {
         t.Fatalf("expected the keys named without their values, got %s", rendered)
+    }
+}
+
+func TestModule_RegisterBootWarningsNamesTheServiceKeysConfigOverrides(t *testing.T) {
+    t.Setenv("OTEL_SERVICE_NAME", "billing")
+    t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment=prod, service.version=1.2.3")
+
+    registrar := &spyBootWarningRegistrar{}
+    NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
+
+    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+        t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
+    }
+
+    rendered := fmt.Sprint(registrar.warnings[0].Context)
+    if false == strings.Contains(rendered, "OTEL_SERVICE_NAME") || false == strings.Contains(rendered, "OTEL_RESOURCE_ATTRIBUTES") || true == strings.Contains(rendered, "billing") {
+        t.Fatalf("expected both keys named without their values, got %s", rendered)
+    }
+
+    t.Setenv("OTEL_SERVICE_NAME", "")
+    os.Unsetenv("OTEL_SERVICE_NAME")
+    t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment=prod")
+
+    registrar = &spyBootWarningRegistrar{}
+    NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
+    if 0 != len(registrar.warnings) {
+        t.Fatalf("expected no warning for resource attributes naming no service, got %v", registrar.warnings)
     }
 }
 

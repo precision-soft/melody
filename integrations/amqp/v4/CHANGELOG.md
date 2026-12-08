@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `transport.go`: **Behavioural change**: under `DeadLetterDisabled`, a `Nack` with `Requeue` whose republished message fails to build, a failure every redelivery meets again, rejects the delivery without requeue and journals the cause, where it returned it to the queue at once with the counts it arrived with and redelivered it without end; a `Nack` with `Requeue` whose republish failed and whose delivery was dead-lettered or discarded answers an error saying the requeue was not performed, its cause the republish failure, where it answered nil.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `README.md`: the provider sample reads the dsn through `MustString`, the framework's `Parameter.String` being removed.
 - **Breaking** — `server_sent_event_backplane.go`: the backplane publishes `http.ServerSentEventBackplaneMessage`, marked with the format version, and reads it by its exact keys; a message an instance of the third major published is translated when `ServerSentEventBackplaneConfig.SupportedFormatVersions` lists `FormatVersion3`, nil being the current version and `FormatVersion3`, and dropped as undecodable otherwise, a version without a translator or listed twice panicking at `NewServerSentEventBackplane` naming the field. A refused message is journaled by the decoding at most once a minute, not as a decode error per message.
@@ -61,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking** — `reconnect_config.go`: `ReconnectConfig.InitialBackoff`, `MaxBackoff` and `BackoffFactor` are one `ReconnectConfig.Backoff bound.Backoff` (1s, 30s, 2), each field left out still the parent's, the merged backoff refused naming `ReconnectConfig.Backoff.<field>`; the transport's subscribe, consume and republish loops and the backplane's re-subscription count their attempts and wait `ResolvedBackoff.Delay(attempt)`, the sequences on the defaults unchanged.
 - `plaintext_dsn.go`: the warning's code is written under `applicationcontract.BootWarningContextKey`, the framework's key, in place of a private copy of it.
 - `server_sent_event_backplane.go`: the logger guards that could never fire are removed, the logger being resolved to the emergency one at construction.
+- **Behavioural change**: `RegisterMessage` refuses a nil registry (`amqp message registry is nil`), an empty name (`amqp message name is empty`) and an interface type (`amqp message type is an interface…`) by panic naming them, where the nil registry panicked as a runtime fault and the other two were admitted and failed at the first decode.
 
 ### Removed
 
@@ -70,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `transport.go`: the dial cancels the unbounded context it replaces with the one bounded by `TransportConfig.DialTimeout`, where it discarded that context's cancel.
 - `transport.go`: a send whose context ends during the dial is answered at once and the dial goes on, under `DialTimeout`, to install the connection the next send finds, where each short caller cancelled the dial it started and a publish-only process whose callers carried short deadlines never connected; a send refused because the close began carries `messagebus.ErrTransportClosing`.
 - `publish_half.go`: the close of a connection the transport or the backplane dialed itself, which cuts a publish write still in flight, always reports the cut: the client's reader, expired by the same past deadline, could shut the connection before the close frame's send and turn the client's answer into `amqp091.ErrClosed`, which was ignored, so `CloseWithContext` answered nil over an abandoned publish; the cut now answers `amqp connection close cut a publish write in flight; the publish was abandoned`, wrapping the client's answer, and an `ErrClosed` from a close that cut nothing stays ignored.
 - `transport.go`: a received `x-melody-header-*` string header whose name or value fails the header rule is skipped with a warning naming the header, never its value, and the requeue, delay and retry re-publish of a received envelope is bounded by the larger of `TransportConfig.Headers` and the count and bytes the delivery arrived with, a header the handler added that fails the name and value rule dropped with a warning naming it, so a message another producer sent with such a header or with more headers than this transport writes is requeued with its advanced counts, where the re-publish was refused and the delivery dead-lettered at its first failure, or, under `DeadLetterDisabled`, returned uncounted at once in a loop while `Nack` answered nil.
@@ -84,6 +87,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `transport.go`, `dead_letter_replay.go`: the dial a `Send`, a `Receive` or a replay starts runs under the caller's context and is abandoned when that context ends, its late connection closed, so the caller is answered at once with its context's error, and a context already done dials nothing, where the dial ran under `context.Background()` and held a cancelled caller up to `DialTimeout`, 30s by default.
 - `dead_letter_replay_command.go`: a replay that fails prints `failed: replayed N, skipped N dead letters of <transport>`, where it printed the success line with `remaining 0`, a count the failed run never read.
 - `dead_letter_replay.go`: `--message-type` reads an `x-message-type` header sent as a byte array, as the consumer does, where only a long string matched.
+- the sse backplane's `CloseWithContext` clears itself from the hub through `ClearBackplaneIfCurrent`, so closing a backplane the hub no longer carries leaves its successor installed where it uninstalled it and the hub stopped fanning out.
+- the sse backplane answers a broadcast still waiting for its turn when the close begins `amqp sse backplane is closing`, where it claimed the call timeout had elapsed.
 
 ### Security
 

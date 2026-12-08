@@ -5,11 +5,15 @@ import (
     "encoding/hex"
     "errors"
     "fmt"
+    "strings"
     "time"
 
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+    melodymiddleware "github.com/precision-soft/melody/v4/http/middleware"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -40,7 +44,7 @@ type AccountSignInBudgetConfig struct {
     Disabled bool
 }
 
-/* NewAccountSignInBudget fronts the password with a budget per account, keyed on a digest of the folded username, never the name itself. Every attempt spends one unit before the password is checked, an accepted password gives the account its whole budget back, and a check that failed, the directory unreachable, refunds its unit, so only refused passwords count; once the budget is spent the sign-in is refused 429 before the password is read, a right one included. */
+/* NewAccountSignInBudget spends one unit per attempt before the password is checked, keyed on a digest of the folded username; an accepted password restores the budget and a failed check refunds its unit, so only refused passwords count. */
 func NewAccountSignInBudget(
     primary melodysecuritycontract.Authenticator,
     limiter melodyhttpcontract.RateLimiter,
@@ -76,6 +80,11 @@ func (instance *AccountSignInBudget) Authenticate(runtimeInstance melodycontaine
 
     decision, spendErr := instance.spend(runtimeInstance, key)
     if nil != spendErr {
+        var spentErr *AccountSignInBudgetSpentError
+        if true == errors.As(spendErr, &spentErr) {
+            journalAccountSignInBudgetSpent(runtimeInstance, request, key)
+        }
+
         return nil, spendErr
     }
 
@@ -102,7 +111,7 @@ func (instance *AccountSignInBudget) refundUnchecked(runtimeInstance melodyconta
         return
     }
 
-    if refundErr := instance.limiter.Refund(runtimeInstance, key, 1); nil != refundErr {
+    if refundErr := instance.limiter.Refund(runtimeInstance, key, 1, melodyhttpcontract.RefundOptions{Window: decision.Window}); nil != refundErr {
         journalBudgetFailure(runtimeInstance, "account sign-in budget refund after a failed password check failed", refundErr)
     }
 }
@@ -129,6 +138,22 @@ func (instance *AccountSignInBudget) spend(runtimeInstance melodycontainercontra
 
     return decision, nil
 }
+
+/* a spent budget refuses before the password is read, so no login failure names it: this line is its record, naming the account by its digest and the client the trusted proxy attests */
+func journalAccountSignInBudgetSpent(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, key string) {
+    logger := melodylogging.LoggerFromRuntime(runtimeInstance)
+    if nil == logger {
+        return
+    }
+
+    logger.Warning(
+        AccountSignInBudgetSpentMessage,
+        loggingcontract.Context{"account": strings.TrimPrefix(key, "account:"), "clientAddress": melodymiddleware.KernelAttestedClientIp(request)},
+    )
+}
+
+/* AccountSignInBudgetSpentMessage is the journal line of a sign-in refused on its account's spent budget */
+const AccountSignInBudgetSpentMessage = "account sign-in budget spent"
 
 /* AccountSignInBudgetKey is the limiter key of a folded username: a sha-256 digest, so the counter store never holds an account name. */
 func AccountSignInBudgetKey(foldedUsername string) string {

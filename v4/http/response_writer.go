@@ -148,11 +148,18 @@ func (instance *recordingResponseWriter) Write(data []byte) (int, error) {
 
 /* Flush goes through a ResponseController, so it reaches the connection past any Unwrap wrapper. */
 func (instance *recordingResponseWriter) Flush() {
+    _ = instance.FlushError()
+}
+
+/* FlushError answers the connection's flush error, which a ResponseController reads ahead of Flush, so a caller above the recorder still learns a frame never left. */
+func (instance *recordingResponseWriter) FlushError() error {
     /* a failed flush still committed the header; only ErrNotSupported flushed nothing */
     flushErr := nethttp.NewResponseController(instance.ResponseWriter).Flush()
     if false == exception.ChainIs(flushErr, nethttp.ErrNotSupported) {
         instance.recordImplicitCommit()
     }
+
+    return flushErr
 }
 
 func (instance *recordingResponseWriter) recordImplicitCommit() {

@@ -604,7 +604,7 @@ func (instance *fakeRuntimeRateLimiter) Reset(runtimeInstance containercontract.
     return nil
 }
 
-func (instance *fakeRuntimeRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+func (instance *fakeRuntimeRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     return nil
 }
 
@@ -765,9 +765,9 @@ func TestLimiters_ARefundLeavesTheUnitAConcurrentCallSpent(t *testing.T) {
     for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{Clock: frozenClock}) {
         allowedBy(subject.limiter, "key")
         frozenClock.Advance(time.Second)
-        allowedBy(subject.limiter, "key")
+        refund := windowOf(subject.limiter, "key")
 
-        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 1); nil != refundErr {
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 1, refund); nil != refundErr {
             t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
         }
 
@@ -784,7 +784,7 @@ func TestLimiters_ARefundLeavesTheUnitAConcurrentCallSpent(t *testing.T) {
 
 func TestLimiters_ARefundOfAnAbsentKeyLeavesTheTableAsItIs(t *testing.T) {
     for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{}) {
-        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "absent", 1); nil != refundErr {
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "absent", 1, httpcontract.RefundOptions{Window: "1"}); nil != refundErr {
             t.Fatalf("%s: expected the refund of an absent key answered, got %v", subject.name, refundErr)
         }
 
@@ -796,9 +796,9 @@ func TestLimiters_ARefundOfAnAbsentKeyLeavesTheTableAsItIs(t *testing.T) {
 
 func TestLimiters_ARefundNeverGoesBelowZero(t *testing.T) {
     for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{}) {
-        allowedBy(subject.limiter, "key")
+        refund := windowOf(subject.limiter, "key")
 
-        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 100); nil != refundErr {
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 100, refund); nil != refundErr {
             t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
         }
 
@@ -818,11 +818,11 @@ func TestLimiters_ARefundNeverReachesIntoAnotherWindow(t *testing.T) {
     frozenClock := clock.NewFrozenClock(time.Now())
 
     for _, subject := range boundedLimiters(2, time.Minute, LimiterConfig{Clock: frozenClock}) {
-        allowedBy(subject.limiter, "key")
+        refund := windowOf(subject.limiter, "key")
         allowedBy(subject.limiter, "key")
         frozenClock.Advance(time.Minute)
 
-        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 2); nil != refundErr {
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 2, refund); nil != refundErr {
             t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
         }
 
@@ -834,17 +834,45 @@ func TestLimiters_ARefundNeverReachesIntoAnotherWindow(t *testing.T) {
     }
 }
 
+func TestLimiters_ARefundNamingALapsedWindowLeavesTheNewerWindowAsItIs(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(2, time.Minute, LimiterConfig{Clock: frozenClock}) {
+        refund := windowOf(subject.limiter, "key")
+        frozenClock.Advance(time.Minute)
+
+        newer := windowOf(subject.limiter, "key")
+        if "" == newer.Window || refund.Window == newer.Window {
+            t.Fatalf("%s: expected the newer window named apart, got %q and %q", subject.name, refund.Window, newer.Window)
+        }
+
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 1, refund); nil != refundErr {
+            t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
+        }
+
+        allowedBy(subject.limiter, "key")
+        if true == allowedBy(subject.limiter, "key") {
+            t.Fatalf("%s: expected the lapsed window's refund to leave the newer window's counted unit spent", subject.name)
+        }
+    }
+}
+
 func TestLimiters_RefuseARefundBelowOneUnit(t *testing.T) {
     for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{}) {
-        allowedBy(subject.limiter, "key")
+        refund := windowOf(subject.limiter, "key")
 
-        refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 0)
+        refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 0, refund)
         if false == errors.Is(refundErr, httpcontract.ErrRefundUnitsBelowOne) {
             t.Fatalf("%s: expected a refund of zero units refused, got %v", subject.name, refundErr)
         }
 
-        if nil == subject.limiter.Refund(nil, "key", 1) {
+        if nil == subject.limiter.Refund(nil, "key", 1, refund) {
             t.Fatalf("%s: expected a nil runtime refused", subject.name)
+        }
+
+        refundErr = subject.limiter.Refund(rateLimitTestRuntime(), "key", 1, httpcontract.RefundOptions{})
+        if false == errors.Is(refundErr, httpcontract.ErrRefundWindowMissing) || false == strings.Contains(fmt.Sprint(exception.LogContext(refundErr, exception.LogContextOptions{})), "RefundOptions.Window") {
+            t.Fatalf("%s: expected a refund naming no window refused naming the field, got %v", subject.name, refundErr)
         }
     }
 }
@@ -1447,7 +1475,7 @@ func (instance *cancellingRuntimeLimiter) Reset(runtimeInstance containercontrac
     return nil
 }
 
-func (instance *cancellingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+func (instance *cancellingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     return nil
 }
 
@@ -1475,7 +1503,7 @@ func (instance *alreadyReportingRuntimeLimiter) Reset(runtimeInstance containerc
     return nil
 }
 
-func (instance *alreadyReportingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+func (instance *alreadyReportingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     return nil
 }
 
@@ -1704,7 +1732,7 @@ func (instance *cyclicRuntimeLimiter) Reset(runtimeInstance containercontract.Ru
     return nil
 }
 
-func (instance *cyclicRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+func (instance *cyclicRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     return nil
 }
 
@@ -1874,7 +1902,10 @@ func TestRateLimiter_TheInProcessLimitersAnswerTheDecision(t *testing.T) {
                 {Allowed: true, Remaining: 0, Limit: 3},
             } {
                 decision, allowErr := limiter.Allow(runtimeInstance, "client", httpcontract.AllowOptions{})
-                if nil != allowErr || expected != decision {
+                /* the window is the limiter's own name, only its presence is pinned */
+                window := decision.Window
+                decision.Window = ""
+                if nil != allowErr || "" == window || expected != decision {
                     t.Fatalf("call %d: expected %+v, got %+v %v", index+1, expected, decision, allowErr)
                 }
 
@@ -2250,6 +2281,60 @@ func TestRateLimit_ADenialThroughTheKernelServesRetryAfterOnTheWire(t *testing.T
 
         if nethttp.StatusTooManyRequests != recorder.Code || "3" != recorder.Header().Get("Retry-After") {
             t.Fatalf("%s: expected 429 with Retry-After 3 on the wire, got %d %q", name, recorder.Code, recorder.Header().Get("Retry-After"))
+        }
+    }
+}
+
+type typedNilLimitError struct{}
+
+func (instance *typedNilLimitError) Error() string {
+    return "typed nil"
+}
+
+func TestRateLimitMiddleware_ATypedNilErrorFromTheLimitHandlerStillRefuses429(t *testing.T) {
+    limiter := NewFixedWindowLimiter("test", 1, time.Minute, LimiterConfig{Clock: clock.NewFrozenClock(time.Now())})
+    handler := RateLimitMiddleware(limiter, RateLimitConfig{
+        OnLimitExceeded: func(request httpcontract.Request, decision httpcontract.RateLimitDecision) (httpcontract.Response, error) {
+            var refusal *typedNilLimitError
+
+            return nil, refusal
+        },
+    })(func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        return http.TextResponse(200, "ok"), nil
+    })
+
+    melodyRequest := testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest(nethttp.MethodGet, "/test", nil))
+
+    _, _ = handler(rateLimitTestRuntime(), httptest.NewRecorder(), melodyRequest)
+
+    response, handlerErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), melodyRequest)
+    if nil != handlerErr || nil == response || nethttp.StatusTooManyRequests != response.StatusCode() {
+        t.Fatalf("expected the 429 answered, got %v and %v", response, handlerErr)
+    }
+}
+
+func TestLimiters_ARefundUnspendsAKeyAFullTableHadFoundSpent(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(1, time.Minute, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2), FullTable: LimiterFullTableKeepSpent}) {
+        allowedBy(subject.limiter, "a")
+        frozenClock.Advance(10 * time.Second)
+        refund := windowOf(subject.limiter, "b")
+
+        if true == allowedBy(subject.limiter, "c") {
+            t.Fatalf("%s: expected the newcomer refused while both keys are spent", subject.name)
+        }
+
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "b", 1, refund); nil != refundErr {
+            t.Fatalf("%s: refund: %v", subject.name, refundErr)
+        }
+
+        if false == allowedBy(subject.limiter, "c") {
+            t.Fatalf("%s: expected the newcomer admitted in the slot of the key the refund unspent", subject.name)
+        }
+
+        if false == subject.held("a") || true == subject.held("b") {
+            t.Fatalf("%s: expected the spent key kept and the refunded one given up, got a=%t b=%t", subject.name, subject.held("a"), subject.held("b"))
         }
     }
 }

@@ -56,6 +56,27 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
         ))
     }
 
+    /* Disabled is left out: switching off a command the module would not add anyway changes nothing */
+    if nil == instance.config.Store {
+        pruneSentCommand := instance.config.PruneSentCommand
+        pruneSentCommand.Disabled = false
+
+        for _, command := range []struct {
+            field  string
+            config any
+        }{
+            {field: "ModuleConfig.PruneSentCommand", config: pruneSentCommand},
+        } {
+            if false == reflect.ValueOf(command.config).IsZero() {
+                exception.Panic(exception.NewError(
+                    "the outbox module is handed a store command configuration and has no store",
+                    map[string]any{"field": command.field, "requires": "ModuleConfig.Store"},
+                    nil,
+                ))
+            }
+        }
+    }
+
     refuseABootModeWithoutAStoreBuiltAtBoot(instance.config)
 
     if nil != instance.config.Store {

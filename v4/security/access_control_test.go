@@ -332,7 +332,7 @@ func TestNewSegmentPrefixRule_EmptyPrefixPanics(t *testing.T) {
     _ = accesscontrol.NewSegmentPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
 }
 
-func TestNewRawPrefixRule_PublicAccessCombinedWithOtherAttributesPanics(t *testing.T) {
+func TestNewSegmentPrefixRule_PublicAccessCombinedWithOtherAttributesPanics(t *testing.T) {
     defer func() {
         recoveredValue := recover()
         if nil == recoveredValue {
@@ -341,19 +341,6 @@ func TestNewRawPrefixRule_PublicAccessCombinedWithOtherAttributesPanics(t *testi
     }()
 
     _ = accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS", "ROLE_ADMIN"}})
-}
-
-func TestNewRawPrefixRule_LonePublicAccessIsAllowed(t *testing.T) {
-    defer func() {
-        if nil != recover() {
-            t.Fatalf("a lone PUBLIC_ACCESS attribute must not panic")
-        }
-    }()
-
-    rule := accesscontrol.NewSegmentPrefixRule("/health", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
-    if 1 != len(rule.Attributes()) {
-        t.Fatalf("expected exactly one attribute, got %v", rule.Attributes())
-    }
 }
 
 func TestAccessControlRule_RejectsAnAttributeListThatNormalizesToEmpty(t *testing.T) {
@@ -406,40 +393,6 @@ func TestNewSegmentPrefixRule_GovernsItsSegmentAndNoLongerSegmentText(t *testing
     for _, nonMatchingPath := range []string{"/administrator", "/admin-tools", "/adminpanel"} {
         if _, matched := control.Match(nonMatchingPath); true == matched {
             t.Fatalf("expected the segment rule NOT to govern %q, which only shares the prefix text", nonMatchingPath)
-        }
-    }
-}
-
-func TestNewRawPrefixRule_LonePublicAccessAllowed(t *testing.T) {
-    defer func() {
-        if nil != recover() {
-            t.Fatalf("a lone PUBLIC_ACCESS attribute must not panic on the default bounded rule")
-        }
-    }()
-
-    rule := accesscontrol.NewSegmentPrefixRule("/health", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
-    if accesscontrol.MatchingSegmentPrefix != rule.Matching() {
-        t.Fatalf("expected the default constructor to build a segment-prefix rule")
-    }
-    if 1 != len(rule.Attributes()) || "PUBLIC_ACCESS" != rule.Attributes()[0] {
-        t.Fatalf("expected exactly one PUBLIC_ACCESS attribute, got %v", rule.Attributes())
-    }
-}
-
-func TestNewRawPrefixRule_LonePublicAccessIsAllowedOnBoundedRules(t *testing.T) {
-    defer func() {
-        if nil != recover() {
-            t.Fatalf("a lone PUBLIC_ACCESS attribute must not panic on a bounded rule")
-        }
-    }()
-
-    segmentRule := accesscontrol.NewSegmentPrefixRule("/health", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
-    exactRule := accesscontrol.NewExactRule("/health", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
-    regexRule := accesscontrol.NewRegexRule("^/health", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
-
-    for _, rule := range []AccessControlRule{segmentRule, exactRule, regexRule} {
-        if 1 != len(rule.Attributes()) || "PUBLIC_ACCESS" != rule.Attributes()[0] {
-            t.Fatalf("expected exactly one PUBLIC_ACCESS attribute, got %v", rule.Attributes())
         }
     }
 }

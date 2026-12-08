@@ -45,12 +45,12 @@ func IsCredentialRefused(token securitycontract.Token) bool {
         return false
     }
 
-    refused, isRefused := token.(securitycontract.CredentialRefused)
+    refused, isRefused := markedToken(token).(securitycontract.CredentialRefused)
 
     return true == isRefused && true == refused.CredentialRefused()
 }
 
-/* invalidTokenChallenge adds the RFC 6750 invalid_token error to a challenge made of one Bearer challenge that carries no error; any other value, a second challenge, another scheme or an error already named, is answered unchanged, since the parameter would belong to the wrong challenge or name two errors */
+/* any other challenge is answered unchanged, since the parameter would belong to the wrong challenge or name two errors */
 func invalidTokenChallenge(challenge string) string {
     scheme, parameters, _ := strings.Cut(challenge, " ")
     if false == strings.EqualFold("Bearer", scheme) {

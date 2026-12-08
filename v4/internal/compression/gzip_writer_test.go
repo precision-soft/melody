@@ -26,7 +26,6 @@ func TestAcquireGzipWriter_APooledWriterEncodesTheSameBytesAlike(t *testing.T) {
             t.Fatalf("acquire: %v", acquireErr)
         }
 
-        gzipWriter.Name = "named"
         _, _ = gzipWriter.Write(bytes.Repeat([]byte("melody "), 64))
         _ = gzipWriter.Close()
         ReleaseGzipWriter(gzipWriter, gzip.BestCompression)
@@ -35,14 +34,31 @@ func TestAcquireGzipWriter_APooledWriterEncodesTheSameBytesAlike(t *testing.T) {
     }
 
     first := encode()
-
-    reacquired, _ := AcquireGzipWriter(io.Discard, gzip.BestCompression)
-    if "" != reacquired.Name || false == reacquired.ModTime.IsZero() {
-        t.Fatalf("expected a pooled writer to come back with the zero header")
+    if second := encode(); 0 == len(first) || false == bytes.Equal(first, second) {
+        t.Fatalf("expected two encodings of the same bytes alike")
     }
-    ReleaseGzipWriter(reacquired, gzip.BestCompression)
 
-    if 0 == len(first) {
-        t.Fatalf("expected an encoding")
+    /* the pool may drop a writer, under the race detector on purpose: the check runs once a released writer comes back */
+    for attempt := 0; attempt < 100; attempt++ {
+        named, _ := AcquireGzipWriter(io.Discard, gzip.BestCompression)
+        named.Name = "named"
+        _ = named.Close()
+        ReleaseGzipWriter(named, gzip.BestCompression)
+
+        reacquired, _ := AcquireGzipWriter(io.Discard, gzip.BestCompression)
+        if reacquired != named {
+            ReleaseGzipWriter(reacquired, gzip.BestCompression)
+
+            continue
+        }
+
+        if "" != reacquired.Name || false == reacquired.ModTime.IsZero() {
+            t.Fatalf("expected a pooled writer to come back with the zero header")
+        }
+        ReleaseGzipWriter(reacquired, gzip.BestCompression)
+
+        return
     }
+
+    t.Skip("the pool handed no released writer back")
 }

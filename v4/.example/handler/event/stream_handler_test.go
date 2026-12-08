@@ -440,6 +440,12 @@ func TestJournalServerSideCut_ARuntimeWithoutALoggerDoesNotPanic(t *testing.T) {
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
 
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            t.Fatalf("expected the cut journaled through the emergency logger, got a panic %v", recovered)
+        }
+    }()
+
     journalServerSideCut(runtimeInstance, "visitor", "event", &net.OpError{Op: "write", Err: &timeoutError{}})
 }
 

@@ -115,8 +115,8 @@ func newTestConfiguration(t *testing.T, values map[string]string) configcontract
 func forgetJudgedPlaintextEndpoints(t *testing.T) {
     t.Helper()
 
-    judgedPlaintextEndpoints.Clear()
-    t.Cleanup(judgedPlaintextEndpoints.Clear)
+    processPlaintextEndpointJudge.judged.Clear()
+    t.Cleanup(processPlaintextEndpointJudge.judged.Clear)
 }
 
 func newClientFor(t *testing.T, endpoint string, secure bool) *minio.Client {
@@ -265,15 +265,24 @@ func TestNewStorage_TheFirstUseHonoursTheIgnoreKeyAndTheModulesRecord(t *testing
             forgetJudgedPlaintextEndpoints(t)
 
             client := newClientFor(t, "s3.example.com", false)
+            build := func() *Storage { return NewStorage(client, "bucket", StorageConfig{}) }
             if true == testCase.judgedByModule {
-                NewModule(ModuleConfig{Client: client, Bucket: "bucket"}).RegisterBootWarnings(&spyBootWarningRegistrar{})
+                module := NewModule(ModuleConfig{Client: client, Bucket: "bucket"})
+                module.RegisterBootWarnings(&spyBootWarningRegistrar{})
+
+                /* the storage the module registers shares the module's judge */
+                build = func() *Storage {
+                    resolved, _ := resolveStorageConfig(StorageConfig{})
+
+                    return newStorage(client, "bucket", resolved, module.plaintextEndpointJudge())
+                }
             }
 
             logger := &warningCapturingLogger{}
             runtimeInstance := newRuntimeOver(logger, newTestConfiguration(t, testCase.values))
 
             for range 2 {
-                _, _ = NewStorage(client, "bucket", StorageConfig{}).PresignedUrl(runtimeInstance, "object.txt", storagecontract.PresignOptions{})
+                _, _ = build().PresignedUrl(runtimeInstance, "object.txt", storagecontract.PresignOptions{})
             }
 
             if warnings := logger.captured(); testCase.expected != len(warnings) {
@@ -302,5 +311,19 @@ func TestStorage_StatWritesThePlaintextEndpointWarning(t *testing.T) {
     warnings := logger.captured()
     if 1 != len(warnings) || PlaintextEndpointBootWarningName != warnings[0][applicationcontract.BootWarningContextKey] {
         t.Fatalf("expected one warning at the first Stat, got %v", warnings)
+    }
+}
+
+func TestModule_TwoApplicationsInOneProcessEachNameAPlaintextEndpoint(t *testing.T) {
+    forgetJudgedPlaintextEndpoints(t)
+
+    client := newClientFor(t, "s3.example.com", false)
+    for _, name := range []string{"first", "second"} {
+        registrar := &spyBootWarningRegistrar{}
+        NewModule(ModuleConfig{Client: client, Bucket: "bucket"}).RegisterBootWarnings(registrar)
+
+        if 1 != len(registrar.warnings) || PlaintextEndpointBootWarningName != registrar.warnings[0].Name {
+            t.Fatalf("%s application: expected its boot to name the endpoint, got %+v", name, registrar.warnings)
+        }
     }
 }

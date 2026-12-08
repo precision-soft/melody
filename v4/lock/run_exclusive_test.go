@@ -1612,3 +1612,14 @@ func TestRunExclusive_RefusesAProbeIntervalBesideALeaseTtlNamingTheField(t *test
         t.Fatalf("expected the refusal naming %s, got %v %v", exclusiveProbeIntervalField, ran, runErr)
     }
 }
+
+func TestRunExclusive_RefusesAStopRenewalLimitBesideASessionTtlNamingTheField(t *testing.T) {
+    ran, runErr := RunExclusive(testRuntime(), &sessionStyleLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}, "stop-session", ExclusiveOptions{Ttl: bound.UnlimitedDuration(), StopRenewalLimit: bound.Of(time.Minute)}, func(containercontract.Runtime) error {
+        t.Fatalf("expected the callback not to run")
+
+        return nil
+    })
+    if true == ran || nil == runErr || exclusiveStopRenewalLimitField != exception.LogContext(runErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected the refusal naming %s, got %v %v", exclusiveStopRenewalLimitField, ran, runErr)
+    }
+}

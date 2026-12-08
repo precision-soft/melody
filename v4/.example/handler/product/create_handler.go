@@ -3,6 +3,7 @@ package product
 import (
     "errors"
     nethttp "net/http"
+    "strconv"
     "strings"
 
     "github.com/precision-soft/melody/v4/.example/entity"
@@ -20,6 +21,10 @@ func ApiCreateHandler() melodyhttpcontract.Handler {
         func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateProductRequest) (melodyhttpcontract.Response, error) {
             dto = dto.trimmed()
             if refusal := presenter.ApiRefusalOfInvalidBody(runtimeInstance, request, dto); nil != refusal {
+                return refusal, nil
+            }
+
+            if refusal := refusePriceBeyondCents(runtimeInstance, request, dto.Price); nil != refusal {
                 return refusal, nil
             }
 
@@ -68,6 +73,16 @@ type CreateProductRequest struct {
     Price      float64 `json:"price" validate:"greaterThan=0,lessThan=1000000000000"`
     CurrencyId string  `json:"currencyId" validate:"notBlank"`
     Stock      int64   `json:"stock" validate:"greaterThan=-1"`
+}
+
+/* refusePriceBeyondCents refuses a price written past its cents, a price under one cent among them: it would be stored unrounded and shown rounded, and converted from the unrounded value */
+func refusePriceBeyondCents(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, price float64) melodyhttpcontract.Response {
+    written := strconv.FormatFloat(price, 'f', -1, 64)
+    if dot := strings.IndexByte(written, '.'); -1 == dot || 2 >= len(written)-dot-1 {
+        return nil
+    }
+
+    return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "price: at most two decimals")
 }
 
 /* createRefusalStatus answers the status and the public message of a refused write: a supplied identifier another product holds is a conflict, one whose number is at the ceiling, a category or a currency that names nothing is the caller's 400, any other failure is the catalogue's */

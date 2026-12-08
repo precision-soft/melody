@@ -84,6 +84,7 @@ func (instance *Application) RegisterCliCommand(command clicontract.Command) {
     instance.cliCommands = append(instance.cliCommands, command)
 }
 
+/* bootCli registers the debug commands through RegisterCliCommand, so an application command under a debug name refuses the boot as a duplicate, while the core commands are defaults an application command of the same name replaces. */
 func (instance *Application) bootCli() {
     debugCommands := []clicontract.Command{
         &debug.RouterCommand{},
@@ -155,7 +156,7 @@ func (instance *Application) registerCoreCliCommandIfAbsent(command clicontract.
     return true
 }
 
-/* servingProcessListeners feeds debug:events with the listeners only the serving process wires, so a console dispatcher names them instead of rendering an absence: the http kernel's built-in exception listener, and the security pair when a security configuration is compiled. The serving process declares nothing, since it has them registered for real. */
+/* a console dispatcher names the listeners only the serving process wires, instead of rendering an absence */
 func (instance *Application) servingProcessListeners() []debug.DeferredListener {
     if config.ModeHttp == instance.runtimeFlags.Mode() {
         return nil
@@ -501,7 +502,7 @@ func suggestCliCommand(
     return exception.NewExitError(2, matchesFoundErr)
 }
 
-/* printCliCommandNotFoundHeader writes plain text, since the suggestion table below it is rendered under NoColor. The command name comes from argv and is escaped as in every sibling channel, so an embedded carriage return or escape sequence cannot repaint the line. */
+/* the command name comes from argv, escaped so an embedded carriage return or escape sequence cannot repaint the line */
 func printCliCommandNotFoundHeader(writer io.Writer, commandName string, startedAt time.Time) {
     const logFiller = "======================================"
 

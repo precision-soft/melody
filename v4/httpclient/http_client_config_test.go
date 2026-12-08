@@ -77,6 +77,24 @@ func TestHttpClientConfigBaseUrl_AnUnparsableOrNonAbsoluteBaseIsRefusedAtConstru
     }
 }
 
+func TestHttpClientConfigBaseUrl_ASchemeOtherThanHttpIsRefusedAtConstruction(t *testing.T) {
+    for _, baseUrl := range []string{"ftp://host/", "file://host/v1/", "ws://host/"} {
+        client, err := NewHttpClient(HttpClientConfig{BaseUrl: baseUrl})
+        if nil != client || nil == err || "HttpClientConfig.BaseUrl" != exception.LogContext(err, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected %q refused naming the field, got %v and %v", baseUrl, client, err)
+        }
+    }
+
+    for _, baseUrl := range []string{"http://host/", "HTTPS://host/v1/"} {
+        client, err := NewHttpClient(HttpClientConfig{BaseUrl: baseUrl})
+        if nil != err {
+            t.Fatalf("expected %q admitted, got %v", baseUrl, err)
+        }
+
+        _ = client.CloseWithContext(t.Context())
+    }
+}
+
 func TestHttpClientConfigTimeout_AbsentIsThirtySeconds(t *testing.T) {
     client := newTestHttpClient(t, HttpClientConfig{})
 

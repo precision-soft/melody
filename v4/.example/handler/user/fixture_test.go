@@ -182,6 +182,10 @@ func (instance *recordingUserRepository) GrantRole(runtimeInstance melodycontain
     return &granted, repository.GrantRoleGranted, nil
 }
 
+func (instance *recordingUserRepository) DeletedAccountRecorded(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    return false, nil
+}
+
 func (instance *recordingUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard repository.UserGuard) (*entity.User, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()

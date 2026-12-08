@@ -24,7 +24,7 @@ import (
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
-/* normalizes a key the same way LocalStorage does (backslash to slash, "." and empty segments folded, the leading slash stripped) so a key both backends accept addresses the same object on both; LocalStorage alone also refuses a key of its reserved .melody-storage- temp namespace, which an object store keeps no temp objects in. A ".." segment is refused by name, as LocalStorage refuses it: folded, "tenant-b/../tenant-a/secret.txt" addressed the object of "tenant-a/secret.txt", crossing an application that isolates its callers by key prefix, and a presigned URL must never carry a segment the client collapses into a different signed path. */
+/* normalized as LocalStorage does, a ".." segment refused, so both backends address one object and a presigned url carries no segment a client collapses */
 func normalizeObjectKey(key string) (string, error) {
     normalized := strings.ReplaceAll(key, "\\", "/")
 
@@ -47,7 +47,7 @@ type StorageConfig struct {
     /* PutSpoolLimit is what a Put may hold in memory: a body that cannot seek, declared at or below it, is spooled and sized in full before the upload, while a larger one is streamed under an over-read check that cuts the upload off. 16 MiB by default, minio's part size, at least 1, unlimited refused, since it is a memory bound. A body at or below 16 MiB goes up as one request and a larger one, or one of unknown size, as a multipart upload this storage drives, whatever the limit. */
     PutSpoolLimit bound.Count
 
-    /* MultipartAbortTimeout bounds the detached abort of the multipart upload a failed Put started: 10s by default, at least 1ms, unlimited refused. The abort is one DELETE of that upload's id, so a bucket that is answering at all finishes it in milliseconds; the window only has to survive one slow round trip, and be short enough that an unresponsive bucket cannot hold the caller's goroutine after the request it belonged to is already gone. */
+    /* MultipartAbortTimeout bounds the detached abort of the multipart upload a failed Put started: 10s by default, at least 1ms, unlimited refused. */
     MultipartAbortTimeout bound.Duration
 
     /* OperationTimeout bounds each Stat, Delete and PresignedUrl and the module's bucket check: 30s by default, at least 1ms, unlimited admitted. Put and Get stream a body of any size and stay under the caller's context. */
@@ -143,15 +143,15 @@ func NewStorage(client *minio.Client, bucket string, config StorageConfig) *Stor
         exception.Panic(exception.FromError(resolveErr))
     }
 
-    return newStorage(client, bucket, resolved)
+    return newStorage(client, bucket, resolved, processPlaintextEndpointJudge)
 }
 
-func newStorage(client *minio.Client, bucket string, resolved resolvedStorageConfig) *Storage {
+func newStorage(client *minio.Client, bucket string, resolved resolvedStorageConfig, judge *plaintextEndpointJudge) *Storage {
     return &Storage{
         client:                   client,
         bucket:                   bucket,
         config:                   resolved,
-        plaintextEndpointWarning: plaintextEndpointWarningOf(client),
+        plaintextEndpointWarning: plaintextEndpointWarningOf(client, judge),
     }
 }
 
@@ -208,6 +208,11 @@ func (instance *Storage) Put(
             return declaredSizeMismatchError(key, size)
         }
 
+        /* the multipart path judged the size itself and answers it bare, as the single-shot path does */
+        if true == errors.Is(putErr, storagecontract.ErrDeclaredSizeMismatch) {
+            return putErr
+        }
+
         return exception.NewError("object storage put failed", map[string]any{"key": key, "bucket": instance.bucket}, putErr)
     }
 
@@ -217,7 +222,6 @@ func (instance *Storage) Put(
 /* minioPartSize is minio's part size for a body of a known size, which goes up as one request below it and multipart above, and the default of StorageConfig.UnknownSizePartSize */
 const minioPartSize = 16 * 1024 * 1024
 
-/* maximumMultipartParts is the most parts one upload holds */
 const maximumMultipartParts = 10000
 
 /* multipartPartSize is minio's part for a known size, raised in whole MiB so the body fits ten thousand parts, and the configured part for an unknown size, whose object is bounded at ten thousand of them */
@@ -271,7 +275,7 @@ func readPart(body *sourceFailureReader, buffer []byte) (int, bool, error) {
     return read, true, readErr
 }
 
-/* putMultipart drives the upload through its own upload id, so a failure aborts this upload alone, never another upload of the same key a concurrent Put runs. Parts are read whole into one buffer of the part size and each carries its Content-MD5, which the bucket checks. A known size is read through a limit one byte past it, so a body longer than declared is refused before its tail is uploaded, and a body shorter is refused before the upload completes. A body that ends inside its first part, at most 16 MiB, is stored in one request; a failure of the body itself refuses the put. */
+/* putMultipart aborts its own upload id alone; a known size is read one byte past it, so a longer or shorter body is refused before the upload completes */
 func (instance *Storage) putMultipart(ctx context.Context, key string, normalizedKey string, source io.Reader, size int64, contentType string) error {
     if maximumObjectSize < size {
         return exception.NewError("object storage put is larger than an object can be", map[string]any{"key": key, "size": size, "maximumSize": maximumObjectSize}, nil)
@@ -281,7 +285,8 @@ func (instance *Storage) putMultipart(ctx context.Context, key string, normalize
         source = io.LimitReader(source, size+1)
     }
 
-    body := &sourceFailureReader{source: source}
+    /* a part is read whole before it is sent, so the body itself stops at the context's end, whatever path reached here */
+    body := &sourceFailureReader{source: &contextBoundReader{ctx: ctx, source: source}}
     partSize := multipartPartSize(size, instance.config.unknownSizePartSize)
     buffer := make([]byte, partSize)
 
@@ -363,7 +368,7 @@ func (instance *Storage) putMultipart(ctx context.Context, key string, normalize
     return nil
 }
 
-/* abortMultipartUpload aborts this Put's own upload on a context detached from the request, which may be the very cancellation that failed it, under StorageConfig.MultipartAbortTimeout; a failed abort is not reported, the bucket's lifecycle rule sweeping what it leaves */
+/* detached from the request, whose cancellation may be what failed the Put; a failed abort is left to the bucket's lifecycle rule */
 func (instance *Storage) abortMultipartUpload(ctx context.Context, normalizedKey string, uploadId string) {
     abortContext, cancelAbort := context.WithTimeout(context.WithoutCancel(ctx), instance.config.multipartAbortTimeout)
     defer cancelAbort()
@@ -371,7 +376,7 @@ func (instance *Storage) abortMultipartUpload(ctx context.Context, normalizedKey
     _ = minio.Core{Client: instance.client}.AbortMultipartUpload(abortContext, instance.bucket, normalizedKey, uploadId)
 }
 
-/* validatedPutBody prepares the body handed to minio so a declared size shorter than the body never leaves a truncated object at the key. A seekable body is sized in place and streamed; one that cannot seek is wrapped in a reader that withholds the last declared byte once it finds more behind it, drained first when its declared size is at or below putSpoolLimit, streamed with the over-read cutting the upload off above it. A negative size is streamed unvalidated; a body shorter than declared is refused by minio on the single-request path and by the total check on the multipart path. */
+/* validatedPutBody keeps a declared size shorter than the body from leaving a truncated object at the key */
 func validatedPutBody(ctx context.Context, key string, reader io.Reader, size int64, putSpoolLimit int64) (io.Reader, *sizeCheckedReader, error) {
     if 0 > size {
         return reader, nil, nil
@@ -414,7 +419,7 @@ func validatedPutBody(ctx context.Context, key string, reader io.Reader, size in
 /* sizeCheckLookahead is the smallest buffer bufio accepts and all the lookahead a size check needs: one byte past the declared size. A read larger than that buffer goes straight into the caller's buffer, so a streaming body is never copied through it. */
 const sizeCheckLookahead = 16
 
-/* maximumEmptyBodyRead bounds consecutive (0, nil) reads from a body. Such a read is legal and only means nothing happened, but a reader that returns it forever would otherwise spin a core with no bound and no deadline, so the body is declared stalled instead. */
+/* a reader returning (0, nil) forever would otherwise spin a core with no bound and no deadline */
 const maximumEmptyBodyRead = 100
 
 func newSizeCheckedReader(ctx context.Context, key string, source io.Reader, size int64) *sizeCheckedReader {
@@ -426,7 +431,7 @@ func newSizeCheckedReader(ctx context.Context, key string, source io.Reader, siz
     }
 }
 
-/* sizeCheckedReader yields exactly the declared number of bytes and stops one byte short the moment the body holds more, so the upload is short of its announced length and the bucket commits nothing at the key. Every read is bounded in size, and the context is honoured between reads; a source whose Read blocks is ended only by its own closer, so hand it a body a timeout bounds, as the server's read timeout bounds an http.Request.Body — closing an arbitrary io.Reader is not the storage's to do. */
+/* sizeCheckedReader stops one byte short once the body holds more than declared, so the bucket commits nothing at the key */
 type sizeCheckedReader struct {
     key        string
     size       int64
@@ -477,7 +482,7 @@ func (instance *sizeCheckedReader) Read(buffer []byte) (int, error) {
     return 0, nil
 }
 
-/* guardLastByte withholds the final declared byte until the body is known to end there. Withholding it IS the atomicity mechanism: an over-read leaves the upload short of the content length it announced, so a single-shot put is refused by the bucket and a multipart upload is aborted, and nothing ever appears at the key. It reads like an off-by-one and is not one. A peek that comes up empty is the body ending early, which minio refuses on its own. */
+/* withholding the last declared byte is the atomicity mechanism, not an off-by-one: an over-read leaves the upload short and nothing lands at the key */
 func (instance *sizeCheckedReader) guardLastByte() error {
     peeked, peekErr := instance.source.Peek(2)
     if 1 < len(peeked) {
@@ -491,7 +496,7 @@ func (instance *sizeCheckedReader) guardLastByte() error {
     return nil
 }
 
-/* endOfBody reports the body's end, or the size mismatch when it still yields data past the declared size — the state a zero-sized declaration lands in immediately. A probe that fails with anything but a clean end is surfaced rather than folded into io.EOF: reporting EOF there would fabricate an exact-match verdict for a body whose length past the boundary is unknown, which is the one question this reader exists to answer. */
+/* a failed probe is surfaced rather than read as io.EOF, which would fabricate an exact-match verdict */
 func (instance *sizeCheckedReader) endOfBody() error {
     peeked, peekErr := instance.source.Peek(1)
     if 0 < len(peeked) {
@@ -525,7 +530,7 @@ func (instance *contextBoundReader) Read(buffer []byte) (int, error) {
     return instance.source.Read(buffer)
 }
 
-/* seekableRemainingLength measures the rest of a seekable body without reading it: capture the offset, probe the end, restore the offset. A seek that fails leaves the offset untouched, so a reader that only pretends to seek reports no length and the caller falls back to checking the size as the body is read; a failed restore is fatal instead, because the body would otherwise be uploaded from the wrong offset. */
+/* a failed seek reports no length; a failed restore is fatal, since the body would upload from the wrong offset */
 func seekableRemainingLength(seeker io.Seeker) (int64, bool, error) {
     current, currentErr := seeker.Seek(0, io.SeekCurrent)
     if nil != currentErr {
@@ -550,13 +555,13 @@ func seekableRemainingLength(seeker io.Seeker) (int64, bool, error) {
 
 func declaredSizeMismatchError(key string, size int64) error {
     return exception.NewError(
-        "storage object size does not match the declared size",
+        storagecontract.ErrDeclaredSizeMismatch.Error(),
         map[string]any{"key": key, "declared": size},
-        nil,
+        storagecontract.ErrDeclaredSizeMismatch,
     )
 }
 
-/* boundedPutReader wraps the body handed to minio in an io.LimitReader capped at the declared size. The wrapper is neither an io.ReaderAt nor an io.Seeker, so it defeats minio's single-shot SectionReader/ReadAt optimization and forces the sequential path, which consumes the body one part buffer at a time and lets a size-checked body cut the upload off mid-flight. The cap also bounds what minio can store at exactly `size`. A negative size means "unknown length" and is streamed whole with no cap. */
+/* neither an io.ReaderAt nor an io.Seeker, so minio takes its sequential path and a size-checked body can cut the upload off */
 func boundedPutReader(reader io.Reader, size int64) io.Reader {
     if 0 <= size {
         return io.LimitReader(reader, size)
@@ -654,7 +659,7 @@ func (instance *Storage) Stat(
     return objectInfoOf(key, minioInfo), nil
 }
 
-/* statFailure answers a failed HEAD: a key that names no object, a prefix included, carries ErrObjectNotFound beside minio's error, and any other failure carries minio's error alone. A HEAD has no body, so minio reads every 404 of an object as NoSuchKey unless the server names the bucket, as MinIO does; the absence is confirmed by one HEAD of the bucket, on this path only, and a bucket that is gone, or cannot be asked, is a failure, never an absent key. */
+/* a HEAD has no body, so minio reads every 404 as NoSuchKey: the absence is confirmed by one HEAD of the bucket */
 func (instance *Storage) statFailure(ctx context.Context, message string, key string, statErr error) error {
     if "NoSuchKey" != minio.ToErrorResponse(statErr).Code {
         return exception.NewError(message, map[string]any{"key": key, "bucket": instance.bucket}, statErr)

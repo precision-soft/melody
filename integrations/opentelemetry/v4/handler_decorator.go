@@ -39,7 +39,7 @@ type HandlerDecoratorConfig struct {
     RawPathRecorded bool
 }
 
-/* NewHandlerDecorator builds the outermost observability seam: it wraps the full nethttp.Handler the http kernel produces (register it through Application.RegisterHttpHandlerDecorator or the module), so requests the middlewares never see, security denials and other kernel.request short-circuits, listener-written responses and the panic-recovery path, still produce a span, and a metric when HandlerDecoratorConfig.Meter is set; a nil tracer is refused. The tracing middleware's span becomes a child of the lifecycle span through the context this decorator injects. */
+/* NewHandlerDecorator wraps the whole handler the http kernel produces, so security denials, listener-written responses and the panic path still produce a span; a nil tracer is refused. */
 func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (applicationcontract.HttpHandlerDecorator, error) {
     if nil == tracer {
         return nil, exception.NewError("handler decorator tracer is nil", nil, nil)
@@ -105,7 +105,11 @@ func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (ap
                     span.SetAttributes(attribute.String("http.route", routePattern))
                 }
 
-                if nil != recoveredValue {
+                /* an abort after the header was committed cuts a response the client already received under its status, so that status is the one recorded */
+                abortedCommitted := nethttp.ErrAbortHandler == recoveredValue && true == recorder.wroteHeader
+                if true == abortedCommitted {
+                    span.SetStatus(codes.Error, "handler aborted the response")
+                } else if nil != recoveredValue {
                     statusCode = nethttp.StatusInternalServerError
                     span.SetStatus(codes.Error, "handler panicked")
                 }
@@ -135,7 +139,7 @@ func NewHandlerDecorator(tracer trace.Tracer, config HandlerDecoratorConfig) (ap
     }, nil
 }
 
-/* statusRecordingResponseWriter captures the committed status code while forwarding the streaming and upgrade capabilities, as the http kernel's recording writer does: the kernel asserts its raw writer for Hijacker, and a flush that reached the connection through Unwrap alone would leave the commit unrecorded, so the wrapper carries its own Flush and Hijack. */
+/* carries its own Flush and Hijack: a flush reaching the connection through Unwrap alone would leave the commit unrecorded */
 type statusRecordingResponseWriter struct {
     nethttp.ResponseWriter
     statusCode  int
@@ -159,12 +163,19 @@ func (instance *statusRecordingResponseWriter) Write(payload []byte) (int, error
     return instance.ResponseWriter.Write(payload)
 }
 
-/* Flush goes through http.ResponseController, which follows Unwrap down the chain, so it reaches a flusher behind a middleware wrapper that forwards Unwrap alone. A flush that reached a flusher commits the header even when it fails, so only a writer with no flusher leaves the header unwritten, and a status set after a failed flush is not the one the connection carried. */
+/* a flush that reached a flusher commits the header even when it fails */
 func (instance *statusRecordingResponseWriter) Flush() {
+    _ = instance.FlushError()
+}
+
+/* FlushError answers the connection's flush error, which a ResponseController reads ahead of Flush, so a caller above the decorator still learns a frame never left. */
+func (instance *statusRecordingResponseWriter) FlushError() error {
     flushErr := nethttp.NewResponseController(instance.ResponseWriter).Flush()
     if false == exception.ChainIs(flushErr, nethttp.ErrNotSupported) {
         instance.wroteHeader = true
     }
+
+    return flushErr
 }
 
 func (instance *statusRecordingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -188,7 +199,7 @@ func (instance *statusRecordingResponseWriter) ReadFrom(reader io.Reader) (int64
     return io.Copy(instance.ResponseWriter, reader)
 }
 
-/* observedStatusCode is the status the connection carried as far as the writer saw it. A hijacked connection left the request/response model at the upgrade, so it is not recorded as the default 200, which would put an hours-long connection in the request duration series. */
+/* a hijacked connection is not recorded as the default 200, which would put an hours-long connection in the request duration series */
 func (instance *statusRecordingResponseWriter) observedStatusCode() int {
     if true == instance.hijacked {
         return nethttp.StatusSwitchingProtocols

@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `command_create.go`: **Behavioural change**: `db:create` refuses a migration name given in several arguments, `db:create add invoice index`, where it kept the first word and dropped the rest; the readme names the five commands that reach the database, `db:create` opening none.
 - **Breaking** — `command_create.go`: `NewCreateGoCommand` is renamed `NewCreateCommand`, after the `*CreateCommand` it returns, as every other constructor of the family is named after its type.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `db:create` finishes its file through the framework's `atomicfile.Write`, its directory-sync warning reading `atomicfile.ErrDirectorySync`, and the typed-nil checks read `exception.IsNil`; the behaviour is unchanged.

@@ -139,3 +139,15 @@ func TestNormalizeVerbosityArguments_LeavesTheValueOfAValueTakingFlagAlone(t *te
         })
     }
 }
+
+func TestNormalizeVerbosityArguments_ACommandsOwnFlagSpelledVIsNeverRewritten(t *testing.T) {
+    flags := []clicontract.Flag{
+        &clicontract.BoolFlag{Name: "version", Aliases: []string{"v"}},
+    }
+
+    normalized := NormalizeVerbosityArguments([]string{"work", "-v", "-vv"}, flags)
+    expected := []string{"work", "-v", "--" + output.FlagNameVerbosity + "=2"}
+    if len(expected) != len(normalized) || expected[0] != normalized[0] || expected[1] != normalized[1] || expected[2] != normalized[2] {
+        t.Fatalf("expected %#v, got %#v", expected, normalized)
+    }
+}

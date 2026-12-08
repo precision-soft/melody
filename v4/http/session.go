@@ -22,15 +22,7 @@ func RegenerateRequestSession(request httpcontract.Request) (sessioncontract.Ses
 
     /* refused here, since a replacement manager may not refuse it */
     if cause, isUnavailable := session.SessionUnavailableCause(currentSession); true == isUnavailable {
-        if false == exception.AnswersUnavailable(cause) {
-            cause = exception.MarkInfrastructureFailure(cause)
-        }
-
-        if false == exception.ChainIs(cause, session.ErrSessionUnavailable) {
-            cause = markSessionUnavailable(cause)
-        }
-
-        return nil, cause
+        return nil, unavailableRequestSessionRefusal(cause)
     }
 
     runtimeInstance := request.RuntimeInstance()
@@ -78,15 +70,7 @@ func AdmitRequestSession(request httpcontract.Request, account string) error {
     }
 
     if cause, isUnavailable := session.SessionUnavailableCause(currentSession); true == isUnavailable {
-        if false == exception.AnswersUnavailable(cause) {
-            cause = exception.MarkInfrastructureFailure(cause)
-        }
-
-        if false == exception.ChainIs(cause, session.ErrSessionUnavailable) {
-            cause = markSessionUnavailable(cause)
-        }
-
-        return cause
+        return unavailableRequestSessionRefusal(cause)
     }
 
     runtimeInstance := request.RuntimeInstance()
@@ -113,6 +97,19 @@ func AdmitRequestSession(request httpcontract.Request, account string) error {
     return nil
 }
 
+/* unavailableRequestSessionRefusal is the 503 of a door handed the unavailable session an outage left on the request */
+func unavailableRequestSessionRefusal(cause error) error {
+    if false == exception.AnswersUnavailable(cause) {
+        cause = exception.MarkInfrastructureFailure(cause)
+    }
+
+    if false == exception.ChainIs(cause, session.ErrSessionUnavailable) {
+        cause = markSessionUnavailable(cause)
+    }
+
+    return cause
+}
+
 /* SetRequestSessionTtl gives the request's session a lifetime of its own, a "remember me" sign-in, through the session manager's SetSessionTtl: persisted with it, carried across a rotation and written as the cookie's Max-Age; absent goes back to the manager's ttl, and a ttl past ManagerConfig.MaxSessionTtl is refused. It touches no storage: the response's save stores it. */
 func SetRequestSessionTtl(request httpcontract.Request, ttl bound.Duration) error {
     if true == exception.IsNil(request) {
@@ -122,6 +119,11 @@ func SetRequestSessionTtl(request httpcontract.Request, ttl bound.Duration) erro
     currentSession, currentSessionErr := RequestSession(request)
     if nil != currentSessionErr {
         return currentSessionErr
+    }
+
+    /* an unavailable session is refused here as at the other doors, whatever the manager a decorator put in place reads it as */
+    if cause, isUnavailable := session.SessionUnavailableCause(currentSession); true == isUnavailable {
+        return unavailableRequestSessionRefusal(cause)
     }
 
     runtimeInstance := request.RuntimeInstance()

@@ -1,6 +1,7 @@
 package pgsql
 
 import (
+    "fmt"
     "sync"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -8,7 +9,7 @@ import (
     "github.com/uptrace/bun"
 )
 
-/* databaseSource answers the locker's database: the prebuilt one, or the factory's, resolved under the runtime of the first acquire and memoized on success, so a refused open is tried again by the next acquire. One resolution runs at a time: an acquire arriving meanwhile shares its answer, a refusal included, or leaves when its own context ends, so a database down at start costs the waiting acquirers one open, not one each in turn. */
+/* memoized on success only; concurrent acquires share one resolution, a refusal included */
 type databaseSource struct {
     mutex           sync.Mutex
     database        *bun.DB
@@ -60,13 +61,24 @@ func (instance *databaseSource) resolve(runtimeInstance containercontract.Runtim
 func (instance *databaseSource) runResolution(runtimeInstance containercontract.Runtime, resolution *databaseResolution) (*bun.DB, error) {
     finished := false
 
-    /* a panicking factory still releases the acquirers waiting on it; the panic travels on */
+    /* a panicking factory still releases the acquirers waiting on it, handing them the panic value as the cause; the panic travels on */
     defer func() {
         if true == finished {
             return
         }
 
-        instance.finishResolution(resolution, false, nil, exception.NewError("pgsql lock database factory panicked", map[string]any{"field": "ModuleConfig.DatabaseFactory"}, nil))
+        recoveredValue := recover()
+
+        /* nil is a factory that left through runtime.Goexit, since a panic(nil) recovers a PanicNilError: the goroutine keeps on leaving, nothing re-raised */
+        if nil == recoveredValue {
+            instance.finishResolution(resolution, false, nil, exception.NewError("pgsql lock database factory left its goroutine without returning", map[string]any{"field": "ModuleConfig.DatabaseFactory"}, nil))
+
+            return
+        }
+
+        instance.finishResolution(resolution, false, nil, exception.NewError("pgsql lock database factory panicked", map[string]any{"field": "ModuleConfig.DatabaseFactory", "panic": fmt.Sprintf("%v", recoveredValue)}, exception.PanicCause(recoveredValue)))
+
+        panic(recoveredValue)
     }()
 
     database, databaseErr := instance.open(runtimeInstance)

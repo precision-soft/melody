@@ -2,6 +2,7 @@ package rueidis
 
 import (
     "context"
+    "errors"
     "strconv"
     "time"
 
@@ -13,29 +14,39 @@ import (
     "github.com/redis/rueidis"
 )
 
-const rateLimiterPrefixSuffix = "rate_limit:"
+/* not rate_limit:, the prefix the earlier majors' string counters live under, so a hash counter never lands on a key a third-major instance sharing the store increments */
+const rateLimiterPrefixSuffix = "rate_limiter:"
 
 const defaultRateLimiterCallTimeout = 250 * time.Millisecond
 
-/* rateLimiterScript is the atomic fixed-window counter: one INCR per call, answering the count and the counter's ttl, with the window expiry armed in the same round trip by the call that creates the counter and by any later call that finds the key without an expiry. A key that reached the store without a ttl, through a PERSIST, an eviction policy or a hand-written value, would otherwise never lapse and, under the fail-closed default, refuse its requests permanently. */
-var rateLimiterScript = rueidis.NewLuaScript(`local count = redis.call("incr", KEYS[1])
+/* the expiry is armed by any call finding the key without one: a key that lost its ttl would otherwise refuse its requests for good under the fail-closed default */
+var rateLimiterScript = rueidis.NewLuaScript(`local count = redis.call("hincrby", KEYS[1], "count", 1)
 local ttl = -1
 if count ~= 1 then
     ttl = redis.call("pttl", KEYS[1])
+end
+local window = redis.call("hget", KEYS[1], "window")
+if count == 1 or not window then
+    local now = redis.call("time")
+    window = now[1] .. "." .. now[2]
+    redis.call("hset", KEYS[1], "window", window)
 end
 if count == 1 or ttl < 0 then
     redis.call("pexpire", KEYS[1], tonumber(ARGV[1]))
     ttl = tonumber(ARGV[1])
 end
-return {count, ttl}`)
+return {count, ttl, window}`)
 
-/* rateLimiterRefundScript takes back at most the units the counter holds, so a refund never goes below zero; DECRBY keeps the counter's ttl and a lapsed counter is absent, so a refund never creates a counter nor reaches another window. */
-var rateLimiterRefundScript = rueidis.NewLuaScript(`local count = tonumber(redis.call("get", KEYS[1]))
+/* rateLimiterRefundScript takes back at most the units the counter holds, only while the counter's window is the one the refund names, so a refund never goes below zero nor reaches a newer window; HINCRBY keeps the counter's ttl and a lapsed counter is absent, so a refund never creates a counter. */
+var rateLimiterRefundScript = rueidis.NewLuaScript(`local count = tonumber(redis.call("hget", KEYS[1], "count"))
 if not count or count <= 0 then
     return 0
 end
+if redis.call("hget", KEYS[1], "window") ~= ARGV[2] then
+    return 0
+end
 local refunded = math.min(count, tonumber(ARGV[1]))
-redis.call("decrby", KEYS[1], refunded)
+redis.call("hincrby", KEYS[1], "count", -refunded)
 return refunded`)
 
 type RateLimiterFailureMode string
@@ -50,7 +61,7 @@ const (
 
 /* RateLimiterConfig declares the limiter beside its name, limit and window; every field has a default. */
 type RateLimiterConfig struct {
-    /* KeyPrefix opens every counter, used verbatim: <namespace>:rate_limit: when empty, the connection's namespace; a counter is keyed <KeyPrefix><name>:<key>, so a prefix ends with its separator, or two limiters can share a counter. */
+    /* KeyPrefix opens every counter, used verbatim: <namespace>:rate_limiter: when empty, the connection's namespace; a counter is keyed <KeyPrefix><name>:<key>, so a prefix ends with its separator, or two limiters can share a counter. */
     KeyPrefix string
 
     /* FailureMode is the answer when the store cannot be reached, FailureModeClosed when left out; any other value is refused, so a misspelt mode is not read as closed. */
@@ -62,7 +73,7 @@ type RateLimiterConfig struct {
 
 var rateLimiterCallTimeoutRule = callTimeoutRule("RateLimiterConfig.CallTimeout", defaultRateLimiterCallTimeout)
 
-/* NewRateLimiter returns a Redis-backed fixed-window limiter shared by every application instance, the distributed drop-in for the in-process limiters. The counter is one atomic Lua round trip, so N instances enforce one limit, and the fixed window admits up to twice the limit across a window edge; store failures follow the failure mode. The name keys the counters, so two limiters over one client never share one and a limiter keeps its counters when its limit or window changes: 1 to 64 bytes of [A-Za-z0-9._-]. A nil client, a malformed name, a limit below 1, a window below 1ms or a configuration value outside its rule panics naming the argument or the field. */
+/* NewRateLimiter returns a Redis-backed fixed-window limiter shared by every instance, admitting up to twice the limit across a window edge; the name, 1 to 64 bytes of [A-Za-z0-9._-], keys the counters; an argument or a field outside its rule panics naming it. */
 func NewRateLimiter(connection *Connection, name string, limit int, window time.Duration, config RateLimiterConfig) *RateLimiter {
     refuseNilConnection(connection)
 
@@ -189,12 +200,10 @@ func (instance *RateLimiter) Allow(runtimeInstance containercontract.Runtime, ke
     /* a lazy dial is waited for within the call timeout, and one that fails is a store failure, answered under the failure mode */
     client, resultErr := instance.connection.clientWithContext(callContext)
 
-    var reply []int64
+    var count, ttl int64
+    var window string
     if nil == resultErr {
-        reply, resultErr = rateLimiterScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{milliseconds}).AsIntSlice()
-        if nil == resultErr && 2 != len(reply) {
-            resultErr = exception.NewError("redis rate limiter script answered an unexpected reply", map[string]any{"length": len(reply)}, nil)
-        }
+        count, ttl, window, resultErr = readRateLimiterReply(rateLimiterScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{milliseconds}))
     }
 
     if nil != resultErr {
@@ -211,12 +220,31 @@ func (instance *RateLimiter) Allow(runtimeInstance containercontract.Runtime, ke
         return httpcontract.RateLimitDecision{Allowed: FailureModeOpen == instance.failureMode, Limit: instance.limit}, failureErr
     }
 
-    count := reply[0]
     if int64(instance.limit) >= count {
-        return httpcontract.RateLimitDecision{Allowed: true, Remaining: instance.limit - int(count), Limit: instance.limit}, nil
+        return httpcontract.RateLimitDecision{Allowed: true, Remaining: instance.limit - int(count), Limit: instance.limit, Window: httpcontract.RateLimitWindow(window)}, nil
     }
 
-    return httpcontract.RateLimitDecision{RetryAfter: time.Duration(max(reply[1], 0)) * time.Millisecond, Limit: instance.limit}, nil
+    return httpcontract.RateLimitDecision{RetryAfter: time.Duration(max(ttl, 0)) * time.Millisecond, Limit: instance.limit}, nil
+}
+
+func readRateLimiterReply(result rueidis.RedisResult) (int64, int64, string, error) {
+    reply, replyErr := result.ToArray()
+    if nil != replyErr {
+        return 0, 0, "", replyErr
+    }
+
+    if 3 != len(reply) {
+        return 0, 0, "", exception.NewError("redis rate limiter script answered an unexpected reply", map[string]any{"length": len(reply)}, nil)
+    }
+
+    count, countErr := reply[0].AsInt64()
+    ttl, ttlErr := reply[1].AsInt64()
+    window, windowErr := reply[2].ToString()
+    if joinedErr := errors.Join(countErr, ttlErr, windowErr); nil != joinedErr {
+        return 0, 0, "", exception.NewError("redis rate limiter script answered an unexpected reply", nil, joinedErr)
+    }
+
+    return count, ttl, window, nil
 }
 
 /* Reset drops the key's counter under the runtime's context, capped by CallTimeout, and answers a failure to do so: a failed reset leaves an account locked after a successful login. */
@@ -249,8 +277,8 @@ func (instance *RateLimiter) Reset(runtimeInstance containercontract.Runtime, ke
     return nil
 }
 
-/* Refund takes back up to units calls counted against the key in its current window under the runtime's context, capped by CallTimeout, in one atomic round trip, never below zero; a lapsed or absent counter is left absent. A units below 1 is refused. */
-func (instance *RateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+/* Refund takes back up to units calls counted against the key in the window options.Window names under the runtime's context, capped by CallTimeout, in one atomic round trip, never below zero; a lapsed or absent counter is left absent and a counter of another window is left as it is. A units below 1 and an empty window are refused. */
+func (instance *RateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     if refusalErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RateLimiter.Refund"); nil != refusalErr {
         return refusalErr
     }
@@ -263,13 +291,21 @@ func (instance *RateLimiter) Refund(runtimeInstance containercontract.Runtime, k
         )
     }
 
+    if "" == options.Window {
+        return exception.NewError(
+            httpcontract.ErrRefundWindowMissing.Error(),
+            exceptioncontract.Context{"field": "RefundOptions.Window", "limiter": instance.name},
+            httpcontract.ErrRefundWindowMissing,
+        )
+    }
+
     parentContext := runtimeInstance.Context()
     callContext, cancel := context.WithTimeout(parentContext, instance.callTimeout)
     defer cancel()
 
     client, resultErr := instance.connection.clientWithContext(callContext)
     if nil == resultErr {
-        resultErr = rateLimiterRefundScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{strconv.Itoa(units)}).Error()
+        resultErr = rateLimiterRefundScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{strconv.Itoa(units), string(options.Window)}).Error()
     }
 
     if nil != resultErr {

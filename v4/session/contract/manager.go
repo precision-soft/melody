@@ -8,7 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
 )
 
-/* Manager is the door to the sessions of one storage: every operation but StorageTimeout and CloseWithContext takes the runtime it runs under first, a nil runtime, a typed nil and one carrying no context refused first, and a done context answers an error carrying it, marked with exception.MarkInfrastructureFailure. */
+/* Manager is the door to the sessions of one storage: every operation but SlidingExpiry, SetSessionTtl, StorageTimeout and CloseWithContext takes the runtime it runs under first, a nil runtime, a typed nil and one carrying no context refused first, and a done context answers an error carrying it, marked with exception.MarkInfrastructureFailure. */
 type Manager interface {
     /* Session answers the stored session, nil when the id names none; a storage error keeps the mark the storage gave it, a store that could not answer marked with exception.MarkInfrastructureFailure and a refusal unmarked. */
     Session(runtimeInstance containercontract.Runtime, sessionId string) (Session, error)

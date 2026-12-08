@@ -453,6 +453,25 @@ func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercont
     return account, outcome, nil
 }
 
+/* read from the audit trail, which records a deletion in the deletion's own transaction */
+func (instance *bunUserRepository) DeletedAccountRecorded(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.DeletedAccountRecorded"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    trimmedId := strings.TrimSpace(id)
+    if "" == trimmedId {
+        return false, nil
+    }
+
+    return melodybunorm.Executor(runtimeInstance, instance.database).NewSelect().
+        Table(persistence.AuditTable).
+        Where("entity = ?", persistence.AuditEntityUser).
+        Where("entity_id = ?", trimmedId).
+        Where("operation = ?", melodyaudit.OperationDelete).
+        Exists(runtimeInstance.Context())
+}
+
 func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard UserGuard) (*entity.User, error) {
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.DeleteById"); nil != refuseErr {
         return nil, refuseErr

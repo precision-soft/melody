@@ -92,6 +92,12 @@ func allowedBy(limiter httpcontract.RateLimiter, key string) bool {
     return decision.Allowed
 }
 
+func windowOf(limiter httpcontract.RateLimiter, key string) httpcontract.RefundOptions {
+    decision, _ := limiter.Allow(rateLimitTestRuntime(), key, httpcontract.AllowOptions{})
+
+    return httpcontract.RefundOptions{Window: decision.Window}
+}
+
 func resetBy(limiter httpcontract.RateLimiter, key string) {
     _ = limiter.Reset(rateLimitTestRuntime(), key)
 }

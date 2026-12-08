@@ -779,6 +779,10 @@ func TestRefuseDuplicateModules_LeavesOtherCollisionsToTheAggregatedReport(t *te
     instance.RegisterService("service.test.value", stringProvider("second"), container.RegisterOptions{})
 
     instance.refuseDuplicateModules()
+
+    if 1 != len(instance.bootCollisions) || "service.test.value" != instance.bootCollisions[0].name {
+        t.Fatalf("expected the service collision still queued for the aggregated report, got %+v", instance.bootCollisions)
+    }
 }
 
 const duplicateModuleBootChildVariable = "MELODY_TEST_DUPLICATE_MODULE_BOOT_CHILD"

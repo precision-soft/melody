@@ -46,7 +46,7 @@ func refuseAPublicDirectoryThatIsNotADirectory(publicDirectory string) {
     }
 }
 
-/* NewFileServer builds a file server from its configuration, see Config. A configuration it cannot serve panics at construction, naming what is wrong: a cache max age below 0, unlimited or set beside CacheDisabled, the embedded mode without a filesystem, a public directory the embedded filesystem does not hold as a directory, or, in the filesystem mode, a public directory that exists and is not a readable directory. */
+/* NewFileServer panics at construction, naming what is wrong, on a configuration it cannot serve. */
 func NewFileServer(config Config) *FileServer {
     resolvedConfig := resolveFileServerConfig(config)
 
@@ -196,6 +196,8 @@ type resolvedFile struct {
     coding       string
     headers      nethttp.Header
     notModified  bool
+    /* an If-Match or If-Unmodified-Since the representation does not meet: 412, the method not performed */
+    preconditionFailed bool
 }
 
 func (instance *FileServer) Serve(
@@ -534,6 +536,27 @@ func (instance *FileServer) resolveAndOpen(
             headers.Set("Cache-Control", cacheControl)
         }
 
+        if false == preconditionsHold(request.Header("If-Match"), request.Header("If-Unmodified-Since"), etag, fileInfo.ModTime()) {
+            logger.Debug(
+                "static serve 412 by precondition",
+                loggingcontract.Context{
+                    "relativePath": relativePath,
+                    "etag":         etag,
+                },
+            )
+
+            _ = file.Close()
+
+            return &resolvedFile{
+                relativePath:       relativePath,
+                file:               nil,
+                fileInfo:           fileInfo,
+                coding:             selected.coding,
+                headers:            headers,
+                preconditionFailed: true,
+            }, true
+        }
+
         ifNoneMatch := request.Header("If-None-Match")
         if true == EtagMatchesIfNoneMatch(ifNoneMatch, etag) {
             logger.Debug(
@@ -609,7 +632,7 @@ func (instance *FileServer) representationEntityTag(selected representation) str
 
 const contentTypeOctetStream = "application/octet-stream"
 
-/* logOpenFailure records an ordinary miss at debug, since the static server is consulted for every unrouted request, and a refusal at warning, worded by its cause: a containment guard of dirFileSystem.Open, the operating system, or a path that is not a regular file. */
+/* a miss is logged at debug, since the static server is consulted for every unrouted request */
 func logOpenFailure(logger loggingcontract.Logger, relativePath string, openErr error) {
     logContext := exception.LogContext(
         openErr,
@@ -655,12 +678,20 @@ func resolveServeLogger(logger loggingcontract.Logger) loggingcontract.Logger {
     return resolved
 }
 
-/* answer turns a resolved file into the status, headers and body both serves send: the 304 as resolved; a HEAD with the whole length and no body, its Range ignored; a GET's Range read after the validators, as RFC 9110 orders the preconditions, into a 206, a multipart/byteranges 206 or a 416. The whole 200 hands on the open file itself, so a writer that sends a file by sendfile still does. */
+/* the whole 200 hands on the open file itself, so a writer sending a file by sendfile still does */
 func (instance *FileServer) answer(
     request httpcontract.Request,
     resolved *resolvedFile,
     logger loggingcontract.Logger,
 ) (int, nethttp.Header, io.ReadCloser, bool) {
+    if true == resolved.preconditionFailed {
+        /* no freshness either, so no cache stores the refusal */
+        resolved.headers.Del("Content-Type")
+        resolved.headers.Del("Cache-Control")
+
+        return nethttp.StatusPreconditionFailed, resolved.headers, nil, true
+    }
+
     if true == resolved.notModified {
         return nethttp.StatusNotModified, resolved.headers, nil, true
     }
@@ -691,7 +722,13 @@ func (instance *FileServer) answer(
     if true == rangeable {
         ranges, outcome, reason := parseRangeHeader(httpRequest.Header.Values("Range"), size, instance.config.maxRanges)
 
-        if rangeAbsent != outcome && false == ifRangeAdmits(httpRequest.Header.Get("If-Range"), headers.Get("ETag"), headers.Get("Last-Modified")) {
+        /* a coded representation shares its modification time with the identity one, so a date names neither apart: only its tag admits a range */
+        ifRangeLastModified := headers.Get("Last-Modified")
+        if "" != resolved.coding {
+            ifRangeLastModified = ""
+        }
+
+        if rangeAbsent != outcome && false == ifRangeAdmits(httpRequest.Header.Get("If-Range"), headers.Get("ETag"), ifRangeLastModified) {
             logger.Debug(
                 "static serve range dropped by if-range",
                 loggingcontract.Context{

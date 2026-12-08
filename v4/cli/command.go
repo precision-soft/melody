@@ -2,6 +2,7 @@ package cli
 
 import (
     "context"
+    "errors"
     "fmt"
     "io"
     "os"
@@ -28,7 +29,7 @@ func NewCommandContext(applicationName string, applicationDescription string) *c
     return commandContext
 }
 
-/* Register appends a command to a root command. The root's streams travel with the registration, since the engine defaults each command's own separately; a stream set on the root afterwards does not reach the command, which is why a Root takes its streams at NewRoot. A typed nil stream on the root is copied as the nil the engine defaults, so the command writes to the process's own stream rather than panicking. The command's flags are refused when one is nil, repeats a spelling, carries an empty alias or, under ValidateDefaults, declares a default its own validator refuses, and the engine is handed fresh instances of them, so a command may answer the same instances on every Flags() call. */
+/* Register appends a command to a root command with the root's streams, so a stream set on the root afterwards does not reach the command; a nil, repeated or empty-alias flag, or a default its validator refuses under ValidateDefaults, is refused. */
 func Register(commandContext *clicontract.CommandContext, command clicontract.Command, runtimeInstance containercontract.Runtime) {
     if nil == commandContext {
         exception.Panic(
@@ -273,7 +274,7 @@ func (instance commandBanner) printStatusLine(background string, text string) {
     instance.printLine(background, text, "", false, "")
 }
 
-/* printLine escapes the text on either side of the verdict as data and colours the verdict after that: the text embeds the command's error, which may echo client-derived values, so an embedded carriage return or escape sequence cannot repaint the line, and the banner's own colour is not escaped with the data. */
+/* the text embeds the command's error, which may echo client-derived values, so it is escaped apart from the verdict's colour */
 func (instance commandBanner) printLine(background string, textBeforeVerdict string, verdict string, failed bool, textAfterVerdict string) {
     escapedBefore := internal.EscapeControlCharacters(textBeforeVerdict)
     escapedAfter := internal.EscapeControlCharacters(textAfterVerdict)
@@ -302,7 +303,7 @@ func (instance commandBanner) printLine(background string, textBeforeVerdict str
     )
 }
 
-/* refuseRepeatedFlagSpellings refuses a nil flag, a name or alias the command already declares, and an empty alias: the parser resolves a spelling to the first flag declaring it, silently. The engine mounts its own help flag on every command, so a flag declaring one of its spellings is refused too; a nil HelpFlag is the engine's way to mount none. MergeFlags refuses a repeated name between the standard flags and a command's own. */
+/* the parser resolves a spelling to the first flag declaring it, silently, the engine's own help flag included */
 func refuseRepeatedFlagSpellings(flags []clicontract.Flag) {
     declaredBy := map[string]string{}
     if nil != urfavecli.HelpFlag {
@@ -350,7 +351,7 @@ func refuseRepeatedFlagSpellings(flags []clicontract.Flag) {
 func inertExitHandler(handlerContext context.Context, handlerCommand *clicontract.CommandContext, handlerErr error) {
 }
 
-/* resolvedWriter answers a caller's stream as the engine reads it, for the places one is copied onto a command: a typed nil writer, which the engine would default no more than it could write to, is handed over as the untyped nil the engine replaces with the process's own stream. */
+/* the engine replaces only an untyped nil with the process's own stream */
 func resolvedWriter(writer io.Writer) io.Writer {
     if true == exception.IsNil(writer) {
         return nil
@@ -394,12 +395,14 @@ func aggregateCliErrors(runErr error, closeErrorByName map[string]error) error {
     sort.Strings(keys)
 
     failures := make([]map[string]string, 0, len(keys))
+    failureErrors := make([]error, 0, len(keys))
     for _, key := range keys {
         err := closeErrorByName[key]
         if nil == err {
             continue
         }
 
+        failureErrors = append(failureErrors, err)
         failures = append(
             failures,
             map[string]string{
@@ -414,13 +417,25 @@ func aggregateCliErrors(runErr error, closeErrorByName map[string]error) error {
     }
 
     if nil == runErr {
-        return exception.NewError(
+        /* the close failure is the cause, so the [error] line names it, a ChainIs reaches it and its exit code survives */
+        shutdownCause := failureErrors[0]
+        if 1 < len(failureErrors) {
+            shutdownCause = errors.Join(failureErrors...)
+        }
+
+        shutdownErr := exception.NewError(
             "failed to shutdown cli",
             map[string]any{
                 "failures": failures,
             },
-            nil,
+            shutdownCause,
         )
+
+        if exitError, isExit := internal.ExitErrorInChain(shutdownCause); true == isExit {
+            return exception.NewExitError(exitError.ExitCode(), shutdownErr)
+        }
+
+        return shutdownErr
     }
 
     aggregatedErr := exception.NewError(

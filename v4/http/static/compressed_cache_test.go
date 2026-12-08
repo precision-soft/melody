@@ -4,12 +4,15 @@ import (
     "bytes"
     "compress/gzip"
     "context"
+    "errors"
     "io"
     "net/http"
     "os"
     "path/filepath"
+    "runtime"
     "strings"
     "sync"
+    "sync/atomic"
     "testing"
     "testing/fstest"
     "time"
@@ -34,6 +37,18 @@ func newCompressedCacheTestServer(t *testing.T, files map[string][]byte, configu
     })
 
     return server, publicDirectory, cacheDirectory
+}
+
+func countCompressedCacheWrites(cache *compressedCache) *atomic.Int64 {
+    writes := &atomic.Int64{}
+    createTemporary := cache.createTemporary
+    cache.createTemporary = func(directory string, pattern string) (*os.File, error) {
+        writes.Add(1)
+
+        return createTemporary(directory, pattern)
+    }
+
+    return writes
 }
 
 func compressedCacheEntries(t *testing.T, cacheDirectory string) []string {
@@ -79,6 +94,7 @@ func TestCompressedCache_IsOffByDefault(t *testing.T) {
 
 func TestCompressedCache_AFirstRequestWritesTheEntryAndASecondServesItWithoutCompressing(t *testing.T) {
     server, _, cacheDirectory := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+    writes := countCompressedCacheWrites(server.compressedCache)
 
     statusCode, headers, body := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
     if http.StatusOK != statusCode || "gzip" != headers.Get("Content-Encoding") || "Accept-Encoding" != headers.Get("Vary") || "bytes" != headers.Get("Accept-Ranges") {
@@ -100,8 +116,8 @@ func TestCompressedCache_AFirstRequestWritesTheEntryAndASecondServesItWithoutCom
     }
 
     _, secondHeaders, secondBody := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
-    if 1 != server.compressedCache.compressions.Load() || false == bytes.Equal(body, secondBody) || headers.Get("ETag") != secondHeaders.Get("ETag") {
-        t.Fatalf("expected the second request served from the entry, %d compressions", server.compressedCache.compressions.Load())
+    if 1 != writes.Load() || false == bytes.Equal(body, secondBody) || headers.Get("ETag") != secondHeaders.Get("ETag") {
+        t.Fatalf("expected the second request served from the entry, %d compressions", writes.Load())
     }
 
     if statusCode, _, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip", "If-None-Match", headers.Get("ETag")); http.StatusNotModified != statusCode {
@@ -115,9 +131,10 @@ func TestCompressedCache_TheTagIsADigestOfTheCompressedBytesAfterARestart(t *tes
     _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
 
     restarted := NewFileServer(Config{Mode: ModeFilesystem, PublicDirectory: publicDirectory, CompressedCache: CompressedCacheConfig{Enabled: true, Directory: cacheDirectory}})
+    restartedWrites := countCompressedCacheWrites(restarted.compressedCache)
     _, restartedHeaders, _ := serveReaderTest(t, restarted, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
 
-    if headers.Get("ETag") != restartedHeaders.Get("ETag") || 0 != restarted.compressedCache.compressions.Load() {
+    if headers.Get("ETag") != restartedHeaders.Get("ETag") || 0 != restartedWrites.Load() {
         t.Fatalf("expected the swept entry served under the same tag without compressing, got %s and %s", headers.Get("ETag"), restartedHeaders.Get("ETag"))
     }
 }
@@ -229,6 +246,7 @@ func TestCompressedCache_EvictsTheLeastRecentlyServedPastTheTotal(t *testing.T) 
     server, _, cacheDirectory := newCompressedCacheTestServer(t, files, func(config *CompressedCacheConfig) {
         config.MaxTotalBytes = bound.Of(int(entryInfo.Size())*2 + 4)
     })
+    writes := countCompressedCacheWrites(server.compressedCache)
 
     serveReaderTest(t, server, http.MethodGet, "/a.js", "Accept-Encoding", "gzip")
     serveReaderTest(t, server, http.MethodGet, "/b.js", "Accept-Encoding", "gzip")
@@ -239,14 +257,14 @@ func TestCompressedCache_EvictsTheLeastRecentlyServedPastTheTotal(t *testing.T) 
         t.Fatalf("expected two entries past the total, got %v", compressedCacheEntries(t, cacheDirectory))
     }
 
-    compressions := server.compressedCache.compressions.Load()
+    compressions := writes.Load()
     serveReaderTest(t, server, http.MethodGet, "/a.js", "Accept-Encoding", "gzip")
-    if compressions != server.compressedCache.compressions.Load() {
+    if compressions != writes.Load() {
         t.Fatalf("expected the recently served entry kept")
     }
 
     serveReaderTest(t, server, http.MethodGet, "/b.js", "Accept-Encoding", "gzip")
-    if compressions+1 != server.compressedCache.compressions.Load() {
+    if compressions+1 != writes.Load() {
         t.Fatalf("expected the least recently served entry evicted")
     }
 }
@@ -275,6 +293,7 @@ func TestCompressedCache_TheBootSweepRemovesLeftoversAndEvictsPastTheTotal(t *te
 
 func TestCompressedCache_SimultaneousRequestsCompressOnce(t *testing.T) {
     server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": bytes.Repeat(compressedCacheTestContent, 200)}, nil)
+    writes := countCompressedCacheWrites(server.compressedCache)
 
     var waitGroup sync.WaitGroup
     start := make(chan struct{})
@@ -301,8 +320,8 @@ func TestCompressedCache_SimultaneousRequestsCompressOnce(t *testing.T) {
         }
     }
 
-    if 1 != server.compressedCache.compressions.Load() {
-        t.Fatalf("expected one compression, got %d", server.compressedCache.compressions.Load())
+    if 1 != writes.Load() {
+        t.Fatalf("expected one compression, got %d", writes.Load())
     }
 }
 
@@ -310,11 +329,12 @@ func TestCompressedCache_ARequestFindingEverySlotTakenIsServedIdentity(t *testin
     server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, func(config *CompressedCacheConfig) {
         config.MaxConcurrentCompressions = bound.Of(1)
     })
+    writes := countCompressedCacheWrites(server.compressedCache)
 
     server.compressedCache.slots <- struct{}{}
 
     _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
-    if "" != headers.Get("Content-Encoding") || 0 != server.compressedCache.compressions.Load() {
+    if "" != headers.Get("Content-Encoding") || 0 != writes.Load() {
         t.Fatalf("expected identity while every slot is taken, got %v", headers)
     }
 
@@ -398,6 +418,7 @@ func TestCompressedCache_TheRefusalsNameTheirField(t *testing.T) {
         {func(cache *CompressedCacheConfig) { cache.MaxConcurrentCompressions = bound.UnlimitedCount() }, "the limit does not admit unlimited", "CompressedCacheConfig.MaxConcurrentCompressions"},
         {func(cache *CompressedCacheConfig) { cache.MinSize = bound.Of(0) }, "the limit is below its minimum", "CompressedCacheConfig.MinSize"},
         {func(cache *CompressedCacheConfig) { cache.Level = 10 }, "the compression level is outside gzip's range", "CompressedCacheConfig.Level"},
+        {func(cache *CompressedCacheConfig) { cache.WriteFailureBackoff = bound.Of(time.Millisecond) }, "the limit is below its minimum", "CompressedCacheConfig.WriteFailureBackoff"},
     }
 
     for _, testCase := range cases {
@@ -409,7 +430,7 @@ func TestCompressedCache_TheDefaults(t *testing.T) {
     server, _, _ := newCompressedCacheTestServer(t, nil, nil)
     cache := server.compressedCache
 
-    if 16*1024*1024 != cache.maxFileBytes || 256*1024*1024 != cache.maxTotalBytes || 4 != cap(cache.slots) || 1024 != cache.rules.MinimumSize || gzip.DefaultCompression != cache.level || 6 != len(cache.rules.ExcludedContentTypes) || false == cache.rules.CredentialsAdmitted {
+    if time.Minute != cache.writeFailureBackoff.Value || true == cache.writeFailureBackoff.Unlimited || 16*1024*1024 != cache.maxFileBytes || 256*1024*1024 != cache.maxTotalBytes || 4 != cap(cache.slots) || 1024 != cache.rules.MinimumSize || gzip.DefaultCompression != cache.level || 6 != len(cache.rules.ExcludedContentTypes) || false == cache.rules.CredentialsAdmitted {
         t.Fatalf("unexpected defaults: %+v", cache)
     }
 
@@ -421,6 +442,7 @@ func TestCompressedCache_TheDefaults(t *testing.T) {
 
 func TestCompressedCache_AnEntryRemovedFromDiskIsWrittenAgain(t *testing.T) {
     server, _, cacheDirectory := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+    writes := countCompressedCacheWrites(server.compressedCache)
 
     serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
     for _, name := range compressedCacheEntries(t, cacheDirectory) {
@@ -430,8 +452,8 @@ func TestCompressedCache_AnEntryRemovedFromDiskIsWrittenAgain(t *testing.T) {
     _, headers, body := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
     decoded, _ := gunzipTestBytes(t, body)
 
-    if "gzip" != headers.Get("Content-Encoding") || false == bytes.Equal(compressedCacheTestContent, decoded) || 2 != server.compressedCache.compressions.Load() || 1 != len(compressedCacheEntries(t, cacheDirectory)) {
-        t.Fatalf("expected the removed entry written again, got %v after %d compressions", headers, server.compressedCache.compressions.Load())
+    if "gzip" != headers.Get("Content-Encoding") || false == bytes.Equal(compressedCacheTestContent, decoded) || 2 != writes.Load() || 1 != len(compressedCacheEntries(t, cacheDirectory)) {
+        t.Fatalf("expected the removed entry written again, got %v after %d compressions", headers, writes.Load())
     }
 }
 
@@ -556,8 +578,8 @@ func TestCompressedCache_AnEntryAnotherProcessWroteIsAdoptedWithinTheTotal(t *te
     serveReaderTest(t, server, http.MethodGet, "/first.js", "Accept-Encoding", "gzip")
 
     secondInfo, _ := os.Stat(filepath.Join(publicDirectory, "second.js"))
-    secondName, _ := cache.entryName("second.js", secondInfo, func() ([]byte, error) {
-        return large, nil
+    secondName, _ := cache.entryName("second.js", secondInfo, func() (io.ReadCloser, error) {
+        return io.NopCloser(bytes.NewReader(large)), nil
     })
     compressed := bytes.Buffer{}
     writer := gzip.NewWriter(&compressed)
@@ -576,5 +598,192 @@ func TestCompressedCache_AnEntryAnotherProcessWroteIsAdoptedWithinTheTotal(t *te
 
     if totalBytes > 120 || 1 != len(compressedCacheEntries(t, cacheDirectory)) {
         t.Fatalf("expected the adoption to evict past the total, %d bytes counted over %v", totalBytes, compressedCacheEntries(t, cacheDirectory))
+    }
+}
+
+func TestCompressedCache_ASweepBetweenTheTemporarysCreationAndItsLockLeavesNoEmptyEntry(t *testing.T) {
+    if false == internal.ExclusiveFileLockSupported {
+        t.Skip("no advisory lock on this platform")
+    }
+
+    server, _, cacheDirectory := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+    server.compressedCache.createTemporary = func(directory string, pattern string) (*os.File, error) {
+        temporary, createErr := os.CreateTemp(directory, pattern)
+        if nil == createErr {
+            /* another process's boot sweep */
+            removeAbandonedCompressedCacheTemporary(temporary.Name())
+        }
+
+        return temporary, createErr
+    }
+
+    _, headers, body := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
+    if "gzip" == headers.Get("Content-Encoding") {
+        decoded, _ := gunzipTestBytes(t, body)
+        if false == bytes.Equal(compressedCacheTestContent, decoded) {
+            t.Fatalf("expected the source's bytes, got %d bytes", len(decoded))
+        }
+    } else if false == bytes.Equal(compressedCacheTestContent, body) {
+        t.Fatalf("expected identity, got %d bytes", len(body))
+    }
+
+    for _, name := range compressedCacheEntries(t, cacheDirectory) {
+        entryInfo, _ := os.Stat(filepath.Join(cacheDirectory, name))
+        if nil != entryInfo && 0 == entryInfo.Size() {
+            t.Fatalf("expected no empty entry, got %s", name)
+        }
+    }
+}
+
+func TestCompressedCache_TheSourceIsDigestedWithoutHoldingItWhole(t *testing.T) {
+    content := bytes.Repeat([]byte("melody compressed cache source "), 8<<20/31)
+    server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": content}, nil)
+
+    var before runtime.MemStats
+    runtime.ReadMemStats(&before)
+    _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
+    var after runtime.MemStats
+    runtime.ReadMemStats(&after)
+
+    if "gzip" != headers.Get("Content-Encoding") || after.TotalAlloc-before.TotalAlloc > 4<<20 {
+        t.Fatalf("expected a gzip entry written in under 4 MiB of allocation, got %v after %d bytes", headers, after.TotalAlloc-before.TotalAlloc)
+    }
+}
+
+func TestCompressedCache_ASourceRewrittenAfterItsDigestIsNotStoredUnderIt(t *testing.T) {
+    server, publicDirectory, cacheDirectory := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+    cache := server.compressedCache
+
+    sourceInfo, _ := os.Stat(filepath.Join(publicDirectory, "app.js"))
+    name, named := cache.entryName("app.js", sourceInfo, func() (io.ReadCloser, error) {
+        return io.NopCloser(bytes.NewReader(compressedCacheTestContent)), nil
+    })
+    if false == named {
+        t.Fatalf("expected a name")
+    }
+
+    rewritten := bytes.ToUpper(compressedCacheTestContent)
+    _, _, _, found := cache.open(context.Background(), name, func() (io.ReadCloser, error) {
+        return io.NopCloser(bytes.NewReader(rewritten)), nil
+    }, logging.NewNopLogger())
+
+    if true == found || 0 != len(compressedCacheEntries(t, cacheDirectory)) {
+        t.Fatalf("expected no entry under the digest of the bytes read first, got %v", compressedCacheEntries(t, cacheDirectory))
+    }
+}
+
+func TestCompressedCache_AFailedWriteIsNotTriedAgainBeforeTheBackoff(t *testing.T) {
+    server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent, "other.js": compressedCacheTestContent}, nil)
+    cache := server.compressedCache
+
+    clock := time.Unix(1_800_000_000, 0)
+    cache.now = func() time.Time {
+        return clock
+    }
+
+    attempts := 0
+    failing := true
+    cache.createTemporary = func(directory string, pattern string) (*os.File, error) {
+        attempts = attempts + 1
+        if true == failing {
+            return nil, os.ErrPermission
+        }
+
+        return os.CreateTemp(directory, pattern)
+    }
+
+    for _, target := range []string{"/app.js", "/app.js", "/other.js"} {
+        if _, headers, _ := serveReaderTest(t, server, http.MethodGet, target, "Accept-Encoding", "gzip"); "" != headers.Get("Content-Encoding") {
+            t.Fatalf("expected identity while the directory refuses, got %v", headers)
+        }
+    }
+
+    if 1 != attempts {
+        t.Fatalf("expected one write tried within the backoff, got %d", attempts)
+    }
+
+    failing = false
+    clock = clock.Add(time.Minute)
+
+    if _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip"); "gzip" != headers.Get("Content-Encoding") || 2 != attempts {
+        t.Fatalf("expected a write tried again once the backoff ran, got %v after %d attempts", headers, attempts)
+    }
+}
+
+func TestCompressedCache_ARefusalOfOneFileArmsNoBackoff(t *testing.T) {
+    server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent, "other.js": compressedCacheTestContent}, nil)
+    cache := server.compressedCache
+    writes := countCompressedCacheWrites(cache)
+
+    cache.maxTotalBytes = 1
+    if _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip"); "" != headers.Get("Content-Encoding") || 1 != writes.Load() {
+        t.Fatalf("expected an entry larger than the cache served identity after one write, got %v after %d writes", headers, writes.Load())
+    }
+
+    cache.maxTotalBytes = -1
+    if _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/other.js", "Accept-Encoding", "gzip"); "gzip" != headers.Get("Content-Encoding") || 2 != writes.Load() {
+        t.Fatalf("expected another file written at once, got %v after %d writes", headers, writes.Load())
+    }
+}
+
+func TestRemoveAbandonedCompressedCacheTemporary_ALockRefusedForAnyReasonLeavesTheFile(t *testing.T) {
+    temporaryPath := filepath.Join(t.TempDir(), compressedCacheTemporaryPrefix+"live")
+    if writeErr := os.WriteFile(temporaryPath, []byte("partial"), 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    lock := lockCompressedCacheTemporary
+    t.Cleanup(func() {
+        lockCompressedCacheTemporary = lock
+    })
+    lockCompressedCacheTemporary = func(file *os.File) error {
+        return errors.New("bad file descriptor")
+    }
+
+    removeAbandonedCompressedCacheTemporary(temporaryPath)
+    if _, statErr := os.Stat(temporaryPath); nil != statErr {
+        t.Fatalf("expected a temporary whose lock was refused left in place, got %v", statErr)
+    }
+
+    lockCompressedCacheTemporary = lock
+    removeAbandonedCompressedCacheTemporary(temporaryPath)
+    if _, statErr := os.Stat(temporaryPath); false == errors.Is(statErr, os.ErrNotExist) {
+        t.Fatalf("expected an abandoned temporary removed once locked, got %v", statErr)
+    }
+}
+
+func TestCompressedCache_ADateIfRangeNeverAdmitsARangeOverTheGzipEntry(t *testing.T) {
+    server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+    server.config.weakEtag = true
+
+    _, identityHeaders, _ := serveReaderTest(t, server, http.MethodGet, "/app.js")
+
+    statusCode, headers, body := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip", "Range", "bytes=10-19", "If-Range", identityHeaders.Get("Last-Modified"))
+    if http.StatusOK != statusCode || "gzip" != headers.Get("Content-Encoding") {
+        t.Fatalf("expected the whole gzip entry, got %d %v", statusCode, headers)
+    }
+
+    if decoded, _ := gunzipTestBytes(t, body); false == bytes.Equal(compressedCacheTestContent, decoded) {
+        t.Fatalf("expected the whole source")
+    }
+
+    if statusCode, _, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Range", "bytes=10-19", "If-Range", identityHeaders.Get("Last-Modified")); http.StatusPartialContent != statusCode {
+        t.Fatalf("expected the identity range admitted by its date, got %d", statusCode)
+    }
+}
+
+func TestCompressedCache_AProbeAnotherSweepRemovedStillFindsTheDirectoryWritable(t *testing.T) {
+    probeErr := probeCompressedCacheDirectoryCreating(t.TempDir(), func(directory string, pattern string) (*os.File, error) {
+        probe, createErr := os.CreateTemp(directory, pattern)
+        if nil == createErr {
+            /* another process's boot sweep */
+            _ = os.Remove(probe.Name())
+        }
+
+        return probe, createErr
+    })
+
+    if nil != probeErr {
+        t.Fatalf("expected the directory found writable, got %v", probeErr)
     }
 }

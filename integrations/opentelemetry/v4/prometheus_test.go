@@ -64,8 +64,29 @@ func TestPrometheusMetrics_ADoneCloseContextIsAnsweredItsErrorAndLeavesTheProvid
         t.Fatalf("expected the done context's refusal, got %v", closeErr)
     }
 
+    /* an open provider still records and exports what an instrument counts */
+    counter, counterErr := prometheusMetrics.Meter().Int64Counter("left_open_probe")
+    if nil != counterErr {
+        t.Fatalf("counter: %v", counterErr)
+    }
+    counter.Add(context.Background(), 1)
+
+    families, gatherErr := prometheusMetrics.registry.Gather()
+    exported := false
+    for _, family := range families {
+        exported = exported || strings.HasPrefix(family.GetName(), "left_open_probe")
+    }
+
+    if nil != gatherErr || false == exported {
+        t.Fatalf("expected the refused close to leave the provider recording, got %v exported=%v", gatherErr, exported)
+    }
+
     if closeErr := prometheusMetrics.CloseWithContext(context.Background()); nil != closeErr {
         t.Fatalf("expected the provider still closable, got %v", closeErr)
+    }
+
+    if shutdownErr := prometheusMetrics.provider.Shutdown(context.Background()); nil == shutdownErr {
+        t.Fatal("expected the second close to have shut the provider down")
     }
 }
 

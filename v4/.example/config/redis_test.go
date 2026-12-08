@@ -94,7 +94,7 @@ func TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys(t *testing.T) {
             t.Fatalf("%s: expected a fresh counter of its own, got %+v %v", namespace, decision, allowErr)
         }
 
-        counterKey := namespace + ":rate_limit:" + catalogWriteLimiterName + ":" + key
+        counterKey := namespace + ":rate_limiter:" + catalogWriteLimiterName + ":" + key
         if exists, existsErr := client.Do(context.Background(), client.B().Exists().Key(counterKey).Build()).AsInt64(); nil != existsErr || 1 != exists {
             t.Fatalf("%s: expected the counter under %q, got %d %v", namespace, counterKey, exists, existsErr)
         }

@@ -349,7 +349,7 @@ func TestConsume_BoundedDeadLetterStopsRequeueAfterMax(t *testing.T) {
 
     source := &recordingNackTransport{}
 
-    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 0}}))
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 0}}))
     if 1 != source.nackCount || false == source.nackRequeue {
         t.Fatalf("expected the first failed dead-letter routing to requeue, got nackCount=%d requeue=%v", source.nackCount, source.nackRequeue)
     }
@@ -358,7 +358,7 @@ func TestConsume_BoundedDeadLetterStopsRequeueAfterMax(t *testing.T) {
     }
 
     source.nackCount = 0
-    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 1}}))
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 1}}))
     if 1 != source.nackCount || true == source.nackRequeue {
         t.Fatalf("expected a nack without requeue once the dead-letter bound is reached, got nackCount=%d requeue=%v", source.nackCount, source.nackRequeue)
     }
@@ -404,7 +404,7 @@ func TestConsume_AMessageRequeuedAfterARefusedDeadLetterRoutingIsRoutedAgainWith
     envelope := messagebuscontract.Envelope(NewEnvelope(consumeTestMessage{Value: 1}, nil))
 
     for round := 1; round <= 2; round++ {
-        mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, envelope)
+        mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, envelope)
         if round != source.nackCount || false == source.nackRequeue || round != DeadLetterAttemptCount(source.nackEnvelope) {
             t.Fatalf("round %d: expected the refused routing requeued with attempt %d, got nacks=%d requeue=%v attempt=%d", round, round, source.nackCount, source.nackRequeue, DeadLetterAttemptCount(source.nackEnvelope))
         }
@@ -412,7 +412,7 @@ func TestConsume_AMessageRequeuedAfterARefusedDeadLetterRoutingIsRoutedAgainWith
         envelope = source.nackEnvelope
     }
 
-    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, envelope)
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, envelope)
 
     if 1 != handled {
         t.Fatalf("expected the handlers run once, before the dead-letter routing, got %d runs", handled)
@@ -441,7 +441,7 @@ func TestConsume_AMessageCarryingADeadLetterAttemptLogsWhyItsHandlersDoNotRun(t 
     )
 
     envelope := withReplacedStamp(NewEnvelope(consumeTestMessage{Value: 1}, nil), DeadLetterAttemptStamp{Count: 1})
-    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, &recordingNackTransport{}, envelope)
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, &recordingNackTransport{}, envelope)
 
     if 0 != handled || 1 != failureTransport.sends {
         t.Fatalf("expected the message routed without its handlers, got %d runs and %d sends", handled, failureTransport.sends)
@@ -466,7 +466,7 @@ func TestConsume_UnlimitedDeadLetterAttemptsKeepRequeueing(t *testing.T) {
 
     source := &recordingNackTransport{}
 
-    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 99}}))
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 99}}))
     if 1 != source.nackCount || false == source.nackRequeue {
         t.Fatalf("expected an unlimited policy to keep requeueing, got nackCount=%d requeue=%v", source.nackCount, source.nackRequeue)
     }
@@ -549,13 +549,13 @@ func TestConsume_AbsentDeadLetterAttemptsStopRequeueAtFive(t *testing.T) {
 
     source := &recordingNackTransport{}
 
-    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 3}}))
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 3}}))
     if 1 != source.nackCount || false == source.nackRequeue {
         t.Fatalf("expected the fourth failed dead-letter routing to requeue, got nackCount=%d requeue=%v", source.nackCount, source.nackRequeue)
     }
 
     source.nackCount = 0
-    mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 4}}))
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil).WithStamps([]messagebuscontract.Stamp{DeadLetterAttemptStamp{Count: 4}}))
     if 1 != source.nackCount || true == source.nackRequeue {
         t.Fatalf("expected the fifth failed dead-letter routing to nack without requeue, got nackCount=%d requeue=%v", source.nackCount, source.nackRequeue)
     }
@@ -1301,7 +1301,7 @@ func TestConsume_AMessageRequeuedForEverCarriesOneStampPerCounter(t *testing.T) 
     source := &recordingNackTransport{}
     envelopeInstance := NewEnvelope(consumeTestMessage{Value: 1}, nil)
     for cycle := 0; cycle < 100; cycle++ {
-        mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, envelopeInstance)
+        mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, envelopeInstance)
         envelopeInstance = source.nackEnvelope
     }
 
@@ -1320,7 +1320,7 @@ func TestConsume_AMessageRetriedManyTimesCarriesOneRedeliveryStamp(t *testing.T)
     source := &recordingNackTransport{}
     envelopeInstance := NewEnvelope(consumeTestMessage{Value: 1}, nil)
     for cycle := 0; cycle < 50; cycle++ {
-        mustConsumeSession(command, runtimeInstance).consume(runtimeInstance, source, envelopeInstance)
+        mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, source, envelopeInstance)
         envelopeInstance = source.nackEnvelope
     }
 
@@ -1496,7 +1496,7 @@ func TestConsume_ARunReadingTheFailureTransportByNameDoesNotSendItBack(t *testin
     session.consumedTransportName = "failed"
 
     source := &recordingNackTransport{}
-    session.consume(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil))
+    session.consumeRecovered(runtimeInstance, source, NewEnvelope(consumeTestMessage{Value: 1}, nil))
     if 1 != source.nackCount || true == source.nackRequeue {
         t.Fatalf("expected the message nacked without requeue on the failure transport itself, got nackCount=%d requeue=%v", source.nackCount, source.nackRequeue)
     }

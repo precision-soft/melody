@@ -92,15 +92,17 @@ func refuseAnExplicitPublicDirectoryThatIsNotADirectory(configuration configcont
 }
 
 func publicDirectoryRefusalContext(parameter configcontract.Parameter, publicDirectory string) exceptioncontract.Context {
-    context := exceptioncontract.Context{
+    /* an overridden parameter reads no key, so the refusal names the override, not the key it made unread */
+    if true == parameter.IsOverridden() {
+        return exceptioncontract.Context{
+            "parameterName":   config.KernelPublicDirectory,
+            "overridden":      true,
+            "publicDirectory": publicDirectory,
+        }
+    }
+
+    return exceptioncontract.Context{
         "environmentKey":  config.PublicDirectoryKey,
         "publicDirectory": publicDirectory,
     }
-
-    if true == parameter.IsOverridden() {
-        context["parameterName"] = config.KernelPublicDirectory
-        context["overridden"] = true
-    }
-
-    return context
 }

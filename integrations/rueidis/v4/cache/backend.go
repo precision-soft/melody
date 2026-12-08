@@ -19,6 +19,8 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/redis/rueidis"
+
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
 )
 
 const backendPrefixSuffix = "cache:"
@@ -429,7 +431,7 @@ func (instance *Backend) Clear(runtimeInstance containercontract.Runtime) error 
         return clientErr
     }
 
-    return instance.deleteMatching(client, instance.walkRoundTrip(ctx, "Clear"), escapeRedisGlobMeta(instance.prefix)+"*")
+    return instance.deleteMatching(client, instance.walkRoundTrip(ctx, "Clear"), redisglob.Escape(instance.prefix)+"*")
 }
 
 /* deleteMatching deletes page by page as the scan walks, so memory holds one delete batch whatever the key count; a failure leaves the keys deleted so far deleted and names how many. */
@@ -474,7 +476,7 @@ func (instance *Backend) ClearByPrefix(runtimeInstance containercontract.Runtime
         return clientErr
     }
 
-    return instance.deleteMatching(client, instance.walkRoundTrip(ctx, "ClearByPrefix"), escapeRedisGlobMeta(normalizedPrefix)+"*")
+    return instance.deleteMatching(client, instance.walkRoundTrip(ctx, "ClearByPrefix"), redisglob.Escape(normalizedPrefix)+"*")
 }
 
 func (instance *Backend) Many(runtimeInstance containercontract.Runtime, keys []string) (map[string][]byte, error) {
@@ -861,19 +863,6 @@ func (instance *Backend) normalizeKey(key string) (string, error) {
 
 func (instance *Backend) stripPrefix(fullKey string) string {
     return strings.TrimPrefix(fullKey, instance.prefix)
-}
-
-func escapeRedisGlobMeta(value string) string {
-    var builder strings.Builder
-    for index := 0; index < len(value); index++ {
-        switch value[index] {
-        case '*', '?', '[', ']', '\\':
-            builder.WriteByte('\\')
-        }
-        builder.WriteByte(value[index])
-    }
-
-    return builder.String()
 }
 
 /* every node is scanned by the caller: on a cluster one node holds only its slice of the keyspace */

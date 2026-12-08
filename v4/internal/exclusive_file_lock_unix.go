@@ -19,11 +19,20 @@ func TryExclusiveFileLock(path string, fileMode os.FileMode) (*os.File, error) {
         return nil, openErr
     }
 
-    rawConnection, connectionErr := lockFile.SyscallConn()
-    if nil != connectionErr {
+    if lockErr := TryExclusiveLockOfOpenFile(lockFile); nil != lockErr {
         _ = lockFile.Close()
 
-        return nil, connectionErr
+        return nil, lockErr
+    }
+
+    return lockFile, nil
+}
+
+/* TryExclusiveLockOfOpenFile takes flock's exclusive lock on the descriptor of a file already open, without waiting; closing the file releases it. A lock another holder has answers ErrExclusiveFileLockBusy. */
+func TryExclusiveLockOfOpenFile(file *os.File) error {
+    rawConnection, connectionErr := file.SyscallConn()
+    if nil != connectionErr {
+        return connectionErr
     }
 
     var flockErr error
@@ -36,15 +45,13 @@ func TryExclusiveFileLock(path string, fileMode os.FileMode) (*os.File, error) {
         }
     })
 
-    if nil != controlErr || nil != flockErr {
-        _ = lockFile.Close()
-
-        if true == errors.Is(flockErr, unix.EWOULDBLOCK) {
-            return nil, ErrExclusiveFileLockBusy
-        }
-
-        return nil, errors.Join(controlErr, flockErr)
+    if true == errors.Is(flockErr, unix.EWOULDBLOCK) {
+        return ErrExclusiveFileLockBusy
     }
 
-    return lockFile, nil
+    if nil != controlErr || nil != flockErr {
+        return errors.Join(controlErr, flockErr)
+    }
+
+    return nil
 }

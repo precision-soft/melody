@@ -156,7 +156,7 @@ func (instance *ServerSentEventBackplane) Publish(runtimeInstance containercontr
 func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.Context) error {
     var closeErrs []error
 
-    if clearErr := instance.hub.ClearBackplane(closeContext); nil != clearErr {
+    if clearErr := instance.hub.ClearBackplaneIfCurrent(closeContext, instance); nil != clearErr {
         closeErrs = append(closeErrs, clearErr)
     }
 

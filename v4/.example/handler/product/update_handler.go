@@ -38,6 +38,10 @@ func ApiUpdateHandler() melodyhttpcontract.Handler {
                     return refusal, nil
                 }
 
+                if refusal := refusePriceBeyondCents(runtimeInstance, request, dto.Price); nil != refusal {
+                    return refusal, nil
+                }
+
                 productService := service.MustGetProductService(runtimeInstance.Context(), runtimeInstance.Scope())
 
                 product, found, updateErr := productService.Update(

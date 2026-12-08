@@ -11,7 +11,7 @@ import (
     "github.com/precision-soft/melody/v4/logging"
 )
 
-/* defaultStopRenewalLimit is how long a lease is still renewed after the stop when the configuration names no limit. The runtime does not answer the application's teardown timeout (10s by default), so the literal stands; it equals Kubernetes' default grace period, so a deployment on defaults sets it below its own forced exit. */
+/* the runtime does not answer the application's teardown timeout, so the literal stands: Kubernetes' default grace period */
 const defaultStopRenewalLimit = 30 * time.Second
 
 func stopRenewalLimitRule(name string) bound.Rule[time.Duration] {
@@ -23,8 +23,19 @@ func stopRenewalLimitRule(name string) bound.Rule[time.Duration] {
     }
 }
 
-/* resolveStopRenewalLimit resolves the limit and refuses one set below the refresh interval, which could not land one renewal after the stop; a limit left out is raised to the interval instead, so a long lease keeps its working default */
-func resolveStopRenewalLimit(field string, configured bound.Duration, refreshInterval time.Duration) (bound.Resolved[time.Duration], error) {
+/* a limit below the refresh interval could not land one renewal after the stop */
+func resolveStopRenewalLimit(field string, configured bound.Duration, refreshInterval time.Duration, sessionMode bool) (bound.Resolved[time.Duration], error) {
+    if true == sessionMode && false == configured.IsAbsent() {
+        return bound.Resolved[time.Duration]{}, exception.NewError(
+            "the stop renewal limit applies to a lease ttl only",
+            exceptioncontract.Context{
+                "field": field,
+                "ttl":   "unlimited",
+            },
+            nil,
+        )
+    }
+
     limit, limitErr := bound.Resolve(configured, stopRenewalLimitRule(field))
     if nil != limitErr {
         return limit, limitErr

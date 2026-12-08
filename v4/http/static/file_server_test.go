@@ -4197,3 +4197,37 @@ func TestFileServer_AFileThatCannotSeekIsNotRangeable(t *testing.T) {
         t.Fatalf("expected the whole 200 without Accept-Ranges, got %d %v", statusCode, headers)
     }
 }
+
+func TestFileServer_AFailedIfMatchOrIfUnmodifiedSinceIsAnswered412(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+
+    for _, serve := range []func(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, http.Header, []byte){serveReaderTest, serveTest} {
+        _, current, _ := serve(t, server, http.MethodGet, "/data.txt")
+        etag := current.Get("ETag")
+
+        cases := []struct {
+            headerPairs []string
+            expected    int
+        }{
+            {[]string{"Range", "bytes=2-5", "If-Match", `"stale"`}, http.StatusPreconditionFailed},
+            {[]string{"If-Match", `"stale"`}, http.StatusPreconditionFailed},
+            {[]string{"Range", "bytes=2-5", "If-Match", "W/" + etag}, http.StatusPreconditionFailed},
+            {[]string{"Range", "bytes=2-5", "If-Unmodified-Since", "Mon, 01 Jan 2001 00:00:00 GMT"}, http.StatusPreconditionFailed},
+            {[]string{"Range", "bytes=2-5", "If-Match", `"other", ` + etag}, http.StatusPartialContent},
+            {[]string{"Range", "bytes=2-5", "If-Match", "*", "If-Unmodified-Since", "Mon, 01 Jan 2001 00:00:00 GMT"}, http.StatusPartialContent},
+            {[]string{"Range", "bytes=2-5", "If-Unmodified-Since", "not a date"}, http.StatusPartialContent},
+            {[]string{"If-Unmodified-Since", current.Get("Last-Modified")}, http.StatusOK},
+        }
+
+        for _, testCase := range cases {
+            statusCode, headers, body := serve(t, server, http.MethodGet, "/data.txt", testCase.headerPairs...)
+            if testCase.expected != statusCode {
+                t.Fatalf("expected %d for %v, got %d", testCase.expected, testCase.headerPairs, statusCode)
+            }
+
+            if http.StatusPreconditionFailed == statusCode && (0 != len(body) || etag != headers.Get("ETag") || "" != headers.Get("Cache-Control")) {
+                t.Fatalf("expected an empty 412 carrying the current tag and no Cache-Control, got %q %v", body, headers)
+            }
+        }
+    }
+}

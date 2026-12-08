@@ -66,7 +66,7 @@ registry := amqp.NewMessageRegistry()
 amqp.RegisterMessage[WelcomeEmail](registry, "welcome_email")
 ```
 
-Register the same value type your handlers are registered for (the message bus locates handlers by exact Go type).
+Register the same value type your handlers are registered for (the message bus locates handlers by exact Go type); a nil registry, an empty name and an interface type, which no dispatched message carries and no decode can build, are refused by panic naming them.
 
 ### Build a transport
 
@@ -283,6 +283,7 @@ A delay **below the smallest bucket** keeps the legacy `<queue>.delay` queue wit
 
 - `Receive` answers a subscription; when the consume loop ends for good — the connection gone with no dialer, a channel it could not reopen — its `Err()` names why, and the consume command reports it. A stop through the runtime or `CloseWithContext` ends it with no reason.
 - A delivery that cannot be decoded (missing or unknown `x-message-type`, bad body) is `Nack`ed without requeue. It is dead-lettered by default; with `DeadLetterDisabled` the broker discards it.
+- A `Nack` with `Requeue` republishes the delivery with its advanced counts. When that republish fails, the delivery is dead-lettered by default and the `Nack` answers an error saying the requeue was not performed; with `DeadLetterDisabled` a failed publish returns it to the queue with the counts it arrived with, and a failed build of the republished message, which every redelivery would meet again, discards it with an error line naming the cause, so it does not redeliver without end.
 
 ## Server-Sent Events backplane
 

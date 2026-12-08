@@ -724,3 +724,50 @@ func TestNewServerSentEventWriter_AcceptsAWriterChainAtTheLimit(t *testing.T) {
         t.Fatalf("expected the chain at the limit accepted, got %v", writerErr)
     }
 }
+
+type flushErrorResponseWriter struct {
+    partialFailingResponseWriter
+    flushErr error
+}
+
+func (instance *flushErrorResponseWriter) Write(payload []byte) (int, error) {
+    return len(payload), nil
+}
+
+func (instance *flushErrorResponseWriter) FlushError() error {
+    return instance.flushErr
+}
+
+func TestServerSentEventWriter_AFrameWhoseFlushFailedIsNotAnsweredSent(t *testing.T) {
+    responseWriter := &flushErrorResponseWriter{}
+    writer, writerErr := NewServerSentEventWriter(responseWriter, ServerSentEventWriterConfig{})
+    if nil != writerErr {
+        t.Fatalf("new sse writer: %v", writerErr)
+    }
+
+    if sendErr := writer.Send(ServerSentEvent{Data: "one"}); nil != sendErr {
+        t.Fatalf("expected a flushed frame sent, got %v", sendErr)
+    }
+
+    responseWriter.flushErr = errors.New("client stopped reading")
+    if sendErr := writer.Send(ServerSentEvent{Data: "two"}); false == errors.Is(sendErr, responseWriter.flushErr) {
+        t.Fatalf("expected the flush error answered, got %v", sendErr)
+    }
+
+    if sendErr := writer.Send(ServerSentEvent{Data: "three"}); nil == sendErr {
+        t.Fatalf("expected the stream refused after a failed flush")
+    }
+}
+
+func TestServerSentEventWriter_AFlushFailingBehindTheKernelsRecordingWriterIsNotAnsweredSent(t *testing.T) {
+    responseWriter := &flushErrorResponseWriter{}
+    writer, writerErr := NewServerSentEventWriter(newRecordingResponseWriter(responseWriter), ServerSentEventWriterConfig{})
+    if nil != writerErr {
+        t.Fatalf("new sse writer: %v", writerErr)
+    }
+
+    responseWriter.flushErr = errors.New("client stopped reading")
+    if sendErr := writer.Send(ServerSentEvent{Data: "one"}); false == errors.Is(sendErr, responseWriter.flushErr) {
+        t.Fatalf("expected the flush error read through the recording writer, got %v", sendErr)
+    }
+}

@@ -131,6 +131,7 @@ func runWithScopedLogger(
 
 A credential the framework or an integration writes into a record, an error context, a diagnostic line or a printed configuration is redacted, and a control character in text of unknown origin is escaped, with no door that writes either raw. This is the one exemption from the rule that every protective default carries a door: a door that puts a credential in clear into the journal, or lets a forged line into it, turns the journal into the leak or the forgery the protection exists against, and a journal outlives the process and travels to places the application's own access control does not reach. The redactions it covers:
 
+- the user information of a url or a go sql driver dsn, and the value of a `key=value` pair whose key holds the word password in any case (`password=`, `sslpassword=`, `PGPASSWORD=`, `DB_PASSWORD=`), quoted values read through their escapes, in every text of a record the json and text loggers write, at any depth, a value of a defined string type and the strings of a map, slice or array of any shape included;
 - the access log's query values and `Referer`, and the http client's userinfo and query values in every message and error context it writes ([HTTPCLIENT](HTTPCLIENT.md));
 - the query values of a refused HMAC envelope, journaled by name only ([SECURITY](SECURITY.md));
 - the broker dsn of the amqp integration in its records and error causes, and the `fmt` rendering of a configuration that carries a secret: the collector headers of the opentelemetry integration, the keys of the s3 one;

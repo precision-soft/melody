@@ -4,9 +4,12 @@ import (
     "crypto/sha256"
     "encoding/hex"
     "fmt"
+    "io"
     "io/fs"
+    nethttp "net/http"
     "strconv"
     "strings"
+    "time"
 
     "github.com/precision-soft/melody/v4/internal/entitytag"
     "github.com/precision-soft/melody/v4/version"
@@ -37,6 +40,35 @@ func formatEtag(etag string, weak bool) string {
     return fmt.Sprintf("%q", etag)
 }
 
+/* preconditionsHold evaluates If-Match, else If-Unmodified-Since, ahead of If-None-Match as RFC 9110 orders them: If-Match by strong comparison, "*" met by any representation; If-Unmodified-Since, an unparsable date or an unknown modification time ignored, met when the file is not newer, to the second. */
+func preconditionsHold(ifMatch string, ifUnmodifiedSince string, etag string, modified time.Time) bool {
+    if "" != strings.TrimSpace(ifMatch) {
+        for _, candidate := range strings.Split(ifMatch, ",") {
+            candidate = strings.TrimSpace(candidate)
+            if "*" == candidate {
+                return true
+            }
+
+            if "" != candidate && "" != etag && false == strings.HasPrefix(etag, "W/") && false == strings.HasPrefix(candidate, "W/") && candidate == etag {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    if "" == strings.TrimSpace(ifUnmodifiedSince) || true == modified.IsZero() {
+        return true
+    }
+
+    clientTime, parseErr := nethttp.ParseTime(ifUnmodifiedSince)
+    if nil != parseErr {
+        return true
+    }
+
+    return false == modified.UTC().Truncate(time.Second).After(clientTime)
+}
+
 /* EtagMatchesIfNoneMatch applies the RFC weak comparison over the comma-separated list, ignoring W/ on either side. The wildcard form is deliberately not honoured, since it would make a client header an unconditional 304. */
 func EtagMatchesIfNoneMatch(ifNoneMatch string, etag string) bool {
     if "" == strings.TrimSpace(ifNoneMatch) || "" == etag {
@@ -59,7 +91,7 @@ func EtagMatchesIfNoneMatch(ifNoneMatch string, etag string) bool {
     return false
 }
 
-/* entityTag is the tag the server sends for a representation, a coded one carrying its coding inside the quotes, "<tag>-gzip", so no tag of one representation validates another. A file that carries a modification time is tagged as GenerateEtag tags it. One that carries none, every file of an embedded filesystem, is tagged by its size and a digest of its bytes: the build version GenerateEtag falls back to is melody's own, and it does not move when an application ships a changed asset of the same size, so a revalidating client would be answered 304 over stale bytes. A file that cannot be read keeps GenerateEtag's tag. */
+/* a file with no modification time is tagged by its size and a digest: melody's build version does not move when an application ships a changed asset of the same size */
 func (instance *FileServer) entityTag(relativePath string, fileInfo fs.FileInfo, coding string) string {
     if nil == fileInfo {
         return ""
@@ -90,13 +122,20 @@ func (instance *FileServer) contentDigest(relativePath string, fileInfo fs.FileI
         }
     }
 
-    content, readErr := fs.ReadFile(instance.fileSystem, relativePath)
-    if nil != readErr {
+    file, openErr := instance.fileSystem.Open(relativePath)
+    if nil != openErr {
         return "", false
     }
 
-    digest := sha256.Sum256(content)
-    encoded := hex.EncodeToString(digest[:8])
+    /* streamed, so a large embedded file is never held whole in memory */
+    digest := sha256.New()
+    _, copyErr := io.Copy(digest, file)
+    _ = file.Close()
+    if nil != copyErr {
+        return "", false
+    }
+
+    encoded := hex.EncodeToString(digest.Sum(nil)[:8])
 
     if nil != instance.contentTags {
         instance.contentTags.Store(cacheKey, encoded)

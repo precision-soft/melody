@@ -75,6 +75,18 @@ func (instance *Token) Impersonator() (securitycontract.Token, bool) {
     return impersonating.Impersonator()
 }
 
+/* markedToken answers the token a *Token wraps, so a marker the framework reads by type assertion is read on the token that carries it */
+func markedToken(token securitycontract.Token) securitycontract.Token {
+    for {
+        wrapper, isWrapper := token.(*Token)
+        if false == isWrapper || nil == wrapper {
+            return token
+        }
+
+        token = wrapper.user
+    }
+}
+
 var _ securitycontract.Token = (*Token)(nil)
 var _ securitycontract.ActorAware = (*Token)(nil)
 var _ securitycontract.Impersonating = (*Token)(nil)

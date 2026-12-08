@@ -103,6 +103,32 @@ func TestRecorder_RoutesPerEntityTableAndHonorsIgnoredFields(t *testing.T) {
     }
 }
 
+type otherShapedAccount struct {
+    Id    int64
+    Email string
+}
+
+func TestRecorder_AnUpdateWhoseBeforeAndAfterDifferInTypeIsRefusedAndNotStored(t *testing.T) {
+    storage := &fakeStorage{}
+    recorder := NewRecorder(storage, RecorderConfig{Registry: NewRegistry(RegistryConfig{DefaultTable: "melody_audit"})})
+
+    before := parityAccount{Id: 1, Email: "before@example.com", Secret: "a"}
+    after := &otherShapedAccount{Id: 1, Email: "after@example.com"}
+
+    recordErr := recorder.RecordUpdate(context.Background(), "parityAccount", "1", before, after)
+    if nil == recordErr || false == strings.Contains(recordErr.Error(), "different types") {
+        t.Fatalf("expected the mismatched pair refused, got %v", recordErr)
+    }
+
+    if 0 != len(storage.saves) {
+        t.Fatalf("expected nothing stored, got %d saves", len(storage.saves))
+    }
+
+    if recordErr := recorder.RecordUpdate(context.Background(), "parityAccount", "1", before, &parityAccount{Id: 1, Email: "after@example.com", Secret: "a"}); nil != recordErr {
+        t.Fatalf("expected a value and a pointer to the same type admitted, got %v", recordErr)
+    }
+}
+
 func TestRecorder_EmptyChangeSetIsStoredAsAnEmptyArray(t *testing.T) {
     storage := &fakeStorage{}
     recorder := NewRecorder(storage, RecorderConfig{Registry: NewRegistry(RegistryConfig{DefaultTable: "melody_audit"})})

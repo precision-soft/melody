@@ -41,7 +41,7 @@ const (
     TimezoneFlagName   = "timezone"
 )
 
-/* scheduledRunEntry pairs a parsed schedule with the registered command it fires, resolved once at construction so the tick loop never looks a command up by name. fixedTime is the vixie-cron entry class the wall-clock reconciliation reads: a fixed-time entry pins both a minute and an hour. */
+/* a fixed-time entry pins both a minute and an hour, the vixie-cron class the wall-clock reconciliation reads */
 type scheduledRunEntry struct {
     commandName string
     command     clicontract.Command
@@ -61,7 +61,7 @@ type scheduledRunEntry struct {
     tickDedup      resolvedEntryTickDedup
 }
 
-/* RunnerCommand runs the cron Configuration in-process instead of emitting a manifest: it evaluates each entry's schedule against the wall clock under the configured RunnerDialect and invokes the registered command when it is due. Due commands run concurrently, each on its own goroutine, so an entry that outlives its interval overlaps itself; wrap the command in lock.NewExclusiveCommand to serialise its overlapping runs. On several replicas each tick of an entry runs on one of them, through RunnerConfig.TickDedup: before a due entry runs the runner acquires a marker named after the entry and the minute and keeps it past the run, so a replica evaluating that minute later reports the entry under skipped; a runner with neither a named locker nor a registered service.lock.locker deduplicates nothing and says so in one warning, and a lock.LeaderGate in front of the runner is the alternative that needs no dedup. A deadline set by EntryConfig.Timeout, or the shutdown, cancels the command's context, and a command still running one EntryConfig.ShutdownTimeout later is abandoned: a warning names it, the run is reported as a failure at error and counted in its minute's failures, its scope is closed under it and it stops counting towards the shutdown wait; wall-clock jumps follow the vixie-cron algorithm documented on reconcileWallClock. */
+/* RunnerCommand runs the cron Configuration in-process: due commands run concurrently, so an entry outliving its interval overlaps itself unless wrapped in lock.NewExclusiveCommand; RunnerConfig.TickDedup runs each tick on one replica; a command still running one ShutdownTimeout past its deadline is abandoned and counted as a failure. */
 type RunnerCommand struct {
     entries []*scheduledRunEntry
     now     func() time.Time
@@ -90,7 +90,7 @@ type runReporting struct {
     reportIdle     bool
 }
 
-/* NewRunnerCommand resolves every scheduled command name against config.Commands and parses each schedule under config.Dialect; a nil configuration is an empty one. It panics at construction on a RunnerConfig or an entry limit outside its rule, naming the field and, for an entry, its command name, an unknown command name, a malformed schedule, an unknown RunnerDialect (ErrUnknownRunnerDialect), an unknown tick dedup failure mode (ErrUnknownTickDedupFailureMode), a typed-nil RunnerConfig.TickDedup.Locker, a RunnerConfig.TickDedup.KeyPrefix holding whitespace or a control character, two commands sharing a name (ErrDuplicateRunnerCommand), a command whose Flags answers a nil flag (ErrNilRunnerCommandFlag), a configured zone the standard library cannot load (ErrUnknownTimezone), an entry whose EntryConfig.Command runs a shell script through -c beside EntryConfig.Arguments (ErrShellScriptArguments), and an entry carrying EntryConfig.Command, several Instances or a DestinationFile, which belong to the generated manifests and would otherwise run twice. An entry naming a system user (EntryConfig.User) is refused too, since in-process it would run as the process user, unless RunnerConfig.EntryUserIgnored admits it. */
+/* NewRunnerCommand panics at construction on a configuration it cannot run, naming the field or the entry's command name; an entry naming a system user is refused unless RunnerConfig.EntryUserIgnored admits it. */
 func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *RunnerCommand {
     if nil == configuration {
         configuration = NewConfiguration()
@@ -173,7 +173,8 @@ func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *Runner
                     "cron: the in-process runner supports only name-scheduled single-instance entries; the entry configures a custom argv (EntryConfig.Command), which only the generated manifests can run",
                     exceptioncontract.Context{
                         "commandName": scheduled.CommandName,
-                        "command":     strings.Join(scheduled.Config.Command, " "),
+                        "program":     scheduled.Config.Command[0],
+                        "words":       len(scheduled.Config.Command),
                     },
                     ErrUnsupportedRunnerEntry,
                 ),
@@ -283,7 +284,7 @@ func NewRunnerCommand(configuration *Configuration, config RunnerConfig) *Runner
     }
 }
 
-/* mustLoadConfiguredLocation resolves the zone a configuration declared, nil when it declared none. A name the standard library cannot load panics here, since falling back to the process zone would run every job at the right clock time in the wrong place. */
+/* falling back to the process zone would run every job at the right clock time in the wrong place */
 func mustLoadConfiguredLocation(name string) *time.Location {
     if "" == name {
         return nil
@@ -322,7 +323,6 @@ func (instance *RunnerCommand) nowInZone(location *time.Location) time.Time {
     return now.In(location)
 }
 
-/* shutdownTimeoutOf resolves the window a run actually gets: the entry's own, or this runner's default when it named none. */
 func (instance *RunnerCommand) shutdownTimeoutOf(entry *scheduledRunEntry) time.Duration {
     if 0 < entry.shutdownTimeout {
         return entry.shutdownTimeout
@@ -339,7 +339,7 @@ func (instance *RunnerCommand) Description() string {
     return "run the cron configuration in-process, invoking each scheduled command when it is due"
 }
 
-/* the standard flags join the runner's own because the framework rewrites -v/-vv into --verbosity for every command, and they are honoured: every dispatched minute renders the envelope every other melody command renders, so --format=json yields a document */
+/* honoured: every dispatched minute renders the envelope every melody command renders */
 func (instance *RunnerCommand) Flags() []clicontract.Flag {
     return output.MergeFlags(
         output.StandardFlags(),
@@ -451,7 +451,7 @@ func (instance *RunnerCommand) declareSchedule(runtimeInstance containercontract
     )
 }
 
-/* renderRunReport writes one evaluated minute as the envelope every melody command writes: meta, data, warnings, error. Under json each minute is one closed document on its own line, a stream a consumer follows at constant memory; under text it is one line. The writer is guarded because two minutes' documents may complete in any order and must not interleave. */
+/* guarded: two minutes' documents may complete in any order and must not interleave */
 func (instance *RunnerCommand) renderRunReport(
     commandContext *clicontract.CommandContext,
     options output.Options,
@@ -551,7 +551,7 @@ func failedSuffixOf(report dueReport) string {
     return ", failed: " + strings.Join(failed, ", ")
 }
 
-/* runLoop wakes at each minute boundary until the runtime context is cancelled. The evaluation is pinned to the minute the monotonic timer was armed for and reconciled against the last evaluated minute by reconcileWallClock; the chain anchor and the first armed minute come from one clock read, since two reads could straddle a boundary and manufacture a jump. A wake that re-arrives at the wall minute already dispatched, which a backward step inside the armed window causes, is skipped. Due commands are dispatched without waiting; on cancellation the loop waits for the in-flight jobs, abandoning one that ignores the cancellation after one graceful window, and a nil reporting writes nothing. */
+/* the chain anchor and the first armed minute come from one clock read, since two reads could straddle a boundary and manufacture a jump */
 func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime, location *time.Location, reporting *runReporting) error {
     now := instance.nowInZone(location)
     previousTarget := now.Truncate(time.Minute)
@@ -633,7 +633,7 @@ func isIdleMinute(report dueReport) bool {
     return 0 == len(report.Ran)
 }
 
-/* dueRun is one dispatched command inside a minute's document: what ran, under which schedule and argv, its run id, how long it took and whether it failed. The error text and the argument list are empty rather than absent, so both keep their json type across rows. */
+/* the error text and the argument list are empty rather than absent, so both keep their json type across rows */
 type dueRun struct {
     Command              string   `json:"command"`
     Schedule             string   `json:"schedule"`
@@ -658,7 +658,6 @@ func dueRunSortsBefore(first dueRun, second dueRun) bool {
     return strings.Join(first.Arguments, "\x00") < strings.Join(second.Arguments, "\x00")
 }
 
-/* dueSkip is one due entry another instance holds the tick of. */
 type dueSkip struct {
     Command   string   `json:"command"`
     Schedule  string   `json:"schedule"`
@@ -666,7 +665,7 @@ type dueSkip struct {
     Reason    string   `json:"reason"`
 }
 
-/* dueReport is one evaluated minute: the minute, how many entries the runner drives, the runs it dispatched and the due entries it skipped, an empty list rather than absent. The configured count is what tells a quiet minute from a scheduler that will never do anything. */
+/* the configured count tells a quiet minute from a scheduler that will never do anything */
 type dueReport struct {
     At         time.Time `json:"at"`
     Configured int       `json:"configured"`
@@ -674,7 +673,7 @@ type dueReport struct {
     Skipped    []dueSkip `json:"skipped"`
 }
 
-/* dispatchDue starts every entry of the requested classes whose schedule matches the minute, each on its own goroutine, and logs each failure as its command completes. The returned wait blocks until every launched command finished and answers the minute's document with the aggregated failure; a command that ignores its cancelled context is abandoned one graceful window after the cancellation, and a panic in the runner's own code around a run is that run's failure. */
+/* a command that ignores its cancelled context is abandoned one graceful window after the cancellation */
 func (instance *RunnerCommand) dispatchDue(
     runtimeInstance containercontract.Runtime,
     at time.Time,
@@ -795,7 +794,7 @@ func (instance *RunnerCommand) dispatchDue(
     }
 }
 
-/* runDispatched runs one dispatched entry through to its row and verdict, and contains a panic of the runner's own preparation and reporting around the run: the run identity and the records call the application's logger and error types. Such a panic is filed as that run's failure with its value and stack, and its record is attempted under a containment of its own, since the logger may be what panicked; the command's body is contained separately in runScheduledCommand. */
+/* a panic of the runner's own code around the run is that run's failure, its record contained apart since the logger may be what panicked */
 func (instance *RunnerCommand) runDispatched(
     runtimeInstance containercontract.Runtime,
     entry *scheduledRunEntry,
@@ -851,7 +850,7 @@ func newDueRun(entry *scheduledRunEntry, runId string, invokedAt time.Time, runE
     }
 }
 
-/* reportContained files the record of a run the runner itself panicked on and swallows a second panic: the logger is one of the collaborators that may have raised the first, and the row and the minute's aggregate carry the failure whether or not the record could be written. */
+/* a second panic is swallowed: the logger may have raised the first */
 func (instance *RunnerCommand) reportContained(
     runtimeInstance containercontract.Runtime,
     entry *scheduledRunEntry,
@@ -874,7 +873,7 @@ func argumentsOrEmpty(arguments []string) []string {
     return arguments
 }
 
-/* errorTextOrEmpty keeps the document's error field a string on every row, so it keeps its json type. An error whose Error panics is rendered by naming the panic, so the command's own error stays the run's failure instead of the runner filing a panic of its own over it. */
+/* an error whose Error panics is rendered naming the panic, so the command's error stays the run's failure */
 func errorTextOrEmpty(err error) (text string) {
     if true == exception.IsNil(err) {
         return ""
@@ -895,14 +894,14 @@ type minuteEvaluation struct {
     runWildcard  bool
 }
 
-/* wallMinuteIndex renders a time as whole minutes since the unix epoch on its wall clock, folding the zone offset in, so consecutive indices are consecutive wall minutes and a zone-offset change (daylight saving) steps the index by the offset change even though absolute time advanced one minute. */
+/* folds the zone offset in, so consecutive indices are consecutive wall minutes */
 func wallMinuteIndex(at time.Time) int64 {
     _, offsetSeconds := at.Zone()
 
     return (at.Unix() + int64(offsetSeconds)) / 60
 }
 
-/* wallMinuteTime materialises a wall minute index as the instant of the location whose rendered calendar fields equal it. A minute the location skips at a spring-forward has no such instant, so it stays in utc with the fields it needs and still evaluates, which lets a fixed-time entry pinned inside the gap run exactly once; a minute a fall-back repeats has two instants, and the one time.Date picks is answered. */
+/* a minute a spring-forward skips stays in utc with its fields, so a fixed-time entry pinned inside the gap runs exactly once */
 func wallMinuteTime(index int64, location *time.Location) time.Time {
     utc := time.Unix(index*60, 0).UTC()
 
@@ -914,7 +913,7 @@ func wallMinuteTime(index int64, location *time.Location) time.Time {
     return utc
 }
 
-/* reconcileWallClock is the vixie-cron virtual-time algorithm: it compares the wall rendering of the minute the loop woke for with the last wall minute evaluated and decides which minutes to evaluate for which entry class, where the chain continues and whether the wake needs a log line. A one-minute advance evaluates the current minute for both classes; a larger forward jump below the reset threshold evaluates the current minute for wildcard entries and every skipped minute plus the current one for fixed-time entries, so a schedule pinned inside a gap runs exactly once. A zero or backward jump below the threshold evaluates the current minute for wildcard entries only and keeps the anchor, so fixed-time entries cannot run twice; a jump of at least the threshold, RunnerConfig.ClockJumpResetThreshold, re-anchors without catch-up and returns a note. The threshold is the vixie-cron three hours by default: a jump below it (a daylight-saving transition, a suspend, an ntp step) is resolved minute by minute. The function is pure, so callers own every side effect. */
+/* reconcileWallClock is the vixie-cron virtual-time algorithm: a forward jump below RunnerConfig.ClockJumpResetThreshold catches fixed-time entries up, a backward one evaluates wildcard entries only, a larger one re-anchors without catch-up; pure, so callers own every side effect. */
 func reconcileWallClock(previousTarget time.Time, current time.Time, resetThreshold time.Duration) ([]minuteEvaluation, time.Time, string) {
     /* a skipped spring-forward minute keeps its utc form, since every minute becomes the document's timestamp */
     currentMinute := current.Truncate(time.Minute)
@@ -990,7 +989,7 @@ func closeChildScopeWithin(childScope containercontract.Scope, limit time.Durati
     )
 }
 
-/* invokeRun runs one command on a child runtime under the run id the dispatch minted, a fresh scope so scoped services do not bleed across ticks and a context derived from the runner's carrying the entry's deadline. The command line goes through cli.DispatchCommand with the command's declared flags, the surface a command sees under the cli entry point minus the banner, the scope close and the exit handling; an error carrying an exit code comes back as an error, since melody's inert exit handler replaces the engine's os.Exit. A child scope that cannot be opened fails the run before the command, naming it; a panic inside the command is recovered as an error, and a child scope close failure travels beside the command's error in its context. The command runs on its own goroutine so a cancellation can be enforced against a command that never looks at its context, in three steps whether the deadline or the shutdown cancels it: the context is cancelled; a command that watches it unwinds inside the graceful window and reports its own error with the timeout; a command that ignores it is abandoned when the window lapses, reported at warning, has its scope closed under it and stops counting towards the shutdown wait. That last step is a kill: scope.MustGet on the closed scope panics, and the recover here covers only the goroutine this runner started, so a command resolving from the scope on a goroutine of its own can take the process down. That is why the window is minutes long and a slow unwind names its own EntryConfig.ShutdownTimeout. */
+/* an abandoned command's scope is closed under it, and the recover covers only this goroutine, so the graceful window is minutes long */
 func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runtime, entry *scheduledRunEntry, runId string) (invokeErr error) {
     childContext, cancel := commandContextOf(runtimeInstance.Context(), entry.timeout)
     defer cancel()
@@ -1201,7 +1200,7 @@ func (instance *RunnerCommand) reportScheduledOutput(
     logger.Info("cron: scheduled command output", recordContext)
 }
 
-/* withSiblingFailure carries a second failure inside the context of the error the runner returns, instead of joining the two: exception.LogContext follows only the branch of a join that a deep errors.As reaches, so a joined pair would file one failure and drop the other. The primary error stays the wrapped one, so every errors.Is still answers; the sibling travels under the prefix with its context and cause chain, both fields an empty object and an empty list rather than null. */
+/* carried in the context rather than joined: exception.LogContext follows only the branch of a join a deep errors.As reaches */
 func withSiblingFailure(base exceptioncontract.Context, prefix string, sibling error) exceptioncontract.Context {
     merged := exceptioncontract.Context{}
     for key, value := range base {
@@ -1235,7 +1234,7 @@ func withSiblingFailure(base exceptioncontract.Context, prefix string, sibling e
     return merged
 }
 
-/* reportRunOutcome files the record one dispatched run leaves and answers whether it counts towards the minute's failure aggregate: a command that unwound when the shutdown cancelled it is a clean stop, recorded at warning and kept out, while a deadline the entry asked for stays a failure. It is handed the classification the document row was built from, since reading the runtime's context twice could give one run two verdicts; being a function lets a test hand it both answers separately. */
+/* handed the row's classification, since reading the runtime's context twice could give one run two verdicts */
 func (instance *RunnerCommand) reportRunOutcome(
     runtimeInstance containercontract.Runtime,
     entry *scheduledRunEntry,
@@ -1275,7 +1274,7 @@ func (instance *RunnerCommand) reportRunOutcome(
     return true
 }
 
-/* isShutdownCancellation classifies a run's failure as the runner's own shutdown reaching it: the runner's context is cancelled and the outcome is the cancellation, not an entry deadline. Only the parent's cancellation qualifies — a deadline the entry asked for stays a failure whatever the shutdown is doing. */
+/* only the parent's cancellation qualifies: a deadline the entry asked for stays a failure */
 func isShutdownCancellation(runtimeInstance containercontract.Runtime, invokeErr error) bool {
     if nil == runtimeInstance.Context().Err() {
         return false
@@ -1284,7 +1283,7 @@ func isShutdownCancellation(runtimeInstance containercontract.Runtime, invokeErr
     return true == exception.ChainIs(invokeErr, context.Canceled) && false == exception.ChainIs(invokeErr, context.DeadlineExceeded)
 }
 
-/* resolveAbandonedRun answers a run whose abandon window lapsed. It reads the completion channel once more before announcing the kill, because select picks at random between two ready cases and a command that returned as the timer fired has already done its work; being a function lets a test hand it a channel that already carries the answer. */
+/* select picks at random between two ready cases, so the completion channel is read once more before the kill is announced */
 func (instance *RunnerCommand) resolveAbandonedRun(
     runtimeInstance containercontract.Runtime,
     entry *scheduledRunEntry,
@@ -1330,7 +1329,7 @@ func (instance *RunnerCommand) resolveAbandonedRun(
     return instance.timeoutError(entry, true, nil)
 }
 
-/* shutdownAbandonError reports a run the shutdown ended after the command ignored the cancellation for its whole graceful window. It carries ErrCommandTimeout, the classification a lapsed deadline gets, and not the cancellation, since context.Canceled is what a command that stopped when asked reports and the document must say failed here. */
+/* carries ErrCommandTimeout, not the cancellation, which a command that stopped when asked reports */
 func (instance *RunnerCommand) shutdownAbandonError(entry *scheduledRunEntry) error {
     return exception.NewError(
         "cron: scheduled command ignored the shutdown cancellation and did not return; it was abandoned and its container scope closed while it may still be running",
@@ -1360,7 +1359,7 @@ func commandContextOf(parent context.Context, timeout time.Duration) (context.Co
     return context.WithTimeout(parent, timeout)
 }
 
-/* runScheduledCommand dispatches one command and turns a panic inside it into an error. The recover has to be on the goroutine that runs the command, since a panic is recoverable only there; runDispatched's recover covers the runner's own code on the dispatch goroutine. */
+/* a panic is recoverable only on the goroutine running the command */
 func runScheduledCommand(
     ctx context.Context,
     entry *scheduledRunEntry,

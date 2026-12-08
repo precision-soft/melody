@@ -10,14 +10,14 @@ import (
 )
 
 const (
-    /* StreamCapPerUser is the number of event streams one account holds open at once */
+    /* StreamCapPerUser is the number of event streams one account holds open at once on one process: behind N instances an account holds up to N times as many */
     StreamCapPerUser = 4
 
     /* StreamCapPerProcess is the number of event streams this process holds open at once, whoever holds them: the hub's MaxSubscribers, its one gate */
     StreamCapPerProcess = 256
 )
 
-/* StreamSlots counts the event streams each account holds open. A stream holds a connection and a descriptor for its whole life, and the request budget counts it once, at open, so without a count one account could hold every descriptor of the process; the process total is the hub's cap. */
+/* StreamSlots counts the event streams each account holds open on this process: the request budget counts a stream once, at open, while it holds a descriptor for its whole life. */
 type StreamSlots struct {
     mutex      sync.Mutex
     perUserCap int
@@ -64,7 +64,7 @@ func (instance *StreamSlots) release(userId string) {
     instance.perUser[userId] = instance.perUser[userId] - 1
 }
 
-/* StreamSlotMiddleware counts, in the same slots as the event stream door, the connections of the route named, which streams the same hub through a handler this application does not write: the websocket integration's. The slot is taken before that handler accepts the upgrade, past which a refusal would be discarded, and given back when the handler returns, at the end of the connection. Every other route passes through untouched. */
+/* StreamSlotMiddleware takes a slot before the websocket handler accepts the upgrade, past which a refusal would be discarded, and gives it back when the handler returns. */
 func StreamSlotMiddleware(slots *StreamSlots, routeName string) melodyhttpcontract.Middleware {
     return func(next melodyhttpcontract.Handler) melodyhttpcontract.Handler {
         return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {

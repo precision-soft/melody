@@ -6,6 +6,7 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
+    melodymiddleware "github.com/precision-soft/melody/v4/http/middleware"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
@@ -86,9 +87,11 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginFailure() melodyev
         requestInstance := payloadInstance.Request()
         path := ""
         method := ""
+        clientAddress := ""
         if nil != requestInstance && nil != requestInstance.HttpRequest() && nil != requestInstance.HttpRequest().URL {
             path = requestInstance.HttpRequest().URL.Path
             method = requestInstance.HttpRequest().Method
+            clientAddress = melodymiddleware.KernelAttestedClientIp(requestInstance)
         }
 
         payloadErr := payloadInstance.Err()
@@ -101,10 +104,11 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginFailure() melodyev
         logger.Warning(
             "security login failure",
             loggingcontract.Context{
-                "method":     method,
-                "path":       path,
-                "error":      errString,
-                "occurredAt": eventValue.Timestamp().UTC().Format(time.RFC3339),
+                "method":        method,
+                "path":          path,
+                "error":         errString,
+                "clientAddress": clientAddress,
+                "occurredAt":    eventValue.Timestamp().UTC().Format(time.RFC3339),
             },
         )
 

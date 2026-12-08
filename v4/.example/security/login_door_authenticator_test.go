@@ -1172,7 +1172,7 @@ func (instance *unreadableBudgetLimiter) Reset(runtimeInstance melodycontainerco
     return nil
 }
 
-func (instance *unreadableBudgetLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
+func (instance *unreadableBudgetLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int, options melodyhttpcontract.RefundOptions) error {
     return nil
 }
 

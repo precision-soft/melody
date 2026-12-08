@@ -16,10 +16,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-func TestEnvironmentContractIsUsed(t *testing.T) {
-    var _ configcontract.EnvironmentSource = (*testEnvironmentSource)(nil)
-}
-
 func TestPreprocessDotEnvContent_KeepsMultilineQuotedValues(t *testing.T) {
     content := "KEY=\"first\n# not a comment\n\nlast\"\nOTHER=plain # trailing comment\n"
 
@@ -944,5 +940,49 @@ func TestNewEnvironmentSource_ANilFileSystemIsRefusedAtConstructionNamingTheArgu
     refusal, isRefusal := recovered.(*exception.Error)
     if false == isRefusal || "fileSystem" != refusal.Context()["argument"] {
         t.Fatalf("expected a refusal naming the argument, got %v", recovered)
+    }
+}
+
+func TestEnvironmentSource_ALineOfExactlyMaxLineBytesIsRead(t *testing.T) {
+    line := "MELODY_X=" + strings.Repeat("a", 7)
+    for _, content := range []string{line + "\n", line + "\r\nMELODY_Y=1\n"} {
+        directory := t.TempDir()
+        if writeErr := os.WriteFile(filepath.Join(directory, ".env"), []byte(content), 0o600); nil != writeErr {
+            t.Fatalf("write error: %v", writeErr)
+        }
+
+        values, loadErr := NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{MaxLineBytes: bound.Of(len(line))}).Load(context.Background())
+        if nil != loadErr || "aaaaaaa" != values["MELODY_X"] {
+            t.Fatalf("expected a line of exactly the limit read, got %v %v", values, loadErr)
+        }
+
+        _, loadErr = NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{MaxLineBytes: bound.Of(len(line) - 1)}).Load(context.Background())
+        if refusal := environmentSourceLineRefusal(loadErr); nil == refusal || len(line)-1 != refusal.Context()["limit"] {
+            t.Fatalf("expected a line one byte over the limit refused, got %v", loadErr)
+        }
+    }
+
+    directory := t.TempDir()
+    if writeErr := os.WriteFile(filepath.Join(directory, ".env"), []byte("A\n"), 0o600); nil != writeErr {
+        t.Fatalf("write error: %v", writeErr)
+    }
+
+    if _, loadErr := NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{MaxLineBytes: bound.Of(1)}).Load(context.Background()); nil != environmentSourceLineRefusal(loadErr) {
+        t.Fatalf("expected a one byte line read under a one byte limit, got %v", loadErr)
+    }
+}
+
+func TestEnvironmentSource_ASecondStatementOnALineKeepsItsSingleQuotedValueLiteral(t *testing.T) {
+    source := writeDotEnvFiles(t, map[string]string{
+        ".env": "A=\"x\" B='pa$SWORD'\n",
+    })
+
+    values, loadErr := source.Load(context.Background())
+    if nil != loadErr {
+        t.Fatalf("unexpected load error: %s", loadErr.Error())
+    }
+
+    if "x" != values["A"] || "pa$SWORD" != values["B"] {
+        t.Fatalf("expected both statements read, the single-quoted one literal, got %q", values)
     }
 }

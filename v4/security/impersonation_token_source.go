@@ -17,7 +17,7 @@ import (
 /* DefaultSwitchUserHeaderName is the request header that names the user to impersonate unless a source overrides it. */
 const DefaultSwitchUserHeaderName = "X-Switch-User"
 
-/* ImpersonationTokenSourceConfig configures the switch-user decorator NewImpersonationTokenSource builds over its inner source and user resolver. The inner source resolves the real (admin) token first; when the switch header is present, the admin is authenticated and holds SwitchRole, the users resolver resolves the target identity and the result impersonates it. An absent header, an anonymous admin or an admin without SwitchRole leaves the admin's own token untouched; a target that does not resolve, resolves unauthenticated, fails the resolver or itself holds SwitchRole answers the anonymous token. */
+/* ImpersonationTokenSourceConfig configures the switch-user decorator: an authenticated admin holding SwitchRole impersonates the target the header names; a target that does not resolve or itself holds SwitchRole answers the anonymous token. */
 type ImpersonationTokenSourceConfig struct {
     /* HeaderName overrides the switch-user header; defaults to DefaultSwitchUserHeaderName. */
     HeaderName string
@@ -31,7 +31,7 @@ type ImpersonationTokenSourceConfig struct {
     /* RoleMode selects whose roles the impersonation token authorizes with: RoleModeImpersonated (the default) takes on the target's roles for their full context, RoleModeImpersonator keeps the admin's own rights. The impersonator stays auditable and propagates between services in either mode. */
     RoleMode ImpersonationRoleMode
 
-    /* RoleHierarchy, when set, expands the admin's roles before the switch-role check, as the access-decision path does; nil reads the hierarchy of the firewall holding the source, bound at Compile, and the raw token roles where the firewall has none or the source was compiled by hand. A source held by firewalls with different hierarchies is refused at Compile unless this field decides for it. */
+    /* RoleHierarchy expands the admin's roles before the switch-role check; nil reads the hierarchy of the firewall holding the source, bound at Compile. */
     RoleHierarchy *RoleHierarchy
 }
 
@@ -96,7 +96,7 @@ type boundRoleHierarchy struct {
     hierarchy    securitycontract.RoleHierarchy
 }
 
-/* BindRoleHierarchy records the hierarchy of the firewall holding the source, which the switch-role check reads when RoleHierarchy is left nil, and answers an error when another firewall already bound a different one, a nil one included: the source holds one hierarchy, and the second would change who may switch behind the first firewall. An explicit RoleHierarchy records nothing. An inner source that binds is handed the same call. */
+/* BindRoleHierarchy records the holding firewall's hierarchy and refuses a different one: a second would change who may switch behind the first firewall. */
 func (instance *ImpersonationTokenSource) BindRoleHierarchy(firewallName string, hierarchy securitycontract.RoleHierarchy) error {
     if inner, isBinder := instance.inner.(securitycontract.RoleHierarchyBinder); true == isBinder {
         if innerErr := inner.BindRoleHierarchy(firewallName, hierarchy); nil != innerErr {
@@ -178,6 +178,11 @@ func (instance *ImpersonationTokenSource) Resolve(
 
     target := request.Header(instance.headerName)
     if "" == target {
+        return innerToken, nil
+    }
+
+    /* read before IsAuthenticated, as the access control listener does, so a token that says both is answered unavailable rather than switched */
+    if _, unavailable := AuthenticationUnavailableCause(innerToken); true == unavailable {
         return innerToken, nil
     }
 

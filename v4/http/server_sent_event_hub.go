@@ -127,7 +127,7 @@ func NewServerSentEventHub(config ServerSentEventHubConfig) *ServerSentEventHub 
     }
 }
 
-/* ServerSentEventHub holds the subscribers of every topic, the backplane and the logger for the life of the process. The subscriber maps, the closed flag and the backplane are read and written under mutex, the logger is fixed at construction; the backplane generation counts the publishes past the closed check so a close and a clear wait for them, and the drop and failure counters are atomics read without the lock. */
+/* the drop and failure counters are atomics read without the lock */
 type ServerSentEventHub struct {
     mutex              sync.RWMutex
     subscribersByTopic map[string]map[*ServerSentEventSubscriber]struct{}
@@ -149,7 +149,7 @@ type ServerSentEventHub struct {
     backplaneFailures atomic.Uint64
 }
 
-/* serverSentEventBackplaneGeneration is one installed backplane with the publishes holding it. The group and the count belong to the generation, not to the hub, so a clear waits on the backplane it removed alone and a publish on the next backplane never joins a group a waiter is still leaving — a reuse the WaitGroup refuses with a panic on the waiter's goroutine. publishesInFlight is incremented under the hub's read lock, so neither a clear nor a shutdown can start between the closed check and the increment; publishesOutstanding is the same count in a form that can be read without scheduling a waiter. */
+/* the group belongs to the generation, so a publish on the next backplane never joins a group a waiter is still leaving, which WaitGroup refuses with a panic */
 type serverSentEventBackplaneGeneration struct {
     backplane            ServerSentEventBackplane
     publishesInFlight    sync.WaitGroup
@@ -195,7 +195,7 @@ type SubscribeOptions struct {
     Overflow ServerSentEventOverflow
 }
 
-/* Subscribe registers a subscriber for a topic with the buffer and the overflow policy the options declare, the hub's when left out; a value outside its rule is refused naming its SubscribeOptions field. A subscription past MaxSubscribers or MaxSubscribersPerTopic answers an error whose chain holds ErrServerSentEventHubFull and registers nothing. On a hub that has been closed the subscriber is handed back with its channel already closed, not registered and with no error; IsClosed tells that apart from an ordinary end of stream. */
+/* Subscribe registers a subscriber for a topic; past MaxSubscribers or MaxSubscribersPerTopic the error carries ErrServerSentEventHubFull; on a closed hub the subscriber comes back with its channel closed and no error, IsClosed telling it apart. */
 func (instance *ServerSentEventHub) Subscribe(topic string, options SubscribeOptions) (*ServerSentEventSubscriber, error) {
     bufferSize := instance.subscriberBuffer
     if 0 == bufferSize {
@@ -313,7 +313,7 @@ func (instance *ServerSentEventHub) removeSubscriberLocked(subscriber *ServerSen
     return true
 }
 
-/* SetBackplane installs the cross-node fan-out. A nil or typed-nil backplane is refused naming ClearBackplane, the clear under the caller's deadline. Installing a different backplane over a live one, or any backplane into a hub that has closed, is refused — re-installing the very one already installed changes nothing —: clear first, close what was taken out, then install. */
+/* SetBackplane installs the cross-node fan-out; a nil backplane, a different one over a live one, or any into a closed hub is refused: clear first, close what was taken out, then install. */
 func (instance *ServerSentEventHub) SetBackplane(backplane ServerSentEventBackplane) {
     if true == exception.IsNil(backplane) {
         exception.Panic(
@@ -352,21 +352,41 @@ func (instance *ServerSentEventHub) SetBackplane(backplane ServerSentEventBackpl
     instance.generation = &serverSentEventBackplaneGeneration{backplane: backplane}
 }
 
-/* ClearBackplane clears the backplane and waits, under the caller's deadline, for the publishes that read it before the clear, so the caller closes it with nothing inside; a shipped backplane's CloseWithContext clears itself through it. A wait the deadline ended answers an error carrying the context's: publishes are still inside the backplane, which takes no context, and closing it under them is the caller's decision. Clearing from inside the backplane's own Publish waits on itself until the deadline. */
+/* ClearBackplane clears the backplane and waits, under the caller's deadline, for the publishes that read it, so the caller closes it with nothing inside; a deadline that ended the wait answers its error. */
 func (instance *ServerSentEventHub) ClearBackplane(clearContext context.Context) error {
     if nil == clearContext {
         return exception.NewError("the clear context is nil", exceptioncontract.Context{"door": "ServerSentEventHub.ClearBackplane"}, nil)
     }
 
-    _, clearErr := instance.clearBackplane(clearContext)
+    _, clearErr := instance.clearBackplane(clearContext, nil)
 
     return clearErr
 }
 
-/* clearBackplane removes the installed generation and waits, under the context, for the publishes holding it; the generation removed is answered beside the verdict so the caller can count what is still inside. With no publish past the closed check nothing is waited for, since a spent deadline would otherwise win the select against a waiter not yet scheduled. */
-func (instance *ServerSentEventHub) clearBackplane(clearContext context.Context) (*serverSentEventBackplaneGeneration, error) {
+/* ClearBackplaneIfCurrent clears the backplane handed only while it is still the one installed, waiting as ClearBackplane does; a hub carrying another backplane, or none, is left as it is and nil is answered, so closing a replaced backplane never uninstalls its successor. A shipped backplane's CloseWithContext clears itself through it. */
+func (instance *ServerSentEventHub) ClearBackplaneIfCurrent(clearContext context.Context, backplane ServerSentEventBackplane) error {
+    if nil == clearContext {
+        return exception.NewError("the clear context is nil", exceptioncontract.Context{"door": "ServerSentEventHub.ClearBackplaneIfCurrent"}, nil)
+    }
+
+    if true == exception.IsNil(backplane) {
+        return exception.NewError("the backplane to clear is nil", exceptioncontract.Context{"door": "ServerSentEventHub.ClearBackplaneIfCurrent"}, nil)
+    }
+
+    _, clearErr := instance.clearBackplane(clearContext, backplane)
+
+    return clearErr
+}
+
+/* with no publish past the closed check nothing is waited for: a spent deadline would win the select against a waiter not yet scheduled */
+func (instance *ServerSentEventHub) clearBackplane(clearContext context.Context, expected ServerSentEventBackplane) (*serverSentEventBackplaneGeneration, error) {
     instance.mutex.Lock()
     removed := instance.generation
+    if nil != removed && nil != expected && false == sameBackplane(removed.backplane, expected) {
+        instance.mutex.Unlock()
+
+        return nil, nil
+    }
     instance.generation = nil
     instance.mutex.Unlock()
 
@@ -409,7 +429,7 @@ func (instance *ServerSentEventHub) Broadcast(runtimeInstance containercontract.
     return delivered
 }
 
-/* deliverUntilOverflow sends to a subscriber that disconnects on overflow under its delivery lock, and once one event was dropped sends none after it: a client resuming from a later event id would miss the dropped one without knowing. It answers whether the event was sent and whether this call made the first drop. */
+/* once one event was dropped none is sent after it: a client resuming from a later id would miss the dropped one unknowingly */
 func deliverUntilOverflow(subscriber *ServerSentEventSubscriber, event ServerSentEvent) (bool, bool) {
     subscriber.deliveryMutex.Lock()
     defer subscriber.deliveryMutex.Unlock()
@@ -539,7 +559,7 @@ func (instance *ServerSentEventHub) IsClosed() bool {
     return instance.closed
 }
 
-/* CloseWithContext closes every subscriber channel and the backplane the hub owns, the door the container's teardown closes the hub through. The deadline bounds the wait for the publishes past the closed check, not the publishes, which take no context: when it expires with a publish still inside, the backplane is handed to a closer of its own that closes it when they end, and the error is returned. With nothing in flight, the backplane is closed here and nil answered, even past the deadline. */
+/* CloseWithContext closes every subscriber channel and the owned backplane; when the deadline expires with a publish still inside, the backplane is handed to a closer of its own and the error answered. */
 func (instance *ServerSentEventHub) CloseWithContext(closeContext context.Context) error {
     if nil == closeContext {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "ServerSentEventHub.CloseWithContext"}, nil)
@@ -605,7 +625,7 @@ func (instance *ServerSentEventHub) shutdownWithin(closeContext context.Context)
     return nil
 }
 
-/* closeBackplaneWhenPublishesEnd closes the backplane once the publishes holding it end, detached, because the caller's deadline ran out first and the hub is its only holder. No publish can join the group after the shut flag is set. The recover covers a panic in the application's logger. */
+/* detached: the caller's deadline ran out first and the hub is the backplane's only holder */
 func (instance *ServerSentEventHub) closeBackplaneWhenPublishesEnd(generation *serverSentEventBackplaneGeneration, logger loggingcontract.Logger) {
     go func() {
         defer func() {
@@ -618,7 +638,6 @@ func (instance *ServerSentEventHub) closeBackplaneWhenPublishesEnd(generation *s
     }()
 }
 
-/* awaitPublishesInFlight waits for the publishes past the closed check up to the deadline and answers whether they all ended. */
 func awaitPublishesInFlight(closeContext context.Context, publishesInFlight *sync.WaitGroup) bool {
     waited := make(chan struct{})
 
@@ -673,7 +692,7 @@ func recoverServerSentEventBackplaneClose(closeContext context.Context, backplan
     return backplane.CloseWithContext(closeContext)
 }
 
-/* replicate pushes the event to the other nodes. The publish runs outside the lock, a network round trip, so the in-flight counter is raised under the read lock that reads the closed flag and a close waits on it. The publish runs under a guard, since it is third-party code on the broadcaster's goroutine, and its failure is recorded. */
+/* the in-flight counter is raised under the read lock that reads the closed flag, so a close waits on the publish */
 func (instance *ServerSentEventHub) replicate(runtimeInstance containercontract.Runtime, topic string, event ServerSentEvent) {
     instance.mutex.RLock()
 

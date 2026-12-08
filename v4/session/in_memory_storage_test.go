@@ -791,7 +791,7 @@ func TestInMemoryStorage_MaxSessionsResolves(t *testing.T) {
         _ = defaulted.CloseWithContext(context.Background())
     }()
 
-    if 100_000 != defaulted.maxSessions.Value {
+    if 100_000 != defaulted.maxSessions.Value || true == defaulted.maxSessions.Unlimited {
         t.Fatalf("expected 100,000 when left out, got %+v", defaulted.maxSessions)
     }
 
@@ -799,6 +799,10 @@ func TestInMemoryStorage_MaxSessionsResolves(t *testing.T) {
     defer func() {
         _ = unlimited.CloseWithContext(context.Background())
     }()
+
+    if false == unlimited.maxSessions.Unlimited {
+        t.Fatalf("expected an unlimited ceiling kept unlimited, got %+v", unlimited.maxSessions)
+    }
 
     for index := 0; index < 3; index++ {
         if saveErr := unlimited.Save(sessionRuntime(), fmt.Sprintf("id-%d", index), map[string]any{}, bound.Of(time.Hour)); nil != saveErr {

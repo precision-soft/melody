@@ -136,8 +136,8 @@ func (instance *AuthenticatorTokenSource) Resolve(runtimeInstance containercontr
     /* a supporting authenticator that answered no user rejected the credentials; a pending second factor is a rejection only when the factor was supplied and refused */
     if true == usedAuthenticator && false == token.IsAuthenticated() {
         failureMessage := "security credentials rejected"
-        if _, isPending := token.(securitycontract.TwoFactorPending); true == isPending {
-            rejection, reportsRejection := token.(securitycontract.TwoFactorRejection)
+        if _, isPending := markedToken(token).(securitycontract.TwoFactorPending); true == isPending {
+            rejection, reportsRejection := markedToken(token).(securitycontract.TwoFactorRejection)
             if false == reportsRejection || false == rejection.SecondFactorRejected() {
                 return token, nil
             }

@@ -73,7 +73,7 @@ type EnrollRequest struct {
 /* PasswordCheck answers whether password is the current one of the account userIdentifier names */
 type PasswordCheck func(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, password string) (bool, error)
 
-/* EnrollHandler starts the caller's TOTP second factor: it generates a secret and single-use recovery codes, persists them encrypted as a PENDING enrollment, and answers the secret, the otpauth URI and the recovery codes once, to the account they belong to. The pending enrollment is no factor until ConfirmHandler accepts a code computed from its secret; an active one keeps verifying until then. Every enrollment asks for the account's password in its json body, {"currentPassword": ...}, checked through passwordCheck and spending the factor budget, and answers 401 with {"factor": "password"} without the right one, so a session alone cannot bind the thief's authenticator and lock the owner out; a nil passwordCheck refuses every enrollment. Enrolling while a factor is active prepares its REPLACEMENT, so it asks for a factor of the enrollment it replaces — a TOTP code on X-2FA-Code or a recovery code on X-2FA-Recovery-Code, checked and spent as the verification door spends them — and answers 401 with the challenge without one. An account whose authenticator and codes are both lost is reset from the console (example:twofactor:reset). A nil guard is one of this door's own. */
+/* EnrollHandler answers a PENDING enrollment's secret, otpauth URI and recovery codes once; it asks the account's password in its json body, and replacing an active factor asks a factor of it, so a session alone cannot bind a thief's authenticator. */
 func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget, passwordCheck PasswordCheck) melodyhttpcontract.Handler {
     if nil == replayGuard {
         replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
@@ -162,7 +162,7 @@ func refuseWithoutCurrentPassword(runtimeInstance melodycontainercontract.Runtim
     return nil
 }
 
-/* ConfirmHandler makes the caller's pending enrollment their factor: a TOTP code on X-2FA-Code computed from the pending secret proves the authenticator holds it, and the pending secret and recovery codes replace an active enrollment, only when the set-up presented that factor (see Store.ConfirmEnrollment). X-2FA-Pending, the pendingId the enrollment answered, names the set-up confirmed; a later one in its place answers 409. The code is burned in the replay guard the sign-in reads and spends the account's factor budget like the other two doors; 200 on success, 400 without a code, 401 on a wrong or replayed one, the pending enrollment kept, 409 when nothing is pending. A nil guard is one of this door's own. */
+/* ConfirmHandler makes the pending enrollment named by X-2FA-Pending the caller's factor on a TOTP code computed from its secret; 200, 400 without a code, 401 on a wrong or replayed one, 409 when nothing or another set-up is pending. */
 func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget) melodyhttpcontract.Handler {
     if nil == replayGuard {
         replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
@@ -233,15 +233,13 @@ type ConfirmPayload struct {
 }
 
 const (
-    VerifiedFactorTotp     = "totp"
-    VerifiedFactorRecovery = "recovery"
+    VerifiedFactorTotp = "totp"
 )
 
-/* VerifyPayload carries Verified for a totp code and Redeemed for a recovery code. */
+/* VerifyPayload carries Verified for a totp code. */
 type VerifyPayload struct {
     Factor   string `json:"factor"`
     Verified bool   `json:"verified,omitempty"`
-    Redeemed bool   `json:"redeemed,omitempty"`
 }
 
 type StatusPayload struct {
@@ -271,7 +269,7 @@ func StatusHandler(storeSource store2fa.StoreSource) melodyhttpcontract.Handler 
     }
 }
 
-/* VerifyHandler verifies a second factor for the caller's own enrollment: a TOTP code on X-2FA-Code against the stored secret, or a single-use recovery code on X-2FA-Recovery-Code redeemed atomically; 200 on success, 401 on a wrong or replayed factor. An accepted code is burned in the replay guard keyed on the normalized code, since Verify normalizes before comparing, under the nonce the framework's second-factor authenticator writes: handed the guard the sign-in reads, a code is spent once across both doors. A nil guard is one of this door's own. */
+/* VerifyHandler verifies a TOTP code on X-2FA-Code for the caller's own enrollment; 200 on success, 401 on a wrong or replayed code; a recovery code is refused 400 unread, since a door that grants nothing must not spend one. */
 func VerifyHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget) melodyhttpcontract.Handler {
     if nil == replayGuard {
         replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
@@ -283,20 +281,20 @@ func VerifyHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "unauthorized"), nil
         }
 
+        if "" != request.Header(melodysecurity.DefaultTotpRecoveryHeaderName) {
+            return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "a recovery code is not verified here: it is redeemed at sign-in or to replace an enrollment"), nil
+        }
+
         store, storeErr := storeSource(runtimeInstance)
         if nil != storeErr {
             return unavailableStore(runtimeInstance, request, storeErr), nil
         }
 
-        factor, refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, budget, func() melodyhttpcontract.Response {
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "a TOTP code or recovery code header is required")
+        _, refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, budget, func() melodyhttpcontract.Response {
+            return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "a TOTP code header is required")
         })
         if nil != refusal {
             return refusal, nil
-        }
-
-        if factorRecovery == factor {
-            return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, VerifyPayload{Factor: VerifiedFactorRecovery, Redeemed: true}), nil
         }
 
         return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, VerifyPayload{Factor: VerifiedFactorTotp, Verified: true}), nil
@@ -309,7 +307,7 @@ const (
     factorRecovery = "recovery"
 )
 
-/* currentFactor checks the factor the request carries against the caller's enrollment and spends it: a recovery code on X-2FA-Recovery-Code is redeemed atomically, a TOTP code on X-2FA-Code is verified and burned in the replay guard. It answers the factor accepted, or the refusal to send — 401 for a wrong, spent or unenrolled factor, 500 for a store that failed, and what absent builds when the request carries neither header. */
+/* 401 for a wrong, spent or unenrolled factor, 500 for a store that failed, absent's answer when the request carries neither header */
 func currentFactor(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,

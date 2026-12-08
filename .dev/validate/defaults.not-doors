@@ -44,6 +44,7 @@ v4/container/contract.OverrideOptions.ClosedWithScope ~ ownership of a close: th
 v4/container/contract.RegisterOptions.BootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
 v4/container/contract.RegisterOptions.BuiltAtBoot ~ moves the build into Boot; off builds at first use, nothing guarded
 v4/exception.FromErrorOptions.Level ~ the journal level of a record, LevelUnknown, LevelDebug, LevelInfo, LevelWarning, LevelError or LevelEmergency; the record is written at each
+v4/http/contract.RefundOptions.Window ~ the identity of the window a refund gives units back to, read from the decision; required, no default to choose
 v4/http/middleware/pipeline.HttpMiddlewareDefinition.ReplaceExisting ~ replaces a definition the same deployment declared, refused beside AllowDuplicates; no framework middleware is removed by it
 v4/http/static.Config.Mode ~ selects the file system, a directory (ModeFilesystem) or an embedded tree (ModeEmbedded); both are confined the same way
 v4/http/static.Config.WeakEtag ~ the form of the validator, weak or strong
@@ -69,6 +70,7 @@ v4/session/contract.AdmitOptions.Retention ~ the manager's tombstone retention h
 v4/session/storagetest.Config.EvictedIdsUnnamed ~ states what the storage under a test answers; a test harness setting, nothing guarded
 v4/session/storagetest.Config.MaxSessionsUnsupported ~ states that the storage under a test has no cap; a test harness setting, nothing guarded
 v4/session/storagetest.Config.MaxValueBytesUnsupported ~ states that the storage under a test never encodes its values; a test harness setting, nothing guarded
+v4/session/storagetest.Config.WritesFenced ~ states that the storage under a test fences writes across instances, which adds rows; a test harness setting, nothing guarded
 v4/session/storagetest.FactoryOptions.MaxSessions ~ the cap a conformance row asks of the storage under a test, nothing guarded
 v4/session/storagetest.FactoryOptions.MaxValueBytes ~ the size bound a conformance row asks of the storage under a test, nothing guarded
 env:MELODY_BUNORM_MIGRATE_LOCKS_TABLE ~ names the table bun keeps its migration lock in; a plain identifier, refused otherwise, and the lock is taken the same in any table

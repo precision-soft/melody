@@ -3,6 +3,7 @@ package mysql
 import (
     "context"
     "crypto/tls"
+    "crypto/x509"
     "errors"
     "fmt"
     "io"
@@ -531,6 +532,16 @@ func TestIsTransientErrorClassification(t *testing.T) {
             name:      "access denied is not transient",
             inputErr:  errors.New("Error 1045: Access denied for user"),
             transient: false,
+        },
+        {
+            name:      "a certificate refusal quoting a marker word is not transient",
+            inputErr:  fmt.Errorf("tls handshake: %w", x509.HostnameError{Certificate: &x509.Certificate{DNSNames: []string{"timeout.internal"}}, Host: "db.example"}),
+            transient: false,
+        },
+        {
+            name:      "a connection dropped during authentication is transient",
+            inputErr:  fmt.Errorf("open: %w", driver.ErrInvalidConn),
+            transient: true,
         },
         {
             name:      "server shutdown in progress is transient",

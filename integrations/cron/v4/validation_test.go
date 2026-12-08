@@ -2,6 +2,7 @@ package cron
 
 import (
     "errors"
+    "fmt"
     "strings"
     "testing"
 
@@ -28,8 +29,14 @@ func TestValidateNoForbiddenCharactersRejectsAForbiddenCharacter(t *testing.T) {
         t.Fatalf("expected error to mention the context, got: %v", err)
     }
 
-    if false == strings.Contains(err.Error(), "with%percent") {
-        t.Fatalf("expected error to quote the offending token, got: %v", err)
+    if true == strings.Contains(err.Error(), "with%percent") || false == strings.Contains(err.Error(), "token #2 (12 bytes)") {
+        t.Fatalf("expected the error to name the token by position and length, never quote it, got: %v", err)
+    }
+
+    for key, value := range exception.FromError(err).Context() {
+        if true == strings.Contains(fmt.Sprint(value), "with%percent") {
+            t.Fatalf("expected no context value to carry the token, %s does: %v", key, value)
+        }
     }
 }
 

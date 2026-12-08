@@ -4,7 +4,6 @@ import (
     "testing"
 )
 
-/* the v3 target answers the names the supervised families spelled as constants before they took a target, so v3's run reads and cleans the same keys, tables and files */
 func TestSupervisedExampleV3_AnswersTheNamesTheV3ExampleKeeps(t *testing.T) {
     target := newSupervisedExampleV3("http://127.0.0.1:8080")
 
@@ -38,8 +37,8 @@ func TestSupervisedExampleV4_AnswersItsOwnNamesAndTheFirewallDoor(t *testing.T) 
     target := newSupervisedExampleV4("http://dev-v4:8080")
 
     for name, pair := range map[string][2]string{
-        "rate limit":   {target.rateLimitPrefix(), "melody-example-v4:rate_limit:"},
-        "two-factor budget": {target.twoFactorBudgetKeyPrefix(), "melody-example-v4:rate_limit:second_factor_budget:"},
+        "rate limit":   {target.rateLimitPrefix(), "melody-example-v4:rate_limiter:"},
+        "two-factor budget": {target.twoFactorBudgetKeyPrefix(), "melody-example-v4:rate_limiter:second_factor_budget:"},
         "token":        {target.tokenStoreKeyPrefix(), "{melody-example-v4:token}:token:"},
         "product":      {target.table(exampleProductTableName), "melody_example_v4_product"},
         "journal file": {target.journalPath(), "../../v4/.example/var/log/dev.log"},

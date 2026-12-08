@@ -121,7 +121,11 @@ func (instance supervisedExample) serverSentEventChannel() string {
 
 /* carries the major because the applications share one redis */
 func (instance supervisedExample) rateLimitPrefix() string {
-    return instance.redisNamespace + ":rate_limit:"
+    if 3 == instance.major {
+        return instance.redisNamespace + ":rate_limit:"
+    }
+
+    return instance.redisNamespace + ":rate_limiter:"
 }
 
 func (instance supervisedExample) noncePrefix() string {

@@ -66,6 +66,17 @@ func closedTestClient(t *testing.T) rueidis.Client {
     return client
 }
 
+func windowOf(t *testing.T, limiter *RateLimiter, key string) httpcontract.RefundOptions {
+    t.Helper()
+
+    decision, allowErr := limiter.Allow(rateLimiterTestRuntime(), key, httpcontract.AllowOptions{})
+    if nil != allowErr || "" == decision.Window {
+        t.Fatalf("expected a counted call naming its window, got %+v %v", decision, allowErr)
+    }
+
+    return httpcontract.RefundOptions{Window: decision.Window}
+}
+
 func allowedBy(t *testing.T, limiter *RateLimiter, key string) bool {
     t.Helper()
 
@@ -131,9 +142,9 @@ func TestRateLimiter_ARefundLeavesTheUnitAConcurrentCallSpent(t *testing.T) {
     limiter := NewRateLimiter(newTestConnection(client), "refund", 3, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
 
     allowedBy(t, limiter, t.Name())
-    allowedBy(t, limiter, t.Name())
+    refund := windowOf(t, limiter, t.Name())
 
-    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 1); nil != refundErr {
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 1, refund); nil != refundErr {
         t.Fatalf("unexpected refund failure: %v", refundErr)
     }
 
@@ -155,7 +166,7 @@ func TestRateLimiter_ARefundOfAnAbsentCounterLeavesItAbsent(t *testing.T) {
 
     limiter := NewRateLimiter(newTestConnection(client), "refund", 3, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
 
-    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 1); nil != refundErr {
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 1, httpcontract.RefundOptions{Window: "1.1"}); nil != refundErr {
         t.Fatalf("unexpected refund failure: %v", refundErr)
     }
 
@@ -171,9 +182,9 @@ func TestRateLimiter_ARefundNeverGoesBelowZero(t *testing.T) {
 
     limiter := NewRateLimiter(newTestConnection(client), "refund", 3, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
 
-    allowedBy(t, limiter, t.Name())
+    refund := windowOf(t, limiter, t.Name())
 
-    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 100); nil != refundErr {
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 100, refund); nil != refundErr {
         t.Fatalf("unexpected refund failure: %v", refundErr)
     }
 
@@ -188,22 +199,93 @@ func TestRateLimiter_ARefundNeverGoesBelowZero(t *testing.T) {
     }
 }
 
+func TestRateLimiter_ARefundNamingALapsedWindowLeavesTheNewerWindowAsItIs(t *testing.T) {
+    client := rateLimiterTestClient(t)
+    clearCounter(t, client, rateLimiterTestPrefix+"refund:"+t.Name())
+
+    limiter := NewRateLimiter(newTestConnection(client), "refund", 2, 400*time.Millisecond, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
+
+    refund := windowOf(t, limiter, t.Name())
+    time.Sleep(500 * time.Millisecond)
+
+    if newer := windowOf(t, limiter, t.Name()); refund.Window == newer.Window {
+        t.Fatalf("expected the newer window named apart, got %q twice", newer.Window)
+    }
+
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), t.Name(), 1, refund); nil != refundErr {
+        t.Fatalf("unexpected refund failure: %v", refundErr)
+    }
+
+    allowedBy(t, limiter, t.Name())
+    if true == allowedBy(t, limiter, t.Name()) {
+        t.Fatalf("expected the lapsed window's refund to leave the newer window's counted unit spent")
+    }
+}
+
+func TestRateLimiter_AThirdMajorCounterUnderTheSameNamesIsNeverTouched(t *testing.T) {
+    client := rateLimiterTestClient(t)
+    thirdMajorKey := "melody:rate_limit:" + "login:" + t.Name()
+    clearCounter(t, client, thirdMajorKey)
+    clearCounter(t, client, "melody:rate_limiter:"+"login:"+t.Name())
+
+    if setErr := client.Do(context.Background(), client.B().Set().Key(thirdMajorKey).Value("2").Px(time.Minute).Build()).Error(); nil != setErr {
+        t.Fatalf("set: %v", setErr)
+    }
+
+    limiter := NewRateLimiter(newTestConnection(client), "login", 3, time.Hour, RateLimiterConfig{})
+
+    decision, allowErr := limiter.Allow(rateLimiterTestRuntime(), t.Name(), httpcontract.AllowOptions{})
+    if nil != allowErr || false == decision.Allowed || 2 != decision.Remaining {
+        t.Fatalf("expected a counter of its own, got %+v %v", decision, allowErr)
+    }
+
+    if counted, incrementErr := client.Do(context.Background(), client.B().Incr().Key(thirdMajorKey).Build()).AsInt64(); nil != incrementErr || 3 != counted {
+        t.Fatalf("expected the third major's counter still incremented as a string, got %d %v", counted, incrementErr)
+    }
+}
+
+func TestRateLimiter_AKeyOfAnotherTypeIsLeftAsItIsAndAnsweredUnderTheFailureMode(t *testing.T) {
+    client := rateLimiterTestClient(t)
+    fullKey := rateLimiterTestPrefix + "foreign:" + t.Name()
+    clearCounter(t, client, fullKey)
+
+    if setErr := client.Do(context.Background(), client.B().Set().Key(fullKey).Value("2").Px(time.Minute).Build()).Error(); nil != setErr {
+        t.Fatalf("set: %v", setErr)
+    }
+
+    limiter := NewRateLimiter(newTestConnection(client), "foreign", 3, time.Hour, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
+
+    decision, allowErr := limiter.Allow(rateLimiterTestRuntime(), t.Name(), httpcontract.AllowOptions{})
+    if nil == allowErr || true == decision.Allowed {
+        t.Fatalf("expected the foreign key answered as a store failure, denied, got %+v %v", decision, allowErr)
+    }
+
+    if value, getErr := client.Do(context.Background(), client.B().Get().Key(fullKey).Build()).ToString(); nil != getErr || "2" != value {
+        t.Fatalf("expected the foreign key left as it was, got %q %v", value, getErr)
+    }
+}
+
 func TestRateLimiter_RefuseARefundBelowOneUnit(t *testing.T) {
     limiter := NewRateLimiter(newTestConnection(&stubClient{}), "refund", 1, time.Minute, RateLimiterConfig{})
 
-    if refundErr := limiter.Refund(rateLimiterTestRuntime(), "key", 0); false == errors.Is(refundErr, httpcontract.ErrRefundUnitsBelowOne) {
+    refund := httpcontract.RefundOptions{Window: "1.1"}
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), "key", 0, refund); false == errors.Is(refundErr, httpcontract.ErrRefundUnitsBelowOne) {
         t.Fatalf("expected a refund of zero units refused, got %v", refundErr)
     }
 
-    if nil == limiter.Refund(nil, "key", 1) {
+    if nil == limiter.Refund(nil, "key", 1, refund) {
         t.Fatalf("expected a nil runtime refused")
+    }
+
+    if refundErr := limiter.Refund(rateLimiterTestRuntime(), "key", 1, httpcontract.RefundOptions{}); false == errors.Is(refundErr, httpcontract.ErrRefundWindowMissing) {
+        t.Fatalf("expected a refund naming no window refused, got %v", refundErr)
     }
 }
 
 func TestRateLimiter_RefundReportsAStoreFailureMarked(t *testing.T) {
     limiter := NewRateLimiter(newTestConnection(closedTestClient(t)), "refund", 1, time.Minute, RateLimiterConfig{})
 
-    refundErr := limiter.Refund(rateLimiterTestRuntime(), "account:user-2", 1)
+    refundErr := limiter.Refund(rateLimiterTestRuntime(), "account:user-2", 1, httpcontract.RefundOptions{Window: "1.1"})
     if false == exception.IsInfrastructureFailure(refundErr) || false == strings.Contains(refundErr.Error(), "redis rate limiter refund failed") {
         t.Fatalf("expected the failed refund returned marked, got %v", refundErr)
     }
@@ -237,7 +319,10 @@ func TestRateLimiter_TheRedisLimiterAnswersTheDecision(t *testing.T) {
         {Allowed: true, Remaining: 0, Limit: 2},
     } {
         decision, allowErr := limiter.Allow(rateLimiterTestRuntime(), t.Name(), httpcontract.AllowOptions{})
-        if nil != allowErr || expected != decision {
+        /* the window is the limiter's own name, only its presence is pinned */
+        window := decision.Window
+        decision.Window = ""
+        if nil != allowErr || "" == window || expected != decision {
             t.Fatalf("call %d: expected %+v, got %+v %v", index+1, expected, decision, allowErr)
         }
     }
@@ -303,8 +388,8 @@ func TestRateLimiter_AKeyWithoutATtlIsRearmedAndAnswersTheRearmedWindowAsRetryAf
 
 func TestRateLimiter_TwoLimitersOverOneClientDoNotShareACounter(t *testing.T) {
     client := rateLimiterTestClient(t)
-    clearCounter(t, client, "melody:rate_limit:"+"login:"+t.Name())
-    clearCounter(t, client, "melody:rate_limit:"+"api:"+t.Name())
+    clearCounter(t, client, "melody:rate_limiter:"+"login:"+t.Name())
+    clearCounter(t, client, "melody:rate_limiter:"+"api:"+t.Name())
 
     strict := NewRateLimiter(newTestConnection(client), "login", 1, time.Minute, RateLimiterConfig{})
     loose := NewRateLimiter(newTestConnection(client), "api", 100, time.Minute, RateLimiterConfig{})
@@ -328,7 +413,7 @@ func TestRateLimiter_TheCounterKeyIsPrefixNameKey(t *testing.T) {
     limiter := NewRateLimiter(newTestConnection(client), "login", 5, time.Minute, RateLimiterConfig{KeyPrefix: "melody:test:frozen:"})
     allowedBy(t, limiter, t.Name())
 
-    count, countErr := client.Do(context.Background(), client.B().Get().Key(fullKey).Build()).AsInt64()
+    count, countErr := client.Do(context.Background(), client.B().Hget().Key(fullKey).Field("count").Build()).AsInt64()
     if nil != countErr || 1 != count {
         t.Fatalf("expected the counter under %s, got %d %v", fullKey, count, countErr)
     }
@@ -438,7 +523,7 @@ func TestRateLimiter_AllowRefusesANilRuntime(t *testing.T) {
 func TestNewRateLimiter_AnAbsentConfigTakesTheDefaults(t *testing.T) {
     limiter := NewRateLimiter(newTestConnection(&stubClient{}), "defaults", 1, time.Second, RateLimiterConfig{})
 
-    if "melody:rate_limit:" != limiter.prefix || FailureModeClosed != limiter.failureMode || 250*time.Millisecond != limiter.callTimeout {
+    if "melody:rate_limiter:" != limiter.prefix || FailureModeClosed != limiter.failureMode || 250*time.Millisecond != limiter.callTimeout {
         t.Fatalf("expected the default prefix, failure mode and 250ms budget, got %q, %q, %v", limiter.prefix, limiter.failureMode, limiter.callTimeout)
     }
 

@@ -121,6 +121,41 @@ func TestHandlerDecorator_MarksServerErrorStatus(t *testing.T) {
     }
 }
 
+func TestHandlerDecorator_AnAbortAfterACommittedHeaderKeepsTheCommittedStatus(t *testing.T) {
+    tracer, recorder := newDecoratorTestTracer(t)
+
+    decorator, decoratorErr := NewHandlerDecorator(tracer, HandlerDecoratorConfig{})
+    if nil != decoratorErr {
+        t.Fatalf("unexpected decorator error: %v", decoratorErr)
+    }
+
+    aborting := nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        writer.WriteHeader(nethttp.StatusOK)
+        panic(nethttp.ErrAbortHandler)
+    })
+
+    func() {
+        defer func() {
+            if nethttp.ErrAbortHandler != recover() {
+                t.Fatalf("expected the abort to travel on")
+            }
+        }()
+
+        decorator(aborting).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/stream", nil))
+    }()
+
+    spans := recorder.Ended()
+    if 1 != len(spans) {
+        t.Fatalf("expected exactly one span, got %d", len(spans))
+    }
+
+    for _, attributeValue := range spans[0].Attributes() {
+        if "http.response.status_code" == string(attributeValue.Key) && int64(nethttp.StatusOK) != attributeValue.Value.AsInt64() {
+            t.Fatalf("expected the committed 200 recorded, got %d", attributeValue.Value.AsInt64())
+        }
+    }
+}
+
 func TestHandlerDecorator_RequiresTracer(t *testing.T) {
     if _, decoratorErr := NewHandlerDecorator(nil, HandlerDecoratorConfig{}); nil == decoratorErr {
         t.Fatalf("expected a nil tracer to be rejected")
@@ -173,6 +208,18 @@ func TestStatusRecordingResponseWriter_AFailedFlushKeepsTheStatusTheConnectionCa
 
     if nethttp.StatusOK != recorder.statusCode {
         t.Fatalf("expected the status committed by the failed flush, got %d", recorder.statusCode)
+    }
+}
+
+func TestStatusRecordingResponseWriter_AResponseControllerAboveItReadsTheFlushError(t *testing.T) {
+    recorder := &statusRecordingResponseWriter{ResponseWriter: &failingFlushResponseWriter{ResponseRecorder: httptest.NewRecorder()}, statusCode: nethttp.StatusOK}
+
+    if flushErr := nethttp.NewResponseController(recorder).Flush(); nil == flushErr {
+        t.Fatalf("expected the connection's flush error answered through the decorator's writer")
+    }
+
+    if false == recorder.wroteHeader {
+        t.Fatalf("expected the failed flush to record the commit")
     }
 }
 

@@ -210,6 +210,11 @@ func TestStreamHandler_ChecksTheRevisionOnABusyStream(t *testing.T) {
     account.change(func(account *streamAccount) { account.user.Roles = []string{entity.RoleAdmin} })
 
     awaitClosed(t, done, 2*time.Second, "the busy stream closed once the roles changed")
+
+    /* the handler returned, so the writer is read without a race */
+    if body := string(writer.body); false == strings.Contains(body, "data: busy") || false == strings.Contains(body, "closed: "+StreamAuthorityRevisionChanged) {
+        t.Fatalf("expected the busy stream delivered and closed naming the revision change, wrote %q", body)
+    }
 }
 
 func TestStreamHandler_KeepsTheStreamWhileTheRevisionHolds(t *testing.T) {

@@ -14,8 +14,8 @@ type serviceRegistrar interface {
     RegisterService(serviceName string, provider any, options containercontract.RegisterOptions)
 }
 
-/* registerStorageService validates its arguments and resolves the config at registration rather than deferring to the provider closure: NewStorage panics on a nil client, an empty bucket or a limit outside its rule, and inside the closure that panic would fire at the FIRST RESOLUTION — possibly on a request path — instead of at boot, where every other integration reports an unusable configuration. */
-func registerStorageService(registrar serviceRegistrar, client *minio.Client, bucket string, config StorageConfig, bucketCheck BucketCheckConfig) {
+/* resolved at registration, so an unusable configuration refuses the boot rather than the first resolution */
+func registerStorageService(registrar serviceRegistrar, client *minio.Client, bucket string, config StorageConfig, bucketCheck BucketCheckConfig, judge *plaintextEndpointJudge) {
     if nil == client {
         exception.Panic(exception.NewError("object storage client is nil", exceptioncontract.Context{"argument": "client"}, nil))
     }
@@ -38,7 +38,7 @@ func registerStorageService(registrar serviceRegistrar, client *minio.Client, bu
                 }
             }
 
-            return newStorage(client, bucket, resolved), nil
+            return newStorage(client, bucket, resolved, judge), nil
         },
         containercontract.RegisterOptions{BuiltAtBoot: bucketCheck.Enabled, BootFailure: bucketCheck.BootFailure},
     )

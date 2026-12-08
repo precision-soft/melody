@@ -163,8 +163,7 @@ func (instance *Request) loadForm() {
 
     rawBody, readErr := io.ReadAll(io.LimitReader(httpRequest.Body, overCapAllowance(maxBodyBytes)))
     if nil != readErr {
-        var maxBytesError *nethttp.MaxBytesError
-        if true == exception.ChainAs(readErr, &maxBytesError) {
+        if true == bodyReadPastCap(readErr) {
             instance.formErr = newRequestBodyTooLargeError(maxBodyBytes, readErr)
 
             return
@@ -274,7 +273,7 @@ func (instance *Request) ContentType() string {
     return mediaType
 }
 
-/* Input answers a request parameter by name from the route parameters, a route default included, then the query string, then the urlencoded form of a request whose method is not safe: the first source that has the key answers, so a query or form key never shadows the value the router matched and access control judged. A multipart or json body is not a source. The form is read only when neither the route nor the query carries the key, and its failed read answers the error, so a broken submission is never read as a blank one. A repeated key answers its first value; bag.StringSlice reads the whole array. */
+/* Input answers a parameter from the route, then the query, then the urlencoded form of an unsafe method, so a query or form key never shadows what the router matched; a failed form read answers the error; a repeated key answers its first value. */
 func (instance *Request) Input(key string) (string, error) {
     if nil != instance.parameters {
         value, exists := instance.parameters[key]
@@ -396,7 +395,7 @@ func withForwardedHeadersPolicyView(request *nethttp.Request, view *forwardedHea
     return request.WithContext(context.WithValue(request.Context(), forwardedHeadersPolicyContextKey{}, view))
 }
 
-/* RequestFromTrustedProxy answers whether the direct peer of request is a proxy the serving kernel believes forwarded headers from: its KernelConfig.ForwardedHeadersPolicy trusts them and lists the peer, read as the kernel reads the forwarded scheme. The policy travels in the request's context, put there by the kernel and, ahead of every handler decorator, by the application serving it; a request carrying none answers false. A trusted proxy passes on the headers the client sent unless it strips or overwrites them. */
+/* RequestFromTrustedProxy answers whether the direct peer is a proxy the serving kernel's ForwardedHeadersPolicy trusts, read from the request's context; a request carrying none answers false. */
 func RequestFromTrustedProxy(request *nethttp.Request) bool {
     if nil == request {
         return false

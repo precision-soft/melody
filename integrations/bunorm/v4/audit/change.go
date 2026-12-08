@@ -52,6 +52,7 @@ func (instance Change) MarshalJSON() ([]byte, error) {
     return json.Marshal(envelope)
 }
 
+/* ChangeSet reads the fields of the before's struct type; an after of another type is read as absent, so a caller with two shapes compares them itself. */
 func ChangeSet(before any, after any) []Change {
     return changeSetWithIgnore(before, after, nil, false)
 }
@@ -70,6 +71,17 @@ func changeSetWithIgnore(before any, after any, ignore map[string]struct{}, encr
     }
 
     return changes
+}
+
+/* changeSidesDisagree answers the two struct types when both sides are present and differ, a pair the change-set would read as the before's fields with no after */
+func changeSidesDisagree(before any, after any) (reflect.Type, reflect.Type, bool) {
+    beforeValue := structValue(before, map[embedVisitKey]struct{}{}, false)
+    afterValue := structValue(after, map[embedVisitKey]struct{}{}, true)
+    if false == beforeValue.IsValid() || false == afterValue.IsValid() || beforeValue.Type() == afterValue.Type() {
+        return nil, nil, false
+    }
+
+    return beforeValue.Type(), afterValue.Type(), true
 }
 
 /* the before and after graphs are keyed apart so a pointer the two sides share — the ordinary shape for an embed the statement did not touch — is not mistaken for a cycle and dropped from the change-set */
@@ -223,7 +235,7 @@ func isAuditableEmbed(field reflect.StructField) bool {
     return baseModelType != embedded && false == isEncryptedColumnType(embedded) && reflect.TypeOf(time.Time{}) != embedded
 }
 
-/* structValueOf resolves a value to the struct behind it, recording every pointer it walks through, and reports whether it met one twice: an embedded pointer can lead back to a struct the walk is inside, and the unbounded recursion would be a fatal stack overflow no recover catches. */
+/* an embedded pointer can lead back to a struct the walk is inside, and the recursion would be a fatal stack overflow */
 func structValueOf(value reflect.Value, seen map[embedVisitKey]struct{}, after bool) (reflect.Value, bool) {
     for reflect.Pointer == value.Kind() {
         if true == value.IsNil() {
@@ -280,7 +292,7 @@ func structValue(value any, seen map[embedVisitKey]struct{}, after bool) reflect
     return resolved
 }
 
-/* dereferencePointerType follows a pointer type to what it points at, ending at the first type met twice, since `type Pointer *Pointer` is legal Go and would otherwise spin forever. The type it ends on is a pointer, which every caller reads as neither an encrypted string type nor a struct. */
+/* `type Pointer *Pointer` is legal Go and would otherwise spin forever */
 func dereferencePointerType(pointerType reflect.Type) reflect.Type {
     visited := map[reflect.Type]struct{}{}
 
@@ -416,7 +428,7 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
     }
 }
 
-/* typeContainsRedactTag answers whether a redact tag is reachable from fieldType over a type graph that may be cyclic, recording each type before taking it apart. A type met a second time answers false, which is exact: the frame still exploring it reports any tag it finds, and answering true would redact every self-referential shape. */
+/* a type met a second time answers false, which is exact: the frame still exploring it reports any tag it finds */
 func typeContainsRedactTag(fieldType reflect.Type, seen map[reflect.Type]struct{}) bool {
     for reflect.Pointer == fieldType.Kind() || reflect.Slice == fieldType.Kind() || reflect.Array == fieldType.Kind() {
         if _, visited := seen[fieldType]; true == visited {

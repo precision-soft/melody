@@ -51,7 +51,11 @@ const (
     OpenApiSecurityJwt      = "jwt"
     OpenApiSecurityDevice   = "deviceToken"
     OpenApiSecurityInternal = "internalSignature"
+    OpenApiSecurityMetrics  = "metricsBearer"
 )
+
+/* MetricsRouteName names the exposition route the opentelemetry module registers for the example */
+const MetricsRouteName = "example.metrics"
 
 func openApiSuccess[Payload any](status int) melodyopenapi.ResponseDescription {
     return melodyopenapi.Response[presenter.ApiResponse[Payload]](status)
@@ -119,6 +123,14 @@ func (instance *Module) describeOpenApiSecuritySchemes() {
         Scheme:      "bearer",
     })
 
+    if "" != instance.metricsToken {
+        instance.openApiRegistry.DescribeSecurityScheme(OpenApiSecurityMetrics, melodyopenapi.SecurityScheme{
+            Type:        melodyopenapi.SecuritySchemeTypeHttp,
+            Description: "The scraper's token, APP_METRICS_TOKEN, on " + metricsPath + ".",
+            Scheme:      "bearer",
+        })
+    }
+
     instance.openApiRegistry.DescribeSecurityScheme(OpenApiSecurityInternal, melodyopenapi.SecurityScheme{
         Type:        melodyopenapi.SecuritySchemeTypeApiKey,
         Description: "The signed internal envelope, under " + route.InternalPrefix + ".",
@@ -163,6 +175,30 @@ func (instance *Module) describeOpenApiPlatform() {
         Responses:   openApiRefusals(openApiStatusUnauthorized, openApiStatusForbidden),
     })
 
+    /* public only while no scraper token is configured, which the boot names as a warning */
+    var metricsSecurity []melodyopenapi.SecurityRequirement
+    metricsRefusals := []melodyopenapi.ResponseDescription{}
+    if "" != instance.metricsToken {
+        metricsSecurity = []melodyopenapi.SecurityRequirement{{OpenApiSecurityMetrics: {}}}
+        metricsRefusals = openApiRefusals(openApiStatusUnauthorized, openApiStatusForbidden)
+    }
+
+    instance.openApiRegistry.Describe(MetricsRouteName, melodyopenapi.Descriptor{
+        Summary:     "Expose the metrics in the prometheus text format",
+        Description: "Answered in the prometheus exposition format, not the envelope.",
+        Tags:        []string{OpenApiTagPlatform},
+        Security:    metricsSecurity,
+        Responses:   metricsRefusals,
+    })
+
+    instance.openApiRegistry.Describe(route.WebsocketName, melodyopenapi.Descriptor{
+        Summary:     "Follow the catalogue notifications over a websocket",
+        Description: "An editor's session upgrades the connection; the query parameter topic names the stream.",
+        Tags:        []string{OpenApiTagEvents},
+        Security:    openApiSessionRead(),
+        Responses:   openApiRefusals(openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusTooManyRequests),
+    })
+
     instance.openApiRegistry.Describe(route.RoutesName, melodyopenapi.Descriptor{
         Summary:     "List the routes the caller may generate",
         Description: "An anonymous caller reads the public routes; a signed-in one the frontend routes too.",
@@ -175,10 +211,13 @@ func (instance *Module) describeOpenApiPlatform() {
         Description: "Answers its body bare, 409 while another check holds the lock.",
         Tags:        []string{OpenApiTagPlatform},
         Security:    openApiSessionRead(),
-        Responses: []melodyopenapi.ResponseDescription{
-            melodyopenapi.Response[handlerpackage.PlatformCheckResponse](nethttp.StatusOK),
-            melodyopenapi.Response[handlerpackage.PlatformCheckBusyResponse](openApiStatusConflict),
-        },
+        Responses: append(
+            []melodyopenapi.ResponseDescription{
+                melodyopenapi.Response[handlerpackage.PlatformCheckResponse](nethttp.StatusOK),
+                melodyopenapi.Response[handlerpackage.PlatformCheckBusyResponse](openApiStatusConflict),
+            },
+            openApiRefusals(openApiStatusTooManyRequests)...,
+        ),
     })
 
     instance.openApiRegistry.Describe(route.SecureMeName, melodyopenapi.Descriptor{
@@ -367,19 +406,19 @@ func (instance *Module) describeOpenApiUsers() {
 
     instance.openApiRegistry.Describe(route.UsersApiUpdateName, melodyopenapi.Descriptor{
         Summary:     "Update an account",
-        Description: "Another administrator's account is refused with 403.",
+        Description: "Another administrator's account is refused with 403; a change saved whose tokens could not be revoked answers 500 saying so.",
         Tags:        []string{OpenApiTagUsers},
         RequestType: melodyopenapi.TypeOf[handleruser.UpdateUserRequest](),
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(openApiSuccess[handleruser.UserResponse](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusNotFound, openApiStatusUnsupportedMedia, openApiStatusTooManyRequests),
+        Responses:   openApiResponses(openApiSuccess[handleruser.UserResponse](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusNotFound, openApiStatusUnsupportedMedia, openApiStatusTooManyRequests, nethttp.StatusInternalServerError),
     })
 
     instance.openApiRegistry.Describe(route.UsersApiDeleteName, melodyopenapi.Descriptor{
         Summary:     "Delete an account",
-        Description: "Another administrator's account is refused with 403.",
+        Description: "Another administrator's account is refused with 403; a deletion saved whose tokens could not be revoked answers 500 saying so.",
         Tags:        []string{OpenApiTagUsers},
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(openApiSuccess[presenter.DeletionPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusNotFound, openApiStatusTooManyRequests),
+        Responses:   openApiResponses(openApiSuccess[presenter.DeletionPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusNotFound, openApiStatusTooManyRequests, nethttp.StatusInternalServerError),
     })
 }
 
@@ -408,7 +447,7 @@ func (instance *Module) describeOpenApiTokens() {
         Description: "Answers its body bare.",
         Tags:        []string{OpenApiTagTokens},
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(melodyopenapi.Response[handleraccesstoken.IssuedToken](nethttp.StatusCreated), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusUnsupportedMedia),
+        Responses:   openApiResponses(melodyopenapi.Response[handleraccesstoken.IssuedToken](nethttp.StatusCreated), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusUnsupportedMedia, openApiStatusTooManyRequests),
     })
 
     instance.openApiRegistry.Describe(route.AccessTokenRevokeDeviceName, melodyopenapi.Descriptor{
@@ -416,15 +455,15 @@ func (instance *Module) describeOpenApiTokens() {
         Description: "Answers its body bare.",
         Tags:        []string{OpenApiTagTokens},
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(melodyopenapi.Response[handleraccesstoken.Revocation](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusUnsupportedMedia),
+        Responses:   openApiResponses(melodyopenapi.Response[handleraccesstoken.Revocation](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusUnsupportedMedia, openApiStatusTooManyRequests),
     })
 
     instance.openApiRegistry.Describe(route.AccessTokenRevokeUserName, melodyopenapi.Descriptor{
         Summary:     "Revoke every token of an account",
-        Description: "Answers its body bare; an account that does not exist answers 400.",
+        Description: "Answers its body bare; an identifier no account ever held answers 400, a deleted account's tokens are revoked.",
         Tags:        []string{OpenApiTagTokens},
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(melodyopenapi.Response[handleraccesstoken.Revocation](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusUnsupportedMedia),
+        Responses:   openApiResponses(melodyopenapi.Response[handleraccesstoken.Revocation](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusUnsupportedMedia, openApiStatusTooManyRequests),
     })
 }
 
@@ -472,8 +511,8 @@ func (instance *Module) describeOpenApiTwoFactor() {
     })
 
     instance.openApiRegistry.Describe(route.TwoFactorVerifyName, melodyopenapi.Descriptor{
-        Summary:     "Verify a code or redeem a recovery code",
-        Description: "The code travels in the " + melodysecurity.DefaultTotpCodeHeaderName + " header, a recovery code in the " + melodysecurity.DefaultTotpRecoveryHeaderName + " header.",
+        Summary:     "Verify a code",
+        Description: "The code travels in the " + melodysecurity.DefaultTotpCodeHeaderName + " header; a recovery code in the " + melodysecurity.DefaultTotpRecoveryHeaderName + " header is refused 400, since it is redeemed at sign-in or to replace an enrollment.",
         Tags:        []string{OpenApiTagTwoFactor},
         Security:    openApiSessionWrite(),
         Responses:   openApiResponses(openApiSuccess[handlertwofactor.VerifyPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusTooManyRequests),

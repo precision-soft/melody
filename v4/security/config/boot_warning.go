@@ -26,7 +26,6 @@ func compileBootWarnings(compiled *security.CompiledConfiguration, global Global
     return warnings
 }
 
-/* csrfDisabledLoginWarnings names every firewall that signs users in and checks none of their requests for forgery */
 func csrfDisabledLoginWarnings(global GlobalConfig, firewalls []firewallDeclaration) []BootWarning {
     warnings := make([]BootWarning, 0)
 
@@ -53,7 +52,7 @@ func csrfDisabledLoginWarnings(global GlobalConfig, firewalls []firewallDeclarat
     return warnings
 }
 
-/* roleHierarchyNotAppliedWarnings names every firewall whose role hierarchy reaches no voter: the compiler wraps the role voters of the framework's decision manager, so a decision manager of the application's own, or one without a role voter, decides on the token's roles as they are */
+/* the compiler wraps the role voters of the framework's decision manager alone */
 func roleHierarchyNotAppliedWarnings(firewalls []*security.CompiledFirewall) []BootWarning {
     warnings := make([]BootWarning, 0)
 
@@ -114,9 +113,12 @@ func attributeOutsideRolePrefixWarnings(firewalls []*security.CompiledFirewall) 
                     continue
                 }
 
+                /* Supports is read with no subject at boot, so a voter that answers only for a subject is not proof the attribute is never granted */
                 decidedBy := "neverGranted"
                 if true == anyVoterSupports(otherVoters, attribute) {
                     decidedBy = "decidedByOtherVoters"
+                } else if 0 < len(otherVoters) {
+                    decidedBy = "unsupportedWithoutSubject"
                 }
 
                 warnings = append(warnings, BootWarning{

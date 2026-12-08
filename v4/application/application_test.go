@@ -3,6 +3,7 @@ package application
 import (
     "context"
     "errors"
+    "fmt"
     nethttp "net/http"
     "os"
     "os/exec"
@@ -23,6 +24,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal/openapiseam"
@@ -1057,7 +1059,9 @@ func TestResolveExitLogger_RefusesATypedNilContainerLogger(t *testing.T) {
 func TestClose_SurvivesANilKernel(t *testing.T) {
     applicationInstance := &Application{}
 
-    applicationInstance.CloseWithContext(context.Background())
+    if closeErr := applicationInstance.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("expected an application without a kernel to close cleanly, got %v", closeErr)
+    }
 }
 
 /* the marker tells a re-executed test binary that it is the child whose Boot must die and take the teardown hook with it rather than the parent that watches */
@@ -2207,5 +2211,27 @@ func TestApplication_TheServiceRegistrarAnswersTheConfiguredEnvironment(t *testi
         if environmentName != registrar.Environment() {
             t.Fatalf("expected the registrar to answer %q, got %q", environmentName, registrar.Environment())
         }
+    }
+}
+
+type selfReachingBootHookError struct{}
+
+func (instance *selfReachingBootHookError) Error() string {
+    return "self reaching"
+}
+
+func (instance *selfReachingBootHookError) Unwrap() error {
+    return instance
+}
+
+func TestNotRegisteredServiceName_ASelfReachingChainEndsAndAJoinIsWalkedInOrder(t *testing.T) {
+    if _, found := notRegisteredServiceName(&selfReachingBootHookError{}); true == found {
+        t.Fatal("expected no service name in a chain reaching itself")
+    }
+
+    first := exception.NewError("first", exceptioncontract.Context{"serviceName": "app.first"}, container.ErrServiceNotRegistered)
+    second := exception.NewError("second", exceptioncontract.Context{"serviceName": "app.second"}, container.ErrServiceNotRegistered)
+    if serviceName, found := notRegisteredServiceName(errors.Join(&selfReachingBootHookError{}, fmt.Errorf("wrapped: %w", first), second)); false == found || "app.first" != serviceName {
+        t.Fatalf("expected the first not-registered name of the join, got %q %v", serviceName, found)
     }
 }

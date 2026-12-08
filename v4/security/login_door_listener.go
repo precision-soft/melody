@@ -45,7 +45,7 @@ const (
 )
 
 func secondFactorLock(token securitycontract.Token) securitycontract.TwoFactorRejection {
-    rejection, reportsRejection := token.(securitycontract.TwoFactorRejection)
+    rejection, reportsRejection := markedToken(token).(securitycontract.TwoFactorRejection)
     if false == reportsRejection || false == rejection.SecondFactorLocked() {
         return nil
     }
@@ -449,8 +449,8 @@ func authenticateAtLoginDoor(
         return token, nil
     }
 
-    if _, isPending := token.(securitycontract.TwoFactorPending); true == isPending {
-        rejection, reportsRejection := token.(securitycontract.TwoFactorRejection)
+    if _, isPending := markedToken(token).(securitycontract.TwoFactorPending); true == isPending {
+        rejection, reportsRejection := markedToken(token).(securitycontract.TwoFactorRejection)
         if false == reportsRejection || false == rejection.SecondFactorRejected() {
             return nil, exception.NewHttpError(
                 nethttp.StatusUnauthorized,

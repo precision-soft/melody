@@ -9,6 +9,8 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/clock"
+    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -659,5 +661,28 @@ func TestRenderErrorResponse_APanickingStringerFallsBackToTheJsonEnvelope(t *tes
 
     if nethttp.StatusBadRequest != response.StatusCode() || false == strings.HasPrefix(response.Headers().Get("Content-Type"), "application/json") {
         t.Fatalf("expected the json envelope under the error status, got %d %q", response.StatusCode(), response.Headers().Get("Content-Type"))
+    }
+}
+
+func TestRenderErrorResponse_TheEnvelopeIsStampedByTheKernelClock(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    frozen := clock.NewFrozenClock(time.Date(2001, time.February, 3, 4, 5, 6, 0, time.UTC))
+    container.MustRegister[clockcontract.Clock](
+        serviceContainer,
+        clock.ServiceClock,
+        func(resolver containercontract.Resolver) (clockcontract.Clock, error) {
+            return frozen, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    scope := serviceContainer.NewScope()
+    scope.MustOverrideProtectedInstance(logging.ServiceLogger, logging.NewNopLogger(), container.OverrideOptions{})
+
+    request := testhelper.NewHttpTestRequestWithAccept(nethttp.MethodGet, "http://example.com/fail", "application/json")
+    response := renderErrorResponse(runtime.NewRequest(context.Background(), scope), request, nethttp.StatusNotFound, "not found", nil)
+
+    if body := readResponseBody(t, response); false == strings.Contains(body, `"2001-02-03T04:05:06Z"`) {
+        t.Fatalf("expected the envelope stamped by the kernel clock, got %s", body)
     }
 }

@@ -51,7 +51,7 @@ func NewWelcomeResendCommand(
     }
 }
 
-/* WelcomeResendCommand sends the welcome email again to each account named as an argument: it dispatches one message per account, stamped with an id of its run, and consumes until those are handled; beside another consumer of the same queue it may take another producer's messages, which it handles and acks without counting, and it never waits past its timeout. */
+/* WelcomeResendCommand dispatches one message per account named, stamped with its run's id, and consumes until those are handled, never past its timeout; another producer's message is handled uncounted, or handed back when its handler refuses it. */
 type WelcomeResendCommand struct {
     dispatchBus   melodymessagebuscontract.Bus
     consumeBus    melodymessagebuscontract.Bus
@@ -141,6 +141,7 @@ func (instance *WelcomeResendCommand) Run(
 
     queue := subscription.Envelopes()
     consumed := 0
+    handedBack := map[string]bool{}
 
     for consumed < len(messages) {
         select {
@@ -149,7 +150,31 @@ func (instance *WelcomeResendCommand) Run(
                 return welcomeResendClosedStream(runtimeInstance, subscription, consumed, len(messages))
             }
 
+            messageId, _ := melodymessagebus.MessageId(envelopeInstance)
+            counted, own := ownMessageIds[messageId]
+
             _, consumeErr := instance.consumeBus.Dispatch(runtimeInstance, envelopeInstance, melodymessagebuscontract.DispatchOptions{})
+            if nil != consumeErr && false == own {
+                /* another producer's message is handed back for its own consumer's policy to judge, never dead-lettered by this run */
+                if requeueErr := instance.transport.Nack(runtimeInstance, envelopeInstance, melodymessagebuscontract.NackOptions{Requeue: true}); nil != requeueErr {
+                    return errors.Join(consumeErr, requeueErr)
+                }
+
+                /* the queue may hand it straight back to this run, which would loop on it until its timeout */
+                if true == handedBack[messageId] {
+                    return exception.NewError(
+                        WelcomeResendCommandName+" was handed back again a message of another producer its handler refuses",
+                        exceptioncontract.Context{"messageId": messageId, "consumed": consumed, "dispatched": len(messages)},
+                        consumeErr,
+                    )
+                }
+
+                handedBack[messageId] = true
+                _, _ = fmt.Fprintln(writer, "handed back a message of another producer its handler refused:", consumeErr.Error())
+
+                continue
+            }
+
             if nil != consumeErr {
                 /* no requeue: the queue dead-letters by default, so a message its handler refuses is not redelivered to this loop */
                 nackErr := instance.transport.Nack(runtimeInstance, envelopeInstance, melodymessagebuscontract.NackOptions{})
@@ -162,8 +187,6 @@ func (instance *WelcomeResendCommand) Run(
                 return ackErr
             }
 
-            messageId, _ := melodymessagebus.MessageId(envelopeInstance)
-            counted, own := ownMessageIds[messageId]
             if false == own {
                 _, _ = fmt.Fprintln(writer, "consumed a message of another producer")
 

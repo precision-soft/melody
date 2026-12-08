@@ -103,6 +103,23 @@ func TestCreateTheLogsRoot_ARootGeneratorRefusesAMissingRootItsDirectWritersNeed
     }
 }
 
+func TestJudgeTheLogsRoot_AMissingRootIsJudgedForItsDirectWritersUnderTheModeItWouldGet(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, knownAccount)
+    withFakeLogsRoot(t, map[string]fakeDirectory{}, []string{"1000"}, false)
+
+    root := filepath.Join(t.TempDir(), "logs")
+    writers := logsRootWriters(root, []*ScheduledCommand{scheduledLogging("a:job", "deploy", "")}, logsRootOptions(root), true)
+
+    if judgeErr := judgeTheLogsRoot(root, writers, 0o777); nil != judgeErr {
+        t.Fatalf("expected a root others may write to admit its direct writers, got %v", judgeErr)
+    }
+
+    judgeErr := judgeTheLogsRoot(root, writers, 0o755)
+    if fmt.Sprint([]string{"deploy"}) != fmt.Sprint(refusalUsers(t, judgeErr)) || false == strings.Contains(judgeErr.Error(), "-rwxr-xr-x") {
+        t.Fatalf("expected a root others cannot write refused naming the mode, got %v", judgeErr)
+    }
+}
+
 func TestCreateTheLogsRoot_LogsDirectoryCheckDisabledCreatesARootTheJudgementWouldRefuse(t *testing.T) {
     root := filepath.Join(t.TempDir(), "logs")
     withLogDirectoryOwnership(t, 0, knownAccount)
@@ -164,6 +181,20 @@ func TestCreateTheLogsRoot_TheDefaultUserAndTheHeartbeatAreJudged(t *testing.T) 
     options.heartbeatPath = filepath.Join(root, "heartbeat.crontab")
     if users := refusalUsers(t, createTheLogsRoot(nil, options, true)); fmt.Sprint([]string{"deploy"}) != fmt.Sprint(users) {
         t.Fatalf("expected the heartbeat's user judged, got %v", users)
+    }
+}
+
+func TestCreateTheLogsRoot_AHeartbeatCommandMakesTheHeartbeatPathNobodysFile(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, knownAccount)
+
+    root := filepath.Join(t.TempDir(), "logs")
+    options := logsRootOptions(root)
+    options.heartbeatEnabled = true
+    options.heartbeatCommand = []string{"/usr/local/bin/beat"}
+    options.heartbeatPath = filepath.Join(root, "heartbeat.crontab")
+
+    if createErr := createTheLogsRoot(nil, options, true); nil != createErr {
+        t.Fatalf("expected a heartbeat command to leave no writer of the heartbeat path to judge, got %v", createErr)
     }
 }
 

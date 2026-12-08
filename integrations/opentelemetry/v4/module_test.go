@@ -119,6 +119,11 @@ func TestModule_RegisterHttpMiddlewaresRefusesANilEntryAtBoot(t *testing.T) {
             t.Fatalf("expected a nil middleware entry to be refused at boot instead of silently disarming instrumentation, got %v", recoveredErr)
         }
 
+        logContext := exception.LogContext(recoveredErr, exception.LogContextOptions{})
+        if "ModuleConfig.Middlewares" != logContext["field"] || 1 != logContext["index"] {
+            t.Fatalf("expected the refusal to name the field and the entry's index, got %v", logContext)
+        }
+
         if 0 != len(registrar.registrations) {
             t.Fatalf("expected nothing registered before the refusal, got %+v", registrar.registrations)
         }

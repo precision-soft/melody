@@ -24,7 +24,7 @@ func ApiReadAllHandler() melodyhttpcontract.Handler {
         /* the listing is the cached one the writes drop through the category listeners */
         categories, listErr := categoryService.List(runtimeInstance)
         if nil != listErr {
-            return nil, listErr
+            return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to list categories", listErr), nil
         }
 
         payload := CategoryList(MapCategories(categories))

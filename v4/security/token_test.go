@@ -1,6 +1,7 @@
 package security
 
 import (
+    "errors"
     "testing"
 
     "github.com/precision-soft/melody/v4/internal/testhelper"
@@ -96,4 +97,27 @@ func TestNewToken_TypedNilPanics(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
         _ = NewToken(typedNilToken)
     }, "can not create a security token from nil")
+}
+
+func TestNewToken_TheMarkersOfTheWrappedTokenStayReadable(t *testing.T) {
+    if _, unavailable := AuthenticationUnavailableCause(NewToken(NewUnavailableToken(errors.New("store down")))); false == unavailable {
+        t.Fatalf("expected a wrapped unavailable token read as unavailable")
+    }
+
+    if false == IsCredentialRefused(NewToken(NewRefusedCredentialToken())) {
+        t.Fatalf("expected a wrapped refused credential read as refused")
+    }
+
+    pending := NewToken(NewTwoFactorLockedToken(NewAuthenticatedToken("user-1", nil, nil), 0))
+    if userIdentifier, isPending := PendingUserFromToken(pending); false == isPending || "user-1" != userIdentifier {
+        t.Fatalf("expected a wrapped pending token read as pending, got %q", userIdentifier)
+    }
+
+    if nil == secondFactorLock(pending) {
+        t.Fatalf("expected a wrapped locked second factor read as locked")
+    }
+
+    if _, unavailable := AuthenticationUnavailableCause(NewToken(NewAnonymousToken())); true == unavailable {
+        t.Fatalf("expected a wrapped plain token read as available")
+    }
 }

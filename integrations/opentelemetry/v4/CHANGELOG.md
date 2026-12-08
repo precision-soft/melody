@@ -40,11 +40,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `handler_decorator.go`: the decorator's response writer answers `FlushError`, so a `ResponseController` above it, a server-sent event writer's, reads the connection's flush error, where the writer's `Flush` answered nothing and a frame that never left was answered sent.
+- `handler_decorator.go`: a handler that panics with `net/http`'s `ErrAbortHandler` after its header was committed has the committed status recorded on its span and in the request histogram, the span marked `Error` as an aborted response, where the status was overwritten with 500.
+- `otlp/ignored_environment.go`: the boot warning `opentelemetry.otlp.ignoredEnvironment` names `OTEL_SERVICE_NAME`, and `OTEL_RESOURCE_ATTRIBUTES` when it sets `service.name` or `service.version`, which `Config.ServiceName` and `Config.ServiceVersion` override, where the environment's service name and version were replaced silently.
 - `tracing_middleware.go`: a span already in the request's context, the lifecycle span of `NewHandlerDecorator`, stays the parent of the middleware's span, where a request carrying `traceparent` had the remote span extracted over it and the two spans became siblings.
 - metrics: a handler's error whose `Unwrap` chain reaches itself no longer holds the request in the status classification, and a writer's flush or hijack failure of that shape no longer holds the response writer.
 - `otlp/tracer_provider.go`: an endpoint with a scheme (`http://collector:4318`) is refused at construction, where it was accepted and every export failed on a doubled scheme, and so is an endpoint the url parse refuses (`collector:43a7`), where the exporter kept the endpoint and the insecure flag the environment set.
 - `handler_decorator.go`: the lifecycle histogram records under the decorator's span, so its exemplars name that span, where they named the inbound parent or none.
 - `otlp/tracer_provider.go`: the grpc exporter's dial options are handed in one `WithDialOption`, so the plain-text credentials of `Insecure` stay beside the disabled service config lookup, where the second call replaced the first and, with `OTEL_EXPORTER_OTLP_CERTIFICATE` set, the exporter dialed TLS to a plain-text collector and exported no span, with no warning.
+- the module's refusal of a nil `ModuleConfig.Middlewares` or `ModuleConfig.HandlerDecorators` entry names the field and the entry's index in its context.
 
 ### Security
 

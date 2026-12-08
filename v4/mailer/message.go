@@ -574,11 +574,16 @@ func validateHeaderName(name string) error {
     return nil
 }
 
-/* validateStructuredIdentifierHeader refuses a Message-ID, In-Reply-To, References or Content-ID header that the msg-id grammar cannot carry intact: any control or whitespace rune but the single space between tokens, which writeHeader would not strip, and a token too long for a continuation line, which folding would split mid-token. */
+/* writeHeader would not strip these, and folding would split a token too long for a continuation line */
 func validateStructuredIdentifierHeader(name string, value string) error {
     for _, runeValue := range value {
         if '\t' == runeValue || '\r' == runeValue || '\n' == runeValue || runeValue < 0x20 || 0x7F == runeValue {
             return exception.NewError(name+" header contains a control character; a structured identifier header must contain only msg-id tokens separated by single spaces", nil, nil)
+        }
+
+        /* the msg-id grammar is printable ascii, and the header is written unencoded into a 7-bit header set */
+        if 0x7E < runeValue {
+            return exception.NewError(name+" header contains a character outside printable ascii; a structured identifier header is written unencoded", nil, nil)
         }
     }
 

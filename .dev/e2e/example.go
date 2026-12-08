@@ -17,12 +17,12 @@ import (
     "time"
 )
 
-/* exampleMajorListVariable names the environment variable that selects which majors the per-major example sections exercise. Unset means every major — the project's default run is the full run. */
+/* unset means every major */
 const exampleMajorListVariable = "MELODY_E2E_MAJORS"
 
 const exampleMajorListDefault = "1 2 3 4"
 
-/* the shared credentials the four example applications seed identically (repository/seed.go): "user" holds ROLE_USER only, which is what makes the admin route below answer 403 rather than 200. */
+/* "user" holds ROLE_USER only, so the admin route answers 403 */
 const (
     exampleUsername       = "user"
     examplePassword       = "user"
@@ -31,7 +31,7 @@ const (
     exampleReadinessRoute = "/routes/"
 )
 
-/* exampleMajor names one major's .example application: where it lives in the tree and which port the harness serves its copy on. The ports are distinct so all four can run at once, and none of them is 8080 (the dev-supervised v3 example) or 18080 (stack-v3.sh's signal-shutdown check). */
+/* the ports are distinct so all four run at once, off 8080 (the supervised v3 example) and 18080 (stack-v3.sh) */
 type exampleMajor struct {
     number            int
     label             string
@@ -39,28 +39,23 @@ type exampleMajor struct {
     port              int
     /* v4's example serves on its own key, and the framework's key refuses its boot there */
     httpAddressKey string
-    /* integrationDemos is off for v3 on purpose. Its example drives the same rate-limit counter that EXAMPLE OVER HTTP measures an exact exhaustion point on against the supervised application, so running the demos here as well would spend a budget another section is counting. */
+    /* off for v3: its demos would spend the rate-limit budget EXAMPLE OVER HTTP counts against the supervised application */
     integrationDemos bool
-    /* showcaseProbes and sessionRestartProbe gate the wirings an example carries — cors, gzip, the api-key firewall, per-field validation errors, the identity and grammar doors, the trusted-proxy client address, the file-backed session storage and the static cache validators. The three examples deliberately do not mirror each other, so these are per-major capabilities like integrationDemos, not shared surface, and showcaseProbes names each wiring on its own: the two published examples carry all of them, the third the cors listeners and the per-field validation. */
+    /* the examples do not mirror each other, so each wiring is a per-major capability */
     showcaseProbes      exampleShowcaseProbes
     sessionRestartProbe bool
-    /* loginThrottleProbe names the majors whose example puts the login submit behind the shared per-address write budget; the three examples do. */
     loginThrottleProbe bool
-    /* journalOnPostgres names where the major keeps its catalog journal: the v1 example runs two live databases in one process — the catalogue on mysql, the journal on postgres — so its out-of-band journal reads go through the postgres door while the later majors keep reading mysql. */
+    /* the v1 example keeps its journal on postgres beside a mysql catalogue */
     journalOnPostgres bool
-    /* processServiceInventory names the major whose process services are classified against the stateless-by-default rule: the rule is v3's (and v4 inherits it), and the classification was measured on v3's composition root; the frozen majors carry no inventory to pin. */
     processServiceInventory bool
-    /* requestSurfaceProbes names the major whose request surface is probed over the wire beyond the shared sections: the canonical-path refusal ahead of the firewall, HEAD, OPTIONS and the 405 with its Allow, the error envelope's request id, the dotfiles the static surface must not serve and a malformed session cookie. The behaviours are the framework's, but the probes read them through the routes and the envelope this example declares. */
     requestSurfaceProbes bool
-    /* shutdownStreamProbe names the major whose example releases its event streams through the application's http shutdown hook (OnHttpShutdown closing the hub), so the closing SIGINT is sent with a signed-in stream still open. The frozen majors' examples keep their own shutdown wiring and are not re-proved here. */
+    /* the closing SIGINT is sent with a signed-in stream still open */
     shutdownStreamProbe bool
-    /* firewallDoors names the major whose firewall serves the sign-in and the sign-out on kernel.request: the sign-in posts to its own door, off the page's path, and the sign-out is a POST. */
     firewallDoors bool
-    /* csrfProbe names the major whose session firewall checks a write for forgery: the probes speak through a client that states no origin, as a script would */
+    /* the probes speak through a client that states no origin, as a script would */
     csrfProbe bool
-    /* catalogueSliceProbes names the major whose example carries the category write doors, the views per window, the topic roles, the stream's account revision and the dispatch command counting its own messages */
     catalogueSliceProbes bool
-    /* excludedStaticDoor is the door, under a prefix MELODY_STATIC_EXCLUDED_PATHS reserves, that a file planted under public/ must not shadow */
+    /* a file planted under public/ must not shadow this door */
     excludedStaticDoor string
 }
 
@@ -71,9 +66,7 @@ var exampleMajorCatalog = []exampleMajor{
     {number: 4, label: "v4", relativeDirectory: "v4/.example", port: 18094, httpAddressKey: "APP_HTTP_ADDRESS", integrationDemos: false, showcaseProbes: exampleShowcaseProbes{cors: true, gzip: true, validation: true, staticCache: true}, sessionRestartProbe: true, loginThrottleProbe: true, processServiceInventory: true, shutdownStreamProbe: true, requestSurfaceProbes: true, firewallDoors: true, csrfProbe: true, catalogueSliceProbes: true, excludedStaticDoor: "/outbox/status"},
 }
 
-/* exampleMysqlDsn answers the dsn of one major's own database. The four examples share the development mysql but not a database in it — each holds its schema in melody_example_v<major> — so a harness section that reads what an application wrote has to ask the database that application writes to. MYSQL_DSN carries v3's, the one the supervised sections use, and this swaps the database segment of it for the major being driven.
-
-   An empty dsn stays empty: it is how a caller says there is no database to reach, and the sections that receive it already announce their out-of-band half as skipped. A dsn with no database segment is answered unchanged rather than repaired — the caller configured it, and silently pointing it somewhere else would hide that. */
+/* an empty dsn, or one with no database segment, is answered unchanged */
 func exampleMysqlDsn(major exampleMajor, mysqlDsn string) string {
     if "" == mysqlDsn {
         return ""
@@ -93,21 +86,12 @@ func exampleMysqlDsn(major exampleMajor, mysqlDsn string) string {
     return mysqlDsn[:separatorIndex+1] + exampleMysqlDatabase(major) + parameters
 }
 
-/* exampleMysqlDatabase names one major's database. The spelling is the one the .env of that example carries and the one .dev/docker/mysql/init.sql creates. */
+/* spelled as the example's .env and .dev/docker/mysql/init.sql spell it */
 func exampleMysqlDatabase(major exampleMajor) string {
     return "melody_example_v" + strconv.Itoa(major.number)
 }
 
-/* examplePostgresDsn is the postgres sibling of exampleMysqlDsn, and it exists for the same reason: an
-   example that keeps a set on postgres holds it in a database of that major's own, so a section reading
-   what an application wrote has to ask the database that application writes to. POSTGRES_DSN carries
-   melody_test, the scratch database the live integration suites create their own tables in, and this
-   swaps its database segment for the major being driven.
-
-   The database segment of a postgres url is the path, and it may be followed by a query — sslmode=disable
-   is on the shipped value — so the parameters are carried across the swap the way the mysql sibling
-   carries them. An empty dsn stays empty, and a dsn with no path segment is answered unchanged rather
-   than repaired, for the reasons written on that sibling. */
+/* the query, sslmode=disable on the shipped value, is carried across the swap */
 func examplePostgresDsn(major exampleMajor, postgresDsn string) string {
     if "" == postgresDsn {
         return ""
@@ -128,7 +112,7 @@ func examplePostgresDsn(major exampleMajor, postgresDsn string) string {
     return remainder[:separatorIndex+1] + exampleMysqlDatabase(major) + parameters
 }
 
-/* exampleMajorList resolves the majors to exercise from MELODY_E2E_MAJORS, which accepts space or comma separated major numbers ("1 2 3", "1,3", "v2"). An UNSET variable means all four, so a default run drives every major; an empty value opts out of the per-major sections the same way clearing a backend variable opts out of the sections that backend gates. An unknown entry is a hard error rather than a silent narrowing of coverage. */
+/* unset means all four; an empty value opts out; an unknown entry is a hard error */
 func exampleMajorList() []exampleMajor {
     raw, isSet := os.LookupEnv(exampleMajorListVariable)
     if false == isSet {
@@ -168,7 +152,6 @@ func exampleMajorByNumber(number int) (exampleMajor, bool) {
     return exampleMajor{}, false
 }
 
-/* exampleRepositoryDirectory locates the repository root from the harness's own working directory (.dev/e2e), so the sections address the example applications by tree position instead of hardcoding the container path. */
 func exampleRepositoryDirectory() string {
     workingDirectory, workingDirectoryErr := os.Getwd()
     if nil != workingDirectoryErr {
@@ -186,23 +169,9 @@ func (instance exampleMajor) baseUrl() string {
     return fmt.Sprintf("http://127.0.0.1:%d", instance.port)
 }
 
-/* runExampleApplicationCheck builds one major's .example application, boots it, drives it over real HTTP with a
-cookie jar, runs its command-line surface and shuts it down with a single SIGINT.
-
-The application is built into a workspace under the temporary directory rather than into the example itself,
-which is what keeps the coverage repeatable:
-
-  - melody derives the project directory from the location of the EXECUTABLE, so the binary sits beside the
-    .env it must read and the port override goes into a .env.local in that workspace. Nothing is written into
-    the example's own directory, so no built binary and no .env.local can be left behind there;
-  - the workspace sits outside the repository bind mount, so the file watcher that supervises the v3 example on
-    :8080 never sees a change and never restarts it mid-check.
-
-The binary is built UNTAGGED on purpose: under melody_env_embedded the env files are baked in at build time from
-the example directory, so a .env.local written into the workspace afterwards would be ignored and the
-application would fight the supervised one for :8080. */
+/* built untagged into a workspace beside its own .env: melody_env_embedded would ignore the .env.local written there */
 func runExampleApplicationCheck(major exampleMajor, redisAddress string, mysqlDsn string, postgresDsn string) {
-    /* swapped here rather than at each reader: everything below this line is about ONE major, and the dsn the caller passes names v3's database whatever major is being driven */
+    /* the dsn the caller passes names v3's database whatever major is driven */
     mysqlDsn = exampleMysqlDsn(major, mysqlDsn)
 
     workspace := filepath.Join(os.TempDir(), "melody-e2e-example-"+major.label)
@@ -245,7 +214,7 @@ func runExampleApplicationCheck(major exampleMajor, redisAddress string, mysqlDs
     stopApplicationOnFailure()
 }
 
-/* assertExampleSessionSurvivesRestart proves the file-backed session storage the v1 example configures through APP_SESSION_FILE: a fresh client signs in, the process is stopped through the same graceful-shutdown assertion the section ends with, a NEW process is started over the same workspace, and the same cookie jar must still admit the protected route — which can only hold if the session outlived the process on disk. The caller's failure-cleanup slot is swapped to the new process, and the new handle is returned so the closing shutdown assertion drives the process that is actually serving. */
+/* the caller's failure-cleanup slot moves to the new process, which is returned for the closing shutdown assertion */
 func assertExampleSessionSurvivesRestart(
     major exampleMajor,
     workspace string,
@@ -290,7 +259,6 @@ func assertExampleSessionSurvivesRestart(
     return restarted
 }
 
-/* prepareExampleWorkspace assembles the runnable copy: the built binary, the example's own .env, its public directory (the static surface the traversal probes need) and the .env.local that moves the http address off the port the dev container already serves. */
 func prepareExampleWorkspace(major exampleMajor, workspace string) {
     if removeErr := os.RemoveAll(workspace); nil != removeErr {
         fail("[%s] example application: clear the workspace %s: %v", major.label, workspace, removeErr)
@@ -350,7 +318,6 @@ func prepareExampleWorkspace(major exampleMajor, workspace string) {
     }
 }
 
-/* exampleBuildEnvironment keeps the module resolution the harness itself runs under (GOWORK=off plus go on the path), since every example resolves the framework through its own replace directives. */
 func exampleBuildEnvironment() []string {
     environment := []string{
         "PATH=" + os.Getenv("PATH"),
@@ -371,7 +338,7 @@ func exampleBuildEnvironment() []string {
     return environment
 }
 
-/* exampleRunEnvironment deliberately withholds the harness's backend variables from the application: melody resolves configuration from the .env files beside the executable, so the application under test runs configured exactly as it ships. Clearing REDIS_ADDRESS to skip the redis-backed sections therefore cannot reach in and reconfigure the example too. */
+/* the backend variables are withheld, so the application runs configured as it ships */
 func exampleRunEnvironment() []string {
     return []string{
         "PATH=" + os.Getenv("PATH"),
@@ -379,7 +346,7 @@ func exampleRunEnvironment() []string {
     }
 }
 
-/* exampleApplication is a started example process together with the channel its exit status arrives on; Wait is called exactly once, in the goroutine, so both the readiness loop and the shutdown assertion can observe it. */
+/* Wait is called once, in the goroutine, so the readiness loop and the shutdown assertion can both observe the exit */
 type exampleApplication struct {
     major    exampleMajor
     command  *exec.Cmd
@@ -395,7 +362,6 @@ func (instance *exampleApplication) kill() {
     _ = instance.command.Process.Kill()
 }
 
-/* logTail returns the last lines the application wrote, for the diagnostics that must say WHY the section could not run rather than blaming the property under test. */
 func (instance *exampleApplication) logTail(lines int) string {
     content, readErr := os.ReadFile(instance.logPath)
     if nil != readErr {
@@ -410,7 +376,7 @@ func (instance *exampleApplication) logTail(lines int) string {
     return strings.Join(all, "\n")
 }
 
-/* requireFreeExamplePort refuses to start on an occupied port: a leftover application from an interrupted run would answer every probe below and the section would pass without ever exercising the freshly built binary. */
+/* a leftover application would answer every probe and the section would never exercise the fresh binary */
 func requireFreeExamplePort(major exampleMajor) {
     connection, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", major.port), time.Second)
     if nil != dialErr {
@@ -461,7 +427,7 @@ func startExampleApplication(major exampleMajor, workspace string) *exampleAppli
     return application
 }
 
-/* waitForExampleReadiness polls the public route until it answers, and gives up the moment the process exits — an application that died at boot must produce a boot diagnostic, not a readiness timeout. */
+/* an application that died at boot must produce a boot diagnostic, not a readiness timeout */
 func waitForExampleReadiness(major exampleMajor, application *exampleApplication) {
     client := &http.Client{Timeout: 2 * time.Second}
     deadline := time.Now().Add(60 * time.Second)
@@ -499,7 +465,7 @@ func waitForExampleReadiness(major exampleMajor, application *exampleApplication
     )
 }
 
-/* exampleClient drives one running example over HTTP. Redirects are never followed (the entry point's 302 and the logout redirect are the assertions themselves) and the cookie jar is what makes the login flow real: the session id travels back on the following requests exactly as a browser would send it. */
+/* redirects are never followed: the 302s are the assertions themselves */
 type exampleClient struct {
     major  exampleMajor
     client *http.Client
@@ -534,12 +500,12 @@ type exampleResponse struct {
     headerList http.Header
 }
 
-/* call issues one request against the running example. The path is joined to the base url as a raw string so an encoded traversal attempt ("%2e%2e") reaches the application still encoded instead of being folded away by the client. */
+/* joined as a raw string so an encoded traversal ("%2e%2e") reaches the application still encoded */
 func (instance *exampleClient) call(method string, path string, accept string, contentType string, body string) exampleResponse {
     return instance.callWithHeaderList(method, path, accept, contentType, nil, body)
 }
 
-/* callWithHeaderList is call with arbitrary request headers on top, which is what the cors, gzip, api-key and forwarded-address probes speak through: an explicit Accept-Encoding also switches off the Go transport's transparent gunzip, so the wire bytes arrive as the server sent them. */
+/* an explicit Accept-Encoding switches off the transport's transparent gunzip, so the wire bytes arrive as sent */
 func (instance *exampleClient) callWithHeaderList(method string, path string, accept string, contentType string, headerList map[string]string, body string) exampleResponse {
     var reader io.Reader
     if "" != body {
@@ -598,20 +564,7 @@ func (instance *exampleClient) sessionCookie() *http.Cookie {
     return nil
 }
 
-/* the routes below are the surface all three example applications share, read off their own route tables
-({,v2/,v3/}.example/route/route.go and config/http.go) rather than assumed:
-
-  - /routes/ is public in every major and lists the route table, which makes it the readiness probe;
-  - /health is the monitoring probe and is public in every major. It used to be public in v3 alone while
-    v1 and v2 left it to the ROLE_USER catch-all, so a monitoring system asking those two for the process's
-    readiness was answered with a redirect to the login page. Probing it anonymously here is what keeps the
-    three from drifting apart again;
-  - /index.html is the same resource "/" serves, through MELODY_STATIC_INDEX_FILE, and carries the same
-    public policy. The root rule is anchored at "^/$", so the explicit spelling needs its own rule and used
-    to fall to the catch-all: two spellings of one page under two different policies;
-  - /categories/api/read/ is the ROLE_USER route, /users/api/read/ the ROLE_ADMIN one, and the seeded "user"
-    account holds ROLE_USER only — which is what separates the 401 of an anonymous request from the 403 of an
-    authenticated one without the role. */
+/* the root rule is anchored at "^/$", so /index.html needs a rule of its own */
 const (
     exampleRoutesRoute        = "/routes/"
     exampleRoutesRouteNoSlash = "/routes"
@@ -627,10 +580,10 @@ const (
     exampleFrontendBundle     = "/assets/app.js"
 )
 
-/* the login-throttle probe stops here rather than looping forever: the examples allow 30 writes a minute, so a ceiling comfortably past it turns "the throttle is missing" into a failure with a number in it instead of a run that never ends. */
+/* a ceiling past the 30 writes a minute, so a missing throttle fails with a number instead of never ending */
 const exampleLoginThrottleAttemptCeiling = 60
 
-/* the icons every page links in its head. They exist in exactly ONE place in the tree — <root>/.assets — and are git-ignored under every example, so nothing here is a second copy that could go stale. What puts them in public/ is assets/sync-icons.mjs, run as the prebuild step of `npm run build` and by the container entrypoint for each major, which is the same single command that produces the bundle. Asserting them is what defends that wiring: they used to be produced only by a hand-written copy loop inside the entrypoint, so a build from a clean clone answered 404 for all four while the packaging matrix promised a binary requiring "nothing else" at runtime. */
+/* produced by assets/sync-icons.mjs from <root>/.assets, git-ignored under every example */
 var exampleSyncedIconList = []string{
     "/favicon.ico",
     "/assets/favicon.svg",
@@ -653,7 +606,7 @@ func runExampleHttpAssertions(major exampleMajor, application *exampleApplicatio
 
     assertExampleStaticTraversal(major, client)
 
-    /* the showcase probes run BEFORE the integration demos on purpose: the throttled writes they spend are reset by the rate-limit subsection in there, which clears the counters before its exact count */
+    /* before the integration demos: their rate-limit subsection resets the counters these probes spend */
     runExampleShowcaseAssertions(major, application, redisAddress)
 
     if true == major.requestSurfaceProbes {
@@ -666,7 +619,7 @@ func runExampleHttpAssertions(major exampleMajor, application *exampleApplicatio
 
     assertExampleTextPlainErrorsAreReadable(major)
 
-    /* the demo routes sit under the example's ROLE_USER catch-all, so they are driven here — between the login and the logout — with the session the login flow established */
+    /* the demo routes sit under the ROLE_USER catch-all, so they run with the session the login established */
     if true == major.integrationDemos {
         runExampleIntegrationAssertions(major, client, application, redisAddress, mysqlDsn, postgresDsn)
     }
@@ -679,7 +632,7 @@ func assertExamplePublicRoutes(major exampleMajor, client *exampleClient) {
     if http.StatusOK != listing.statusCode {
         fail("[%s] %s answered %d, wanted 200 from the public route listing", major.label, exampleRoutesRoute, listing.statusCode)
     }
-    /* a 200 alone would also come from an error page, so the assertion is that the route table itself is in the body — the application booted its routes, it did not merely open a socket */
+    /* an error page answers 200 too, so the route table itself is looked for in the body */
     signInRouteName := "example.login.submit"
     if true == major.firewallDoors {
         signInRouteName = "example.login.check"
@@ -689,7 +642,7 @@ func assertExamplePublicRoutes(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] the public route listing served the booted route table", major.label)
 
-    /* the url generator emits patterns WITHOUT the trailing slash, so the form it hands to a client has to resolve as well as the declared one */
+    /* the url generator emits patterns without the trailing slash */
     withoutSlash := client.call("GET", exampleRoutesRouteNoSlash, "", "", "")
     if http.StatusOK != withoutSlash.statusCode {
         fail(
@@ -702,14 +655,13 @@ func assertExamplePublicRoutes(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] both %s and the generator's %s resolve to the same route", major.label, exampleRoutesRoute, exampleRoutesRouteNoSlash)
 
-    /* the 404 is probed under a PUBLIC prefix on purpose: anywhere else the ROLE_USER catch-all answers first and the not-found handler is never reached */
+    /* under a public prefix: elsewhere the ROLE_USER catch-all answers before the not-found handler */
     missing := client.call("GET", exampleMissingRoute, "", "", "")
     if http.StatusNotFound != missing.statusCode {
         fail("[%s] %s answered %d, wanted 404 from the not-found handler", major.label, exampleMissingRoute, missing.statusCode)
     }
     pass("[%s] an unrouted path under a public prefix answered 404", major.label)
 
-    /* a 200 alone is also what an error page carries, so the body is read */
     health := client.call("GET", exampleHealthRoute, "", "", "")
     if http.StatusOK != health.statusCode {
         fail(
@@ -724,7 +676,6 @@ func assertExamplePublicRoutes(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] the monitoring probe answered %s anonymously", major.label, exampleHealthRoute)
 
-    /* the root rule is anchored at "^/$", so the index file's spelling needs a rule of its own */
     indexFile := client.call("GET", exampleIndexFileRoute, "", "", "")
     if http.StatusOK != indexFile.statusCode {
         fail(
@@ -835,11 +786,7 @@ func assertExampleLoginFlow(major exampleMajor, client *exampleClient) {
     pass("[%s] the product list refused the ROLE_USER session with a page offering the catalogue and the logout", major.label)
 }
 
-/* assertExampleBrowserAssets asserts the two halves of what a browser needs before any of the example's pages does anything at all, and it asserts them on CONTENT rather than on the status code: a static surface answers 200 for a file that is present and empty just as readily as for one that is whole.
-
-   Neither half is committed: both are produced by `npm run build` in the example's assets/ directory — the icons copied out of the single source by sync-icons.mjs, the bundle emitted from app.ts by esbuild — which the container entrypoint runs for each major at startup.
-
-   What the bundle half defends is the state it came out of: every page loaded /assets/app.js and drove every interaction through window.melodyExample.*, while no assets/ directory existed in v1 or v2 at all, so the file could not be produced by anything and the whole browser interface was dead behind five pages that rendered perfectly. A 404 here means that source, or the step that runs it, is gone again. */
+/* asserted on content: a static surface answers 200 for an empty file too */
 func assertExampleBrowserAssets(major exampleMajor, client *exampleClient) {
     for _, iconPath := range exampleSyncedIconList {
         icon := client.call("GET", iconPath, "", "", "")
@@ -887,15 +834,7 @@ func assertExampleBrowserAssets(major exampleMajor, client *exampleClient) {
     pass("[%s] the login page carries the route manifest envelope and loads the bundle", major.label)
 }
 
-/* assertExampleLoginIsThrottled proves the credential door sits behind the shared per-address write budget.
-
-   The signal has to distinguish the throttle from every other refusal: an unthrottled login answers 401 to a wrong password however many times it is asked, so the assertion is that the answer CHANGES — 401 up to the allowance and 429 past it. A run that only checked "some request was refused" would pass with the throttle removed, because the wrong password refuses on its own.
-
-   The budget is reset on the way in AND on the way out. On the way in because the login flow above already spent two writes against it and the exact exhaustion point is what the allowance means; on the way out because this is the only probe in the harness whose whole purpose is to leave the budget empty, and every section after it signs somebody in — the showcase probes and the session-restart probe do it through the same throttled door, so an exhausted budget left behind fails them with a 429 that says nothing about what they assert.
-
-   The password is deliberately wrong: a correct one would rotate the session under the client's jar on every accepted attempt and leave the flow below signed in as somebody else's request. Every attempt names an account of its own, so a per-account budget, which the fourth major's example keeps beside the per-address one, is never what answers the 429.
-
-   The allowance is read from the answer rather than hardcoded here: the two examples configure their own, and a harness constant would silently stop measuring the exhaustion point if either changed it. */
+/* the answer must change from 401 to 429, since a wrong password refuses on its own; the budget is reset on the way in and out */
 func assertExampleLoginIsThrottled(major exampleMajor, client *exampleClient, redisAddress string) {
     if "" == redisAddress {
         skip("[%s] REDIS_ADDRESS is cleared, so the login throttle has no limiter behind it and was not asserted", major.label)
@@ -904,7 +843,7 @@ func assertExampleLoginIsThrottled(major exampleMajor, client *exampleClient, re
     }
 
     label := fmt.Sprintf("[%s] login throttle", major.label)
-    prefix := "melody-example-" + major.label + ":rate_limit:"
+    prefix := exampleMajorRateLimitPrefix(major)
 
     resetExampleRateLimitCounters(label, redisAddress, prefix)
     defer resetExampleRateLimitCounters(label, redisAddress, prefix)
@@ -948,7 +887,6 @@ func assertExampleLoginIsThrottled(major exampleMajor, client *exampleClient, re
     pass("[%s] the login submit is throttled: %d attempts answered 401 and the next answered 429", major.label, acceptedCount)
 }
 
-/* exampleOrdinalSuffix keeps the diagnostic readable when it names which attempt broke the pattern. */
 func exampleOrdinalSuffix(number int) string {
     if 11 <= number%100 && 13 >= number%100 {
         return "th"
@@ -966,7 +904,7 @@ func exampleOrdinalSuffix(number int) string {
     return "th"
 }
 
-/* assertExampleStaticTraversal probes the static surface with percent-encoded dot segments, which a client will not fold away. The served asset is asserted FIRST: without it a disabled static surface would answer every traversal probe with a 404 and the section would report a containment it never tested. */
+/* the served asset is asserted first, or a disabled static surface would pass every traversal probe with a 404 */
 func assertExampleStaticTraversal(major exampleMajor, client *exampleClient) {
     asset := client.call("GET", exampleStaticAsset, "", "", "")
     if http.StatusOK != asset.statusCode {
@@ -998,7 +936,6 @@ func assertExampleStaticTraversal(major exampleMajor, client *exampleClient) {
     pass("[%s] %d encoded ../ traversal attempts stayed inside the public directory", major.label, len(probeList))
 }
 
-/* exampleSignInRoute answers where a major's sign-in posts. */
 func exampleSignInRoute(major exampleMajor) string {
     if true == major.firewallDoors {
         return exampleLoginDoorRoute
@@ -1034,7 +971,7 @@ func assertExampleLogout(major exampleMajor, client *exampleClient) {
     }
     pass("[%s] logout redirected to /", major.label)
 
-    /* the jar still holds the cookie, which is the point: the session it names must no longer authenticate anything, so the protected route has to answer 401 again */
+    /* the jar still holds the cookie, so the protected route has to answer 401 again */
     after := client.call("GET", exampleUserRoute, "", "", "")
     if http.StatusUnauthorized != after.statusCode {
         fail(
@@ -1091,10 +1028,9 @@ func exampleTruncate(body string) string {
     return body
 }
 
-/* exampleAnsiPattern strips the cursor and colour sequences the command output frames its sections with, so the assertions match on the text a reader sees rather than on the escapes around it. */
 var exampleAnsiPattern = regexp.MustCompile("\x1b\\[[0-9;]*[a-zA-Z]")
 
-/* runExampleCliAssertions exercises the command-line half of the same application. product:list declares no flags in the v2 example and only its own --limit in v3, so the standard set is legitimately unknown there; the flag layer is exercised through the framework's own debug:router instead, which declares the standard --format/--limit set in every major. The v1 example commands carry the standard flag set themselves, and their process-side envelope is asserted by stack-v1.sh and stack-v2.sh. */
+/* the flag layer is exercised through debug:router, the one command declaring the standard flag set in every major */
 func runExampleCliAssertions(major exampleMajor, workspace string) {
     information := runExampleCommand(major, workspace, "app:info")
 
@@ -1144,7 +1080,7 @@ func runExampleCliAssertions(major exampleMajor, workspace string) {
     if 2 != len(envelope.Data.Items) {
         fail("[%s] debug:router --limit=2 emitted %d items, wanted 2", major.label, len(envelope.Data.Items))
     }
-    /* a total that is not larger than the limit would make the truncation vacuous: the flag has to have cut something away for this to prove it was honoured */
+    /* a total not past the limit would make the truncation vacuous */
     if 2 >= envelope.Data.Total {
         fail("[%s] debug:router reported total=%d, so --limit=2 truncated nothing", major.label, envelope.Data.Total)
     }
@@ -1166,7 +1102,7 @@ func runExampleCommand(major exampleMajor, workspace string, arguments ...string
     return plain
 }
 
-/* exampleJsonDocument isolates the command's json envelope from the boot log lines printed before it: the configuration is logged to stdout before the file logger exists, and those lines are json objects of their own. Under --format=json the envelope is one line like every log line above it, so what tells them apart is the meta key no log record carries; the last such line is the document, since the command writes it after its own boot. The brace fallback below reads a --format=json-pretty document, whose opening brace is the only line that is exactly "{". */
+/* the boot logs json lines before the envelope, so the document is the last line carrying the meta key; "{" alone opens a json-pretty one */
 func exampleJsonDocument(output string) string {
     lines := strings.Split(output, "\n")
 
@@ -1227,7 +1163,7 @@ func exampleTail(output string, lines int) string {
     return strings.Join(all, "\n")
 }
 
-/* assertExampleGracefulShutdown proves the first signal is enough. The liveness probe is taken immediately before the signal because an exit-zero from an application that had already left on its own would satisfy the status assertion while proving nothing about the graceful path. */
+/* probed just before the signal, so an application that already left cannot pass the exit-status assertion */
 func assertExampleGracefulShutdown(major exampleMajor, application *exampleApplication) {
     client := &http.Client{Timeout: 2 * time.Second}
 
@@ -1267,10 +1203,10 @@ func assertExampleGracefulShutdown(major exampleMajor, application *exampleAppli
     }
 }
 
-/* exampleShutdownStreamCeiling is the exit the held stream is allowed: well under the 5s DefaultHttpShutdownTimeout the example leaves unconfigured. A stream the hook never released would hold the server for that whole budget and then be cut, so an exit inside the ceiling can only mean the hub closed it as the shutdown began. */
+/* well under the 5s DefaultHttpShutdownTimeout, so an exit inside it means the hub closed the stream */
 const exampleShutdownStreamCeiling = 3 * time.Second
 
-/* openExampleShutdownStream signs the seeded editor in and opens the catalog event stream, reading up to its preamble, so the SIGINT that follows finds a live stream the server cannot drain on its own. The body is registered for release on the failure path, since fail() exits without running deferred functions. */
+/* the body is registered for release on the failure path, since fail() runs no deferred function */
 func openExampleShutdownStream(major exampleMajor) *http.Response {
     editorClient := newExampleHttpClient()
     signInExampleHttpMajorEditor(editorClient, major, major.baseUrl(), "")
@@ -1295,7 +1231,6 @@ func openExampleShutdownStream(major exampleMajor) *http.Response {
     return response
 }
 
-/* assertExampleShutdownReleasedTheStream holds the exit to the ceiling the hook buys, then releases the harness side of the stream. */
 func assertExampleShutdownReleasedTheStream(major exampleMajor, heldStream *http.Response, exitedAfter time.Duration) {
     defer func() {
         _ = heldStream.Body.Close()

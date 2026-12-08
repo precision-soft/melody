@@ -36,11 +36,19 @@ func TestSystemClock_Ticker(t *testing.T) {
     }
 }
 
-func TestSystemTickerStopDoesNotPanic(t *testing.T) {
+func TestSystemTicker_StopEndsTheTicksAndASecondStopIsHarmless(t *testing.T) {
     clockInstance := NewSystemClock()
 
     ticker := clockInstance.NewTicker(1 * time.Millisecond)
+    <-ticker.Channel()
     ticker.Stop()
+    ticker.Stop()
+
+    select {
+    case <-ticker.Channel():
+        t.Fatal("expected no tick after Stop")
+    case <-time.After(20 * time.Millisecond):
+    }
 }
 
 /* pinned by message: time.NewTicker panics on the same input deeper down */

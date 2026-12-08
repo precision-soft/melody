@@ -678,3 +678,24 @@ func TestImpersonation_TheDoorAdmitsASwitchIntoAnotherHolder(t *testing.T) {
         }
     }
 }
+
+type authenticatedUnavailableToken struct {
+    *AuthenticatedToken
+}
+
+func (instance *authenticatedUnavailableToken) AuthenticationUnavailableCause() error {
+    return errors.New("store down")
+}
+
+func TestImpersonation_AnInnerTokenSayingUnavailableAndAuthenticatedIsNotSwitched(t *testing.T) {
+    inner := &authenticatedUnavailableToken{AuthenticatedToken: NewAuthenticatedToken("admin-1", []string{securitycontract.RoleAllowedToSwitch}, nil)}
+
+    token, resolveErr := impersonationSource(inner).Resolve(testRuntime(), switchRequest("user-7"))
+    if nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    if securitycontract.Token(inner) != token {
+        t.Fatalf("expected the unavailable inner token answered, got %T for %q", token, token.UserIdentifier())
+    }
+}

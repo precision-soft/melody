@@ -2,6 +2,8 @@ package cron
 
 import (
     "errors"
+    "fmt"
+    "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -59,6 +61,24 @@ func TestRefuseShellScriptArguments_ReadsTheShellAndItsScriptFlag(t *testing.T) 
         context := exception.LogContext(refuseErr, exception.LogContextOptions{})
         if "reports:daily" != context["commandName"] || "EntryConfig.Command, EntryConfig.Arguments" != context["fields"] {
             t.Fatalf("%s: expected the command name and both fields named, got %v", testCase.name, context)
+        }
+    }
+}
+
+func TestRefuseShellScriptArguments_TheRefusalNamesTheProgramNeverTheScript(t *testing.T) {
+    refuseErr := refuseShellScriptArguments("reports:daily", &EntryConfig{Command: []string{"sh", "-c", "tool --password=hunter2"}, Arguments: []string{"a"}})
+    if nil == refuseErr {
+        t.Fatal("expected the refusal")
+    }
+
+    context := exception.LogContext(refuseErr, exception.LogContextOptions{})
+    if "sh" != context["program"] || 3 != context["words"] {
+        t.Fatalf("expected the program and the word count named, got %v", context)
+    }
+
+    for key, value := range context {
+        if true == strings.Contains(fmt.Sprint(value), "hunter2") {
+            t.Fatalf("expected no context value to carry the script, %s does: %v", key, value)
         }
     }
 }

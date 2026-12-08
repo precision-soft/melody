@@ -6,7 +6,7 @@ import (
     "strings"
 )
 
-/* RedactQueryValuesForDiagnostics keeps the parameter names of a raw query string and redacts every value, pair by pair and in place: names keep their order and repetitions, and only the text after the first "=" becomes the marker. A name that does not decode redacts the whole query, a pair with no "=" becomes the marker whole, and an empty query or segment stays empty. */
+/* RedactQueryValuesForDiagnostics keeps a raw query's parameter names, in order, and redacts every value; a name that does not decode redacts the whole query. */
 func RedactQueryValuesForDiagnostics(rawQuery string) string {
     if "" == rawQuery {
         return ""
@@ -40,7 +40,7 @@ func RedactQueryValuesForDiagnostics(rawQuery string) string {
     return strings.Join(redacted, "&")
 }
 
-/* RedactRefererForDiagnostics redacts a Referer the way RedactQueryValuesForDiagnostics redacts the request's own query: the url keeps its scheme, host and path, its query keeps the parameter names with every value redacted, and its fragment and any user information are dropped, since a page that carries a credential in its address hands it on in the Referer of every same-origin request that follows. A Referer that does not parse loses its user information and is then cut at its first "?" or "#". */
+/* RedactRefererForDiagnostics keeps a Referer's scheme, host, path and parameter names, dropping the values, the fragment and the user information; one that does not parse is cut at its first "?" or "#". */
 func RedactRefererForDiagnostics(referer string) string {
     if "" == referer {
         return ""
@@ -65,7 +65,7 @@ func RedactRefererForDiagnostics(referer string) string {
     return parsedReferer.String()
 }
 
-/* RedactUrlUserInfoForDiagnostics drops the user information of an url-shaped text whether it parses or not: what lies between the authority's start and its last "@" is removed, so a value refused because it does not parse never quotes a password either. A value that does not parse loses everything up to its last "@", since a raw "/", "?" or "#" in its password would otherwise end the authority early. */
+/* RedactUrlUserInfoForDiagnostics drops everything up to the last "@" of the authority, parsed or not, since a raw "/", "?" or "#" in a password would end the authority early. */
 func RedactUrlUserInfoForDiagnostics(value string) string {
     authorityStart, userInfoEnd := urlUserInfoBounds(value)
     if 0 > userInfoEnd {
@@ -106,9 +106,10 @@ var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://[^\s"'<>]+`)
 /* sqlDriverDsnUserInfoInText matches the user:password of a go sql driver dsn ahead of its "@/", "@(" or "@protocol(", a password starting with "//" left to urlInText */
 var sqlDriverDsnUserInfoInText = regexp.MustCompile(`(^|[\s"'=(\[,])[^\s"'=(\[,:/@]+:(?:(?:[^\s/]|/[^\s/])[^\s]*?)?@((?:[A-Za-z0-9]*\(|/))`)
 
-var passwordKeyValueInText = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(password\s*=\s*)('[^']*'|"[^"]*"|[^\s;&'"]+)`)
+/* passwordKeyValueInText matches every key naming a password anywhere in it (sslpassword, PGPASSWORD, DB_PASSWORD_FILE), a quoted value through its backslash escapes, an unclosed quote to the end of the text and an unquoted value through any quote it holds */
+var passwordKeyValueInText = regexp.MustCompile(`(?i)([A-Za-z0-9_.\-]*password[A-Za-z0-9_.\-]*\s*=\s*)('(?:[^'\\]|\\(?:[\s\S]|$))*(?:'|$)|"(?:[^"\\]|\\(?:[\s\S]|$))*(?:"|$)|[^\s;&'"][^\s;&]*)`)
 
-/* RedactUrlUserInfoInText replaces with RedactedQueryValue the user information of every url, of every go sql driver dsn and the value of every password= pair an error message or another free text carries, so a password a provider's error quotes is not shown; a url's user information is read as RedactUrlUserInfoForDiagnostics reads it. A url cut inside its authority by a space, a quote or an angle bracket a password holds runs on to the "@" that follows it, and a parsed url whose host carries a port and whose path holds an "@" is read as a user:digits password. A text holding neither an "@" nor the word password is answered unchanged. */
+/* RedactUrlUserInfoInText redacts the user information of every url and go sql dsn, and every password= value, in a free text such as a provider's error message. */
 func RedactUrlUserInfoInText(text string) string {
     if 0 > strings.IndexByte(text, '@') && false == containsPasswordWord(text) {
         return text
@@ -147,7 +148,7 @@ func RedactUrlUserInfoInText(text string) string {
 
     redacted = sqlDriverDsnUserInfoInText.ReplaceAllString(redacted, "${1}"+RedactedQueryValue+"@${2}")
 
-    return passwordKeyValueInText.ReplaceAllString(redacted, "${1}${2}"+RedactedQueryValue)
+    return passwordKeyValueInText.ReplaceAllString(redacted, "${1}"+RedactedQueryValue)
 }
 
 /* urlTextUserInfoBounds reads the user information of an url found in a text as urlUserInfoBounds does, and also ends it at the last "@" of the path of a parsed url whose host carries a port, since "user:2024/x@host" parses with the host "user:2024" */
@@ -162,7 +163,7 @@ func urlTextUserInfoBounds(urlText string) (int, int) {
     }
 
     authorityLength := strings.IndexAny(urlText[authorityStart:], "/?#")
-    if 0 > authorityLength || '/' != urlText[authorityStart+authorityLength] {
+    if 0 > authorityLength {
         return authorityStart, -1
     }
 
@@ -171,9 +172,14 @@ func urlTextUserInfoBounds(urlText string) (int, int) {
         return authorityStart, -1
     }
 
+    /* a password of digits and a raw "?" or "#" parses as a port and a query or fragment: its "@" is read up to the next "/" */
     pathEnd := len(urlText)
-    if queryIndex := strings.IndexAny(urlText[authorityStart+authorityLength:], "?#"); 0 <= queryIndex {
-        pathEnd = authorityStart + authorityLength + queryIndex
+    if '/' == urlText[authorityStart+authorityLength] {
+        if queryIndex := strings.IndexAny(urlText[authorityStart+authorityLength:], "?#"); 0 <= queryIndex {
+            pathEnd = authorityStart + authorityLength + queryIndex
+        }
+    } else if slashIndex := strings.IndexByte(urlText[authorityStart+authorityLength:], '/'); 0 <= slashIndex {
+        pathEnd = authorityStart + authorityLength + slashIndex
     }
 
     atIndex := strings.LastIndex(urlText[authorityStart:pathEnd], "@")
@@ -184,7 +190,7 @@ func urlTextUserInfoBounds(urlText string) (int, int) {
     return authorityStart, authorityStart + atIndex
 }
 
-/* cutAuthorityUserInfoEnd answers where the user information of an url the text pattern cut inside its authority ends: the url carries no "@", its authority holds a ":" and no path follows it, and an "@" comes later on the same line, before another url, in the next word when the authority reads as a host and a numeric port; the user information then runs to the last "@" of the word holding that "@". It answers -1 for any other url. */
+/* answers -1 unless the authority holds a ":" and no "@", no path follows, and an "@" comes later on the same line */
 func cutAuthorityUserInfoEnd(text string, authorityStart int, matchEnd int) int {
     authority := text[authorityStart:matchEnd]
     if 0 > strings.IndexByte(authority, ':') || 0 <= strings.IndexAny(authority, "/?#@") {

@@ -71,30 +71,77 @@ func TestInMemoryTransport_RequeueAfterCloseIsRefusedDeterministically(t *testin
     }
 }
 
-func TestInMemoryTransport_DroppedDelayedRequeueIsLoggedThroughTheRuntime(t *testing.T) {
+func TestInMemoryTransport_ADelayedRequeueIntoAFullQueueWaitsForRoomInsteadOfDropping(t *testing.T) {
     transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1)})
 
     runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
 
-    /* fill the queue so the deferred requeue has nowhere to land */
     if sendErr := transport.Send(runtimeInstance, NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
         t.Fatalf("unexpected send error: %v", sendErr)
     }
 
-    delayed := NewEnvelope(taskCreated{TaskId: 2}, nil).WithStamps([]messagebuscontract.Stamp{DelayStamp{Delay: 20 * time.Millisecond}})
+    delayed := NewEnvelope(taskCreated{TaskId: 2}, nil).WithStamps([]messagebuscontract.Stamp{DelayStamp{Delay: 10 * time.Millisecond}})
     if nackErr := transport.Nack(runtimeInstance, delayed, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
         t.Fatalf("unexpected nack error: %v", nackErr)
     }
 
-    deadline := time.Now().Add(2 * time.Second)
-    for time.Now().Before(deadline) {
-        if true == logger.hasMessageContaining("dropped a delayed requeue") {
-            return
-        }
-        time.Sleep(5 * time.Millisecond)
+    time.Sleep(60 * time.Millisecond)
+
+    queueSubscription, receiveErr := transport.Receive(runtimeInstance)
+    if nil != receiveErr {
+        t.Fatalf("receive: %v", receiveErr)
     }
 
-    t.Fatalf("expected the dropped delayed requeue to be logged through the runtime's logger")
+    receivedTaskIds := make([]int, 0, 2)
+    for 2 > len(receivedTaskIds) {
+        select {
+        case envelopeInstance := <-queueSubscription.Envelopes():
+            receivedTaskIds = append(receivedTaskIds, envelopeInstance.Message().(taskCreated).TaskId)
+        case <-time.After(2 * time.Second):
+            t.Fatalf("expected the delayed requeue delivered once the queue had room, got %v", receivedTaskIds)
+        }
+    }
+
+    if 1 != receivedTaskIds[0] || 2 != receivedTaskIds[1] {
+        t.Fatalf("expected tasks 1 then 2, got %v", receivedTaskIds)
+    }
+
+    if true == logger.hasMessageContaining("dropped a delayed requeue") {
+        t.Fatalf("expected no drop journaled for a requeue that waited for room")
+    }
+
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+}
+
+func TestInMemoryTransport_ADelayedRequeueWaitingOnAFullQueueIsDroppedAtCloseAndLogged(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1)})
+
+    runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
+
+    if sendErr := transport.Send(runtimeInstance, NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+        t.Fatalf("unexpected send error: %v", sendErr)
+    }
+
+    delayed := NewEnvelope(taskCreated{TaskId: 2}, nil).WithStamps([]messagebuscontract.Stamp{DelayStamp{Delay: 10 * time.Millisecond}})
+    if nackErr := transport.Nack(runtimeInstance, delayed, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+        t.Fatalf("unexpected nack error: %v", nackErr)
+    }
+
+    time.Sleep(60 * time.Millisecond)
+
+    if true == logger.hasMessageContaining("dropped a delayed requeue") {
+        t.Fatalf("expected the delayed requeue still waiting for room, it was dropped")
+    }
+
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if false == logger.hasMessageContaining("dropped a delayed requeue") {
+        t.Fatalf("expected the requeue waiting at close logged as dropped by the time the close answered")
+    }
 }
 
 func TestInMemoryTransport_CloseClosesTheReceiveChannelSoAConsumerSeesEndOfStream(t *testing.T) {

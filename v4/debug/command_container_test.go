@@ -2348,3 +2348,88 @@ func TestContainerCommand_AProviderErrorQuotingADsnPasswordIsRedacted(t *testing
         }
     }
 }
+
+type sweepSelfReachingError struct{}
+
+func (instance *sweepSelfReachingError) Error() string {
+    return "self reaching"
+}
+
+func (instance *sweepSelfReachingError) Unwrap() error {
+    return instance
+}
+
+func TestSweepNotBuiltReason_ASelfReachingChainEndsAsNoReason(t *testing.T) {
+    answered := make(chan string, 1)
+    go func() {
+        answered <- sweepNotBuiltReason(&sweepSelfReachingError{}, containercontract.ServiceLifetimeScoped)
+    }()
+
+    select {
+    case reason := <-answered:
+        if "" != reason {
+            t.Fatalf("expected no reason, got %q", reason)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the walk of a chain reaching itself to end")
+    }
+}
+
+func TestContainerCommand_TheListingAndTheBuildSweepWindowAndOrderByName(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "order.c.healthy",
+        func(resolver containercontract.Resolver) (*sweepHealthyService, error) {
+            return &sweepHealthyService{}, nil
+        },
+        container.RegisterOptions{TypeRegistrationDisabled: true},
+    )
+    serviceContainer.MustRegisterScoped(
+        "order.b.request",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            return nil, exception.NewError("the request context is asked of a run", nil, containercontract.ErrRuntimeKindRefused)
+        },
+        container.RegisterOptions{TypeRegistrationDisabled: true},
+    )
+    serviceContainer.MustRegister(
+        "order.a.healthy",
+        func(resolver containercontract.Resolver) (*sweepHealthyService, error) {
+            return &sweepHealthyService{}, nil
+        },
+        container.RegisterOptions{TypeRegistrationDisabled: true},
+    )
+
+    namesOf := func(arguments []string) []string {
+        rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), arguments)
+        if nil != runErr {
+            t.Fatalf("%v: unexpected run error %v with %q", arguments, runErr, rendered)
+        }
+
+        decoded := struct {
+            Data struct {
+                Items []struct {
+                    Name string `json:"name"`
+                } `json:"items"`
+            } `json:"data"`
+        }{}
+        if decodeErr := json.Unmarshal([]byte(rendered), &decoded); nil != decodeErr {
+            t.Fatalf("failed to decode %q: %v", rendered, decodeErr)
+        }
+
+        names := make([]string, 0, len(decoded.Data.Items))
+        for _, item := range decoded.Data.Items {
+            if true == strings.HasPrefix(item.Name, "order.") {
+                names = append(names, item.Name)
+            }
+        }
+
+        return names
+    }
+
+    for _, arguments := range [][]string{{"--format=json", "--order=desc"}, {"--format=json", "--order=desc", "--build"}} {
+        names := namesOf(arguments)
+        if 3 != len(names) || "order.c.healthy" != names[0] || "order.b.request" != names[1] || "order.a.healthy" != names[2] {
+            t.Fatalf("%v: expected the names in descending order, got %v", arguments, names)
+        }
+    }
+}

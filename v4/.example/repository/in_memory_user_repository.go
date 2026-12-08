@@ -28,6 +28,7 @@ type inMemoryUserRepository struct {
     mutex sync.RWMutex
     users []*entity.User
     mintFloor string
+    deletedIds map[string]struct{}
 }
 
 /* a shallow copy: the entity pointers stay shared with the repository */
@@ -198,6 +199,11 @@ func (instance *inMemoryUserRepository) DeleteById(runtimeInstance melodycontain
 
         instance.users = append(instance.users[:index], instance.users[index+1:]...)
 
+        if nil == instance.deletedIds {
+            instance.deletedIds = map[string]struct{}{}
+        }
+        instance.deletedIds[trimmedId] = struct{}{}
+
         removed := *user
         removed.Roles = append([]string{}, user.Roles...)
 
@@ -319,3 +325,16 @@ func (instance *inMemoryUserRepository) emailTakenByAnotherLocked(email string, 
 }
 
 var _ UserRepository = (*inMemoryUserRepository)(nil)
+
+func (instance *inMemoryUserRepository) DeletedAccountRecorded(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.inMemoryUserRepository.DeletedAccountRecorded"); nil != refuseErr {
+        return false, refuseErr
+    }
+
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    _, deleted := instance.deletedIds[strings.TrimSpace(id)]
+
+    return deleted, nil
+}

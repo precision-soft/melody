@@ -138,7 +138,36 @@ func RevokeUser(runtimeInstance melodycontainercontract.Runtime, request melodyh
         return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "userIdentifier names no account"), nil
     }
 
-    return revokeAll(runtimeInstance, body.UserIdentifier, "")
+    /* a counter is kept for every identifier revoked, so one no account ever held is refused before the store keeps it; a deleted account is admitted, its tokens outliving a deletion whose revocation failed */
+    userRepository := repository.MustGetUserRepository(runtimeInstance.Context(), runtimeInstance.Scope())
+    _, accountFound, accountErr := userRepository.FindById(runtimeInstance, body.UserIdentifier)
+    if nil != accountErr {
+        return nil, accountErr
+    }
+
+    accountDeleted := false
+    if false == accountFound {
+        deleted, deletedErr := userRepository.DeletedAccountRecorded(runtimeInstance, body.UserIdentifier)
+        if nil != deletedErr {
+            return nil, deletedErr
+        }
+
+        if false == deleted {
+            return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "userIdentifier names no account"), nil
+        }
+
+        accountDeleted = true
+    }
+
+    response, revokeErr := revokeAll(runtimeInstance, body.UserIdentifier, "")
+    if nil == revokeErr {
+        examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
+            "every access token of an account was revoked",
+            map[string]any{"userIdentifier": body.UserIdentifier, "accountDeleted": accountDeleted, "actor": service.ActorFromRuntime(runtimeInstance)},
+        )
+    }
+
+    return response, revokeErr
 }
 
 func revokeAll(

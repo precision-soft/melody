@@ -1988,3 +1988,55 @@ func TestNewLeaderGate_ARefusalOtherThanTheTtlNamesTheFieldTheLockerNamed(t *tes
         t.Fatalf("expected the refusal to name the locker's field and the lock, got %#v", recovered)
     }
 }
+
+type stoppingAcquireLocker struct {
+    inner lockcontract.Locker
+    stop  context.CancelFunc
+}
+
+func (instance *stoppingAcquireLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    lock, createErr := instance.inner.CreateLock(name, options)
+    if nil != createErr {
+        return nil, createErr
+    }
+
+    return &stoppingAcquireLock{Lock: lock, stop: instance.stop}, nil
+}
+
+type stoppingAcquireLock struct {
+    lockcontract.Lock
+    stop context.CancelFunc
+}
+
+func (instance *stoppingAcquireLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    acquired, acquireErr := instance.Lock.Acquire(runtimeInstance)
+    instance.stop()
+
+    return acquired, acquireErr
+}
+
+func TestLeaderGate_AStopArrivingDuringASuccessfulAcquireOpensNoTermAndReleases(t *testing.T) {
+    inner := NewInMemoryLocker(InMemoryLockerConfig{})
+    runContext, stop := context.WithCancel(context.Background())
+    defer stop()
+
+    var elected atomic.Bool
+    config := fastGateConfig(bound.Of(time.Minute))
+    config.OnElected = func(containercontract.Runtime) {
+        elected.Store(true)
+    }
+
+    gate := NewLeaderGate(&stoppingAcquireLocker{inner: inner, stop: stop}, "worker:stopped", config)
+    if runErr := gate.Run(testRuntimeWithContext(runContext)); nil != runErr {
+        t.Fatalf("expected a clean stop, got %v", runErr)
+    }
+
+    if true == elected.Load() {
+        t.Fatalf("expected OnElected not handed a term whose context the stop already ended")
+    }
+
+    lock, _ := inner.CreateLock("worker:stopped", lockcontract.CreateLockOptions{})
+    if acquired, acquireErr := lock.Acquire(testRuntime()); nil != acquireErr || false == acquired {
+        t.Fatalf("expected the lock released after the stop, got %v %v", acquired, acquireErr)
+    }
+}

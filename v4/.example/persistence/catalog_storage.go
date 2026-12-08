@@ -23,7 +23,7 @@ const (
     AuditEntityCategory = "category"
     AuditEntityCurrency = "currency"
 
-    /* AuditEntityTwoFactorEnrollment records who removed an account's second factor, never the secret: a delete carries no before image */
+    /* AuditEntityTwoFactorEnrollment records who enrolled, replaced or removed an account's second factor and each redeemed recovery code, never the secret or a code: a delete carries no before image */
     AuditEntityTwoFactorEnrollment = "two_factor_enrollment"
 )
 
@@ -166,6 +166,25 @@ func (instance *CatalogStorage) RecordTwoFactorRemoval(ctx context.Context, acto
     }
 
     return instance.recorder.RecordDelete(melodyaudit.WithActor(ctx, actor), AuditEntityTwoFactorEnrollment, userId, nil)
+}
+
+/* twoFactorChange is the audit image of a second-factor change: what happened, never a secret or a code */
+type twoFactorChange struct {
+    Change string `bun:"change"`
+}
+
+/* RecordTwoFactorChange writes the audit entry of a confirmed enrollment, an insert when the account had no factor, or of a replaced factor or a redeemed recovery code, an update, in the transaction ctx carries */
+func (instance *CatalogStorage) RecordTwoFactorChange(ctx context.Context, actor string, userId string, change string, created bool) error {
+    if nil == instance.recorder {
+        return errors.New("the catalogue has no audit trail to record a second-factor change in")
+    }
+
+    actorContext := melodyaudit.WithActor(ctx, actor)
+    if true == created {
+        return instance.recorder.RecordInsert(actorContext, AuditEntityTwoFactorEnrollment, userId, &twoFactorChange{Change: change})
+    }
+
+    return instance.recorder.RecordUpdate(actorContext, AuditEntityTwoFactorEnrollment, userId, &twoFactorChange{}, &twoFactorChange{Change: change})
 }
 
 func (instance *CatalogStorage) Tracker() *melodyaudit.Tracker {

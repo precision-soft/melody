@@ -289,3 +289,12 @@ func TestNewHttpError_RefusesAChallengeOnAStatusThatIsNot401(t *testing.T) {
         })
     }
 }
+
+func TestNewHttpError_ATypedNilCauseIsNone(t *testing.T) {
+    var typedNilCause *Error
+
+    httpException := NewHttpError(500, HttpErrorConfig{Message: "failed", Cause: typedNilCause})
+    if "failed" != httpException.Error() || nil != httpException.Unwrap() {
+        t.Fatalf("expected a typed-nil cause read as none, got %q and %#v", httpException.Error(), httpException.Unwrap())
+    }
+}

@@ -2,6 +2,7 @@ package config
 
 import (
     "context"
+    nethttp "net/http"
     "reflect"
     "regexp"
     "strings"
@@ -13,7 +14,9 @@ import (
     handlerproduct "github.com/precision-soft/melody/v4/.example/handler/product"
     "github.com/precision-soft/melody/v4/.example/route"
     melodycontainer "github.com/precision-soft/melody/v4/container"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttp "github.com/precision-soft/melody/v4/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodyopenapi "github.com/precision-soft/melody/v4/openapi"
 )
 
@@ -25,7 +28,7 @@ func TestOpenApiDocument_CarriesTheApplicationVersion(t *testing.T) {
     }
 }
 
-/* openApiDocumentOverTheRegisteredRoutes generates the document the way /openapi.json does, over every route the application registers */
+/* the way /openapi.json generates it, over every route the application registers */
 func openApiDocumentOverTheRegisteredRoutes(t *testing.T) (*melodyopenapi.Document, *melodyhttp.Router, *Module) {
     t.Helper()
 
@@ -45,6 +48,13 @@ func openApiDocumentOverTheRegisteredRoutes(t *testing.T) (*melodyopenapi.Docume
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
     moduleInstance.RegisterHttpRoutes(&routeKernel{router: router, container: containerInstance})
+
+    /* the opentelemetry and websocket modules contribute these two routes in the application */
+    for name, pattern := range map[string]string{MetricsRouteName: metricsPath, route.WebsocketName: route.WebsocketPattern} {
+        router.Handle(pattern, func(melodycontainercontract.Runtime, nethttp.ResponseWriter, melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
+            return nil, nil
+        }, melodyhttp.RouteOptions{Name: name, Methods: []string{"GET"}})
+    }
 
     moduleInstance.buildOpenApi()
 
@@ -226,5 +236,40 @@ func TestOpenApiRegistry_LeavesTheDoorsOfAnUnwiredCatalogueUndescribed(t *testin
         if _, described := module.openApiRegistry.Get(routeName); true == described {
             t.Fatalf("expected %s undescribed while the catalogue is not wired", routeName)
         }
+    }
+}
+
+func TestOpenApiRegistry_DescribesTheMetricsAndWebsocketDoorsUnderTheirSecurity(t *testing.T) {
+    for _, testCase := range []struct {
+        name     string
+        token    string
+        security string
+    }{
+        {name: "metrics token configured", token: "a-scraper-token-long-enough-to-pass-0001", security: OpenApiSecurityMetrics},
+        {name: "metrics public", token: ""},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            moduleInstance := moduleWithEnvironment(t, map[string]string{})
+            moduleInstance.metricsToken = testCase.token
+            moduleInstance.buildOpenApi()
+
+            metrics, described := moduleInstance.openApiRegistry.Get(MetricsRouteName)
+            if false == described {
+                t.Fatalf("expected %s described", MetricsRouteName)
+            }
+
+            if "" == testCase.security && 0 != len(metrics.Security) {
+                t.Fatalf("expected a public exposition described without security, got %v", metrics.Security)
+            }
+
+            if "" != testCase.security && (1 != len(metrics.Security) || nil == metrics.Security[0][testCase.security]) {
+                t.Fatalf("expected the exposition to require %s, got %v", testCase.security, metrics.Security)
+            }
+
+            websocket, described := moduleInstance.openApiRegistry.Get(route.WebsocketName)
+            if false == described || 1 != len(websocket.Security) || nil == websocket.Security[0][OpenApiSecuritySession] {
+                t.Fatalf("expected the websocket to require the session, got %+v", websocket)
+            }
+        })
     }
 }

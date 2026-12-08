@@ -9,6 +9,7 @@ import (
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
@@ -330,7 +331,8 @@ func assertByTypePanics(t *testing.T, callback func()) {
 
     panicked := func() (recovered bool) {
         defer func() {
-            recovered = nil != recover()
+            /* the Must form panics with the framework's refusal, never a runtime fault */
+            _, recovered = recover().(*exception.Error)
         }()
 
         callback()
@@ -404,5 +406,28 @@ func TestFromRuntimeByType_EveryDoorWaitsUnderTheRuntimesContext(t *testing.T) {
     close(releaseProvider)
     if ownerErr := <-ownerDone; nil != ownerErr {
         t.Fatalf("owner: %v", ownerErr)
+    }
+}
+
+func TestFromRuntime_ACycleClosedThroughAProvidersDerivedRuntimeIsRefusedAsCircular(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegisterScoped[*cyclingScopedProbe](serviceContainer, "app.cycle", func(resolver containercontract.Resolver) (*cyclingScopedProbe, error) {
+        derivedContext, cancel := context.WithTimeout(resolver.Runtime().Context(), 5*time.Second)
+        defer cancel()
+
+        return FromRuntime[*cyclingScopedProbe](WithContext(resolver.Runtime(), derivedContext), "app.cycle")
+    }, containercontract.RegisterOptions{})
+
+    runtimeInstance := NewRequest(context.Background(), serviceContainer.NewScope())
+
+    started := time.Now()
+    _, resolveErr := FromRuntime[*cyclingScopedProbe](runtimeInstance, "app.cycle")
+
+    if false == errors.Is(resolveErr, container.ErrCircularDependency) {
+        t.Fatalf("expected the cycle to be refused as circular, got %v", resolveErr)
+    }
+
+    if time.Second < time.Since(started) {
+        t.Fatalf("expected the cycle to be refused at once, it took %s", time.Since(started))
     }
 }

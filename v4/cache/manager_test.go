@@ -12,38 +12,21 @@ import (
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
 func TestNewManager_PanicsOnNilBackendOrSerializer(t *testing.T) {
-    defer func() {
-        _ = recover()
-    }()
-
-    func() {
-        defer func() {
-            recoveredValue := recover()
-            if nil == recoveredValue {
-                t.Fatalf("expected panic on nil backend")
-            }
-        }()
-
+    testhelper.AssertPanicsWithError(t, func() {
         _ = NewManager(nil, NewJsonSerializer(), ManagerConfig{})
-    }()
+    }, "cache backend is nil")
 
-    func() {
-        defer func() {
-            recoveredValue := recover()
-            if nil == recoveredValue {
-                t.Fatalf("expected panic on nil serializer")
-            }
-        }()
+    clockInstance := &cacheTestClock{now: time.Unix(10, 0)}
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour), Clock: clockInstance})
+    defer backend.CloseWithContext(context.Background())
 
-        clockInstance := &cacheTestClock{now: time.Unix(10, 0)}
-        backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour), Clock: clockInstance})
-        defer backend.CloseWithContext(context.Background())
-
+    testhelper.AssertPanicsWithError(t, func() {
         _ = NewManager(backend, nil, ManagerConfig{})
-    }()
+    }, "cache serializer is nil")
 }
 
 func TestManager_SetGetManySetMultipleDeleteMultipleClearDeleteHasClose(t *testing.T) {
@@ -721,29 +704,17 @@ func TestNewManager_RefusesATypedNilBackendAndATypedNilSerializer(t *testing.T) 
     var nilBackend *typedNilBackend
     var nilSerializer *typedNilSerializer
 
-    func() {
-        defer func() {
-            if nil == recover() {
-                t.Fatalf("expected the typed-nil backend to be refused at construction")
-            }
-        }()
-
+    testhelper.AssertPanicsWithError(t, func() {
         _ = NewManager(nilBackend, NewJsonSerializer(), ManagerConfig{})
-    }()
+    }, "cache backend is nil")
 
-    func() {
-        defer func() {
-            if nil == recover() {
-                t.Fatalf("expected the typed-nil serializer to be refused at construction")
-            }
-        }()
+    clockInstance := &cacheTestClock{now: time.Unix(10, 0)}
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour), Clock: clockInstance})
+    defer backend.CloseWithContext(context.Background())
 
-        clockInstance := &cacheTestClock{now: time.Unix(10, 0)}
-        backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour), Clock: clockInstance})
-        defer backend.CloseWithContext(context.Background())
-
+    testhelper.AssertPanicsWithError(t, func() {
         _ = NewManager(backend, nilSerializer, ManagerConfig{})
-    }()
+    }, "cache serializer is nil")
 }
 
 func TestManager_SetMultipleCarriesTheReasonOfEveryRefusedKey(t *testing.T) {

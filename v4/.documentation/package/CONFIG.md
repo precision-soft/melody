@@ -372,7 +372,7 @@ The format versions of the framework's own payloads read back are [`KernelConfig
 
 | Name | Where | Default under the namespace |
 |---|---|---|
-| rate limiter counters | `rueidis.RateLimiterConfig.KeyPrefix` | `<namespace>:rate_limit:` |
+| rate limiter counters | `rueidis.RateLimiterConfig.KeyPrefix` | `<namespace>:rate_limiter:` |
 | server-sent event channel | `rueidis.ServerSentEventBackplaneConfig.Channel` | `<namespace>:sse` |
 | nonce guard keys | `rueidis.NonceGuardConfig.KeyPrefix` | `<namespace>:nonce` |
 | token store keys | `rueidis.TokenStoreConfig.Prefix` | `<namespace>:token` |

@@ -2,15 +2,16 @@ package otlp
 
 import (
     "os"
+    "strings"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* IgnoredEnvironmentBootWarningName is the code of the warning written when the process environment sets an OTEL_EXPORTER_OTLP_* endpoint, insecure or headers key, which the exporter would read and the provider overrides from Config, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
+/* IgnoredEnvironmentBootWarningName is the code of the warning naming the OTEL_EXPORTER_OTLP_* and service keys of the environment that Config overrides. */
 const IgnoredEnvironmentBootWarningName = "opentelemetry.otlp.ignoredEnvironment"
 
-const ignoredEnvironmentWarningMessage = "otlp exporter environment keys are ignored: the endpoint is the module's Endpoint, the transport Config.Insecure and the headers Config.Headers"
+const ignoredEnvironmentWarningMessage = "otlp exporter environment keys are ignored: the endpoint is the module's Endpoint, the transport Config.Insecure, the headers Config.Headers and the service name and version Config.ServiceName and Config.ServiceVersion"
 
 /* ignoredEnvironmentKeys are the OTEL_EXPORTER_OTLP_* keys the provider overrides from Config */
 var ignoredEnvironmentKeys = []string{
@@ -31,6 +32,14 @@ func ignoredEnvironmentWarningOf() (applicationcontract.BootWarning, bool) {
         }
     }
 
+    if _, set := os.LookupEnv("OTEL_SERVICE_NAME"); true == set {
+        present = append(present, "OTEL_SERVICE_NAME")
+    }
+
+    if resourceAttributes, set := os.LookupEnv("OTEL_RESOURCE_ATTRIBUTES"); true == set && true == resourceAttributesNameTheService(resourceAttributes) {
+        present = append(present, "OTEL_RESOURCE_ATTRIBUTES")
+    }
+
     if 0 == len(present) {
         return applicationcontract.BootWarning{}, false
     }
@@ -40,4 +49,16 @@ func ignoredEnvironmentWarningOf() (applicationcontract.BootWarning, bool) {
         Message: ignoredEnvironmentWarningMessage,
         Context: loggingcontract.Context{"keys": present},
     }, true
+}
+
+/* resourceAttributesNameTheService answers whether an OTEL_RESOURCE_ATTRIBUTES list sets service.name or service.version, the two attributes the provider writes from Config over the environment's; its other attributes are kept */
+func resourceAttributesNameTheService(resourceAttributes string) bool {
+    for _, pair := range strings.Split(resourceAttributes, ",") {
+        key, _, _ := strings.Cut(pair, "=")
+        if trimmed := strings.TrimSpace(key); "service.name" == trimmed || "service.version" == trimmed {
+            return true
+        }
+    }
+
+    return false
 }

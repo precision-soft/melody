@@ -180,7 +180,7 @@ func (instance *ReadWriteSplitter) Writer(runtimeInstance containercontract.Runt
     return instance.registry.Database(runtimeInstance, instance.WriterName())
 }
 
-/* Reader answers the round-robin replica when its pool is open, and the primary in its place while it is not: a replica not yet open is dialled in the background, one dial at a time, under a runtime that keeps the caller's values but not its deadline or cancellation, bounded by the provider's own open budget and the registry's close, so neither an unopened nor a blackholed replica holds or fails a read. A dial that fails unreachable, an open failure filed under ErrDatabaseUnreachable, remembers the replica for the retry interval, its reads going to the primary without dialling it, and so does a ping that failed after a query on the replica failed on its connection or during the health probe; the change is journaled once each way, a warning when reads move to the primary, an info when the replica takes them back. A dial that fails otherwise, a provider refusing its parameters or panicking, is remembered the same way but its reads are refused with that failure, so a dead replica configuration is never served silently from the primary. Once the interval lapsed, one reader judges the replica alone: an open pool is pinged in the background under ProbeTimeout, one not open is dialled in the background, and that reader is served by the primary, or refused with the failure of a refused replica. Under SplitterConfig.PrimaryFallbackDisabled an unreachable replica's read is refused with its failure as the cause and the primary is not opened, and a reader of a replica not yet open waits for its dial until the reader's own context ends, the dial going on. When the primary fails too, the answer carries its failure as the cause and names the replica failure beside it. A query already handed a replica's pool is not rerouted when the replica dies under it. */
+/* Reader answers the round-robin replica when its pool is open and the primary in its place while it is not, dialling an unopened replica in the background; a replica found unreachable is skipped for ReplicaRetryInterval, one whose dial failed otherwise refuses its reads, and PrimaryFallbackDisabled refuses rather than falling back. */
 func (instance *ReadWriteSplitter) Reader(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
     if runtimeErr := refuseOpenRuntime(runtimeInstance, "bunorm.ReadWriteSplitter.Reader"); nil != runtimeErr {
         return nil, runtimeErr
@@ -315,6 +315,9 @@ func (instance *ReadWriteSplitter) runReplicaDial(dialRuntime containercontract.
             if true == reservation.reserved {
                 return instance.forgetUnreachableLocked(replicaName)
             }
+
+            /* a reservation that joined this dial is ended, so the next lapsed interval judges the replica again */
+            instance.clearProbeLocked(replicaName)
         case nil != instance.registry.closeSignal.Err(), true == exception.ChainIs(dial.err, container.ErrScopeClosed):
             /* a closed scope says nothing of the replica, so it is not remembered as refused */
             instance.clearProbeLocked(replicaName)
@@ -501,7 +504,6 @@ func (instance *ReadWriteSplitter) journalRefused(replicaName string, replicaErr
     )
 }
 
-/* forgetUnreachable drops a replica that answered again and journals that it takes its reads back */
 func (instance *ReadWriteSplitter) forgetUnreachable(replicaName string) {
     instance.unreachableMutex.Lock()
     journal := instance.forgetUnreachableLocked(replicaName)
@@ -577,7 +579,7 @@ func (instance *replicaQueryWatch) AfterQuery(_ context.Context, event *bun.Quer
     instance.splitter.verifyReplica(instance.replicaName, instance.database)
 }
 
-/* isConnectionFailure reads a failed query as a sign the connection or the server may be gone: a bad connection, an end of stream, a network error, a deadline, which a blackholed replica answers as often as anything, or what the provider classifies; a cancel is the caller leaving and says nothing. The sign only asks for a ping, so a healthy replica that answered a slow query is not marked. */
+/* a cancel is the caller leaving; any other sign only asks for a ping, so a healthy replica that answered a slow query is not marked */
 func isConnectionFailure(failure error, provider Provider) bool {
     if nil == failure {
         return false

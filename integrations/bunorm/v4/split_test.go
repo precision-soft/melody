@@ -855,7 +855,6 @@ func TestReadWriteSplitter_ARefusedDialLetsTheNextIntervalProbe(t *testing.T) {
     }
 }
 
-/* healthDriverState is the replica a health connector stands for: what its pings and its queries answer, and how many pings reached it */
 type healthDriverState struct {
     mutex     sync.Mutex
     pingErr   error
@@ -955,7 +954,6 @@ func (instance *healthConn) ExecContext(context.Context, string, []driver.NamedV
     return driver.RowsAffected(0), nil
 }
 
-/* healthProvider opens one pool over its state, or fails the open while openErr is set */
 type healthProvider struct {
     state      *healthDriverState
     mutex      sync.Mutex
@@ -1496,6 +1494,57 @@ func TestReadWriteSplitter_AReaderThatReservedNoProbeDoesNotForgetAMarkFiledDuri
     }
 }
 
+func TestReadWriteSplitter_AReservationJoiningAnUnreservedDialIsEndedWhenTheDialSucceeds(t *testing.T) {
+    state := &healthDriverState{}
+    provider := &healthProvider{state: state, openGate: make(chan struct{})}
+    registry := newHealthRegistry(t, provider, &fakeLogger{})
+    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true})
+
+    var clock atomic.Int64
+    start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+    splitter.now = func() time.Time { return start.Add(time.Duration(clock.Load())) }
+
+    readerDone := make(chan error, 1)
+    go func() {
+        _, readerErr := splitter.Reader(testRuntime())
+        readerDone <- readerErr
+    }()
+
+    eventually(t, "the reader's open in flight", func() bool {
+        registry.lock.Lock()
+        defer registry.lock.Unlock()
+
+        _, opening := registry.pendingOpenByName["replica"]
+
+        return opening
+    })
+
+    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("ping failed")), false)
+    clock.Store(int64(2 * time.Minute))
+
+    if _, joinerErr := splitter.Reader(testRuntime()); nil != joinerErr {
+        t.Fatalf("joiner: %v", joinerErr)
+    }
+
+    close(provider.openGate)
+
+    if readerErr := <-readerDone; nil != readerErr {
+        t.Fatalf("reader: %v", readerErr)
+    }
+
+    waitForReplicaDials(splitter)
+
+    clock.Store(int64(4 * time.Minute))
+
+    if _, judgeErr := splitter.Reader(testRuntime()); nil != judgeErr {
+        t.Fatalf("judge: %v", judgeErr)
+    }
+
+    eventually(t, "the mark forgotten by the next interval's ping", func() bool {
+        return false == splitter.isRememberedUnreachable("replica")
+    })
+}
+
 func probeLoopsRunning() int {
     buffer := make([]byte, 1<<20)
     stacks := string(buffer[:goruntime.Stack(buffer, true)])
@@ -1749,7 +1798,6 @@ func (instance *countingUnreachableSplitProvider) OpenForMigration(runtimeInstan
     return instance.Open(runtimeInstance, parameters, logger)
 }
 
-/* onWarningLogger runs its hook at the first warning, the journal record a failed dial writes */
 type onWarningLogger struct {
     fakeLogger
     once sync.Once

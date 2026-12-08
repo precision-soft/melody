@@ -266,8 +266,11 @@ func (instance *UserService) Update(
         updatedEvent.MarkPasswordChanged()
     }
 
-    for _, role := range before.Roles {
-        if false == slices.Contains(after.Roles, role) {
+    /* compared through the hierarchy: a promotion that replaces ROLE_EDITOR with ROLE_ADMIN takes no grant away */
+    roleHierarchy := security.NewRoleHierarchy()
+    grantedAfter := roleHierarchy.ExpandRoles(after.Roles)
+    for _, role := range roleHierarchy.ExpandRoles(before.Roles) {
+        if false == slices.Contains(grantedAfter, role) {
             updatedEvent.MarkRolesReduced()
 
             break

@@ -15,8 +15,25 @@ install_git_hooks() {
         if [[ -d "${ROOT_DIR}/.git/hooks" ]] && [[ ! -L "${ROOT_DIR}/.git/hooks" ]]; then
             mv -T "${ROOT_DIR}/.git/hooks" "${ROOT_DIR}/.git/hooks.old.$$"
         fi
+        local PREVIOUS_LINK_TARGET_STRING=""
+        if [[ -L "${ROOT_DIR}/.git/hooks" ]]; then
+            PREVIOUS_LINK_TARGET_STRING="$(readlink "${ROOT_DIR}/.git/hooks")"
+        fi
         mv -T "${ROOT_DIR}/.git/hooks.tmp.$$" "${ROOT_DIR}/.git/hooks"
-        rm -rf "${ROOT_DIR}/.git/hooks.old.$$"
+        if [[ "" != "${PREVIOUS_LINK_TARGET_STRING}" ]]; then
+            warning "the git hooks link pointed at ${PREVIOUS_LINK_TARGET_STRING}, which is left as it is; .git/hooks now points at .dev/git-hooks"
+        fi
+        # a fresh clone carries only the *.sample hooks; anything else is a contributor's own and is kept aside
+        if [[ -d "${ROOT_DIR}/.git/hooks.old.$$" ]]; then
+            if [[ -n "$(find "${ROOT_DIR}/.git/hooks.old.$$" -mindepth 1 ! -name '*.sample' -print -quit)" ]]; then
+                local HOOKS_BACKUP_PATH_STRING
+                HOOKS_BACKUP_PATH_STRING="${ROOT_DIR}/.git/hooks.backup.$(date +%Y%m%d%H%M%S).$$"
+                mv -T "${ROOT_DIR}/.git/hooks.old.$$" "${HOOKS_BACKUP_PATH_STRING}"
+                warning "your own git hooks were moved to ${HOOKS_BACKUP_PATH_STRING}; .git/hooks now points at .dev/git-hooks, so chain them from there if you still need them"
+            else
+                rm -rf "${ROOT_DIR}/.git/hooks.old.$$"
+            fi
+        fi
     fi
     if [[ -d "${ROOT_DIR}/.git" ]]; then
         chmod +x "${ROOT_DIR}/.dev/git-hooks"/* 2>/dev/null || true

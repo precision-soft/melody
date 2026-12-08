@@ -432,13 +432,21 @@ func TestJsonLogger_CloseIsSynchronizedWithConcurrentWrites(t *testing.T) {
             CloseWithContext(closeContext context.Context) error
         })
         if false == isCloseable {
+            t.Errorf("expected the json logger to be closeable, got %T", logger)
+
             return
         }
 
-        _ = closeable.CloseWithContext(t.Context())
+        if closeErr := closeable.CloseWithContext(t.Context()); nil != closeErr {
+            t.Errorf("unexpected close error: %v", closeErr)
+        }
     }()
 
     waitGroup.Wait()
+
+    if false == writer.closed {
+        t.Fatal("expected the writer closed")
+    }
 }
 
 func TestJsonLogger_WritesAreDroppedAfterClose(t *testing.T) {
@@ -1989,5 +1997,23 @@ func TestJsonLogger_CloseWithContextIsBoundedByItsContextWhileAWriteIsStalled(t 
 
     if closeErr := logger.CloseWithContext(context.Background()); nil != closeErr || false == writer.closed.Load() {
         t.Fatalf("expected a later close to close the writer, got %v", closeErr)
+    }
+}
+
+type jsonLoggerProbeDsn string
+
+func TestJsonLogger_RedactsADefinedStringTypeAndTheStringsOfAMapOrSliceOfAnotherShape(t *testing.T) {
+    for name, value := range map[string]any{
+        "a defined string type":             jsonLoggerProbeDsn("postgres://app:s3cret@db/app"),
+        "a map of strings":                  map[string]string{"dsn": "postgres://app:s3cret@db/app"},
+        "a slice of a defined string type":  []jsonLoggerProbeDsn{"postgres://app:s3cret@db/app"},
+        "a map of slices of strings":        map[string][]string{"dsn": {"postgres://app:s3cret@db/app"}},
+    } {
+        var buffer bytes.Buffer
+        NewJsonLogger(&buffer, JsonLoggerConfig{}).Info("connect", loggingcontract.Context{"value": value})
+
+        if true == strings.Contains(buffer.String(), "s3cret") || false == strings.Contains(buffer.String(), "xxxxx@db") {
+            t.Fatalf("%s: expected the record redacted, got %s", name, buffer.String())
+        }
     }
 }

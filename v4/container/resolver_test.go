@@ -3,6 +3,7 @@ package container
 import (
     "context"
     "errors"
+    "fmt"
     "io"
     "reflect"
     "strings"
@@ -26,6 +27,8 @@ type resolverTestResolver struct {
     getErr         error
 }
 
+var resolverTestMissingErr = errors.New("service missing")
+
 func (instance *resolverTestResolver) Get(ctx context.Context, serviceName string) (any, error) {
     if nil != instance.getErr {
         return nil, instance.getErr
@@ -33,7 +36,7 @@ func (instance *resolverTestResolver) Get(ctx context.Context, serviceName strin
 
     value, exists := instance.servicesByName[serviceName]
     if false == exists {
-        return nil, errors.New("service missing")
+        return nil, resolverTestMissingErr
     }
 
     return value, nil
@@ -53,7 +56,7 @@ func (instance *resolverTestResolver) MustGet(ctx context.Context, serviceName s
 func (instance *resolverTestResolver) GetByType(ctx context.Context, targetType reflect.Type) (any, error) {
     value, exists := instance.servicesByType[targetType]
     if false == exists {
-        return nil, errors.New("service missing")
+        return nil, resolverTestMissingErr
     }
 
     return value, nil
@@ -201,9 +204,9 @@ func TestMustFromResolver_PanicsOnError(t *testing.T) {
     }
 
     defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            t.Fatalf("expected panic")
+        recoveredErr, isError := recover().(error)
+        if false == isError || false == exception.ChainIs(recoveredErr, resolverTestMissingErr) {
+            t.Fatalf("expected the resolver's refusal as the panic, got %v", recoveredErr)
         }
     }()
 
@@ -220,9 +223,9 @@ func TestMustFromResolverByType_PanicsOnNilValue(t *testing.T) {
     }
 
     defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            t.Fatalf("expected panic when the resolver returns a nil value by type")
+        recoveredErr, isError := recover().(*exception.Error)
+        if false == isError || "resolver returned nil value" != recoveredErr.Message() {
+            t.Fatalf("expected the nil value refused as the panic, got %v", recoveredErr)
         }
     }()
 
@@ -1283,4 +1286,39 @@ func TestFromResolver_ReturnsOnACyclicChainFromAProvider(t *testing.T) {
             t.Error("expected the provider's failure by type")
         }
     })
+}
+
+func TestFromResolver_RefusesATypedNilAForeignResolverAnswers(t *testing.T) {
+    var nilPointer *typedNilService
+    var nilContract typedNilContract = nilPointer
+    resolver := &typedNilResolver{value: nilContract}
+
+    refusals := map[string]func() error{
+        "pointer by name":   func() error { _, err := FromResolver[*typedNilService](t.Context(), resolver, "service.typed_nil"); return err },
+        "contract by name":  func() error { _, err := FromResolver[typedNilContract](t.Context(), resolver, "service.typed_nil"); return err },
+        "pointer by type":   func() error { _, err := FromResolverByType[*typedNilService](t.Context(), resolver); return err },
+        "contract by type":  func() error { _, err := FromResolverByType[typedNilContract](t.Context(), resolver); return err },
+    }
+    for name, refusal := range refusals {
+        if err := refusal(); nil == err || false == strings.Contains(err.Error(), "resolver returned nil value") {
+            t.Fatalf("%s: expected the typed nil refused, got %v", name, err)
+        }
+    }
+
+    panics := map[string]func(){
+        "must by name": func() { MustFromResolver[*typedNilService](t.Context(), resolver, "service.typed_nil") },
+        "must by type": func() { MustFromResolverByType[typedNilContract](t.Context(), resolver) },
+    }
+    for name, call := range panics {
+        recovered := func() (recovered any) {
+            defer func() { recovered = recover() }()
+            call()
+
+            return nil
+        }()
+
+        if nil == recovered || false == strings.Contains(fmt.Sprint(recovered), "resolver returned nil value") {
+            t.Fatalf("%s: expected a panic naming the typed nil, got %v", name, recovered)
+        }
+    }
 }

@@ -127,7 +127,10 @@ func TestAnsibleCronRenderShellQuotesCommandOverrideTokens(t *testing.T) {
 func TestAnsibleCronRenderRejectsPercentInAnArgument(t *testing.T) {
     err := renderAnsibleEntryError(t, func(entry *melodycron.Entry) { entry.Arguments = []string{"billing:cleanup", "--format=%Y-%m-%d"} })
 
-    assertRefusal(t, err, melodycron.ErrForbiddenCharacter, "--format=%Y-%m-%d")
+    assertRefusal(t, err, melodycron.ErrForbiddenCharacter, "token #3 (17 bytes)")
+    if true == strings.Contains(err.Error(), "--format=%Y-%m-%d") {
+        t.Fatalf("expected the refusal to withhold the token, got: %v", err)
+    }
 }
 
 func TestAnsibleCronRenderRejectsPercentInAScheduleField(t *testing.T) {

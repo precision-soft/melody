@@ -226,3 +226,23 @@ func TestInMemoryUserRepository_StoresTheAddressLowerCasedAndRefusesItInAnyOther
         t.Fatalf("expected an account to keep its own address in another spelling, got %+v and %v", after, updateErr)
     }
 }
+
+func TestInMemoryUserRepositoryDeletedAccountRecorded_AnswersADeletedAccountOnly(t *testing.T) {
+    repositoryInstance := newInMemoryUserRepository(true)
+
+    if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), "user-2"); nil != deletedErr || true == deleted {
+        t.Fatalf("expected a live account not answered deleted, got %v %v", deleted, deletedErr)
+    }
+
+    if _, deleteErr := repositoryInstance.DeleteById(exampleTestRuntime(), "user-2", nil); nil != deleteErr {
+        t.Fatalf("delete: %v", deleteErr)
+    }
+
+    if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), "user-2"); nil != deletedErr || false == deleted {
+        t.Fatalf("expected the deleted account answered deleted, got %v %v", deleted, deletedErr)
+    }
+
+    if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), "user-99"); nil != deletedErr || true == deleted {
+        t.Fatalf("expected an identifier no account held not answered deleted, got %v %v", deleted, deletedErr)
+    }
+}

@@ -99,15 +99,20 @@ func TestNewLocalStorage_RefusesABaseDirectoryThatIsAFile(t *testing.T) {
 }
 
 func TestNewLocalStorage_RefusesABaseDirectoryItCannotOpen(t *testing.T) {
-    if 0 == os.Geteuid() {
-        t.Skip("root opens a directory whatever its mode")
-    }
-
     base := filepath.Join(t.TempDir(), "closed")
     if mkdirErr := os.Mkdir(base, 0o000); nil != mkdirErr {
         t.Fatalf("mkdir: %v", mkdirErr)
     }
     t.Cleanup(func() { _ = os.Chmod(base, 0o700) })
+
+    /* root opens a directory whatever its mode, so under root the open is refused through its seam */
+    if 0 == os.Geteuid() {
+        savedOpen := openStorageBaseDirectory
+        openStorageBaseDirectory = func(name string) (*os.Root, error) {
+            return nil, &os.PathError{Op: "openat", Path: name, Err: os.ErrPermission}
+        }
+        t.Cleanup(func() { openStorageBaseDirectory = savedOpen })
+    }
 
     testhelper.AssertPanicsWithError(t, func() {
         NewLocalStorage(base, LocalStorageConfig{})
@@ -291,8 +296,8 @@ func TestLocalStorage_RejectsSizeMismatch(t *testing.T) {
     runtimeInstance := testRuntime()
 
     content := "four"
-    if putErr := local.Put(runtimeInstance, "obj.bin", strings.NewReader(content), 10, storagecontract.PutOptions{}); nil == putErr {
-        t.Fatalf("expected a size-mismatch error when the reader length does not match the declared size")
+    if putErr := local.Put(runtimeInstance, "obj.bin", strings.NewReader(content), 10, storagecontract.PutOptions{}); false == errors.Is(putErr, storagecontract.ErrDeclaredSizeMismatch) {
+        t.Fatalf("expected a size-mismatch error under its sentinel when the reader length does not match the declared size, got %v", putErr)
     }
 
     if exists, _ := Exists(For(runtimeInstance, local), "obj.bin"); true == exists {
@@ -1832,5 +1837,39 @@ func TestNewLocalStorage_RefusesAModeOutsideItsRuleNamingTheField(t *testing.T) 
         if _, statErr := os.Stat(base); false == os.IsNotExist(statErr) {
             t.Fatalf("expected nothing created under a refused mode, got %v", statErr)
         }
+    }
+}
+
+func TestLocalStorage_PutRefusesATypedNilReaderBeforeCreatingAnything(t *testing.T) {
+    base := filepath.Join(t.TempDir(), "base")
+    local := NewLocalStorage(base, LocalStorageConfig{})
+
+    var typedNil *strings.Reader
+    putErr := local.Put(testRuntime(), "labels/typed-nil.txt", typedNil, 4, storagecontract.PutOptions{})
+    if nil == putErr || false == strings.Contains(putErr.Error(), "storage payload reader is nil") {
+        t.Fatalf("expected the typed-nil reader refused, got %v", putErr)
+    }
+
+    if _, statErr := os.Stat(filepath.Join(base, "labels")); false == os.IsNotExist(statErr) {
+        t.Fatalf("expected no directory created for a refused reader, stat answered %v", statErr)
+    }
+}
+
+func TestLocalStorage_ARefusedKeyIsNamedCutWithItsControlCharactersEscaped(t *testing.T) {
+    local := NewLocalStorage(t.TempDir(), LocalStorageConfig{})
+
+    key := "../\x1b[31mred\n" + strings.Repeat("k", 4096)
+    _, readErr := local.Stat(testRuntime(), key, storagecontract.StatOptions{})
+    if nil == readErr {
+        t.Fatalf("expected the key refused")
+    }
+
+    named, _ := exception.FromError(readErr).Context()["key"].(string)
+    if 1024 < len(named) || false == strings.Contains(named, "truncated") {
+        t.Fatalf("expected the named key cut, got %d bytes", len(named))
+    }
+
+    if true == strings.ContainsAny(named, "\x1b\n") {
+        t.Fatalf("expected the control characters escaped, got %q", named[:40])
     }
 }

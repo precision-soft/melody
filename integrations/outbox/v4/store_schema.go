@@ -30,9 +30,9 @@ func (instance *Store) SchemaStatements() ([]string, error) {
                     "`status` VARCHAR(255) NOT NULL, "+
                     "`attempts` BIGINT NOT NULL, "+
                     "`delivery_attempts` BIGINT NOT NULL, "+
-                    "`available_at` DATETIME NOT NULL, "+
-                    "`created_at` DATETIME NOT NULL, "+
-                    "`sent_at` DATETIME, "+
+                    "`available_at` DATETIME(6) NOT NULL, "+
+                    "`created_at` DATETIME(6) NOT NULL, "+
+                    "`sent_at` DATETIME(6), "+
                     "`last_error` VARCHAR(255), "+
                     "`claim_token` VARCHAR(255), "+
                     "`headers` TEXT, "+

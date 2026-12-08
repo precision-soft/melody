@@ -122,7 +122,6 @@ func newJsonLogger(output io.Writer, config JsonLoggerConfig) *jsonLogger {
     }
 }
 
-/* encodeLevelLabels encodes each configured label once, at construction, as LabelFor answers it for its level. */
 func encodeLevelLabels(labels loggingcontract.LevelLabels) map[loggingcontract.Level][]byte {
     encoded := make(map[loggingcontract.Level][]byte, len(labels))
     for level := range labels {
@@ -256,7 +255,7 @@ func (instance *jsonLogger) currentInstant() time.Time {
     return instance.clock.Now()
 }
 
-/* reportWriteFailure echoes the first failed write to stderr, once for the life of the logger, so a full or vanished log volume does not silence the journal with no signal. It writes to stderr directly, since EmergencyLogger would re-enter the failed Write, and stays silent when the output already is stderr. */
+/* writes to stderr directly, since EmergencyLogger would re-enter the failed Write */
 func (instance *jsonLogger) reportWriteFailure(writeErr error) {
     if os.Stderr == instance.output {
         return
@@ -287,7 +286,7 @@ func (instance *jsonLogger) Emergency(message string, context loggingcontract.Co
     instance.Log(loggingcontract.LevelEmergency, message, context)
 }
 
-/* CloseWithContext takes the lock the writes take, since a goroutine outliving the teardown can still be inside Write, and waits for it at most as long as the context, answering ErrJsonLoggerCloseWaitExpired over a write still stalled; a writer carrying CloseWithContext is closed through it under the context, any other through Close. The process console, recognized by identity as os.Stdout or os.Stderr, is left open, and the flag is set only where the writer was really closed. */
+/* CloseWithContext waits for a stalled write at most as long as the context, answering ErrJsonLoggerCloseWaitExpired; os.Stdout and os.Stderr are left open. */
 func (instance *jsonLogger) CloseWithContext(closeContext context.Context) error {
     if true == exception.IsNil(closeContext) {
         closeContext = context.Background()
@@ -355,7 +354,7 @@ func (instance *jsonLogger) CauseChainDepth() int {
 
 var _ loggingcontract.Logger = (*jsonLogger)(nil)
 
-/* normalizeJsonContextMaxDepth is the default and the ceiling of JsonLoggerConfig.ContextNormalizationDepth, which bounds the recursive normalization, since a deep enough acyclic context would overflow the goroutine stack, a fatal error no recover reaches. It is a backstop: the shapes this package nests sit two or three levels down. */
+/* a deep enough acyclic context would overflow the goroutine stack, a fatal error no recover reaches */
 const normalizeJsonContextMaxDepth = 10000
 
 /* the cycle and depth markers keep what reaches the encoder finite: a surviving cycle would route the record into the fmt fallback, and fmt has no cycle detection */
@@ -459,7 +458,7 @@ type jsonContextContainer struct {
     mapSliceValue []map[string]any
 }
 
-/* plainJsonContextContainer answers the value as a map[string]any, a []any or a []map[string]any when it can carry a cycle past the encoder, and the none kind otherwise. A value that marshals itself is not a container; a defined type over a plain shape, such as the exception contract's Context, is converted, keeping the backing pointer. */
+/* a defined type over a plain shape, such as the exception contract's Context, is converted, keeping the backing pointer */
 func plainJsonContextContainer(value any) jsonContextContainer {
     switch typedValue := value.(type) {
     case map[string]any:
@@ -528,7 +527,7 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
             return normalizeJsonContextDepthMarker
         }
 
-        return value
+        return stringShapedValueAtTheFloor(value)
     }
 
     if err, ok := value.(error); true == ok {
@@ -561,6 +560,73 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
         return normalized
     }
 
+    return normalizeStringShapedValue(value, remainingDepth, seen)
+}
+
+/* the plain shapes do not reach these and the encoder writes them as is */
+func normalizeStringShapedValue(value any, remainingDepth int, seen map[jsonContextVisitKey]struct{}) any {
+    if true == rendersItsOwnJson(value) {
+        return value
+    }
+
+    reflectedValue := reflect.ValueOf(value)
+    switch reflectedValue.Kind() {
+    case reflect.String:
+        return internal.RedactUrlUserInfoInText(reflectedValue.String())
+
+    case reflect.Map:
+        if reflect.String != reflectedValue.Type().Key().Kind() || true == reflectedValue.IsNil() {
+            return value
+        }
+
+        if _, keyRendersItself := reflect.New(reflectedValue.Type().Key()).Elem().Interface().(encoding.TextMarshaler); true == keyRendersItself {
+            return value
+        }
+
+        copied := make(map[string]any, reflectedValue.Len())
+        iterator := reflectedValue.MapRange()
+        for true == iterator.Next() {
+            copied[iterator.Key().String()] = iterator.Value().Interface()
+        }
+
+        return normalizeJsonContextMap(copied, remainingDepth, seen)
+
+    case reflect.Slice, reflect.Array:
+        if reflect.Uint8 == reflectedValue.Type().Elem().Kind() || (reflect.Slice == reflectedValue.Kind() && true == reflectedValue.IsNil()) {
+            return value
+        }
+
+        copied := make([]any, reflectedValue.Len())
+        for index := range copied {
+            copied[index] = reflectedValue.Index(index).Interface()
+        }
+
+        return normalizeJsonContextSlice(copied, remainingDepth, seen)
+    }
+
+    return value
+}
+
+/* stringShapedValueAtTheFloor redacts a defined string type at the depth floor and writes the marker for a container no walk reached */
+func stringShapedValueAtTheFloor(value any) any {
+    if true == rendersItsOwnJson(value) {
+        return value
+    }
+
+    reflectedValue := reflect.ValueOf(value)
+    switch reflectedValue.Kind() {
+    case reflect.String:
+        return internal.RedactUrlUserInfoInText(reflectedValue.String())
+
+    case reflect.Map:
+        return normalizeJsonContextDepthMarker
+
+    case reflect.Slice, reflect.Array:
+        if reflect.Uint8 != reflectedValue.Type().Elem().Kind() {
+            return normalizeJsonContextDepthMarker
+        }
+    }
+
     return value
 }
 
@@ -588,7 +654,7 @@ func redactedTextList(textList []string) []string {
     return redactedList
 }
 
-/* marshalJsonContextContained encodes the context under a recover: the encoder re-raises a panic from the caller's own marshalers, and a record is written from the recovery defers, where a second panic would pass the one being reported. A panicking value falls back to the text rendering. */
+/* a record is written from the recovery defers, where a second panic would pass the one being reported */
 func marshalJsonContextContained(normalizedContext any) (encoded []byte, marshalErr error) {
     defer func() {
         recoveredValue := recover()
@@ -603,7 +669,7 @@ func marshalJsonContextContained(normalizedContext any) (encoded []byte, marshal
     return json.Marshal(normalizedContext)
 }
 
-/* renderJsonContextByKey is the text a record carries when its context does not encode as a whole: each key is encoded on its own, sorted, and a refused key reads as its reason. It does not use fmt, which has no cycle detection; the encoder refuses a cycle held through a struct field. */
+/* not fmt, which has no cycle detection */
 func renderJsonContextByKey(normalizedContext map[string]any) string {
     keyList := make([]string, 0, len(normalizedContext))
     for key := range normalizedContext {

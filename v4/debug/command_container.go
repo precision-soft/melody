@@ -5,7 +5,6 @@ import (
     "context"
     "encoding"
     "encoding/json"
-    "errors"
     "fmt"
     "reflect"
     "slices"
@@ -196,6 +195,11 @@ func (instance *ContainerCommand) describeServiceList(
         }
     }
 
+    /* ordered by name as the --build sweep is, so one --limit and --offset name the same services on both */
+    slices.SortStableFunc(items, func(left containerServiceDescriptionItem, right containerServiceDescriptionItem) int {
+        return strings.Compare(left.Name, right.Name)
+    })
+
     output.ApplySortOrder(items, options.Order)
 
     total := len(items)
@@ -287,7 +291,7 @@ func (instance *ContainerCommand) describeServiceList(
     )
 }
 
-/* containerServiceTeardownItem is the teardown's answer about one built container service: its wave, the services it closes before and after, its ordering and the node the plan files it under. It is nil on a service the plan does not list, so the json document omits the key. The ordering reads proved, none, or cycle for a service on a dependency ring the drain closes as one unit. */
+/* nil on a service the plan does not list, so the json document omits the key */
 type containerServiceTeardownItem struct {
     Wave         int      `json:"wave"`
     Node         string   `json:"node"`
@@ -305,10 +309,9 @@ type teardownView struct {
     inWaves   bool
 }
 
-/* teardownNameNodeKeyPrefix is the prefix of a node filed under a name, as TeardownPlanEntry documents it. */
+/* as TeardownPlanEntry documents it */
 const teardownNameNodeKeyPrefix = "service:"
 
-/* teardownTypeNodeKeyPrefix is the prefix of a node filed under a type. */
 const teardownTypeNodeKeyPrefix = "type:"
 
 /* newTeardownView answers nil for a container without the door or with nothing built; every reader tolerates the nil. */
@@ -467,7 +470,6 @@ func (instance *teardownView) addBlock(builder *output.TableBuilder, shownNames 
     }
 }
 
-/* isShown answers whether a name node is in the window under any of its names. */
 func (instance *teardownView) isShown(entry containercontract.TeardownPlanEntry, shownNames map[string]struct{}) bool {
     if _, shown := shownNames[strings.TrimPrefix(entry.NodeKey, teardownNameNodeKeyPrefix)]; true == shown {
         return true
@@ -621,7 +623,7 @@ func unrepresentableErrorContextForFormat(contextValue any, options output.Optio
     return string(rawBytes)
 }
 
-/* normalizeErrorCauseChain answers an empty list rather than nil, so the field is an array on every row. */
+/* empty rather than nil, so the field is an array on every row */
 func normalizeErrorCauseChain(causeChain []string) []string {
     if nil == causeChain {
         return []string{}
@@ -709,10 +711,15 @@ func (instance *ContainerCommand) populateServiceList(
     errorItems := make([]containerServiceListItem, 0, len(selected))
     notBuiltItems := make([]containerServiceListItem, 0)
 
+    /* the position of each item in the window, so the json page keeps the order --order chose */
+    okPositions := make([]int, 0, len(selected))
+    errorPositions := make([]int, 0, len(selected))
+    notBuiltPositions := make([]int, 0)
+
     /* read after the sweep, since the plan lists what is built */
     shownNames := make(map[string]struct{}, len(selected))
 
-    for _, registration := range selected {
+    for position, registration := range selected {
         name := registration.name
 
         if containercontract.ServiceLifetimeContainer == registration.lifetime {
@@ -729,6 +736,7 @@ func (instance *ContainerCommand) populateServiceList(
                 ErrorContextJson: emptyErrorContextJsonForFormat(options),
                 NotBuilt:         notBuiltReason,
             })
+            notBuiltPositions = append(notBuiltPositions, position)
 
             continue
         }
@@ -759,8 +767,10 @@ func (instance *ContainerCommand) populateServiceList(
 
         if "" != item.ErrorString {
             errorItems = append(errorItems, item)
+            errorPositions = append(errorPositions, position)
         } else {
             okItems = append(okItems, item)
+            okPositions = append(okPositions, position)
         }
     }
 
@@ -888,10 +898,16 @@ func (instance *ContainerCommand) populateServiceList(
         return
     }
 
-    combined := make([]containerServiceListItem, 0, len(okItems)+len(errorItems)+len(notBuiltItems))
-    combined = append(combined, okItems...)
-    combined = append(combined, errorItems...)
-    combined = append(combined, notBuiltItems...)
+    combined := make([]containerServiceListItem, len(selected))
+    for index, item := range okItems {
+        combined[okPositions[index]] = item
+    }
+    for index, item := range errorItems {
+        combined[errorPositions[index]] = item
+    }
+    for index, item := range notBuiltItems {
+        combined[notBuiltPositions[index]] = item
+    }
 
     envelope.Data = output.NewListPayload(
         combined,
@@ -1034,7 +1050,7 @@ func sanitizeErrorContextValueTracked(value any, seen map[errorContextVisitKey]s
     return value
 }
 
-/* renderedThroughItsOwnJson renders a self-marshaling map or slice through its own method and decodes the result into the plain shapes, numbers kept as written. A failing or panicking method renders as the failure marker, never as the plain shape its method masks. */
+/* a failing or panicking method renders as the failure marker, never as the plain shape its method masks */
 func renderedThroughItsOwnJson(value any) (rendered any, isRendered bool) {
     /* only the shapes the walk would otherwise convert; any other self-marshaling value reaches the encoder as it is */
     if kind := reflect.ValueOf(value).Kind(); reflect.Map != kind && reflect.Slice != kind {
@@ -1109,7 +1125,6 @@ func truncateTableCellValue(value string) string {
     return value[:runeAwareByteLimit(value, maxLength-3)] + "..."
 }
 
-/* runeAwareByteLimit returns the largest byte offset not above limit that lands on a UTF-8 rune boundary. */
 func runeAwareByteLimit(value string, limit int) int {
     if 0 >= limit {
         return 0
@@ -1468,11 +1483,11 @@ func sweepNotBuiltReason(getErr error, lifetime string) string {
         return ""
     }
 
-    if true == errors.Is(getErr, containercontract.ErrRuntimeKindRefused) {
+    if true == exception.ChainIs(getErr, containercontract.ErrRuntimeKindRefused) {
         return ContainerSweepNotBuiltNeedsRequest
     }
 
-    if true == errors.Is(getErr, container.ErrPhaseServiceNotInstalled) {
+    if true == exception.ChainIs(getErr, container.ErrPhaseServiceNotInstalled) {
         return ContainerSweepNotBuiltPhaseValueNotInstalled
     }
 

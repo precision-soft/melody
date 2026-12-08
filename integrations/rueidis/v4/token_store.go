@@ -20,6 +20,8 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     "github.com/redis/rueidis"
+
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
 )
 
 const (
@@ -55,7 +57,7 @@ const (
 /* the index set outlives its longest-lived token, or that token would become unrevocable */
 const tokenIndexExpiryGraceMilliseconds = 1000
 
-/* the index expiry is only ever raised: a set expiring before a listed token would leave that token unrevocable. The generations are read in the same script as the write, so a RevokeAll lands before the stamp or after the token is stored, never between, and they are read before any write, so a generation key of another type aborts the script with the stored entry intact; a token key of another type, a hand's write, is replaced. The generation hash carries an incarnation, created with the hash and stamped on the token: a hash the server lost comes back under another one, so no token stamped before the loss resolves again. A hash no RevokeAll raised expires with its longest-lived token, as the index does */
+/* the generations are read before any write in the same script, so a RevokeAll lands before the stamp or after the store, never between */
 var tokenPutScript = rueidis.NewLuaScript(`
 local indexKey = ARGV[3] .. ARGV[4]
 local generation = redis.call("hmget", KEYS[2], "user", "incarnation")
@@ -178,7 +180,7 @@ end
 return {claims, entry[4] or "", entry[5] or "", current[1] or "0", currentDevice, entry[6] or "", current[2] or ""}
 `)
 
-/* the hash is made persistent and keeps no expiry: a counter that expired would start again from zero and hand back the tokens issued under the generations it had passed. A device raise is ordered in the devices set by a sequence the hash keeps; past the bound the oldest device counters are dropped and the user's counter raised once, so every token of the user is revoked rather than one handed back by a counter starting again from zero */
+/* persistent: a counter that expired would start again from zero and hand back the tokens it had revoked */
 var tokenRevokeAllScript = rueidis.NewLuaScript(`
 redis.call("hsetnx", KEYS[1], "incarnation", ARGV[4])
 redis.call("persist", KEYS[1])
@@ -207,7 +209,7 @@ end
 return {userGeneration, deviceGeneration, redis.call("hget", KEYS[1], "incarnation")}
 `)
 
-/* a read that may write creates the hash's incarnation when it is absent and makes the hash persistent: a stateless token carries the incarnation it read, so the hash must outlive it, and a hash recreated after a loss answers another incarnation, revoking every token stamped before. An identifier no write accepts is only read, its incarnation empty when no hash holds one */
+/* a stateless token carries the incarnation it read, so the hash must outlive it */
 var tokenRevocationGenerationScript = rueidis.NewLuaScript(`
 if ARGV[3] == "1" then
     redis.call("hsetnx", KEYS[1], "incarnation", ARGV[1])
@@ -229,19 +231,19 @@ type TokenStoreConfig struct {
     /* ScanCount is the COUNT hint and the batch of the SSCAN and SCAN walks: 256 by default, at least 1, unlimited refused. */
     ScanCount bound.Count
 
-    /* CallTimeout bounds one round trip of every door, capping the caller's context so a request without a deadline, as melody's http kernel leaves it, fails fast while a tighter deadline is kept; a round trip it cut answers an infrastructure failure naming this field. 1s by default, at least 1ms, unlimited refused, since unbounded a store that stops answering would hold a write for the client's write deadline and a read forever, the client retrying the SSCAN, SCAN and HMGET read-only commands for as long as the context allows. The bound is per round trip, so a walk over a large index gets one budget per batch. */
+    /* CallTimeout bounds one round trip of every door, a batch of a walk included, a cut answered as an infrastructure failure naming this field: 1s by default, at least 1ms, unlimited refused. */
     CallTimeout bound.Duration
 
     /* Clock is where the issue stamps are read; nil is the system clock, and the container's when the store is registered through the module. Revocation reads no clock. */
     Clock clockcontract.Clock
 
-    /* MaximumClockSkew is how far a token's issue instant, stamped by the node that stored it, may sit ahead of the reading node's clock before Lookup refuses it as issued in the future: 30s by default, 0 the strict door, which refuses any issue instant ahead of the clock, at least 0, unlimited refused, since an unbounded tolerance admits any future issue instant. It takes no part in revocation, which compares generations. */
+    /* MaximumClockSkew is how far a token's issue instant may sit ahead of the reading node's clock before Lookup refuses it: 30s by default, 0 strict, unlimited refused; revocation compares generations, not clocks. */
     MaximumClockSkew bound.Duration
 
-    /* MaxIdentifierBytes bounds the user and the device identifier Put and RevokeAll accept, each a key or a hash field the store keeps, a generation kept for ever: past it the call is refused before any round trip naming the identifier's field and its length, never its bytes. 255 by default, at least 1, unlimited for identifiers the application bounds itself. */
+    /* MaxIdentifierBytes bounds the user and the device identifier Put and RevokeAll accept, refused naming the field and the length: 255 by default, at least 1, unlimited for identifiers the application bounds itself. */
     MaxIdentifierBytes bound.Count
 
-    /* MaxDeviceGenerations bounds the device revocation counters one user's generation hash keeps: a RevokeAll naming a device past it drops the user's oldest device counters, the ones raised longest ago, and raises the user's counter in the same script, so every token of that user is revoked and none a dropped counter would hand back resolves again. 1,024 by default, at least 1, unlimited for device identifiers the application bounds itself. */
+    /* MaxDeviceGenerations bounds one user's device counters: past it the oldest are dropped and the user's counter raised, revoking every token of that user: 1,024 by default, at least 1, unlimited allowed. */
     MaxDeviceGenerations bound.Count
 }
 
@@ -425,7 +427,7 @@ func deadlinePassed(ctx context.Context) bool {
     return true == hasDeadline && false == time.Now().Before(deadline)
 }
 
-/* Put stores the token under the ttl, read against the contract's TokenTtlRule: an absent ttl and one under a second are refused naming the ttl, since the likeliest caller of a lapsed one computed a remaining lifetime that already elapsed, and unlimited stores it with no expiry. The user and the device identifiers must be valid UTF-8. The token is keyed by its SHA-256 digest, which an unkeyed hash makes safe only for a token of at least 128 bits of entropy: a guessable token is found from its digest by whoever reads the keyspace. */
+/* Put stores the token under the ttl, read against TokenTtlRule; the identifiers must be valid UTF-8; the key is the token's SHA-256 digest, safe only for a token of at least 128 bits of entropy. */
 func (instance *RedisTokenStore) Put(
     runtimeInstance containercontract.Runtime,
     tokenString string,
@@ -558,7 +560,7 @@ func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context,
     return int(removed), nil
 }
 
-/* PurgeExpired drops the index entries of tokens that already expired, walking every user's index set in bounded batches. A set's own expiry bounds only a set whose members all died, since an account that keeps logging in keeps raising its deadline. The outer SCAN finds the user sets, walked one at a time, and each set is pruned by its own SSCAN, the results sliced to the batch size since the count is a hint, each slice tested by one purge script under DeleteByUser's bound, so no script's hold on the server depends on the largest account; the script drops only the members whose token is gone, a live token keeping its entry. Pruning while scanning is what SSCAN tolerates: a present member is returned at least once, and a re-visit is harmless. A walk the store or the caller's context cut answers what it pruned before beside the error. */
+/* PurgeExpired drops the index entries of expired tokens in bounded batches, a live token keeping its entry; a walk cut by the store or the context answers what it pruned beside the error. */
 func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.Runtime) (int, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.PurgeExpired"); nil != runtimeErr {
         return 0, runtimeErr
@@ -578,7 +580,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
     }
 
     pruned := 0
-    pattern := escapeRedisGlobMeta(instance.userKeyPrefix()) + "*"
+    pattern := redisglob.Escape(instance.userKeyPrefix()) + "*"
 
     /* a keyless SCAN on a cluster client lands on an arbitrary node, so each node is walked on its own cursor */
     for _, node := range client.Nodes() {
@@ -969,7 +971,7 @@ func generationOf(userValue rueidis.RedisMessage, deviceValue rueidis.RedisMessa
     return securitycontract.RevocationGeneration{User: userCounter, Device: deviceCounter}, true == userValid && true == deviceValid
 }
 
-/* json rewrites an invalid byte, so the scripts would never match a non-UTF-8 user and its tokens would stand */
+/* the claims are stored as json, which rewrites an invalid byte, so a token read back would name another user than the raw one its index and counters are kept under */
 func refuseNonUtf8UserIdentifier(userIdentifier string) error {
     if false == utf8.ValidString(userIdentifier) {
         return exception.NewError(
@@ -1005,7 +1007,7 @@ func refuseOversizedIdentifier(identifier string, field string, maxIdentifierByt
     )
 }
 
-/* the lookup script reads the device from the stored json, which rewrites an invalid byte, so a device boundary written under the raw identifier would never match its tokens */
+/* the claims are stored as json, which rewrites an invalid byte, so a token read back would name another device than the raw one its counter is kept under */
 func refuseNonUtf8DeviceIdentifier(deviceIdentifier string, field string) error {
     if false == utf8.ValidString(deviceIdentifier) {
         return exception.NewError(

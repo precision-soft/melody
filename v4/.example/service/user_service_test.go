@@ -658,13 +658,14 @@ func TestUserService_UpdateMarksTheRolesReducedOnlyWhenARoleWasTakenAway(t *test
     }
 
     newHash := "a-new-hash"
-    for _, change := range []repository.UserChange{{Roles: []string{"ROLE_EDITOR", "ROLE_ADMIN"}}, {PasswordHash: &newHash}, {Roles: []string{"ROLE_USER"}}} {
+    for _, change := range []repository.UserChange{{Roles: []string{"ROLE_EDITOR", "ROLE_ADMIN"}}, {PasswordHash: &newHash}, {Roles: []string{"ROLE_ADMIN"}}, {Roles: []string{"ROLE_EDITOR"}}, {Roles: []string{"ROLE_USER"}}} {
         if _, updated, updateErr := userService.Update(runtimeInstance, target.Id, change, nil); nil != updateErr || false == updated {
             t.Fatalf("expected the update to land, got updated=%v err=%v", updated, updateErr)
         }
     }
 
-    if 3 != len(marks) || true == marks[0] || true == marks[1] || false == marks[2] {
-        t.Fatalf("expected a widening and a password change unmarked and the demotion marked, got %v", marks)
+    /* dropping ROLE_EDITOR beside ROLE_ADMIN keeps every grant the hierarchy expands; ROLE_ADMIN to ROLE_EDITOR takes one away */
+    if 5 != len(marks) || true == marks[0] || true == marks[1] || true == marks[2] || false == marks[3] || false == marks[4] {
+        t.Fatalf("expected a widening, a password change and a promotion unmarked and the demotions marked, got %v", marks)
     }
 }

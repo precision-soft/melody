@@ -3,10 +3,12 @@ package container
 import (
     "context"
     "errors"
+    "io"
     "reflect"
     "strings"
     "sync"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -439,4 +441,250 @@ func walkHeldPointers(root any, opaqueIdentities map[pointerIdentity]any, opaque
 
 func defaultCloseFailureStackBytes() bound.Resolved[int] {
     return bound.Resolved[int]{Value: CloseFailureStackBytesRule().Default}
+}
+
+type bootFailureModeProbe struct{}
+
+type unregisteredTypeProbe struct{}
+
+func bootFailureModeProvider(resolver containercontract.Resolver) (*bootFailureModeProbe, error) {
+    return &bootFailureModeProbe{}, nil
+}
+
+type ambiguousTypeProbe interface {
+    probe()
+}
+
+func (instance *bootFailureModeProbe) probe() {}
+
+type closedCauseCloser struct{}
+
+func (instance *closedCauseCloser) Close() error { return nil }
+
+func (instance *closedCauseCloser) CloseWithContext(closeContext context.Context) error { return nil }
+
+func closedScopeRefusals(t *testing.T, boot bool) map[string]error {
+    t.Helper()
+
+    serviceContainer := NewContainer(ContainerConfig{}).(*container)
+    MustRegister[*closedCauseCloser](serviceContainer, "app.closed.cause.closer", func(resolver containercontract.Resolver) (*closedCauseCloser, error) {
+        return &closedCauseCloser{}, nil
+    }, RegisterOptions{})
+
+    var closedScope containercontract.Scope
+    if true == boot {
+        closedScope = serviceContainer.NewBootScope()
+    } else {
+        closedScope = serviceContainer.NewScope()
+    }
+
+    retainedView := newScopeResolverContext(serviceContainer, closedScope.(*scope))
+    handle := Lazy[*closedCauseCloser](closedScope, "app.closed.cause.closer")
+
+    if closeErr := closedScope.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close the scope: %v", closeErr)
+    }
+
+    refusals := map[string]error{}
+    _, refusals["Get"] = closedScope.Get(t.Context(), "app.closed.cause.closer")
+    _, refusals["GetByType"] = closedScope.GetByType(t.Context(), reflect.TypeOf((*closedCauseCloser)(nil)))
+    refusals["OverrideProtectedInstance"] = closedScope.OverrideProtectedInstance("app.closed.cause.closer", &closedCauseCloser{}, containercontract.OverrideOptions{})
+    refusals["RegisterScoped"] = closedScope.RegisterScoped("app.closed.cause.scoped", func(resolver containercontract.Resolver) (string, error) { return "", nil }, containercontract.RegisterOptions{})
+    _, refusals["AllImplementing"] = AllImplementing[io.Closer](t.Context(), closedScope)
+    _, refusals["Lazy"] = handle.Resolve(serviceContainer.Runtime())
+    _, refusals["retained view"] = retainedView.Get(t.Context(), "app.closed.cause.closer")
+
+    return refusals
+}
+
+type bootScopedProbe struct{}
+
+type bootLateScopedProbe struct{}
+
+type bootSingletonProbe struct{}
+
+type bootDependentSingletonProbe struct {
+    err error
+}
+
+type bootReplacingProbe struct {
+    scoped bool
+}
+
+type bootCollectedMember interface {
+    BootMember() string
+}
+
+type bootContainerMember struct{}
+
+func (instance *bootContainerMember) BootMember() string { return "container" }
+
+type bootScopedMember struct{}
+
+func (instance *bootScopedMember) BootMember() string { return "scoped" }
+
+type builtAtBootRecordProbe struct{}
+
+type builtAtBootSecondRecordProbe struct{}
+
+type phaseTypedValue struct{}
+
+func (instance *phaseTypedValue) PhaseTyped() {}
+
+type phaseTypedContract interface {
+    PhaseTyped()
+}
+
+type phaseSingleton struct{}
+
+type bootHeldResolverProbe struct {
+    resolver containercontract.Resolver
+}
+
+type takeoverCallerKey struct{}
+
+type takeoverProvider struct {
+    mutex    sync.Mutex
+    runs     int
+    entered  map[int]chan struct{}
+    blocked  map[int]chan struct{}
+    failures map[int]func(ctx context.Context) error
+    callers  []any
+}
+
+func newTakeoverProvider() *takeoverProvider {
+    return &takeoverProvider{
+        entered:  make(map[int]chan struct{}),
+        blocked:  make(map[int]chan struct{}),
+        failures: make(map[int]func(ctx context.Context) error),
+    }
+}
+
+func (instance *takeoverProvider) blockRun(run int) (entered chan struct{}, release chan struct{}) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.entered[run] = make(chan struct{})
+    instance.blocked[run] = make(chan struct{})
+
+    return instance.entered[run], instance.blocked[run]
+}
+
+func (instance *takeoverProvider) failRun(run int, failure func(ctx context.Context) error) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.failures[run] = failure
+}
+
+func (instance *takeoverProvider) runCount() int {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return instance.runs
+}
+
+func (instance *takeoverProvider) provide(resolver containercontract.Resolver) (*waitingResolverProbe, error) {
+    instance.mutex.Lock()
+    instance.runs = instance.runs + 1
+    run := instance.runs
+    ctx := resolver.Runtime().Context()
+    instance.callers = append(instance.callers, ctx.Value(takeoverCallerKey{}))
+    entered := instance.entered[run]
+    blocked := instance.blocked[run]
+    failure := instance.failures[run]
+    instance.mutex.Unlock()
+
+    if nil != entered {
+        close(entered)
+        <-blocked
+    }
+
+    if nil != failure {
+        return nil, failure(ctx)
+    }
+
+    return &waitingResolverProbe{value: "built"}, nil
+}
+
+func takeoverCallerContext(parent context.Context, caller string) (context.Context, context.CancelFunc) {
+    return context.WithCancel(context.WithValue(parent, takeoverCallerKey{}, caller))
+}
+
+func markScopeClosedForTest(scopeInstance containercontract.Scope) func() {
+    concrete := scopeInstance.(*scope)
+    saved := concrete.container.Load()
+    concrete.container.Store(nil)
+
+    return func() {
+        concrete.container.Store(saved)
+    }
+}
+
+func awaitCreationWaiterOnAnyKey(t *testing.T, serviceContainer *container, waiterCount int) {
+    t.Helper()
+
+    deadline := time.Now().Add(creationWaiterBudget)
+    for {
+        serviceContainer.mutex.RLock()
+        waiters := 0
+        for _, state := range serviceContainer.creatingByName {
+            waiters += len(state.waiterContextIds)
+        }
+        serviceContainer.mutex.RUnlock()
+
+        if waiterCount <= waiters {
+            return
+        }
+
+        if true == time.Now().After(deadline) {
+            t.Fatalf("expected %d waiters on a creation within %s", waiterCount, creationWaiterBudget)
+        }
+
+        time.Sleep(time.Millisecond)
+    }
+}
+
+func (instance *LazyService[T]) runtimeOver(ctx context.Context) containercontract.Runtime {
+    instance.mutex.Lock()
+    source := instance.source
+    instance.mutex.Unlock()
+
+    sourceResolver, isResolver := source.(containercontract.Resolver)
+    if false == isResolver || nil == sourceResolver {
+        return &resolutionRuntime{ctx: ctx, kind: containercontract.KindDetached, scope: &suspendedScope{}}
+    }
+
+    sourceRuntime := sourceResolver.Runtime()
+
+    return &resolutionRuntime{ctx: ctx, kind: sourceRuntime.Kind(), scope: sourceRuntime.Scope()}
+}
+
+func (instance *LazyService[T]) getOver(ctx context.Context) T {
+    return instance.Get(instance.runtimeOver(ctx))
+}
+
+func (instance *LazyService[T]) resolveOver(ctx context.Context) (T, error) {
+    return instance.Resolve(instance.runtimeOver(ctx))
+}
+
+type typedNilService struct{}
+
+type typedNilContract interface {
+    TypedNil()
+}
+
+func (instance *typedNilService) TypedNil() {}
+
+type typedNilResolver struct {
+    containercontract.Resolver
+    value any
+}
+
+func (instance *typedNilResolver) Get(ctx context.Context, serviceName string) (any, error) {
+    return instance.value, nil
+}
+
+func (instance *typedNilResolver) GetByType(ctx context.Context, targetType reflect.Type) (any, error) {
+    return instance.value, nil
 }

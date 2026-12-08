@@ -30,6 +30,9 @@ type UserRepository interface {
     GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (*entity.User, GrantRoleOutcome, error)
 
     DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard UserGuard) (*entity.User, error)
+
+    /* DeletedAccountRecorded answers whether the account was deleted, so a door kept for a deleted account's leftovers tells it from an identifier no account ever held */
+    DeletedAccountRecorded(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error)
 }
 
 type UserChange struct {

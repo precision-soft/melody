@@ -23,6 +23,7 @@ type MiddlewareRegistration struct {
     Factories []pipeline.MiddlewareFactory
 }
 
+/* HttpMiddlewareRegistrar is handed to a module for the length of RegisterHttpMiddlewares; Use after the hook returned panics, since a middleware added then would never be installed. */
 type HttpMiddlewareRegistrar interface {
     Use(registration MiddlewareRegistration)
 }

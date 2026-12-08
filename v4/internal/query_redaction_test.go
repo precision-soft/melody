@@ -209,3 +209,36 @@ func TestRedactUrlUserInfoInText_APasswordHoldingAQuoteASpaceOrAnAngleBracketOrU
         }
     }
 }
+
+func TestRedactUrlUserInfoInText_APasswordPairUnderAnyKeyNamingAPasswordIsRedactedThroughItsEscapes(t *testing.T) {
+    for text, expected := range map[string]string{
+        "connect host=db sslpassword=s3cret dbname=app":               "connect host=db sslpassword=xxxxx dbname=app",
+        "env PGPASSWORD=s3cret psql":                                  "env PGPASSWORD=xxxxx psql",
+        "env DB_PASSWORD=s3cret":                                      "env DB_PASSWORD=xxxxx",
+        "user_password=s3cret&next=1":                                 "user_password=xxxxx&next=1",
+        "DB_PASSWORD_FILE=/run/secrets/db":                            "DB_PASSWORD_FILE=xxxxx",
+        `connect host=db password='ab\'cd' dbname=app`:                "connect host=db password=xxxxx dbname=app",
+        `connect host=db password="ab\"cd ef" dbname=app`:             "connect host=db password=xxxxx dbname=app",
+        "connect host=db password='never closed dbname=app":           "connect host=db password=xxxxx",
+        `connect host=db password='ends on a backslash\`:              "connect host=db password=xxxxx",
+        "a passwordless sign-in stays":                                "a passwordless sign-in stays",
+        `connect host=db password=ab"cd dbname=app`:                   "connect host=db password=xxxxx dbname=app",
+        `connect host=db password=ab'cd dbname=app`:                   "connect host=db password=xxxxx dbname=app",
+    } {
+        if redacted := RedactUrlUserInfoInText(text); expected != redacted {
+            t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+}
+
+func TestRedactUrlUserInfoInText_ADigitsPasswordHoldingARawQueryOrFragmentDelimiterIsRedacted(t *testing.T) {
+    for text, expected := range map[string]string{
+        "dial postgres://user:12?3@host/db failed": "dial postgres://xxxxx@host/db failed",
+        "dial postgres://user:12#3@host/db failed": "dial postgres://xxxxx@host/db failed",
+        "dial postgres://user:12?3@host failed":    "dial postgres://xxxxx@host failed",
+    } {
+        if redacted := RedactUrlUserInfoInText(text); expected != redacted {
+            t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+}

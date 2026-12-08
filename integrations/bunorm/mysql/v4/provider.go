@@ -3,6 +3,7 @@ package mysql
 import (
     "context"
     "crypto/tls"
+    "crypto/x509"
     "database/sql"
     "fmt"
     "net"
@@ -59,7 +60,7 @@ type Provider struct {
     tlsConfigSkipsVerification bool
 }
 
-/* Open opens under the runtime's context: a nil runtime, or one carrying no context, is refused before anything is routed; an already-cancelled context is refused before the attempt, the retry sleeps watch it beside the clock, and the configuration hook and the boot ping derive their budgets from it; the dial and the handshake are bounded by the connect timeout under the caller's context, and the dialect query bun runs at construction goes over the connection the ping established. A nil logger reads as the emergency logger for the open's own records and a typed nil is refused naming the argument, since the terminal branches mark the returned error as logged; the diagnostics routing takes the logger as handed, so a nil, like an already-cancelled context, routes nothing and leaves bun's channel where the last routing put it. */
+/* Open opens under the runtime's context, a nil runtime or one carrying no context refused; a nil logger reads as the emergency logger and a typed nil is refused naming the argument. */
 func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parameters bunorm.ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "mysql.Provider.Open"); nil != runtimeErr {
         return nil, runtimeErr
@@ -84,7 +85,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
     return instance.openWithRetry(runtimeInstance, parameters, resolvedLogger)
 }
 
-/* OpenForMigration opens the same database with the driver deadlines lifted: ReadTimeout and WriteTimeout are per-connection settings baked into the connector, sized for request traffic, and a DDL statement that legitimately runs past them — an ALTER TABLE adding constraints on a large table — is cut mid-statement with "invalid connection", outside any transaction MySQL would roll back. The connect timeout stays armed (a down database must still fail fast), the pool is kept to the two connections a sequential migration run needs, and no connection is recycled mid-run — a lifetime rotation under a running statement is the same cut by another name. It runs under the runtime as Open does. */
+/* OpenForMigration opens the same database with ReadTimeout and WriteTimeout lifted, so a long DDL statement is not cut mid-statement; the connect timeout stays armed and no connection is recycled mid-run. */
 func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters bunorm.ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "mysql.Provider.OpenForMigration"); nil != refuseErr {
         return nil, refuseErr
@@ -225,7 +226,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
     }
 }
 
-/* connectionTlsConfig answers the TLS configuration the connector is built with, or nil for a plaintext connection. TlsConfig is the session when set; Insecure means nil, the one plaintext path, the two refused together at construction; the default is a VERIFYING config rather than the driver's convenience spellings — `TLSConfig = "skip-verify"` negotiates TLS but never checks the server certificate, and AllowFallbackToPlaintext would silently drop to an unencrypted session against a server that speaks no TLS, the very downgrade a secure default exists to refuse. The default is the system roots with the configured host as the name to verify against, so a server that speaks no TLS fails the dial and the operator arms Insecure deliberately rather than getting plaintext by surprise. */
+/* the default verifies the certificate against the system roots: the driver's skip-verify and plaintext fallback would downgrade silently */
 func (instance *Provider) connectionTlsConfig(host string) *tls.Config {
     if nil != instance.tlsConfig {
         return instance.tlsConfig
@@ -400,7 +401,7 @@ func isWordCharacterAt(value string, index int) bool {
         '_' == character
 }
 
-/* isTransientServerErrorNumber answers on the error number the server sent: 1040, 1053, 1203, 1226 and 1159 (too many connections, a shutdown in progress, too many user connections, a user resource limit, the server's own handshake timeout) are the server unable to take the connection now, and 9001 and 9002 are ProxySQL saying the same of its backend; every other number with an identity is a refusal by name. The number is read rather than the SQLSTATE, since the server files its resource refusals under the generic 42000 and HY000. */
+/* the number is read rather than the SQLSTATE, since the server files its resource refusals under the generic 42000 and HY000 */
 func isTransientServerErrorNumber(number uint16) bool {
     switch number {
     case 1040, 1053, 1159, 1203, 1226, 9001, 9002:
@@ -410,7 +411,7 @@ func isTransientServerErrorNumber(number uint16) bool {
     return false
 }
 
-/* unreachable files an open failure the transient classifier admitted — and the retry budget could not get past — under bunorm.ErrDatabaseUnreachable, the class a read/write splitter absorbs. The exception keeps its message and its context; the link sits under it as the cause, so a journal renders the class once, where the driver failure stood, and errors.As still reaches that failure through it. */
+/* filed under bunorm.ErrDatabaseUnreachable, the class a read/write splitter absorbs, the driver failure kept as its cause */
 func unreachable(openErr error) *exception.Error {
     failure := exception.FromError(openErr)
 
@@ -419,7 +420,7 @@ func unreachable(openErr error) *exception.Error {
 
 const transientErrorLinkLimit = 64
 
-/* isTransientError answers whether an open failure is worth another attempt and, on the last attempt, whether it is filed as unreachable. A failure carrying the server's identity is classified on that identity before any message is read, since the server quotes operands such as a database named "timeout" in its message; without one, the net.Error checks and the markers decide. */
+/* classified on the server's identity before any message is read, since the server quotes operands such as a database named "timeout" */
 func (instance *Provider) isTransientError(inputErr error) bool {
     if nil == inputErr {
         return false
@@ -428,6 +429,15 @@ func (instance *Provider) isTransientError(inputErr error) bool {
     var serverErr *driver.MySQLError
     if true == exception.ChainAs(inputErr, &serverErr) {
         return isTransientServerErrorNumber(serverErr.Number)
+    }
+
+    if true == isTlsRefusal(inputErr) {
+        return false
+    }
+
+    /* the driver answers a connection dropped during the authentication exchange with ErrInvalidConn, which it maps to ErrBadConn only while it reads the greeting */
+    if true == exception.ChainIs(inputErr, driver.ErrInvalidConn) {
+        return true
     }
 
     var dnsErr *net.DNSError
@@ -478,7 +488,19 @@ func (instance *Provider) isTransientError(inputErr error) bool {
     return false
 }
 
-/* this major hands the provider the connection values rather than the parameter names it would read them under, so the provider knows no configuration key and names no credential of its own. Marking one is the application's call, through the framework's own application/contract.ParameterRegistrar — RegisterSecretParameter for a parameter the application declares, MarkParameterSecret for one melody registered from the .env artifacts: the party that resolved the values is the party that knows the keys, and the mark propagates to every parameter whose template reads the secret, so the assembled dsn is redacted with it. */
+/* isTlsRefusal answers a certificate verdict, which no retry changes, ahead of the markers its text may quote, such as a host named timeout */
+func isTlsRefusal(inputErr error) bool {
+    var verificationErr *tls.CertificateVerificationError
+    var hostnameErr x509.HostnameError
+    var authorityErr x509.UnknownAuthorityError
+    var invalidErr x509.CertificateInvalidError
+
+    return true == exception.ChainAs(inputErr, &verificationErr) ||
+        true == exception.ChainAs(inputErr, &hostnameErr) ||
+        true == exception.ChainAs(inputErr, &authorityErr) ||
+        true == exception.ChainAs(inputErr, &invalidErr)
+}
+
 var _ bunorm.Provider = (*Provider)(nil)
 
 const defaultPort = "3306"
@@ -500,7 +522,7 @@ func dialAddressOf(host string, port string) string {
     return host + ":" + port
 }
 
-/* resolvedTlsSession answers the TLS session and the plaintext fallback the driver dials under, a nil TLS beside a TLSConfig name resolved as NewConnector resolves it ("true", "skip-verify", "preferred" or a name registered with RegisterTLSConfig) through ParseDSN, the driver's one public door to that resolution; false for a name the driver refuses, which NewConnector then refuses by its own error */
+/* resolved through ParseDSN, the driver's one public door to NewConnector's resolution of a TLSConfig name */
 func resolvedTlsSession(driverConfig *driver.Config) (*tls.Config, bool, bool) {
     if nil != driverConfig.TLS || "" == driverConfig.TLSConfig {
         return driverConfig.TLS, driverConfig.AllowFallbackToPlaintext, true
@@ -519,7 +541,7 @@ func sessionSkipsVerification(session *tls.Config) bool {
     return nil != session && true == session.InsecureSkipVerify && nil == session.VerifyPeerCertificate && nil == session.VerifyConnection
 }
 
-/* tlsServerNameOf answers the name a certificate is verified against for the configured host: a bracketed IPv6 literal loses its brackets and a scoped one its zone, since no certificate carries either and a name keeping them can never verify, while a host name or a plain address is answered as it is */
+/* no certificate carries an IPv6 literal's brackets or zone, so a name keeping them can never verify */
 func tlsServerNameOf(host string) string {
     name := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
     if zone := strings.IndexByte(name, '%'); -1 != zone {

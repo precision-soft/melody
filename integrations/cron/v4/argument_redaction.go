@@ -1,6 +1,7 @@
 package cron
 
 import (
+    "regexp"
     "strings"
 
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -22,14 +23,14 @@ func reportedArgumentsOf(arguments []string, unredacted bool) []string {
         argument := arguments[index]
 
         if false == strings.HasPrefix(argument, "-") {
-            reported = append(reported, argument)
+            reported = append(reported, redactedUrlUserInfo(argument))
 
             continue
         }
 
         name, _, inline := strings.Cut(strings.TrimLeft(argument, "-"), "=")
         if false == flagNameIsSecret(name, patterns) {
-            reported = append(reported, argument)
+            reported = append(reported, redactedUrlUserInfo(argument))
 
             continue
         }
@@ -86,4 +87,12 @@ func secretPatternMatches(pattern string, key string) bool {
     default:
         return key == literal
     }
+}
+
+/* urlUserInfoPattern reaches from a url's scheme to the last @ of the argument, so a password holding an @, a / or a ? is cut whole; a host or path before an @ of the query is cut with it */
+var urlUserInfoPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)\S*@`)
+
+/* redactedUrlUserInfo writes the user information of every url in an argument as RedactedArgumentValue, whatever flag carries it, a positional argument included */
+func redactedUrlUserInfo(argument string) string {
+    return urlUserInfoPattern.ReplaceAllString(argument, "${1}"+RedactedArgumentValue+"@")
 }

@@ -21,6 +21,8 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/precision-soft/melody/v4/security/tokenstoretest"
     redisclient "github.com/redis/rueidis"
+
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
 )
 
 func TestRedisTokenStore_PutThenLookupRoundTrips(t *testing.T) {
@@ -1322,7 +1324,7 @@ func TestRedisTokenStore_NoKeyAndNoIndexMemberCarriesTheToken(t *testing.T) {
     }
     defer mustDeleteByUser(t, store, "dora")
 
-    keys, scanErr := client.Do(context.Background(), client.B().Keys().Pattern(escapeRedisGlobMeta(store.keyspace())+"*").Build()).AsStrSlice()
+    keys, scanErr := client.Do(context.Background(), client.B().Keys().Pattern(redisglob.Escape(store.keyspace())+"*").Build()).AsStrSlice()
     if nil != scanErr || 0 == len(keys) {
         t.Fatalf("expected the namespace to hold keys, got %v %v", keys, scanErr)
     }

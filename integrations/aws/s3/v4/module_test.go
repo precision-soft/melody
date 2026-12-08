@@ -97,13 +97,13 @@ func TestModule_RegisterBootWarningsDeclaresTheCodeAndAddsTheWarningForAPlaintex
 
     forgetJudgedPlaintextEndpoints(t)
 
-    client := newClientFor(t, "s3.example.com", false)
-    NewModule(ModuleConfig{Client: client, Bucket: "bucket"}).RegisterBootWarnings(&spyBootWarningRegistrar{})
+    module := NewModule(ModuleConfig{Client: newClientFor(t, "s3.example.com", false), Bucket: "bucket"})
+    module.RegisterBootWarnings(&spyBootWarningRegistrar{})
 
     registrar := &spyBootWarningRegistrar{}
-    NewModule(ModuleConfig{Client: client, Bucket: "other"}).RegisterBootWarnings(registrar)
+    module.RegisterBootWarnings(registrar)
     if 0 != len(registrar.warnings) {
-        t.Fatalf("expected an endpoint already named to add nothing, got %v", registrar.warnings)
+        t.Fatalf("expected an endpoint the module already named to add nothing, got %v", registrar.warnings)
     }
 }
 

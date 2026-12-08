@@ -31,20 +31,20 @@ type LeaderGateConfig struct {
     /* RefreshInterval is the renewal cadence while leading: half the ttl by default, 15s under a session-style lock; at least 1ms, and at most half the ttl, since a slower cadence lets the lease lapse before its first renewal; unlimited refused. */
     RefreshInterval bound.Duration
 
-    /* MaxConsecutiveRefreshFailures is how many renewals in a row may fail before the gate leaves its term, whatever the lease still says: 3 by default, at least 1, unlimited leaving the lease clock as the only signal. A session-style lock has no lease clock, so an unlimited threshold beside an unlimited ttl is refused. The threshold bites only where the cadence is much denser than the lease: at the default cadence of half the ttl the lease clock decides first. */
+    /* MaxConsecutiveRefreshFailures is how many renewals in a row may fail before the gate leaves its term: 3 by default, at least 1, unlimited leaving the lease clock alone, refused beside an unlimited ttl. */
     MaxConsecutiveRefreshFailures bound.Count
 
     /* MaxCampaignBackoff caps the doubling pause between campaigns that could not ask the store who leads, so a persistent outage neither tight-loops the gate nor pushes re-election out indefinitely: 1m by default, never below RetryInterval, at least 1ms, unlimited refused. */
     MaxCampaignBackoff bound.Duration
 
 
-    /* StopRenewalLimit is how long after the stop the lease is still renewed while OnElected winds down: the stop ends the term's context, not the renewal, so no peer is elected while the hook still works. 30s by default, raised to the refresh interval when that is longer, the literal to align with the application's teardown timeout; when set, at least 1ms and not below RefreshInterval; unlimited renews until the hook returns. Past it the renewal ends and the lease lapses by itself; OnLost receives the error naming the limit. */
+    /* StopRenewalLimit is how long after the stop the lease is still renewed while OnElected winds down, so no peer is elected meanwhile: 30s by default, never below RefreshInterval, unlimited renewing until the hook returns. */
     StopRenewalLimit bound.Duration
 
-    /* OnElected runs on the Run goroutine right after the gate becomes leader, with the lease renewal already running. Its runtime carries a context cancelled when the lease is lost, and while it blocks the gate cannot campaign again. A panic out of it ends the term: the lock is released, OnLost receives the panic as the cause, and the gate campaigns again after RetryInterval. */
+    /* OnElected runs once the gate leads, the renewal already running, under a context cancelled when the lease is lost; a panic ends the term and reaches OnLost as the cause. */
     OnElected func(runtimeInstance containercontract.Runtime)
 
-    /* OnLost runs on the Run goroutine right after leadership is lost — to a failed renewal, whose error is the cause, or to a panic out of OnElected, whose recovered value reaches it as the cause of a "leader gate hook panicked" error; when both happen in one term the renewal error wins and the panic is journaled beside it. It does not run on a clean shutdown, nor for OnElected panicking on its stopped context; it does when a stopped term ends past StopRenewalLimit or loses its lease while OnElected winds down. Left nil, the gate logs the lost term through the runtime's logger instead; wiring the hook replaces that record. */
+    /* OnLost runs once leadership is lost to a failed renewal or a panic of OnElected, never on a clean shutdown; left nil, the gate logs the lost term. */
     OnLost func(runtimeInstance containercontract.Runtime, cause error)
 
     /* OnCampaignError runs on the Run goroutine for every campaign that could not ask the store who leads; the gate then backs off and campaigns again. Left nil, the gate logs each failed campaign, since an outage and a misconfiguration both look like a deployment that elects no leader. Wiring the hook replaces that record. */
@@ -194,7 +194,7 @@ func resolveLeaderGateConfig(config LeaderGateConfig) (leaderGateSettings, error
         return leaderGateSettings{}, maxCampaignBackoffErr
     }
 
-    stopRenewalLimit, stopRenewalLimitErr := resolveStopRenewalLimit(leaderGateStopRenewalLimitField, config.StopRenewalLimit, refreshInterval.Value)
+    stopRenewalLimit, stopRenewalLimitErr := resolveStopRenewalLimit(leaderGateStopRenewalLimitField, config.StopRenewalLimit, refreshInterval.Value, ttl.Unlimited)
     if nil != stopRenewalLimitErr {
         return leaderGateSettings{}, stopRenewalLimitErr
     }
@@ -214,7 +214,7 @@ func resolveLeaderGateConfig(config LeaderGateConfig) (leaderGateSettings, error
     }, nil
 }
 
-/* LeaderGate is the become-leader, renew-periodically, release-on-shutdown pattern over any lock backend: Run campaigns for the named lock, holds and renews it while leading, demotes itself and re-campaigns when a renewal fails, and releases the lock on shutdown. Wrap the work itself in a check on IsLeader, or hook OnElected/OnLost. An unlimited ttl selects session-style locks (MySQL GET_LOCK, PostgreSQL advisory): there is no lease to extend, so the renewal is a liveness probe. */
+/* LeaderGate campaigns for the named lock, renews it while leading, re-campaigns when a renewal fails and releases it on shutdown; an unlimited ttl selects a session-style lock, whose renewal is a liveness probe. */
 type LeaderGate struct {
     locker   lockcontract.Locker
     name     string
@@ -255,7 +255,6 @@ func (instance *LeaderGate) enterTerm(acquireIssuedAt time.Time) {
     instance.inTerm.Store(true)
 }
 
-/* lockTtl is the ttl each campaign hands the locker: the lease, or unlimited in session mode. */
 func (instance *LeaderGate) lockTtl() bound.Duration {
     if true == instance.settings.sessionMode {
         return bound.UnlimitedDuration()
@@ -269,7 +268,7 @@ func (instance *LeaderGate) leaveTerm() {
     instance.leaseExpiry.Store(0)
 }
 
-/* Run blocks until the runtime context is cancelled and returns nil on a clean shutdown, or ends at once, the refusal reported once and returned with ErrUnlimitedTtlRefused as its cause, when the lock refuses the gate's unlimited ttl; start it with `go gate.Run(runtimeInstance)` for a long-running worker. Acquire errors (a store outage) never abort it — they back off doubling, capped at MaxCampaignBackoff or at RetryInterval when that is longer, and campaigning resumes. Because they never abort it, they are also never returned: each one is logged through the runtime's logger unless OnCampaignError is wired, in which case the hook owns the record. */
+/* Run blocks until the runtime context is cancelled, nil on a clean shutdown; an acquire error never aborts it but backs off, logged unless OnCampaignError is wired; a refused unlimited ttl ends it with ErrUnlimitedTtlRefused. */
 func (instance *LeaderGate) Run(runtimeInstance containercontract.Runtime) error {
     if true == exception.IsNil(runtimeInstance) {
         exception.Panic(exception.NewError("leader gate runtime is nil", nil, nil))
@@ -325,6 +324,13 @@ func (instance *LeaderGate) Run(runtimeInstance containercontract.Runtime) error
             }
 
             continue
+        }
+
+        /* a stop that arrived while the acquire ran opens no term: OnElected is not handed a context already done */
+        if nil != runContext.Err() {
+            releaseDetached(runtimeInstance, lock, instance.name)
+
+            return nil
         }
 
         lostCause := instance.holdTerm(runtimeInstance, lock, acquireIssuedAt)
@@ -487,7 +493,7 @@ func (instance *LeaderGate) gateLogger(runtimeInstance containercontract.Runtime
     return logger
 }
 
-/* lead holds the leadership term: it starts the lease renewal, runs OnElected underneath it, and blocks until the run context ends and OnElected has returned (nil, or the renewal cause of a term the stop ended: the stop renewal limit passed or the lease lost while the hook wound down), a renewal fails, or OnElected panics (the cause), so the gate demotes and campaigns again. The renewal runs on a context the stop does not cancel, so the lease is held while the hook winds down. The renewal runs before OnElected is invoked, so a hook that outlasts the ttl never leaves the lease unrenewed; a panicking hook ends the term, so no gate renews a lease under no work. */
+/* the renewal starts before OnElected, on a context the stop does not cancel, so the lease is held while the hook winds down */
 func (instance *LeaderGate) lead(runtimeInstance containercontract.Runtime, lock lockcontract.Lock) error {
     termContext, cancel := context.WithCancel(runtimeInstance.Context())
     defer cancel()
@@ -558,7 +564,7 @@ func (instance *LeaderGate) lead(runtimeInstance containercontract.Runtime, lock
     return hookFailure
 }
 
-/* refreshWhileLeading renews the held lease at the configured cadence until the renewal context ends, which the term cancels once OnElected has returned, or past StopRenewalLimit after the stop, returning the renewal failure that ends the term. The lease clock is the demotion's: once the lease last written reaches its demotion instant, half a cadence before it lapses, with no renewal landed, the term ends — by a timer, whatever the store is doing, with every renewal bounded to that instant — so OnElected is told to stop while nobody else can yet be elected. A failed renewal is retried once, halfway to that instant; each landed renewal moves the lease, dated from the instant it was issued. */
+/* the term ends at the demotion instant by a timer, whatever the store does, so OnElected stops while nobody else can yet be elected */
 func (instance *LeaderGate) refreshWhileLeading(runtimeInstance containercontract.Runtime, lock lockcontract.Lock, demote func(), stopWatch *stopRenewalWatch) error {
     refreshTtl := instance.settings.ttl
     if true == instance.settings.sessionMode {
@@ -668,7 +674,7 @@ func (instance *LeaderGate) refreshWhileLeading(runtimeInstance containercontrac
     }
 }
 
-/* refreshFailureEndsTheTerm answers whether a failed renewal ends the term. The lease clock is the authority: until the lease last written lapses, the store refuses the lock to everyone else, so a failed renewal has cost nothing yet. The consecutive-failure threshold covers a cadence far denser than the lease; in session mode there is no lease clock, and only the threshold decides. */
+/* until the lease last written lapses no peer can take the lock, so a failed renewal has cost nothing yet */
 func (instance *LeaderGate) refreshFailureEndsTheTerm(consecutiveFailureCount int) bool {
     if false == instance.settings.sessionMode {
         leaseExpiry := instance.timeAnchor.Add(time.Duration(instance.leaseExpiry.Load()))

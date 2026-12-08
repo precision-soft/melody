@@ -43,6 +43,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `plaintext_endpoint.go`: the plaintext endpoint warning is written once per endpoint host per process, where each storage over the same client wrote its own, so an application registering the module and building a storage of its own over one client wrote it twice.
 - `storage.go`: an upload body's read error whose `Unwrap` chain reaches itself no longer holds the goroutine that checks the body's end.
 - `provider.go`: `EnsureBucket` refuses a nil client and an empty bucket naming the argument, where it panicked inside the client or asked the store about an unnamed bucket.
+- a size mismatch found on the multipart path is answered bare under `storagecontract.ErrDeclaredSizeMismatch`, as the single-shot path answers it, where it came wrapped in `object storage put failed`; every size mismatch carries the sentinel.
+- a multipart put, an unknown size or a body past 16 MiB, stops reading its body at the runtime context's end while a part is read, where it filled the whole part first.
+- the plaintext endpoint warning is judged per module, shared by its boot record and the storages it registers, so a second application in one process names the endpoint too; storages built with `NewStorage` keep one judgement per process.
+- `Config` redacts `AccessKey` and `SecretKey` when marshalled as json.
 
 ### Security
 

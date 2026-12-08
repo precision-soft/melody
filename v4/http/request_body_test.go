@@ -21,7 +21,6 @@ import (
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
-/* newJsonPostRequest builds a POST carrying a json Content-Type, the type a json binding reads */
 func newJsonPostRequest(target string, body io.Reader) *nethttp.Request {
     httpRequest := httptest.NewRequest(nethttp.MethodPost, target, body)
     httpRequest.Header.Set("Content-Type", "application/json")
@@ -594,7 +593,6 @@ func TestBoundBodyValidationAnswer_AValidatorErrorThatIsNoValidationIsAServerFai
     }
 }
 
-/* readRecordingBody records whether anything read the body */
 type readRecordingBody struct {
     reader io.Reader
     read   bool
@@ -606,7 +604,6 @@ func (instance *readRecordingBody) Read(buffer []byte) (int, error) {
     return instance.reader.Read(buffer)
 }
 
-/* serveBindJson serves one POST through a kernel route whose handler calls BindJson, answering the binding's error and whether the body was read */
 func serveBindJson(t *testing.T, protection RouteProtectionConfig, contentType string, isContentTypeSet bool) (error, bool) {
     t.Helper()
 
@@ -800,5 +797,20 @@ func TestRequest_ABodyReadPastTheCapIsNeverHandedOnCut(t *testing.T) {
         if _, getBodyErr := httpRequest.GetBody(); false == errors.Is(getBodyErr, ErrRequestBodyTooLarge) {
             t.Fatalf("%s: expected GetBody refused, got %v", name, getBodyErr)
         }
+    }
+}
+
+func TestRequest_ASecondFrameworkReaderOfABodyPastTheCapAnswers413(t *testing.T) {
+    httpRequest := newJsonPostRequest("/bind", strings.NewReader(`{"a":"`+strings.Repeat("a", 64)+`"}`))
+    request := NewRequest(httpRequest, nil, RequestConfig{MaxBodyBytes: bound.Of(16)})
+
+    var target map[string]any
+    _ = request.BindJson(&target)
+
+    secondErr := request.BindJson(&target)
+
+    var refusal *exception.HttpException
+    if false == errors.Is(secondErr, ErrRequestBodyTooLarge) || false == errors.As(secondErr, &refusal) || nethttp.StatusRequestEntityTooLarge != refusal.StatusCode() {
+        t.Fatalf("expected the second read refused 413, got %v", secondErr)
     }
 }

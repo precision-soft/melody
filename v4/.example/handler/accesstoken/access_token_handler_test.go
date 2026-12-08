@@ -43,14 +43,20 @@ type accessTokenDoorCall struct {
     userIdentifier string
     tokenStore     melodysecuritycontract.GenerationRevocableTokenStore
     handlerErr     *error
+    userRepository repository.UserRepository
 }
 
 func callAccessTokenDoor(t *testing.T, call accessTokenDoorCall) int {
     t.Helper()
 
-    userRepository, repositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
-    if nil != repositoryErr {
-        t.Fatalf("build the user repository: %v", repositoryErr)
+    userRepository := call.userRepository
+    if nil == userRepository {
+        built, repositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
+        if nil != repositoryErr {
+            t.Fatalf("build the user repository: %v", repositoryErr)
+        }
+
+        userRepository = built
     }
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
@@ -444,5 +450,65 @@ func TestRevokeAll_ACancelledRequestStillRaisesTheGeneration(t *testing.T) {
     generation, generationErr := store.RevocationGeneration(accessTokenTestRuntime(), "user-9", melodysecuritycontract.RevocationOptions{})
     if nil != generationErr || 1 != generation.User {
         t.Fatalf("expected the user's generation raised, got %+v %v", generation, generationErr)
+    }
+}
+
+func TestRevokeUserHandler_RefusesAnIdentifierNamingNoAccountAndKeepsNoCounterForIt(t *testing.T) {
+    tokenStore := melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})
+
+    status := callAccessTokenDoor(t, accessTokenDoorCall{
+        handler:        melodyhttp.JsonHandler(RevokeUser, melodyhttp.JsonHandlerConfig{}),
+        path:           "/access-token/revoke/user/",
+        body:           `{"userIdentifier":"user-9"}`,
+        userIdentifier: "user-1",
+        tokenStore:     tokenStore,
+    })
+    if nethttp.StatusBadRequest != status {
+        t.Fatalf("expected an identifier naming no account refused with 400, got %d", status)
+    }
+
+    generation, generationErr := tokenStore.RevocationGeneration(accessTokenTestRuntime(), "user-9", melodysecuritycontract.RevocationOptions{})
+    if nil != generationErr || 0 != generation.User {
+        t.Fatalf("expected no counter kept for the identifier naming no account, got %+v %v", generation, generationErr)
+    }
+
+    status = callAccessTokenDoor(t, accessTokenDoorCall{
+        handler:        melodyhttp.JsonHandler(RevokeUser, melodyhttp.JsonHandlerConfig{}),
+        path:           "/access-token/revoke/user/",
+        body:           `{"userIdentifier":"user-2"}`,
+        userIdentifier: "user-1",
+        tokenStore:     tokenStore,
+    })
+    if nethttp.StatusOK != status {
+        t.Fatalf("expected an existing account's tokens revoked with 200, got %d", status)
+    }
+}
+
+func TestRevokeUserHandler_RevokesTheTokensOfADeletedAccount(t *testing.T) {
+    userRepository, repositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
+    if nil != repositoryErr {
+        t.Fatalf("build the user repository: %v", repositoryErr)
+    }
+
+    if removed, deleteErr := userRepository.DeleteById(accessTokenTestRuntime(), "user-2", nil); nil != deleteErr || nil == removed {
+        t.Fatalf("delete the account: %v %v", removed, deleteErr)
+    }
+
+    tokenStore := melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})
+    status := callAccessTokenDoor(t, accessTokenDoorCall{
+        handler:        melodyhttp.JsonHandler(RevokeUser, melodyhttp.JsonHandlerConfig{}),
+        path:           "/access-token/revoke/user/",
+        body:           `{"userIdentifier":"user-2"}`,
+        userIdentifier: "user-1",
+        tokenStore:     tokenStore,
+        userRepository: userRepository,
+    })
+    if nethttp.StatusOK != status {
+        t.Fatalf("expected a deleted account's tokens revoked with 200, got %d", status)
+    }
+
+    generation, generationErr := tokenStore.RevocationGeneration(accessTokenTestRuntime(), "user-2", melodysecuritycontract.RevocationOptions{})
+    if nil != generationErr || 0 == generation.User {
+        t.Fatalf("expected the deleted account's counter raised, got %+v %v", generation, generationErr)
     }
 }

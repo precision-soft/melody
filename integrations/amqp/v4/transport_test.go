@@ -2079,8 +2079,8 @@ func TestTransport_RequeueThatCannotCarryItsCountersDeadLettersInsteadOfLooping(
         WithStamps([]messagebuscontract.Stamp{melodymessagebus.RedeliveryStamp{Count: 1}}).
         WithStamps([]messagebuscontract.Stamp{melodymessagebus.DelayStamp{Delay: 100 * time.Millisecond}})
 
-    if nackErr := transport.Nack(runtimeInstance, retried, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
-        t.Fatalf("nack requeue: %v", nackErr)
+    if nackErr := transport.Nack(runtimeInstance, retried, messagebuscontract.NackOptions{Requeue: true}); nil == nackErr || false == strings.Contains(nackErr.Error(), "requeue was not performed") {
+        t.Fatalf("expected the nack to answer that the requeue was not performed, got: %v", nackErr)
     }
 
     select {
@@ -2121,12 +2121,18 @@ func purgeQueue(t *testing.T, connection *amqp091.Connection, queueName string) 
 }
 
 func TestRequeueOnRejectedRepublish_KeepsTheMessageWhenNothingElseWould(t *testing.T) {
-    if false == requeueOnRejectedRepublish(false) {
+    if false == requeueOnRejectedRepublish(false, false) {
         t.Fatal("without a dead-letter queue a refusal discards the message, so it must be requeued instead: at-least-once becomes at-most-once otherwise")
     }
 
-    if true == requeueOnRejectedRepublish(true) {
+    if true == requeueOnRejectedRepublish(true, false) || true == requeueOnRejectedRepublish(true, true) {
         t.Fatal("with a dead-letter queue the refusal routes the message there, which keeps it and preserves the counts; requeuing instead would loop it")
+    }
+}
+
+func TestRequeueOnRejectedRepublish_ADeterministicBuildFailureWithoutADeadLetterQueueIsNotRequeued(t *testing.T) {
+    if true == requeueOnRejectedRepublish(false, true) {
+        t.Fatal("a build failure every redelivery meets again must not be requeued uncounted: it would redeliver without end")
     }
 }
 
@@ -2604,10 +2610,17 @@ func TestTransport_ThePublishJoinStillFollowsCallTimeout(t *testing.T) {
     releaseInstancePublish := holdPublishMutex(t, &instance.publishMutex)
     defer releaseInstancePublish()
 
+    started := time.Now()
     closed := make(chan error, 1)
     go func() { closed <- instance.CloseWithContext(t.Context()) }()
 
-    awaitOutcome(t, "close past the call timeout", closed, 2*time.Second)
+    if closeErr := awaitOutcome(t, "close past the call timeout", closed, 2*time.Second); nil != closeErr {
+        t.Fatalf("expected a close with no write in flight and no connection to answer nil, got: %v", closeErr)
+    }
+
+    if elapsed := time.Since(started); elapsed > time.Second {
+        t.Fatalf("expected the join to give up after the call timeout, not the hour-long join bound, it took %s", elapsed)
+    }
 }
 
 func TestDecode_ReadsAByteArrayMessageTypeHeader(t *testing.T) {
@@ -4437,7 +4450,7 @@ func TestNewTransport_DeadLetterIsOnUnlessItsDoorIsSet(t *testing.T) {
     }
 
     disabled := NewTransport("orders", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{DeadLetterDisabled: true})
-    if true == disabled.deadLetter || false == requeueOnRejectedRepublish(disabled.deadLetter) {
+    if true == disabled.deadLetter || false == requeueOnRejectedRepublish(disabled.deadLetter, false) {
         t.Fatal("expected the off door to drop the topology and requeue a rejected republish")
     }
 }

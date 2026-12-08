@@ -92,6 +92,11 @@ func (instance *CreateCommand) runCreate(
         return exception.NewError("migration name is required (usage: "+instance.Name()+" <name>)", map[string]any{"usage": instance.Name() + " <name>"}, nil)
     }
 
+    /* a name written in several words would otherwise lose every word but the first */
+    if 1 < len(arguments) {
+        return exception.NewError("migration name is one argument (usage: "+instance.Name()+" <name>)", map[string]any{"usage": instance.Name() + " <name>", "arguments": len(arguments)}, nil)
+    }
+
     if false == migrationNamePattern.MatchString(migrationName) {
         return exception.NewError(
             "migration name must match "+migrationNamePattern.String(),

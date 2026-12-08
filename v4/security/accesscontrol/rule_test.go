@@ -339,3 +339,37 @@ func TestARepeatedPublicAccessIsRefusedByNameWithTheAttributesItCounted(t *testi
 
     _ = NewExactRule("/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS", " PUBLIC_ACCESS "}})
 }
+
+func TestNewSegmentPrefixRule_LonePublicAccessIsAllowed(t *testing.T) {
+    defer func() {
+        if nil != recover() {
+            t.Fatalf("a lone PUBLIC_ACCESS attribute must not panic on the default bounded rule")
+        }
+    }()
+
+    rule := NewSegmentPrefixRule("/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+    if MatchingSegmentPrefix != rule.Matching() {
+        t.Fatalf("expected the default constructor to build a segment-prefix rule")
+    }
+    if 1 != len(rule.Attributes()) || "PUBLIC_ACCESS" != rule.Attributes()[0] {
+        t.Fatalf("expected exactly one PUBLIC_ACCESS attribute, got %v", rule.Attributes())
+    }
+}
+
+func TestBoundedRules_LonePublicAccessIsAllowed(t *testing.T) {
+    defer func() {
+        if nil != recover() {
+            t.Fatalf("a lone PUBLIC_ACCESS attribute must not panic on a bounded rule")
+        }
+    }()
+
+    segmentRule := NewSegmentPrefixRule("/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+    exactRule := NewExactRule("/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+    regexRule := NewRegexRule("^/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+
+    for _, rule := range []Rule{segmentRule, exactRule, regexRule} {
+        if 1 != len(rule.Attributes()) || "PUBLIC_ACCESS" != rule.Attributes()[0] {
+            t.Fatalf("expected exactly one PUBLIC_ACCESS attribute, got %v", rule.Attributes())
+        }
+    }
+}

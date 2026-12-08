@@ -40,7 +40,7 @@ type RetryPolicy struct {
     /* FailureRequeueDelay is the delay before an exhausted message the failure transport rejected is requeued; 5s when left out, at least 1ms, unlimited refused. */
     FailureRequeueDelay bound.Duration
 
-    /* MaxDeadLetterAttempts is the failed routing to the failure transport at which the message is nacked without requeue, so a transport-native dead letter (AMQP DLX) can claim it; 5 when left out, at least 1, unlimited to requeue until the failure transport recovers. A message requeued after a failed routing is routed again when received, its handlers not run again. */
+    /* MaxDeadLetterAttempts is the failed routing to the failure transport at which the message is nacked without requeue, for a transport-native dead letter to claim: 5 by default, at least 1, unlimited requeuing until the failure transport recovers. */
     MaxDeadLetterAttempts bound.Count
 }
 
@@ -404,7 +404,7 @@ func (instance *consumeSession) consumeFrom(
     }
 }
 
-/* closedStreamError judges a stream that closed: nil once the stop was asked, whatever reason the subscription gives, since the stop closes it; otherwise the subscription's reason as the cause of the closure, or the closure named unexpected when it gives none. */
+/* nil once the stop was asked, since the stop closes the stream whatever reason the subscription gives */
 func closedStreamError(signalContext context.Context, subscription messagebuscontract.Subscription) error {
     if nil != signalContext.Err() {
         return nil
@@ -418,7 +418,7 @@ func closedStreamError(signalContext context.Context, subscription messagebuscon
     return exception.NewError("transport delivery channel closed", nil, streamErr)
 }
 
-/* consumeRecovered runs consume behind a panic barrier, so a panic outside the handler dispatch (scope setup, Ack/Nack, scope teardown) is logged and the worker survives to take the next delivery. A handler panic already enters the retry pipeline inside dispatchSafely. A panic before the delivery's settlement was attempted sends it through the retry pipeline as a failed dispatch, under the worker's runtime, so it is requeued with its redelivery counted and dead-lettered once exhausted, never left holding its prefetch slot nor lost by a transport that keeps no unacked delivery; one inside or after a settlement call leaves the delivery to the transport, since settling it twice is a fault of its own. */
+/* a panic after a settlement call leaves the delivery to the transport, since settling it twice is a fault of its own */
 func (instance *consumeSession) consumeRecovered(
     runtimeInstance containercontract.Runtime,
     transport messagebuscontract.Transport,
@@ -485,14 +485,6 @@ func (instance *consumeSession) failDeliveryShielded(
     instance.failDelivery(runtimeInstance, transport, envelopeInstance, failureErr, &deliverySettlement{})
 }
 
-func (instance *consumeSession) consume(
-    runtimeInstance containercontract.Runtime,
-    transport messagebuscontract.Transport,
-    envelopeInstance messagebuscontract.Envelope,
-) {
-    instance.consumeSettling(runtimeInstance, transport, envelopeInstance, &deliverySettlement{})
-}
-
 func (instance *consumeSession) consumeSettling(
     runtimeInstance containercontract.Runtime,
     transport messagebuscontract.Transport,
@@ -532,7 +524,6 @@ func (instance *consumeSession) consumeSettling(
     instance.failDelivery(runtimeInstance, transport, envelopeInstance, dispatchErr, settlement)
 }
 
-/* failDelivery requeues a delivery whose dispatch failed with its redelivery counted, or dead-letters it once the retries are spent */
 func (instance *consumeSession) failDelivery(
     runtimeInstance containercontract.Runtime,
     transport messagebuscontract.Transport,
@@ -656,7 +647,7 @@ func isSameTransport(first messagebuscontract.Transport, second messagebuscontra
     return firstValue.Type() == secondValue.Type() && firstValue.Pointer() == secondValue.Pointer()
 }
 
-/* messageRuntime gives each delivery its own container scope and a logger keyed by MessageIdStamp, as the http kernel scopes a request, so scope state cannot leak between in-flight messages. A runtime whose scope cannot open a child scope is returned untouched, a closed one journaled. */
+/* a scope per delivery, as the http kernel scopes a request, so scope state cannot leak between in-flight messages */
 func (instance *consumeSession) messageRuntime(
     runtimeInstance containercontract.Runtime,
     envelopeInstance messagebuscontract.Envelope,

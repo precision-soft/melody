@@ -21,7 +21,7 @@ The provider itself is registered through the core registry as shown above. Like
 
 - `Pool` — connection-pool sizing, a [`PoolConfig`](./pool_config.go).
 - `Timeout` — every deadline the driver applies, a [`TimeoutConfig`](./timeout_config.go) naming the connect timeout and the read and write deadlines, because without explicit read and write deadlines `pgdriver` applies its own defaults — 10 seconds per read and 5 per write — which cut long statements with nothing in this configuration to mention they exist. For statements that must outlive even the configured deadlines, [`OpenForMigration`](./provider.go) opens a dedicated connection with the read and write deadlines lifted, which is what the migration commands run on.
-- `Retry` — connection retry/backoff, a [`RetryConfig`](./retry_config.go). Left out, it is the **default retry**, three attempts; a single attempt is written `RetryConfig{MaxAttempts: bound.Of(1)}`.
+- `Retry` — connection retry/backoff, a [`RetryConfig`](./retry_config.go). Left out, it is the **default retry**, three attempts; a single attempt is written `RetryConfig{MaxAttempts: bound.Of(1)}`. Only transient failures are retried; a certificate verdict is not, whatever words its message quotes.
 - `PostBuildHook` — advanced connector customization (see below).
 - `Insecure` / `TlsConfig` — TLS controls (see below).
 

@@ -903,6 +903,40 @@ func TestStore_AMaintenanceBatchWaitingOnARowLockEndsAtItsTimeoutAfterACancel(t 
     }
 }
 
+func TestStore_TheMaintenancePassCeilingEndsAtTheBatchTimeout(t *testing.T) {
+    store := outboxTestStoreWith(t, StoreConfig{MaintenanceBatchTimeout: bound.Of(500 * time.Millisecond)})
+    ctx := context.Background()
+
+    markOutboxRowsDead(t, store, 1)
+
+    holdTx, beginErr := store.database.BeginTx(ctx, nil)
+    if nil != beginErr {
+        t.Fatalf("begin holding tx: %v", beginErr)
+    }
+
+    if _, lockErr := holdTx.ExecContext(ctx, "LOCK TABLE \""+store.TableName()+"\" IN ACCESS EXCLUSIVE MODE"); nil != lockErr {
+        t.Fatalf("lock the table: %v", lockErr)
+    }
+
+    releaseTimer := time.AfterFunc(4*time.Second, func() { _ = holdTx.Rollback() })
+    defer func() {
+        releaseTimer.Stop()
+        _ = holdTx.Rollback()
+    }()
+
+    started := time.Now()
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(ctx), RequeueDeadOptions{})
+    elapsed := time.Since(started)
+
+    if 2*time.Second < elapsed {
+        t.Fatalf("expected the ceiling select ended by the batch timeout, it ran %s", elapsed)
+    }
+
+    if 0 != requeued || storeMaintenanceBatchTimeoutRule.Name != exception.LogContext(requeueErr, exception.LogContextOptions{})["bound"] {
+        t.Fatalf("expected the pass refused naming its bound, got %d: %v", requeued, requeueErr)
+    }
+}
+
 func TestNewStore_TheMaintenanceBatchTimeoutHasAnUnlimitedDoorAndAMinimum(t *testing.T) {
     database, _ := recordingDatabase(t, "pg")
 

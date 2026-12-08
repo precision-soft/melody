@@ -21,14 +21,24 @@ const PlaintextEndpointBootWarningName = "aws.s3.plaintextEndpoint"
 
 const plaintextEndpointWarningMessage = "object storage endpoint is plain http off this machine: credentials and objects cross the network in clear and every presigned url is http; leave Config.Insecure unset for an https endpoint"
 
-/* the hazard is the endpoint, not the storage value: two storages over one host, or the module's boot record and a storage's first use, name it once per process */
-var judgedPlaintextEndpoints sync.Map
+/* the hazard is the endpoint, not the storage value; a module keeps its own, so two applications in one process judge apart */
+type plaintextEndpointJudge struct {
+    judged sync.Map
+}
 
-/* markPlaintextEndpointJudged answers true for the one caller that judges the host first */
-func markPlaintextEndpointJudged(endpoint string) bool {
-    _, alreadyJudged := judgedPlaintextEndpoints.LoadOrStore(endpoint, struct{}{})
+var processPlaintextEndpointJudge = &plaintextEndpointJudge{}
+
+/* mark answers true for the one caller that judges the host first */
+func (instance *plaintextEndpointJudge) mark(endpoint string) bool {
+    _, alreadyJudged := instance.judged.LoadOrStore(endpoint, struct{}{})
 
     return false == alreadyJudged
+}
+
+func (instance *plaintextEndpointJudge) judgedAlready(endpoint string) bool {
+    _, alreadyJudged := instance.judged.Load(endpoint)
+
+    return alreadyJudged
 }
 
 /* endpointIsLocal answers whether a plaintext endpoint stays on this machine: localhost or a loopback address. Every other host, a private address and a single-label name included, crosses a network, where credentials and objects travel in clear. */
@@ -52,16 +62,17 @@ func endpointIsLocal(endpoint string) bool {
 /* plaintextEndpointWarning names a plaintext endpoint off this machine. The module adds it to the boot warnings; a storage built outside the module writes it at its first use with a journal in reach, honouring the cli boot warning keys of the configuration it finds. */
 type plaintextEndpointWarning struct {
     endpoint string
+    judge    *plaintextEndpointJudge
 }
 
 /* plaintextEndpointWarningOf reads the endpoint of the client itself, so a client the application built without NewClient is judged too; nil when there is nothing to warn of */
-func plaintextEndpointWarningOf(client *minio.Client) *plaintextEndpointWarning {
+func plaintextEndpointWarningOf(client *minio.Client, judge *plaintextEndpointJudge) *plaintextEndpointWarning {
     endpointUrl := client.EndpointURL()
     if nil == endpointUrl || "http" != endpointUrl.Scheme || true == endpointIsLocal(endpointUrl.Host) {
         return nil
     }
 
-    return &plaintextEndpointWarning{endpoint: endpointUrl.Host}
+    return &plaintextEndpointWarning{endpoint: endpointUrl.Host, judge: judge}
 }
 
 /* bootWarning names the endpoint's host and never a credential */
@@ -78,7 +89,7 @@ func (instance *plaintextEndpointWarning) write(runtimeInstance containercontrac
         return
     }
 
-    if _, alreadyJudged := judgedPlaintextEndpoints.Load(instance.endpoint); true == alreadyJudged {
+    if true == instance.judge.judgedAlready(instance.endpoint) {
         return
     }
 
@@ -88,7 +99,7 @@ func (instance *plaintextEndpointWarning) write(runtimeInstance containercontrac
         return
     }
 
-    if false == markPlaintextEndpointJudged(instance.endpoint) {
+    if false == instance.judge.mark(instance.endpoint) {
         return
     }
 

@@ -8,6 +8,7 @@ import (
     "net"
     nethttp "net/http"
     "os"
+    "reflect"
     "slices"
     "sync"
     "sync/atomic"
@@ -317,29 +318,50 @@ func (instance *Application) frameworkServiceResolvedTooEarly(cause error) *exce
     )
 }
 
+/* notRegisteredServiceName walks the chain, joins included, with a bound and a visited set, so a chain whose Unwrap reaches itself ends */
 func notRegisteredServiceName(cause error) (string, bool) {
-    if nil == cause {
-        return "", false
-    }
+    visited := make(map[error]struct{})
+    pending := []error{cause}
 
-    if exceptionErr, isException := cause.(*exception.Error); true == isException && container.ErrServiceNotRegistered == exceptionErr.CauseErr() {
-        serviceName, isString := exceptionErr.Context()["serviceName"].(string)
+    for walked := 0; 0 < len(pending) && walked < notRegisteredChainLinkLimit; walked++ {
+        current := pending[len(pending)-1]
+        pending = pending[:len(pending)-1]
 
-        return serviceName, true == isString
-    }
-
-    if joined, isJoined := cause.(interface{ Unwrap() []error }); true == isJoined {
-        for _, member := range joined.Unwrap() {
-            if serviceName, found := notRegisteredServiceName(member); true == found {
-                return serviceName, true
-            }
+        if nil == current {
+            continue
         }
 
-        return "", false
+        if true == reflect.ValueOf(current).Comparable() {
+            if _, seen := visited[current]; true == seen {
+                continue
+            }
+
+            visited[current] = struct{}{}
+        }
+
+        if exceptionErr, isException := current.(*exception.Error); true == isException && nil != exceptionErr && container.ErrServiceNotRegistered == exceptionErr.CauseErr() {
+            serviceName, isString := exceptionErr.Context()["serviceName"].(string)
+
+            return serviceName, true == isString
+        }
+
+        /* the members are stacked last first, so the first member is walked first, whole */
+        if joined, isJoined := current.(interface{ Unwrap() []error }); true == isJoined {
+            members := joined.Unwrap()
+            for index := len(members) - 1; 0 <= index; index-- {
+                pending = append(pending, members[index])
+            }
+
+            continue
+        }
+
+        pending = append(pending, errors.Unwrap(current))
     }
 
-    return notRegisteredServiceName(errors.Unwrap(cause))
+    return "", false
 }
+
+const notRegisteredChainLinkLimit = 4096
 
 func (instance *Application) RegisterParameter(
     name string,
@@ -356,7 +378,7 @@ func (instance *Application) RegisterSecretParameter(
     instance.registerParameter(name, value, true)
 }
 
-/* MarkParameterSecret marks a parameter, by its name, as holding a credential; an environment key is no parameter and is marked by declaring it Secret. A name that matches nothing does not fail at the call, since a module may register the parameter later; it is retried before the configuration resolves and at the end of the boot, and what still matches nothing refuses the boot naming it, since a misspelled mark leaves the credential in clear. A parameter this environment may not define is marked with MarkParameterSecretOptional. */
+/* MarkParameterSecret marks a parameter, by its name, as holding a credential; a name still matching nothing at the end of the boot refuses it, and MarkParameterSecretOptional marks one this environment may not define. */
 func (instance *Application) MarkParameterSecret(name string) {
     instance.markParameterSecret(name, false)
 }
@@ -366,7 +388,7 @@ func (instance *Application) MarkParameterSecretOptional(name string) {
     instance.markParameterSecret(name, true)
 }
 
-/* MarkParameterPublic exempts a parameter, by its name, and the declared environment key feeding it from ApplicationConfig.SecretNamePatterns, for a name a pattern matches that holds no credential; a module's key declared later at Boot is exempted at its declaration. An explicit mark, or one carried from a secret the parameter reads, stands. A name that names no parameter and no environment key at the end of the boot, matched exactly as written, refuses the boot naming it; a name this environment may not define is marked with MarkParameterPublicOptional. */
+/* MarkParameterPublic exempts a parameter and the environment key feeding it from ApplicationConfig.SecretNamePatterns; a name naming nothing at the end of the boot refuses it, and MarkParameterPublicOptional marks one this environment may not define. */
 func (instance *Application) MarkParameterPublic(name string) {
     instance.markParameterPublic(name, false)
 }
@@ -421,7 +443,7 @@ func (instance *Application) markParameterSecret(name string, optional bool) {
     instance.unappliedSecretMarks = append(instance.unappliedSecretMarks, name)
 }
 
-/* applyUnappliedSecretMarks retries the markings that matched nothing when declared. It runs after every module registered its parameters and before the configuration resolves, so a retried marking propagates into the templates that read the secret; what still matches nothing stays queued. */
+/* runs before the configuration resolves, so a retried marking propagates into the templates that read the secret */
 func (instance *Application) applyUnappliedSecretMarks() {
     instance.unappliedSecretMarks = instance.retrySecretMarks(instance.unappliedSecretMarks)
     instance.optionalSecretMarks = instance.retrySecretMarks(instance.optionalSecretMarks)
@@ -522,7 +544,7 @@ func (instance *Application) Environment() string {
     return instance.configuration.Kernel().Environment()
 }
 
-/* ProcessRole is the resolved process role (config.RoleWeb, config.RoleWorker or config.RoleAll): an explicit --role flag wins over the MELODY_PROCESS_ROLE parameter, which defaults to all. Melody gates nothing on it; wiring code queries it to decide whether to register background runners on this process, and services resolve it through ServiceProcessRole. Nothing waits for those runners: when Run returns the container closes, so a runner that must finish observes the run context and drains before its handler returns. */
+/* ProcessRole is the resolved process role: --role wins over MELODY_PROCESS_ROLE, all by default; melody gates nothing on it. */
 func (instance *Application) ProcessRole() string {
     return instance.runtimeFlags.Role()
 }
@@ -701,7 +723,7 @@ func (instance *Application) writeBootWarningsBeforeExit(logger loggingcontract.
     instance.writeBootWarnings(logger)
 }
 
-/* resolveExitLogger picks the logger the final fatal record is written through: the container logger while it still writes, else a last-resort logger on the configured destination, else the emergency logger. Liveness is asked of the logger itself, since the container keeps serving built instances after Close and a closed file logger drops every write. An Application assembled without NewApplication answers the emergency logger. */
+/* liveness is asked of the logger itself, since the container keeps serving built instances after Close */
 func (instance *Application) resolveExitLogger() loggingcontract.Logger {
     logger := logging.EmergencyLogger()
 
@@ -724,7 +746,7 @@ func (instance *Application) resolveExitLogger() loggingcontract.Logger {
     return containerLogger
 }
 
-/* exitFileLogger builds the last-resort logger for a process dying without a live container logger, on the destination the configuration names, resolved and created as the container provider does. It runs as an argument to the exit handler, before the shield begins, so every failure answers the emergency logger instead of raising. The descriptor is surrendered to os.Exit. */
+/* runs before the shield, so every failure answers the emergency logger instead of raising */
 func (instance *Application) exitFileLogger(emergencyLogger loggingcontract.Logger) (logger loggingcontract.Logger) {
     logger = emergencyLogger
 
@@ -763,7 +785,7 @@ var applicationExit = os.Exit
 /* shieldedCloseStep is the door the clean-shutdown teardown runs through; tests replace it to drive the abandoned branch without waiting out the real budget, the way they replace applicationExit to observe an exit code */
 var shieldedCloseStep = logging.RunShieldedStep
 
-/* closeAndExitOnFailure is Run's non-panic return: a teardown failure this call discovered becomes a non-zero exit. The teardown runs under the exit-step shield, so one Close that never returns cannot park the process; an abandoned teardown exits non-zero, and the error the step was writing is not read, since the step still runs on its own goroutine. */
+/* under the exit-step shield, so one Close that never returns cannot park the process */
 func (instance *Application) closeAndExitOnFailure() {
     var closeErr error
 
@@ -784,7 +806,7 @@ func (instance *Application) closeAndExitOnFailure() {
     applicationExit(1)
 }
 
-/* teardownBudget answers the budget the clean shutdown's teardown runs under, from the operator's parameter or the configured default, unlimited for no deadline. It is evaluated before the shield begins, so every failure of the read, a panic included, answers the default rather than raising. */
+/* evaluated before the shield, so a failed read, a panic included, answers the default rather than raising */
 func (instance *Application) teardownBudget() (teardownBudget bound.Duration) {
     teardownBudget = bound.Of(config.DefaultTeardownTimeout)
 
@@ -845,7 +867,7 @@ func (instance *Application) writeBootWarnings(logger loggingcontract.Logger) {
     }
 }
 
-/* refuseHttpServingLimitsAtBoot fails the boot of an http process over the limits its server would refuse, a server limit outside its rule, a scope teardown outlasting the http shutdown and a static range, precompressed or compressed cache door the file server would refuse, so they surface at boot rather than once every boot-built service is built; a cli process serves no http, so neither applies to it. Run and HttpHandler judge them again as they build the handler. */
+/* judged at boot so the limits surface before the boot-built services are built; Run and HttpHandler judge them again */
 func (instance *Application) refuseHttpServingLimitsAtBoot() {
     if config.ModeHttp != instance.runtimeFlags.Mode() {
         return
@@ -867,7 +889,7 @@ func (instance *Application) refuseHttpServingLimitsAtBoot() {
     }
 }
 
-/* refuseHttpBootWithoutEnvironment fails the boot of an http process whose .env artifacts contributed no keys: every built-in parameter has a development default, so such a binary would serve in the dev environment with debug tooling on. It runs before refuseBootWithDefaultedEnvironment, so an http process with no environment file is told that, not only that its name is missing. */
+/* every built-in parameter has a development default, so such a binary would serve in dev with the debug tooling on */
 func (instance *Application) refuseHttpBootWithoutEnvironment() {
     if config.ModeHttp != instance.runtimeFlags.Mode() {
         return
@@ -895,7 +917,7 @@ func (instance *Application) refuseHttpBootWithoutEnvironment() {
     )
 }
 
-/* refuseBootWithDefaultedEnvironment fails the boot, in every mode, of a process whose MELODY_ENV no .env artifact set: the name defaults to dev, which selects the .env.dev files and turns the debug tooling on, so a production process would run on the development files without a word. A process environment variable does not set it, since melody reads configuration only from the .env artifacts. */
+/* MELODY_ENV defaults to dev, so a production process would silently run on the development files with the debug tooling on */
 func (instance *Application) refuseBootWithDefaultedEnvironment() {
     environmentParameter := instance.configuration.Get(config.KernelEnvironment)
     if nil != environmentParameter && false == environmentParameter.IsDefault() {
@@ -930,7 +952,7 @@ func markConfigurationServing(configuration configcontract.Configuration) {
     marker.MarkServing(configseam.NewToken())
 }
 
-/* markOpenApiRegistryServing tells the openapi registry the wiring phase is over, so a later Describe is refused at its door instead of writing under the spec handler's readers. The registry is looked up by its published name, which runs its provider in every mode; a registry without the marker, or none, is left alone, and a failing provider leaves its failure to the first consumer. */
+/* a later Describe is refused at its door instead of writing under the spec handler's readers */
 func markOpenApiRegistryServing(ctx context.Context, serviceContainer containercontract.Container) {
     if false == serviceContainer.Has(openapi.ServiceOpenApiRegistry) {
         return

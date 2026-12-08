@@ -148,6 +148,27 @@ func TestCreateCommand_RefusesANameOutsideTheGrammarBeforeTouchingAnything(t *te
     }
 }
 
+func TestCreateCommand_RefusesANameWrittenInSeveralArgumentsBeforeTouchingAnything(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    runtimeInstance := newRuntimeWithDatabase(t, database)
+    directory := t.TempDir()
+    migrations := migrate.NewMigrations(migrate.WithMigrationsDirectory(directory))
+
+    _, runErr := runMigrationCommand(t, runtimeInstance, NewCreateCommand(migrations, resolvedDefaultOptions), "--no-color", "add", "invoice", "index")
+    if nil == runErr || false == strings.Contains(runErr.Error(), "migration name is one argument") {
+        t.Fatalf("expected the surplus words refused, got %v", runErr)
+    }
+
+    if 0 != len(recorder.recordedQueries()) {
+        t.Fatalf("the refusal reached the database: %v", recorder.recordedQueries())
+    }
+
+    entries, _ := os.ReadDir(directory)
+    if 0 != len(entries) {
+        t.Fatalf("the refusal reached the filesystem: %d entries", len(entries))
+    }
+}
+
 func TestCreateCommand_FormatMigrationFilesSurvivesANilFile(t *testing.T) {
     command := &CreateCommand{}
 

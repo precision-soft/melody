@@ -95,7 +95,7 @@ type scope struct {
     doneOnce    sync.Once
 }
 
-/* recordCreationOrderLocked stamps a teardown node the first time only; the scope mutex is held. */
+/* the first time only; the scope mutex is held */
 func (instance *scope) recordCreationOrderLocked(nodeKey string) {
     if _, stamped := instance.creationOrderByNodeKey[nodeKey]; true == stamped {
         return
@@ -376,6 +376,11 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
         )
     }
 
+    /* a type bound to a reserved phase name answers that phase's value, so an override of another name under it is refused as a registration is */
+    if reservedName, reservedForAnother := containerInstance.phaseTypeReservedForAnotherName(canonicalType, serviceName); true == reservedForAnother {
+        return newPhaseServiceTypeReservedError(serviceName, canonicalType, reservedName)
+    }
+
     propagatedTypes := containerInstance.registeredTypesForServiceName(serviceName)
 
     /* a phase install is exposed under every type bound to its name, the contract types beside the concrete one, so a resolution by type finds the value in its phase */
@@ -468,11 +473,17 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
         })
         if 0 == len(remainingNames) {
             delete(instance.overrideNamesByCanonicalType, filedType)
+            instance.dropTypeFilingOfNameLocked(filedType, serviceName)
 
             continue
         }
 
         instance.overrideNamesByCanonicalType[filedType] = remainingNames
+
+        /* the one name left holding the type answers it again, not the value this name held */
+        if remainingValue, held := instance.instances[remainingNames[0]]; 1 == len(remainingNames) && true == held {
+            instance.typeInstances[filedType] = remainingValue
+        }
     }
 
     /* exposed under the value's own canonical type only when that type is free */
@@ -519,6 +530,17 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
     return nil
 }
 
+/* dropTypeFilingOfNameLocked removes the type filing a name's earlier override left, its created alias included; the value itself is still closed through the name's own filing or the graveyard */
+func (instance *scope) dropTypeFilingOfNameLocked(filedType reflect.Type, serviceName string) {
+    delete(instance.typeInstances, filedType)
+
+    typeNodeKey := scopedTypeNodeKey(typeIdentityKey(filedType))
+    if scopedNameNodeKey(serviceName) == instance.createdAliasNodeKeys[typeNodeKey] {
+        delete(instance.createdTypeInstances, filedType)
+        delete(instance.createdAliasNodeKeys, typeNodeKey)
+    }
+}
+
 func (instance *scope) MustOverrideProtectedInstance(serviceName string, value any, options containercontract.OverrideOptions) {
     overrideInstanceErr := instance.OverrideProtectedInstance(serviceName, value, options)
     if nil != overrideInstanceErr {
@@ -539,7 +561,7 @@ func (instance *scope) Closed() bool {
     return nil == instance.container.Load()
 }
 
-/* CloseWithContext ends the request the scope stands for and closes only the services the scope built: overrides belong to their installers, but one installed ClosedWithScope, and singletons to the root container. The caller's context and the container's ScopeTeardownTimeout bound it, the earlier ending it, and each scoped service carrying CloseWithContext is handed that bound; a failure past the configured bound names it. */
+/* CloseWithContext closes only the services the scope built, an override installed ClosedWithScope among them, bounded by the earlier of the caller's context and ScopeTeardownTimeout. */
 func (instance *scope) CloseWithContext(closeContext context.Context) error {
     if true == exception.IsNil(closeContext) {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "Scope.CloseWithContext"}, nil)
@@ -680,7 +702,7 @@ func currentGoroutineIdentifier() uint64 {
     return identifier
 }
 
-/* closeCreatedScopeInstances closes each service the scope built once, through CloseWithContext, dependents before dependencies, creation order latest first as the tie-break. An instance filed under name and type is collapsed onto its name node first. A failing or panicking close is recorded and the loop carries on. The evicted instances close after the ordered walk. */
+/* a failing or panicking close is recorded and the loop carries on; the evicted instances close after the ordered walk */
 func closeCreatedScopeInstances(
     closeContext context.Context,
     createdInstances map[string]any,
@@ -942,7 +964,7 @@ func (instance *scope) ReferencesImplementing(interfaceType reflect.Type) []cont
     return sortServiceReferences(references)
 }
 
-/* scopedRegisteredTypes yields every type this scope has a registration for, its own before the plan's. */
+/* its own before the plan's */
 func (instance *scope) scopedRegisteredTypes() []reflect.Type {
     registeredTypes := make([]reflect.Type, 0)
 
@@ -1015,6 +1037,35 @@ func (instance *scope) closedScopeCause() error {
 
 func (instance *scope) isScopeClosed() bool {
     return nil == instance.container.Load()
+}
+
+func (instance *scope) holdsClosedWithScopeOverride(serviceName string) bool {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    overrideValue, overridden := instance.instances[serviceName]
+    createdValue, created := instance.createdInstances[serviceName]
+
+    return true == overridden && true == created && true == sameServiceValue(overrideValue, createdValue)
+}
+
+/* closedWithScopeOverrideNameOfType names the one override answering the type when the scope closes it, so a resolution by type records the edge a resolution by name does */
+func (instance *scope) closedWithScopeOverrideNameOfType(canonicalType reflect.Type, answered any) (string, bool) {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    overrideNames := instance.overrideNamesByCanonicalType[canonicalType]
+    if 1 != len(overrideNames) {
+        return "", false
+    }
+
+    overrideValue, overridden := instance.instances[overrideNames[0]]
+    createdValue, created := instance.createdInstances[overrideNames[0]]
+    if false == overridden || false == created || false == sameServiceValue(overrideValue, createdValue) || false == sameServiceValue(overrideValue, answered) {
+        return "", false
+    }
+
+    return overrideNames[0], true
 }
 
 func (instance *scope) lookupInstanceByName(serviceName string) (any, bool, error) {
@@ -1091,7 +1142,7 @@ func (instance *scope) lookupInstanceByType(canonicalType reflect.Type) (any, bo
     return value, exists, nil
 }
 
-/* storeCreatedInstance keeps a service built from this scope's entries, filed as the root container would file it and gone when the scope closes. An override installed while the provider ran wins, and the beaten value is handed back to be closed. A dual filing records its type→name alias link. */
+/* an override installed while the provider ran wins, and the beaten value is handed back to be closed */
 func (instance *scope) storeCreatedInstance(
     serviceName string,
     canonicalType reflect.Type,

@@ -1,7 +1,9 @@
 package static
 
 import (
+    "bytes"
     "io/fs"
+    "runtime"
     "regexp"
     "strings"
     "sync"
@@ -243,5 +245,26 @@ func TestFileServer_AnEmbeddedAssetChangedAtTheSameSizeGetsANewTag(t *testing.T)
 
     if before != same {
         t.Fatalf("expected the same bytes to keep the same tag, got %s and %s", before, same)
+    }
+}
+
+func TestFileServer_AnEmbeddedAssetsTagIsDigestedWithoutHoldingTheFileWhole(t *testing.T) {
+    content := bytes.Repeat([]byte("melody embedded asset "), 8<<20/22)
+    server := &FileServer{
+        config:      &fileServerConfig{},
+        fileSystem:  fstest.MapFS{"app.js": &fstest.MapFile{Data: content}},
+        contentTags: &sync.Map{},
+    }
+
+    info, _ := fs.Stat(server.fileSystem, "app.js")
+
+    var before runtime.MemStats
+    runtime.ReadMemStats(&before)
+    tag := server.entityTag("app.js", info, "")
+    var after runtime.MemStats
+    runtime.ReadMemStats(&after)
+
+    if "" == tag || after.TotalAlloc-before.TotalAlloc > 1<<20 {
+        t.Fatalf("expected a tag digested in under 1 MiB of allocation, got %q after %d bytes", tag, after.TotalAlloc-before.TotalAlloc)
     }
 }

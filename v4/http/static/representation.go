@@ -20,7 +20,7 @@ type representation struct {
     tagPath  string
     file     fs.File
     fileInfo fs.FileInfo
-    /* coding is the Content-Encoding sent, "" for identity */
+    /* "" for identity */
     coding string
     /* entityTagValue is the unquoted tag of a cache entry, the digest of its compressed bytes; "" derives it from tagPath */
     entityTagValue string
@@ -41,7 +41,7 @@ func (instance *FileServer) negotiatesEncoding() bool {
     return nil != instance.config.encodingList || nil != instance.compressedCache
 }
 
-/* selectRepresentation answers what the request is served: the precompressed sibling of the coding the client weighs highest, ties going to the configured order, then a compressed cache entry, then the file itself. A sibling is opened through the served filesystem, so its containment and regular-file checks are the file's; a miss or a refusal falls through to the next coding. A path whose own extension is a sibling's looks for none. The handle of a representation not chosen is closed. */
+/* a sibling is opened through the served filesystem, so its containment and regular-file checks are the file's */
 func (instance *FileServer) selectRepresentation(
     request httpcontract.Request,
     relativePath string,
@@ -126,13 +126,6 @@ func (instance *FileServer) openCompressedCacheEntry(
         return representation{}, false
     }
 
-    name, named := cache.entryName(relativePath, fileInfo, func() ([]byte, error) {
-        return fs.ReadFile(instance.fileSystem, relativePath)
-    })
-    if false == named {
-        return representation{}, false
-    }
-
     openSource := func() (io.ReadCloser, error) {
         source, openErr := instance.fileSystem.Open(relativePath)
         if nil != openErr {
@@ -140,6 +133,11 @@ func (instance *FileServer) openCompressedCacheEntry(
         }
 
         return source, nil
+    }
+
+    name, named := cache.entryName(relativePath, fileInfo, openSource)
+    if false == named {
+        return representation{}, false
     }
 
     entry, entryInfo, entityTagValue, found := cache.open(requestContext, name, openSource, logger)

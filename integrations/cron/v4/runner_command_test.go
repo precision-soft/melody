@@ -4587,6 +4587,15 @@ func TestRunnerCommand_TheDocumentRedactsASecretFlagsValueAndTheDoorKeepsIt(t *t
     }
 }
 
+func TestReportedArgumentsOf_RedactsTheUserInformationOfAUrlWhateverCarriesIt(t *testing.T) {
+    reported := reportedArgumentsOf([]string{"--broker=amqp://user:s3cr%40t@rabbit:5672/", "--url", "https://user:p@ss/word@host/path", "postgres://u:p@db/app", "--limit=5", "https://host/plain"}, false)
+    expected := []string{"--broker=amqp://<redacted>@rabbit:5672/", "--url", "https://<redacted>@host/path", "postgres://<redacted>@db/app", "--limit=5", "https://host/plain"}
+
+    if fmt.Sprint(expected) != fmt.Sprint(reported) {
+        t.Fatalf("expected %v, got %v", expected, reported)
+    }
+}
+
 func TestReportedArgumentsOf_RedactsOnlyASecretFlagsValue(t *testing.T) {
     reported := reportedArgumentsOf([]string{"--token", "-Zq3x", "--limit=5", "-pass", "x", "--key=v", "--private-key=k", "--dsn=postgres://user:pass@host/db", "--monkey=1", "--dsn"}, false)
     expected := []string{"--token", RedactedArgumentValue, "--limit=5", "-pass", RedactedArgumentValue, "--key=" + RedactedArgumentValue, "--private-key=" + RedactedArgumentValue, "--dsn=" + RedactedArgumentValue, "--monkey=1", "--dsn"}

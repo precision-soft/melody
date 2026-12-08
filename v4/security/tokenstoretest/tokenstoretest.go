@@ -2,7 +2,9 @@ package tokenstoretest
 
 import (
     "context"
+    "errors"
     "fmt"
+    "slices"
     "strings"
     "sync"
     "sync/atomic"
@@ -13,6 +15,7 @@ import (
     container "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     runtime "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -25,6 +28,9 @@ type Harness struct {
 
     /* MaxDeviceGenerations is the device counter bound the store was built with, a small one such as 4 keeping its row short; 0, a store without the bound, leaves that row out. */
     MaxDeviceGenerations int
+
+    /* Elapse moves the time the store expires its tokens by forward by duration, as a frozen clock advanced; nil, a store on the true time, has the table sleep it. */
+    Elapse func(duration time.Duration)
 
     /* LoseGenerations drops the user's revocation state from the store's backend behind the store's back, as a flush, an eviction or a reset namespace would; nil, a store that cannot lose its counters short of being built again, leaves that row out. */
     LoseGenerations func(userIdentifier string)
@@ -61,7 +67,12 @@ type conformanceRow struct {
 func conformanceRows() []conformanceRow {
     return []conformanceRow{
         {name: "a token issued right after a revoke-all resolves", run: aTokenIssuedRightAfterARevokeAllResolves},
-        {name: "a token issued before a revoke-all resolves no more and stays stored", run: aTokenIssuedBeforeARevokeAllResolvesNoMore},
+        {name: "a token issued before a revoke-all resolves no more and delete-by-user removes the user's tokens", run: aTokenIssuedBeforeARevokeAllResolvesNoMore},
+        {name: "a stored token resolves the claims it was put with", run: aStoredTokenResolvesItsClaims},
+        {name: "put reads its ttl against the token ttl rule and a lapsed token resolves no more", run: putReadsItsTtlAndALapsedTokenResolvesNoMore},
+        {name: "delete removes the one token", run: deleteRemovesTheOneToken},
+        {name: "put and revoke-all refuse an identifier no write accepts", run: putAndRevokeAllRefuseAnIdentifierNoWriteAccepts},
+        {name: "every door refuses a nil runtime", run: everyDoorRefusesANilRuntime},
         {name: "a token an ahead clock stamped before a revoke-all is revoked", run: aTokenAnAheadClockStampedBeforeARevokeAllIsRevoked},
         {name: "a device revoke-all spares another device and a user revoke-all covers every device", run: aDeviceRevokeAllSparesAnotherDevice},
         {name: "revoke-all answers the generation it left current", run: aRevokeAllAnswersTheGenerationItLeftCurrent},
@@ -132,13 +143,176 @@ func aTokenIssuedBeforeARevokeAllResolvesNoMore(t *testing.T, harness Harness) {
 
     requireResolves(t, harness.Store, "token-before", false, "the token issued before the revoke-all")
 
-    /* a store may keep the revoked entry until a sweep or drop it at once: DeleteByUser removes at most the one entry */
+    put(t, harness.Store, "token-before-live", "user-before", "")
+    put(t, harness.Store, "token-before-other", "user-before-other", "")
+
+    /* a store may keep the revoked entry until a sweep or drop it at once, so the live token is the one entry DeleteByUser must remove */
     removed, deleteErr := harness.Store.DeleteByUser(liveRuntime(), "user-before")
-    if nil != deleteErr || 1 < removed {
-        t.Fatalf("DeleteByUser after the revoke-all removed %d (%v), expected at most the 1 entry stored", removed, deleteErr)
+    if nil != deleteErr || 1 > removed || 2 < removed {
+        t.Fatalf("DeleteByUser after the revoke-all removed %d (%v), expected the live entry and at most the revoked one", removed, deleteErr)
     }
 
     requireResolves(t, harness.Store, "token-before", false, "the token issued before the revoke-all, after DeleteByUser")
+    requireResolves(t, harness.Store, "token-before-live", false, "the user's live token, after DeleteByUser")
+    requireResolves(t, harness.Store, "token-before-other", true, "another user's token, after DeleteByUser")
+}
+
+func aStoredTokenResolvesItsClaims(t *testing.T, harness Harness) {
+    stored := securitycontract.Claims{UserIdentifier: "user-claims", DeviceIdentifier: "phone", Roles: []string{"ROLE_USER", "ROLE_EDITOR"}}
+    if putErr := harness.Store.Put(liveRuntime(), "token-claims", stored, bound.Of(time.Hour)); nil != putErr {
+        t.Fatalf("Put: %v", putErr)
+    }
+
+    resolved, found, lookupErr := harness.Store.Lookup(liveRuntime(), "token-claims")
+    if nil != lookupErr || false == found {
+        t.Fatalf("Lookup answered found %v (%v), expected the stored token", found, lookupErr)
+    }
+
+    if stored.UserIdentifier != resolved.UserIdentifier || stored.DeviceIdentifier != resolved.DeviceIdentifier || false == slices.Equal(stored.Roles, resolved.Roles) {
+        t.Fatalf("Lookup resolved %+v, expected the claims put, %+v", resolved, stored)
+    }
+}
+
+func elapse(harness Harness, duration time.Duration) {
+    if nil == harness.Elapse {
+        time.Sleep(duration)
+
+        return
+    }
+
+    harness.Elapse(duration)
+}
+
+func requireRefusedAsAnArgument(t *testing.T, refusal error, what string) {
+    t.Helper()
+
+    if nil == refusal {
+        t.Fatalf("%s was not refused", what)
+    }
+
+    if true == exception.IsInfrastructureFailure(refusal) {
+        t.Fatalf("%s was refused as an outage, expected an unmarked refusal: %v", what, refusal)
+    }
+}
+
+func putReadsItsTtlAndALapsedTokenResolvesNoMore(t *testing.T, harness Harness) {
+    claims := securitycontract.Claims{UserIdentifier: "user-ttl", Roles: []string{"ROLE_USER"}}
+
+    requireRefusedAsAnArgument(t, harness.Store.Put(liveRuntime(), "token-ttl-absent", claims, bound.Duration{}), "a Put with no ttl")
+    requireRefusedAsAnArgument(t, harness.Store.Put(liveRuntime(), "token-ttl-short", claims, bound.Of(bound.TtlMinimum/2)), "a Put below the ttl minimum")
+    requireResolves(t, harness.Store, "token-ttl-absent", false, "the token put with no ttl")
+    requireResolves(t, harness.Store, "token-ttl-short", false, "the token put below the ttl minimum")
+
+    if putErr := harness.Store.Put(liveRuntime(), "token-ttl-lapsing", claims, bound.Of(bound.TtlMinimum)); nil != putErr {
+        t.Fatalf("Put at the ttl minimum: %v", putErr)
+    }
+
+    if putErr := harness.Store.Put(liveRuntime(), "token-ttl-unlimited", claims, bound.UnlimitedDuration()); nil != putErr {
+        t.Fatalf("Put with an unlimited ttl: %v", putErr)
+    }
+
+    requireResolves(t, harness.Store, "token-ttl-lapsing", true, "the token before its ttl lapsed")
+
+    elapse(harness, bound.TtlMinimum+500*time.Millisecond)
+
+    requireResolves(t, harness.Store, "token-ttl-lapsing", false, "the token after its ttl lapsed")
+
+    if _, purgeErr := harness.Store.PurgeExpired(liveRuntime()); nil != purgeErr {
+        t.Fatalf("PurgeExpired: %v", purgeErr)
+    }
+
+    requireResolves(t, harness.Store, "token-ttl-unlimited", true, "the token with no expiry, after its neighbour lapsed and a purge")
+    requireResolves(t, harness.Store, "token-ttl-lapsing", false, "the lapsed token after a purge")
+}
+
+func deleteRemovesTheOneToken(t *testing.T, harness Harness) {
+    put(t, harness.Store, "token-delete", "user-delete", "")
+    put(t, harness.Store, "token-delete-kept", "user-delete", "")
+
+    if deleteErr := harness.Store.Delete(liveRuntime(), "token-delete"); nil != deleteErr {
+        t.Fatalf("Delete: %v", deleteErr)
+    }
+
+    requireResolves(t, harness.Store, "token-delete", false, "the deleted token")
+    requireResolves(t, harness.Store, "token-delete-kept", true, "the user's other token")
+
+    if deleteErr := harness.Store.Delete(liveRuntime(), "token-delete"); nil != deleteErr {
+        t.Fatalf("Delete of a token no longer stored: %v", deleteErr)
+    }
+}
+
+func putAndRevokeAllRefuseAnIdentifierNoWriteAccepts(t *testing.T, harness Harness) {
+    for _, identifier := range []struct {
+        what  string
+        value string
+    }{
+        {what: "an identifier that is not valid UTF-8", value: "user-\xff"},
+        {what: "an identifier past every store's bound", value: strings.Repeat("u", 64*1024)},
+    } {
+        userClaims := securitycontract.Claims{UserIdentifier: identifier.value, Roles: []string{"ROLE_USER"}}
+        requireRefusedAsAnArgument(t, harness.Store.Put(liveRuntime(), "token-refused-user", userClaims, bound.Of(time.Hour)), "a Put whose user is "+identifier.what)
+
+        deviceClaims := securitycontract.Claims{UserIdentifier: "user-refused", DeviceIdentifier: identifier.value, Roles: []string{"ROLE_USER"}}
+        requireRefusedAsAnArgument(t, harness.Store.Put(liveRuntime(), "token-refused-device", deviceClaims, bound.Of(time.Hour)), "a Put whose device is "+identifier.what)
+
+        _, userErr := harness.Store.RevokeAll(liveRuntime(), identifier.value, securitycontract.RevocationOptions{})
+        requireRefusedAsAnArgument(t, userErr, "a RevokeAll whose user is "+identifier.what)
+
+        _, deviceErr := harness.Store.RevokeAll(liveRuntime(), "user-refused", securitycontract.RevocationOptions{DeviceIdentifier: identifier.value})
+        requireRefusedAsAnArgument(t, deviceErr, "a RevokeAll whose device is "+identifier.what)
+    }
+
+    requireResolves(t, harness.Store, "token-refused-user", false, "the token of a refused user")
+    requireResolves(t, harness.Store, "token-refused-device", false, "the token of a refused device")
+
+    if (securitycontract.RevocationGeneration{}) != counters(readGeneration(t, harness.Store, "user-refused", "")) {
+        t.Fatalf("a refused RevokeAll moved the user's counter")
+    }
+}
+
+func everyDoorRefusesANilRuntime(t *testing.T, harness Harness) {
+    claims := securitycontract.Claims{UserIdentifier: "user-nil", Roles: []string{"ROLE_USER"}}
+    doors := map[string]func() error{
+        "Put": func() error {
+            return harness.Store.Put(nil, "token-nil", claims, bound.Of(time.Hour))
+        },
+        "Lookup": func() error {
+            _, _, err := harness.Store.Lookup(nil, "token-nil")
+
+            return err
+        },
+        "Delete": func() error {
+            return harness.Store.Delete(nil, "token-nil")
+        },
+        "DeleteByUser": func() error {
+            _, err := harness.Store.DeleteByUser(nil, "user-nil")
+
+            return err
+        },
+        "PurgeExpired": func() error {
+            _, err := harness.Store.PurgeExpired(nil)
+
+            return err
+        },
+        "RevokeAll": func() error {
+            _, err := harness.Store.RevokeAll(nil, "user-nil", securitycontract.RevocationOptions{})
+
+            return err
+        },
+        "RevocationGeneration": func() error {
+            _, err := harness.Store.RevocationGeneration(nil, "user-nil", securitycontract.RevocationOptions{})
+
+            return err
+        },
+    }
+
+    for door, call := range doors {
+        if err := call(); nil == err {
+            t.Fatalf("%s answered no error on a nil runtime", door)
+        }
+    }
+
+    requireResolves(t, harness.Store, "token-nil", false, "the token a refused Put was handed")
 }
 
 func aTokenAnAheadClockStampedBeforeARevokeAllIsRevoked(t *testing.T, harness Harness) {
@@ -339,10 +513,12 @@ func aDevicePastTheBoundFoldsTheOldestDeviceIntoTheUser(t *testing.T, harness Ha
         t.Fatalf("the user's counter moved before the device bound was passed")
     }
 
-    /* the second device is raised again, so the first is now the oldest */
+    /* the first device is raised again, so the second, not the first created, is the least recently revoked */
+    folded, kept := device(0), ""
     if 1 < harness.MaxDeviceGenerations {
-        revokeAll(t, harness.Store, userIdentifier, device(1))
-        put(t, harness.Store, "token-"+device(1), userIdentifier, device(1))
+        revokeAll(t, harness.Store, userIdentifier, device(0))
+        put(t, harness.Store, "token-"+device(0), userIdentifier, device(0))
+        folded, kept = device(1), device(0)
     }
 
     answered := revokeAll(t, harness.Store, userIdentifier, device(harness.MaxDeviceGenerations))
@@ -357,16 +533,20 @@ func aDevicePastTheBoundFoldsTheOldestDeviceIntoTheUser(t *testing.T, harness Ha
     requireResolves(t, harness.Store, "token-fold-bare", false, "a token with no device after the fold")
 
     /* the folded device starts again from zero under the raised user counter, so none of its old stamps can match */
-    if (securitycontract.RevocationGeneration{User: 1}) != counters(readGeneration(t, harness.Store, userIdentifier, device(0))) {
-        t.Fatalf("the folded device reads %+v, expected the raised user counter and a device counter of zero", readGeneration(t, harness.Store, userIdentifier, device(0)))
+    if (securitycontract.RevocationGeneration{User: 1}) != counters(readGeneration(t, harness.Store, userIdentifier, folded)) {
+        t.Fatalf("the folded device %s reads %+v, expected the raised user counter and a device counter of zero", folded, readGeneration(t, harness.Store, userIdentifier, folded))
     }
 
-    put(t, harness.Store, "token-fold-after", userIdentifier, device(0))
+    put(t, harness.Store, "token-fold-after", userIdentifier, folded)
     requireResolves(t, harness.Store, "token-fold-after", true, "a token of the folded device issued after the fold")
 
     /* a device the store still tracks is raised without a fold */
-    if 1 < harness.MaxDeviceGenerations {
-        revokeAll(t, harness.Store, userIdentifier, device(1))
+    if "" != kept {
+        if (securitycontract.RevocationGeneration{User: 1, Device: 2}) != counters(readGeneration(t, harness.Store, userIdentifier, kept)) {
+            t.Fatalf("the device raised last before the fold, %s, reads %+v, expected its counter of 2 kept", kept, readGeneration(t, harness.Store, userIdentifier, kept))
+        }
+
+        revokeAll(t, harness.Store, userIdentifier, kept)
         if 1 != readGeneration(t, harness.Store, userIdentifier, "").User {
             t.Fatalf("raising a tracked device folded a counter")
         }
@@ -395,6 +575,14 @@ func theGenerationReadAnswersAnIdentifierNoWriteAccepts(t *testing.T, harness Ha
     if (securitycontract.RevocationGeneration{}) != counters(readGeneration(t, harness.Store, strings.Repeat("u", 64*1024), "")) {
         t.Fatalf("the read of a user identifier no write accepts answered a generation other than zero")
     }
+
+    if (securitycontract.RevocationGeneration{User: 1}) != counters(readGeneration(t, harness.Store, "user-wide", "device-\xff")) {
+        t.Fatalf("the read of a device identifier that is not valid UTF-8 answered %+v, expected the user's generation alone", readGeneration(t, harness.Store, "user-wide", "device-\xff"))
+    }
+
+    if (securitycontract.RevocationGeneration{}) != counters(readGeneration(t, harness.Store, "user-\xff", "")) {
+        t.Fatalf("the read of a user identifier that is not valid UTF-8 answered a generation other than zero")
+    }
 }
 
 func everyDoorRefusesADoneContext(t *testing.T, harness Harness) {
@@ -411,6 +599,11 @@ func everyDoorRefusesADoneContext(t *testing.T, harness Harness) {
         },
         "Lookup": func() error {
             _, _, err := harness.Store.Lookup(doneRuntime, "token-done")
+
+            return err
+        },
+        "PurgeExpired": func() error {
+            _, err := harness.Store.PurgeExpired(doneRuntime)
 
             return err
         },
@@ -435,12 +628,18 @@ func everyDoorRefusesADoneContext(t *testing.T, harness Harness) {
     }
 
     for door, call := range doors {
-        if err := call(); nil == err {
+        err := call()
+        if nil == err {
             t.Fatalf("%s answered no error on a done context", door)
+        }
+
+        if false == errors.Is(err, context.Canceled) || false == exception.IsInfrastructureFailure(err) {
+            t.Fatalf("%s refused a done context with %v, expected an error carrying the context's, marked", door, err)
         }
     }
 
     requireResolves(t, harness.Store, "token-done", true, "the token the refused doors left alone")
+    requireResolves(t, harness.Store, "token-done-2", false, "the token a refused Put was handed")
 }
 
 func theIncarnationStaysWhileTheStoreKeepsItsCounters(t *testing.T, harness Harness) {

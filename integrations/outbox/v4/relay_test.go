@@ -366,6 +366,20 @@ func TestRelay_PublishesDueMessageAndMarksSent(t *testing.T) {
     }
 }
 
+func TestRelay_RunOnceRefusesANilRuntimeNamingTheDoor(t *testing.T) {
+    repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("hello"), Attempts: 0}}}
+    relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{Locker: &fakeLocker{}})
+
+    published, runErr := relay.RunOnce(nil)
+    if 0 != published || nil == runErr || false == strings.Contains(runErr.Error(), "the runtime is nil or carries no context") {
+        t.Fatalf("expected the nil runtime refused at the door, got %d %v", published, runErr)
+    }
+
+    if 0 != len(repository.calls) {
+        t.Fatalf("expected nothing claimed under a refused runtime, got %+v", repository.calls)
+    }
+}
+
 func TestRelay_StampsOutboxRowIdAsMessageId(t *testing.T) {
     repository := &fakeRepository{due: []Pending{{Id: 42, TypeName: "string", Payload: []byte("hello"), Attempts: 0}}}
     transport := &fakeTransport{}
@@ -826,6 +840,18 @@ func TestRelay_DeadLetterRecordsTheCauseChainNotTheMessageAlone(t *testing.T) {
     stored := repository.calls[0].lastError
     if false == strings.Contains(stored, "amqp publish failed") || false == strings.Contains(stored, "NO_ROUTE to queue welcome_email") {
         t.Fatalf("expected last_error to carry the cause chain, not the message alone; got %q", stored)
+    }
+}
+
+func TestStoredLastError_WritesANulAndAnInvalidByteAsTheReplacementCharacter(t *testing.T) {
+    stored := storedLastError("send failed: ", fmt.Errorf("broker said a\x00b\xffc: %w", errors.New("inner\x00")))
+
+    if false == utf8.ValidString(stored) || true == strings.ContainsRune(stored, 0) {
+        t.Fatalf("expected valid utf-8 without a NUL, got %q", stored)
+    }
+
+    if false == strings.Contains(stored, "a\uFFFDb\uFFFDc") {
+        t.Fatalf("expected each refused byte written as U+FFFD, got %q", stored)
     }
 }
 

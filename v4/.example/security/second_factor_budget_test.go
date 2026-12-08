@@ -104,7 +104,7 @@ func (instance *scriptedRuntimeLimiter) Reset(runtimeInstance melodycontainercon
     return instance.resetErr
 }
 
-func (instance *scriptedRuntimeLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
+func (instance *scriptedRuntimeLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int, options melodyhttpcontract.RefundOptions) error {
     instance.keyList = append(instance.keyList, key)
 
     return instance.resetErr

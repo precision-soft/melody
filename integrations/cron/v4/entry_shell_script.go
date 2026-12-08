@@ -28,7 +28,8 @@ func refuseShellScriptArguments(commandName string, config *EntryConfig) error {
         "cron: EntryConfig.Arguments follow an EntryConfig.Command that runs a shell script through -c, where the shell reads them as its positional parameters and never as words of the script; put the arguments inside the -c script and leave EntryConfig.Arguments empty",
         exceptioncontract.Context{
             "commandName": commandName,
-            "command":     strings.Join(config.Command, " "),
+            "program":     config.Command[0],
+            "words":       len(config.Command),
             "fields":      "EntryConfig.Command, EntryConfig.Arguments",
         },
         ErrShellScriptArguments,
@@ -151,7 +152,6 @@ func (instance commandWrapper) wrappedCommand(words []string) ([]string, bool) {
     return nil, false
 }
 
-/* shellOptionsHoldScriptFlag reads the shell's options up to its first operand, the script file or the end of the options */
 func shellOptionsHoldScriptFlag(words []string) bool {
     for index := 0; index < len(words); index = index + 1 {
         word := words[index]

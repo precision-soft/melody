@@ -476,7 +476,7 @@ func (instance *rateLimitListenerTestPanickingLimiter) Reset(runtimeInstance con
     return nil
 }
 
-func (instance *rateLimitListenerTestPanickingLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+func (instance *rateLimitListenerTestPanickingLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     return nil
 }
 

@@ -110,6 +110,19 @@ func TestBuilder_WarnsOfARoleHierarchyNoVoterApplies(t *testing.T) {
     }
 }
 
+/* subjectVoter supports its attribute only for a subject, as a voter judging a resource does */
+type subjectVoter struct {
+    attribute string
+}
+
+func (instance *subjectVoter) Supports(attribute string, subject any) bool {
+    return instance.attribute == attribute && nil != subject
+}
+
+func (instance *subjectVoter) Vote(runtimeInstance containercontract.Runtime, token securitycontract.Token, attribute string, subject any) (securitycontract.VoteResult, error) {
+    return securitycontract.VoteGranted, nil
+}
+
 func TestBuilder_JudgesARuleAttributeNoRoleVoterSupports(t *testing.T) {
     hierarchy := security.NewRoleHierarchy(map[string][]string{"ROLE_ADMIN": {"editor"}})
     editPost := &fixedVoteVoter{attribute: "EDIT_POST", result: securitycontract.VoteGranted}
@@ -140,6 +153,7 @@ func TestBuilder_JudgesARuleAttributeNoRoleVoterSupports(t *testing.T) {
         {"a manager of the application's own", "admin", nil, &ownDecisionManager{}, false, "", false},
         {"an unprefixed role of the hierarchy", "editor", hierarchy, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), editPost), false, "", true},
         {"a prefixed role of the hierarchy", "ROLE_ADMIN", hierarchy, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), editPost), false, "", false},
+        {"an attribute only a voter reading the subject may decide", "admin", nil, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), &subjectVoter{attribute: "admin"}), false, "unsupportedWithoutSubject", false},
         {"an attribute outside the hierarchy beside it", "EDIT_POST", hierarchy, managerWith(security.NewRoleVoter(security.RoleVoterConfig{}), editPost), false, "decidedByOtherVoters", false},
     } {
         builder := NewBuilder()

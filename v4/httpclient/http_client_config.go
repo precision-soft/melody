@@ -34,7 +34,7 @@ type HttpClientConfig struct {
     /* MaxResponseBodyBytes is the response body cap of every request that sets none of its own: 10 MiB by default, at least one byte, unlimited refused, since a buffered body is held whole in memory; RequestOptions.MaxResponseBodyBytes wins over it, and RequestStream alone admits unlimited there. */
     MaxResponseBodyBytes bound.Count
 
-    /* RoundTripperDecorators wrap the client's transport, the first outermost, and see every request it puts on the wire, each redirect hop included, after the client attached its headers. A decorator clones the request before adding a header, as net/http asks of a RoundTripper. A header a decorator adds crosses a redirect to another origin: the client strips only what it attached itself. */
+    /* RoundTripperDecorators wrap the client's transport, the first outermost, every redirect hop included; a header a decorator adds crosses a redirect to another origin, the client stripping only its own. */
     RoundTripperDecorators []RoundTripperDecorator
 
     /* Signer signs every request over the exact bytes it sends, after the query is merged and the body encoded; RequestOptions.Signer wins over it. Absent signs nothing. */
@@ -65,7 +65,7 @@ var (
     }
 )
 
-/* refuseMalformedBaseUrl refuses, naming the field, a base url that does not parse, is not absolute with a host, or whose escaped path does not end in a slash: RFC 3986 resolution merges a relative target over the last segment of the base path, so "https://host/v1" + "users" names "https://host/users". An empty path or an empty base url is legal. The url is reported sanitized. */
+/* RFC 3986 merges a relative target over the base path's last segment, so "https://host/v1" + "users" names "https://host/users" */
 func refuseMalformedBaseUrl(baseUrl string) error {
     if "" == baseUrl {
         return nil
@@ -86,6 +86,18 @@ func refuseMalformedBaseUrl(baseUrl string) error {
     if false == parsedBase.IsAbs() || "" == parsedBase.Host {
         return exception.NewError(
             "the base url must be absolute, with a scheme and a host",
+            exceptioncontract.Context{
+                "field":   "HttpClientConfig.BaseUrl",
+                "baseUrl": sanitizeUrlForDiagnostics(baseUrl),
+            },
+            nil,
+        )
+    }
+
+    /* the transport speaks http alone: another scheme would fail at every request rather than at the build */
+    if "http" != strings.ToLower(parsedBase.Scheme) && "https" != strings.ToLower(parsedBase.Scheme) {
+        return exception.NewError(
+            "the base url scheme must be http or https",
             exceptioncontract.Context{
                 "field":   "HttpClientConfig.BaseUrl",
                 "baseUrl": sanitizeUrlForDiagnostics(baseUrl),

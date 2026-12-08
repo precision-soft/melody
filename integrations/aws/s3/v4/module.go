@@ -26,14 +26,24 @@ type BucketCheckConfig struct {
 }
 
 func NewModule(config ModuleConfig) *Module {
-    return &Module{config: config}
+    return &Module{config: config, plaintextJudge: &plaintextEndpointJudge{}}
 }
 
 /* ModuleName is the name the module registers under, the one a boot report and a module lookup carry */
 const ModuleName = "aws.s3"
 
 type Module struct {
-    config ModuleConfig
+    config         ModuleConfig
+    plaintextJudge *plaintextEndpointJudge
+}
+
+/* a Module built without NewModule judges with the storages built by hand */
+func (instance *Module) plaintextEndpointJudge() *plaintextEndpointJudge {
+    if nil == instance.plaintextJudge {
+        return processPlaintextEndpointJudge
+    }
+
+    return instance.plaintextJudge
 }
 
 func (instance *Module) Name() string {
@@ -82,7 +92,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
         ))
     }
 
-    registerStorageService(registrar, instance.config.Client, instance.config.Bucket, instance.config.Storage, bucketCheck)
+    registerStorageService(registrar, instance.config.Client, instance.config.Bucket, instance.config.Storage, bucketCheck, instance.plaintextEndpointJudge())
 }
 
 /* the code is declared whether or not a client is handed, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment the module is registered in */
@@ -93,8 +103,8 @@ func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootW
         return
     }
 
-    warning := plaintextEndpointWarningOf(instance.config.Client)
-    if nil == warning || false == markPlaintextEndpointJudged(warning.endpoint) {
+    warning := plaintextEndpointWarningOf(instance.config.Client, instance.plaintextEndpointJudge())
+    if nil == warning || false == warning.judge.mark(warning.endpoint) {
         return
     }
 

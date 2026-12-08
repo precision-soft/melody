@@ -486,17 +486,20 @@ func TestScope_ConcurrentOverrideAndGet(t *testing.T) {
     scopeInstance := serviceContainer.NewScope()
 
     var waitGroup sync.WaitGroup
+    var failures atomic.Int32
 
     for writerIndex := 0; writerIndex < 8; writerIndex = writerIndex + 1 {
         waitGroup.Add(1)
         go func() {
             defer waitGroup.Done()
             for iteration := 0; iteration < 200; iteration = iteration + 1 {
-                _ = scopeInstance.OverrideProtectedInstance(
+                if nil != scopeInstance.OverrideProtectedInstance(
                     "service.mutable",
                     &scopeTestService{value: "override"},
                     OverrideOptions{},
-                )
+                ) {
+                    failures.Add(1)
+                }
             }
         }()
     }
@@ -506,13 +509,24 @@ func TestScope_ConcurrentOverrideAndGet(t *testing.T) {
         go func() {
             defer waitGroup.Done()
             for iteration := 0; iteration < 200; iteration = iteration + 1 {
-                _, _ = scopeInstance.Get(t.Context(), "service.mutable")
-                _ = scopeInstance.Has("service.mutable")
+                value, getErr := scopeInstance.Get(t.Context(), "service.mutable")
+                service, isService := value.(*scopeTestService)
+                if nil != getErr || false == isService || ("base" != service.value && "override" != service.value) || false == scopeInstance.Has("service.mutable") {
+                    failures.Add(1)
+                }
             }
         }()
     }
 
     waitGroup.Wait()
+
+    if 0 != failures.Load() {
+        t.Fatalf("expected every override and read to succeed, got %d failures", failures.Load())
+    }
+
+    if value, getErr := scopeInstance.Get(t.Context(), "service.mutable"); nil != getErr || "override" != value.(*scopeTestService).value {
+        t.Fatalf("expected the override answered once the writers ended, got %v, %v", value, getErr)
+    }
 }
 
 func TestScope_ConcurrentHasAndClose(t *testing.T) {
@@ -541,14 +555,23 @@ func TestScope_ConcurrentHasAndClose(t *testing.T) {
         }()
     }
 
+    var closeErr error
     waitGroup.Add(1)
     go func() {
         defer waitGroup.Done()
         <-closeSignal
-        _ = scopeInstance.CloseWithContext(context.Background())
+        closeErr = scopeInstance.CloseWithContext(context.Background())
     }()
 
     waitGroup.Wait()
+
+    if nil != closeErr || false == scopeInstance.(*scope).Closed() {
+        t.Fatalf("expected the scope closed under its readers, got %v", closeErr)
+    }
+
+    if true == scopeInstance.Has("service.any") {
+        t.Fatal("expected a closed scope to hold nothing")
+    }
 }
 
 func TestScope_MustGetByTypeNilTypePanicsDescriptively(t *testing.T) {
@@ -3098,5 +3121,203 @@ func TestScope_ANameOverriddenAgainUnderAnotherTypeLeavesTheTypeItHeld(t *testin
     value, getErr := scopeInstance.GetByType(t.Context(), reflect.TypeOf(&scopeTestService{}))
     if nil != getErr || "second" != value.(*scopeTestService).value {
         t.Fatalf("expected the one name still holding the type answered by type, got %v, %v", value, getErr)
+    }
+}
+
+func TestScope_ANameOverriddenAgainUnderAnotherTypeNoLongerAnswersTheTypeItHeld(t *testing.T) {
+    for _, closedWithScope := range []bool{false, true} {
+        serviceContainer := NewContainer(ContainerConfig{})
+        scopeInstance := serviceContainer.NewScope()
+
+        scopeInstance.MustOverrideInstance("app.request.first", &scopeTestService{value: "first"}, OverrideOptions{ClosedWithScope: closedWithScope})
+        scopeInstance.MustOverrideInstance("app.request.first", &scopeOtherTestService{}, OverrideOptions{ClosedWithScope: closedWithScope})
+
+        if true == scopeInstance.HasType(reflect.TypeOf(&scopeTestService{})) {
+            t.Fatalf("closedWithScope %v: expected the evicted value's type answered no more", closedWithScope)
+        }
+
+        if value, getErr := scopeInstance.GetByType(t.Context(), reflect.TypeOf(&scopeTestService{})); nil == getErr {
+            t.Fatalf("closedWithScope %v: expected no value by the evicted type, got %v", closedWithScope, value)
+        }
+    }
+}
+
+func TestScope_TheOneNameLeftHoldingATypeAnswersItsOwnValue(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    scopeInstance := serviceContainer.NewScope()
+
+    scopeInstance.MustOverrideInstance("app.request.second", &scopeTestService{value: "second"}, OverrideOptions{})
+    scopeInstance.MustOverrideInstance("app.request.first", &scopeTestService{value: "first"}, OverrideOptions{})
+    scopeInstance.MustOverrideInstance("app.request.first", &scopeOtherTestService{}, OverrideOptions{})
+
+    value, getErr := scopeInstance.GetByType(t.Context(), reflect.TypeOf(&scopeTestService{}))
+    if nil != getErr || "second" != value.(*scopeTestService).value {
+        t.Fatalf("expected the remaining name's value by type, got %v, %v", value, getErr)
+    }
+}
+
+func TestScopeClose_AClosedWithScopeOverrideUnderAnUnscopedNameClosesAfterItsScopedUser(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    recorder := &scopedCloseRecorder{}
+
+    if registerErr := serviceContainer.RegisterScoped(
+        "app.unscoped.overrideholder",
+        func(resolver containercontract.Resolver) (*aliasKeptResolverHolder, error) {
+            return &aliasKeptResolverHolder{resolver: resolver, recorder: recorder}, nil
+        },
+        RegisterOptions{TypeRegistrationDisabled: true},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    scopeInstance := serviceContainer.NewScope()
+
+    holderValue, getErr := scopeInstance.Get(t.Context(), "app.unscoped.overrideholder")
+    if nil != getErr {
+        t.Fatalf("unexpected holder resolution error: %v", getErr)
+    }
+
+    if overrideErr := scopeInstance.OverrideInstance(
+        "app.unscoped.overridden",
+        &aliasNameHeldService{recorder: recorder},
+        OverrideOptions{ClosedWithScope: true},
+    ); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    if _, overriddenErr := holderValue.(*aliasKeptResolverHolder).resolver.Get(t.Context(), "app.unscoped.overridden"); nil != overriddenErr {
+        t.Fatalf("unexpected late resolution error: %v", overriddenErr)
+    }
+
+    if closeErr := scopeInstance.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if recorded := recorder.recorded(); 2 != len(recorded) || "holder" != recorded[0] || "dependency" != recorded[1] {
+        t.Fatalf("expected the holder to close before the override it uses, got %v", recorded)
+    }
+}
+
+func TestScopeClose_AClosedWithScopeOverrideResolvedByTypeClosesAfterItsScopedUser(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    recorder := &scopedCloseRecorder{}
+
+    if registerErr := serviceContainer.RegisterScoped(
+        "app.unscoped.overrideholder",
+        func(resolver containercontract.Resolver) (*aliasKeptResolverHolder, error) {
+            return &aliasKeptResolverHolder{resolver: resolver, recorder: recorder}, nil
+        },
+        RegisterOptions{TypeRegistrationDisabled: true},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    scopeInstance := serviceContainer.NewScope()
+
+    holderValue, getErr := scopeInstance.Get(t.Context(), "app.unscoped.overrideholder")
+    if nil != getErr {
+        t.Fatalf("unexpected holder resolution error: %v", getErr)
+    }
+
+    overridden := &aliasNameHeldService{recorder: recorder}
+    if overrideErr := scopeInstance.OverrideInstance("app.unscoped.overridden", overridden, OverrideOptions{ClosedWithScope: true}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    resolved, overriddenErr := holderValue.(*aliasKeptResolverHolder).resolver.GetByType(t.Context(), reflect.TypeOf(overridden))
+    if nil != overriddenErr || any(overridden) != resolved {
+        t.Fatalf("expected the override answered by type, got %v %v", resolved, overriddenErr)
+    }
+
+    if closeErr := scopeInstance.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if recorded := recorder.recorded(); 2 != len(recorded) || "holder" != recorded[0] || "dependency" != recorded[1] {
+        t.Fatalf("expected the holder to close before the override it resolved by type, got %v", recorded)
+    }
+}
+
+func TestOverrideProtectedInstance_APhaseInstallIsExposedUnderEveryTypeBoundToItsName(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    _ = serviceContainer.ReservePhaseService("app.phase.request", containercontract.KindRequest)
+
+    contractType := reflect.TypeOf((*phaseTypedContract)(nil)).Elem()
+    for _, serviceType := range []reflect.Type{reflect.TypeOf(phaseTypedValue{}), contractType} {
+        if bindErr := serviceContainer.ReservePhaseServiceType("app.phase.request", serviceType); nil != bindErr {
+            t.Fatalf("unexpected bind error: %v", bindErr)
+        }
+    }
+
+    requestScope := boundScope(t, serviceContainer, containercontract.KindRequest)
+    if _, lookupErr := requestScope.GetByType(context.Background(), contractType); false == errors.Is(lookupErr, ErrPhaseServiceNotInstalled) {
+        t.Fatalf("expected the contract type answered not installed before the phase installs it, got %v", lookupErr)
+    }
+
+    installed := &phaseTypedValue{}
+    if overrideErr := requestScope.OverrideProtectedInstance("app.phase.request", installed, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    for _, serviceType := range []reflect.Type{reflect.TypeOf(installed), contractType} {
+        if resolved, lookupErr := requestScope.GetByType(context.Background(), serviceType); nil != lookupErr || any(installed) != resolved {
+            t.Fatalf("%s: expected the installed value, got %v %v", serviceType, resolved, lookupErr)
+        }
+    }
+
+    if false == requestScope.HasType(contractType) {
+        t.Fatalf("expected the contract type held once the phase installed it")
+    }
+
+    otherScope := boundScope(t, serviceContainer, containercontract.KindRequest)
+    if overrideErr := otherScope.OverrideProtectedInstance("app.phase.request", struct{ Other bool }{}, containercontract.OverrideOptions{}); nil == overrideErr {
+        t.Fatalf("expected a value the bound contract cannot hold refused")
+    }
+}
+
+func TestOverrideProtectedInstance_AScopeOfAnotherKindHoldingTheValueResolvesItsBoundType(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    _ = serviceContainer.ReservePhaseService("app.phase.request", containercontract.KindRequest)
+    if bindErr := serviceContainer.ReservePhaseServiceType("app.phase.request", reflect.TypeOf(phaseTypedValue{})); nil != bindErr {
+        t.Fatalf("unexpected bind error: %v", bindErr)
+    }
+
+    runScope := boundScope(t, serviceContainer, containercontract.KindRun)
+    installed := &phaseTypedValue{}
+    if overrideErr := runScope.OverrideProtectedInstance("app.phase.request", installed, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    if resolved, lookupErr := runScope.GetByType(context.Background(), reflect.TypeOf(installed)); nil != lookupErr || any(installed) != resolved {
+        t.Fatalf("expected the held value to win over the reservation, got %v %v", resolved, lookupErr)
+    }
+}
+
+func TestOverrideInstance_RefusesAnotherNameUnderAReservedPhaseType(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    if reserveErr := serviceContainer.ReservePhaseService("app.phase.request", containercontract.KindRequest); nil != reserveErr {
+        t.Fatalf("unexpected reserve error: %v", reserveErr)
+    }
+
+    if bindErr := serviceContainer.ReservePhaseServiceType("app.phase.request", reflect.TypeOf(phaseTypedValue{})); nil != bindErr {
+        t.Fatalf("unexpected bind error: %v", bindErr)
+    }
+
+    requestScope := boundScope(t, serviceContainer, containercontract.KindRequest)
+
+    overrideErr := requestScope.OverrideInstance("app.other", &phaseTypedValue{}, containercontract.OverrideOptions{})
+    if false == errors.Is(overrideErr, ErrPhaseServiceTypeReserved) {
+        t.Fatalf("expected the override of another name under the phase type refused, got %v", overrideErr)
+    }
+
+    if overrideErr = requestScope.OverrideInstance("app.phase.request", &phaseTypedValue{}, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("expected the reserved name's own override admitted, got %v", overrideErr)
+    }
+
+    if _, getErr := requestScope.GetByType(context.Background(), reflect.TypeOf(&phaseTypedValue{})); nil != getErr {
+        t.Fatalf("expected the phase value answered by type, got %v", getErr)
     }
 }

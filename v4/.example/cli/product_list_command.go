@@ -43,7 +43,7 @@ func (instance *ProductListCommand) Description() string {
     return "prints products in a table"
 }
 
-/* Flags declares the framework's standard set with --limit defaulting to five and --table-width to 240: an unset flag reads back the declared value both under the cli entry point and under melody:cron:run, whose dispatcher hands every scheduled command its declared flags, and the summary line "product list: limit=…" makes the honored default observable on a scheduled tick. --order keeps the repository's creation order or reverses it before the window, --verbose prints each warning's details, and a zero limit prints no product, as the standard set reads it. */
+/* an unset flag reads back its declared value under melody:cron:run too, which the summary line makes observable on a scheduled tick */
 func (instance *ProductListCommand) Flags() []melodyclicontract.Flag {
     flags := melodyclioutput.StandardFlags()
 
@@ -67,17 +67,19 @@ func (instance *ProductListCommand) Flags() []melodyclicontract.Flag {
 }
 
 type productListItem struct {
-    Id           string `json:"id"`
-    Name         string `json:"name"`
-    Description  string `json:"description"`
-    CategoryId   string `json:"categoryId"`
-    CategoryName string `json:"categoryName"`
-    CurrencyId   string `json:"currencyId"`
-    CurrencyName string `json:"currencyName"`
-    Views        *int64 `json:"views"`
-    ViewsWindow  *int64 `json:"viewsWindow"`
-    CreatedAt    string `json:"createdAt"`
-    UpdatedAt    string `json:"updatedAt"`
+    Id           string  `json:"id"`
+    Name         string  `json:"name"`
+    Description  string  `json:"description"`
+    CategoryId   string  `json:"categoryId"`
+    CategoryName string  `json:"categoryName"`
+    CurrencyId   string  `json:"currencyId"`
+    CurrencyName string  `json:"currencyName"`
+    Price        float64 `json:"price"`
+    Stock        int64   `json:"stock"`
+    Views        *int64  `json:"views"`
+    ViewsWindow  *int64  `json:"viewsWindow"`
+    CreatedAt    string  `json:"createdAt"`
+    UpdatedAt    string  `json:"updatedAt"`
 }
 
 func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
@@ -120,13 +122,15 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
         "DESCRIPTION",
         "CATEGORY",
         "CURRENCY",
+        "PRICE",
+        "STOCK",
         "VIEWS",
         "VIEWS_WINDOW",
-        "CREATED_AT",
-        "UPDATED_AT",
+        "CREATED_AT (UTC)",
+        "UPDATED_AT (UTC)",
     }
 
-    /* both nomenclatures are read once and answered from a map rather than looked up per product and per column; a name missing between the two reads renders as "-", while a nomenclature lost to the run's own interruption ends the run, since dashes would exit zero on a run the operator stopped. */
+    /* a nomenclature lost to the run's own interruption ends the run, since dashes would exit zero on a run the operator stopped */
     categoryNameById, categoryListErr := nameById(runtimeInstance, categoryService.List, func(category *entity.Category) (string, string) {
         return category.Id, category.Name
     })
@@ -188,10 +192,12 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
             CategoryName: categoryName,
             CurrencyId:   currencyId,
             CurrencyName: currencyName,
+            Price:        product.Price,
+            Stock:        product.Stock,
             Views:        totalViews,
             ViewsWindow:  windowViews,
-            CreatedAt:    product.CreatedAt.Format(time.RFC3339),
-            UpdatedAt:    product.UpdatedAt.Format(time.RFC3339),
+            CreatedAt:    product.CreatedAt.UTC().Format(time.RFC3339),
+            UpdatedAt:    product.UpdatedAt.UTC().Format(time.RFC3339),
         }
         items = append(items, item)
 
@@ -201,10 +207,12 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
             productListCell(item.Description),
             productListCell(item.CategoryName + "(" + item.CategoryId + ")"),
             productListCell(item.CurrencyName + "(" + item.CurrencyId + ")"),
+            strconv.FormatFloat(item.Price, 'f', 2, 64),
+            strconv.FormatInt(item.Stock, 10),
             countOrDash(item.Views),
             countOrDash(item.ViewsWindow),
-            product.CreatedAt.Format(time.DateTime),
-            product.UpdatedAt.Format(time.DateTime),
+            product.CreatedAt.UTC().Format(time.DateTime),
+            product.UpdatedAt.UTC().Format(time.DateTime),
         })
     }
 
@@ -258,10 +266,7 @@ func nameById[Entity any](runtimeInstance melodycontainercontract.Runtime, list 
     return nameById, nil
 }
 
-/* journalLostNomenclature records a nomenclature the listing could not read. The
-listing does not refuse over it — the products are what was asked for, and a column
-of dashes is still a listing — but a column of dashes printed in silence reads as
-products filed under nothing, so the loss goes to the journal with its cause. */
+/* a column of dashes printed in silence reads as products filed under nothing, so the loss is journaled with its cause */
 func journalLostNomenclature(runtimeInstance melodycontainercontract.Runtime, nomenclature string, listErr error) {
     if nil == listErr {
         return
@@ -304,7 +309,7 @@ func countOrDash(count *int64) string {
     return strconv.FormatInt(*count, 10)
 }
 
-/* journalLostViews records, once per run, view counters the listing rendered as dashes */
+/* once per run */
 func journalLostViews(runtimeInstance melodycontainercontract.Runtime, productId string, viewsErr error) {
     examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
         "product listing rendered view counters it could not read as dashes",

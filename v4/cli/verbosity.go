@@ -8,13 +8,14 @@ import (
     "github.com/precision-soft/melody/v4/cli/output"
 )
 
-/* NormalizeVerbosityArguments rewrites the repeated short verbosity flag, -v, -vv, -vvv, into the level the cli library reads, --verbosity=N, since the library has no notion of a repeated letter. flags are the dispatched command's: a token standing as the value of the flag before it, one of them that takes a value and is written without "=", is that flag's value and is never rewritten, as the library reads it. Every other argument passes through untouched, and so does everything after the "--" terminator, which belongs to the command. DispatchCommand and Root.NormalizeVerbosityArguments both call it; a second pass changes nothing. */
+/* NormalizeVerbosityArguments rewrites -v, -vv and -vvv into --verbosity=N, leaving a flag's value, a flag of the command spelled v and everything after "--" untouched; a second pass changes nothing. */
 func NormalizeVerbosityArguments(arguments []string, flags []clicontract.Flag) []string {
     if 0 == len(arguments) {
         return arguments
     }
 
     valueFlagNames := valueTakingFlagNames(flags)
+    declaredFlagNames := allFlagNames(flags)
 
     normalized := make([]string, 0, len(arguments))
     stopNormalization := false
@@ -38,7 +39,9 @@ func NormalizeVerbosityArguments(arguments []string, flags []clicontract.Flag) [
             continue
         }
 
-        if true == isVerbosityShortFlag(argument) {
+        /* a command's own flag spelled v, vv or vvv is that flag, not the verbosity */
+        _, declaredFlag := declaredFlagNames[argument[min(1, len(argument)):]]
+        if true == isVerbosityShortFlag(argument) && false == declaredFlag {
             normalized = append(
                 normalized,
                 fmt.Sprintf(
@@ -70,6 +73,18 @@ func isVerbosityShortFlag(argument string) bool {
     }
 
     return true
+}
+
+func allFlagNames(flags []clicontract.Flag) map[string]struct{} {
+    names := make(map[string]struct{})
+
+    for _, flag := range flags {
+        for _, name := range flag.Names() {
+            names[name] = struct{}{}
+        }
+    }
+
+    return names
 }
 
 /* valueTakingFlagNames answers every spelling of the flags that take a value; a flag that cannot say whether it takes one reads as taking none */

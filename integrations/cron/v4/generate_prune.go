@@ -16,7 +16,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* pruneStaleDestinations empties the destinations this generator wrote earlier that this run does not produce, so a retired or moved entry does not keep running under crond. Because emptying is irreversible it is opt-in, reads only the output directory without recursing or following an absolute destination, and empties only a file whose leading lines carry, as an exact line, the ownership line of the template generating now for this application; a run with no application name cannot sweep. Emptying renders the template with no entries, so the file keeps its header and marker and stays recognisable to the next run. */
+/* opt-in, and only a file whose leading lines carry this application's exact ownership line is emptied, rendered with no entries so the next run still recognises it */
 func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]string, error) {
     if false == options.prune {
         return nil, nil
@@ -45,9 +45,14 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
         )
     }
 
+    /* keyed on the cleaned path and the file itself, so a destination spelled another way, or reached through a link, is never taken for a stale one */
     written := make(map[string]bool, len(writes))
+    writtenFiles := make([]os.FileInfo, 0, len(writes))
     for _, write := range writes {
-        written[write.Destination] = true
+        written[filepath.Clean(write.Destination)] = true
+        if information, statErr := os.Stat(write.Destination); nil == statErr {
+            writtenFiles = append(writtenFiles, information)
+        }
     }
 
     outputDirectory := filepath.Dir(options.outputPath)
@@ -84,7 +89,7 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
         }
 
         candidate := filepath.Join(outputDirectory, directoryEntry.Name())
-        if true == written[candidate] {
+        if true == written[candidate] || true == isWrittenFile(candidate, writtenFiles) {
             continue
         }
 
@@ -142,6 +147,21 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
     return pruned, nil
 }
 
+func isWrittenFile(candidate string, writtenFiles []os.FileInfo) bool {
+    information, statErr := os.Stat(candidate)
+    if nil != statErr {
+        return false
+    }
+
+    for _, writtenFile := range writtenFiles {
+        if true == os.SameFile(information, writtenFile) {
+            return true
+        }
+    }
+
+    return false
+}
+
 /* pruneTemporaryFileGrace is how old a generator's temporary file must be before a prune treats it as a leftover: a run writes and renames within seconds, so one younger than this may still be in flight */
 const pruneTemporaryFileGrace = 5 * time.Minute
 
@@ -162,9 +182,17 @@ const ownershipMarkerReadLimit = 8 * 1024
 /* ownershipMarkerLineLimit bounds where in that head the marker may stand: every builtin template renders it inside the leading comment block, so a file that merely quotes the marker further down is not emptied. */
 const ownershipMarkerLineLimit = 10
 
-/* fileCarriesOwnershipMarker recognises ownership by an exact marker line among the file's leading lines. Exactness keeps apart a marker that extends another, a custom dialect suffixing the builtin marker, one application's line and another's, and the bare prefix of a line that names no application. */
+/* openPruneCandidate is the door a candidate is opened through, so a pin drives a refused open without dropping root */
+var openPruneCandidate = os.Open
+
+/* exact lines keep apart a marker extending another, two applications' lines and the bare prefix naming no application */
 func fileCarriesOwnershipMarker(path string, marker string) (bool, error) {
-    fileInstance, openErr := os.Open(path)
+    fileInstance, openErr := openPruneCandidate(path)
+    /* this generator reads what it wrote, so a file it may not open, or one removed since the listing, is another's and the sweep goes on */
+    if true == errors.Is(openErr, fs.ErrPermission) || true == errors.Is(openErr, fs.ErrNotExist) {
+        return false, nil
+    }
+
     if nil != openErr {
         return false, exception.NewError(
             "cron: could not read a candidate destination while pruning",

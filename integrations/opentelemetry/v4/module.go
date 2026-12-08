@@ -57,9 +57,9 @@ func (instance *Module) Description() string {
 
 /* a nil entry, typically a discarded constructor error, is refused at boot: a skipped one would leave the application silently uninstrumented */
 func (instance *Module) RegisterHttpMiddlewares(kernelInstance kernelcontract.Kernel, registrar applicationcontract.HttpMiddlewareRegistrar) {
-    for _, middleware := range instance.config.Middlewares {
+    for index, middleware := range instance.config.Middlewares {
         if nil == middleware {
-            exception.Panic(exception.NewError("opentelemetry module received a nil middleware - a discarded constructor error leaves the app silently uninstrumented", nil, nil))
+            exception.Panic(exception.NewError("opentelemetry module received a nil middleware - a discarded constructor error leaves the app silently uninstrumented", map[string]any{"field": "ModuleConfig.Middlewares", "index": index}, nil))
         }
     }
 
@@ -68,9 +68,9 @@ func (instance *Module) RegisterHttpMiddlewares(kernelInstance kernelcontract.Ke
 
 func (instance *Module) RegisterHttpHandlerDecorators(kernelInstance kernelcontract.Kernel) []applicationcontract.HttpHandlerDecorator {
     decorators := make([]applicationcontract.HttpHandlerDecorator, 0, len(instance.config.HandlerDecorators))
-    for _, decorator := range instance.config.HandlerDecorators {
+    for index, decorator := range instance.config.HandlerDecorators {
         if nil == decorator {
-            exception.Panic(exception.NewError("opentelemetry module received a nil handler decorator - a discarded constructor error leaves the app silently uninstrumented", nil, nil))
+            exception.Panic(exception.NewError("opentelemetry module received a nil handler decorator - a discarded constructor error leaves the app silently uninstrumented", map[string]any{"field": "ModuleConfig.HandlerDecorators", "index": index}, nil))
         }
 
         decorators = append(decorators, decorator)

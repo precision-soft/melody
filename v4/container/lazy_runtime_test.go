@@ -1,4 +1,5 @@
-package runtime_test
+/* external: the runtime package imports container, so an internal test of container cannot import it */
+package container_test
 
 import (
     "context"

@@ -1,6 +1,8 @@
 package amqp
 
 import (
+    "fmt"
+    "strings"
     "sync"
     "testing"
 )
@@ -107,5 +109,28 @@ func TestMessageRegistry_IsSafeUnderConcurrentRegistrationAndReads(t *testing.T)
 
     if name, exists := registry.NameFor(registryProbeMessage{}); false == exists || "probe" != name {
         t.Fatalf("expected the registration to have landed, got %q exists=%v", name, exists)
+    }
+}
+
+func TestRegisterMessage_RefusesANilRegistryAnEmptyNameAndAnInterfaceTypeNamingThem(t *testing.T) {
+    for _, probe := range []struct {
+        name     string
+        message  string
+        register func()
+    }{
+        {name: "nil registry", message: "amqp message registry is nil", register: func() { RegisterMessage[registryProbeMessage](nil, "probe") }},
+        {name: "empty name", message: "amqp message name is empty", register: func() { RegisterMessage[registryProbeMessage](NewMessageRegistry(), "") }},
+        {name: "interface type", message: "amqp message type is an interface", register: func() { RegisterMessage[fmt.Stringer](NewMessageRegistry(), "probe") }},
+    } {
+        func() {
+            defer func() {
+                recovered := recover()
+                if nil == recovered || false == strings.Contains(fmt.Sprint(recovered), probe.message) {
+                    t.Fatalf("%s: expected the refusal %q, got %v", probe.name, probe.message, recovered)
+                }
+            }()
+
+            probe.register()
+        }()
     }
 }

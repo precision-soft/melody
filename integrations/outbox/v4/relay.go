@@ -99,8 +99,12 @@ type Relay struct {
     lockerOutage atomic.Bool
 }
 
-/* RunOnce answers the published count, 0 when another instance holds the lease; a failed batch hands its unreached rows back, and a cut send comes back due at once, uncharged, as the run's error. */
+/* RunOnce answers the published count, 0 when another instance holds the lease; a nil runtime, or one carrying no context, is refused naming the door; a failed batch hands its unreached rows back, and a cut send comes back due at once, uncharged, as the run's error. */
 func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, error) {
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Relay.RunOnce"); nil != refuseErr {
+        return 0, refuseErr
+    }
+
     release, refresh, acquired, lockErr := instance.acquireLease(runtimeInstance)
     if nil != lockErr {
         return 0, lockErr
@@ -668,7 +672,8 @@ const maximumStoredErrorLength = 250
 func storedLastError(prefix string, err error) string {
     parts := append([]string{prefix + err.Error()}, exception.BuildCauseChain(errors.Unwrap(err), 8)...)
 
-    rendered := strings.Join(parts, " <- ")
+    /* a postgres text column refuses a NUL and a strict utf8mb4 one an invalid byte, either of which would fail the resolution write */
+    rendered := strings.ReplaceAll(strings.ToValidUTF8(strings.Join(parts, " <- "), "\uFFFD"), "\x00", "\uFFFD")
     if maximumStoredErrorLength < len(rendered) {
         /* cut on a rune boundary, since a strict utf8mb4 column refuses an invalid string and the resolution write would fail */
         cut := maximumStoredErrorLength
@@ -792,13 +797,7 @@ func (instance *Relay) acquireLease(runtimeInstance containercontract.Runtime) (
 
 /* detached, with no deadline of its own since the locker bounds its release; a lease left behind holds back every other replica */
 func (instance *Relay) releaseLease(runtimeInstance containercontract.Runtime, lock lockcontract.Lock) {
-    releaseContext := runtimeInstance.Context()
-    /* a runtime that answers no context still releases, under one that never ends */
-    if nil == releaseContext {
-        releaseContext = context.Background()
-    }
-
-    releaseRuntime := runtime.WithContext(runtimeInstance, context.WithoutCancel(releaseContext))
+    releaseRuntime := runtime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context()))
 
     releaseErr := lock.Release(releaseRuntime)
     if nil == releaseErr {

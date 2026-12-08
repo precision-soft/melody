@@ -248,7 +248,11 @@ func TestProductListCommand_PrintsTheViewColumnsWithoutCounting(t *testing.T) {
     }
 
     lines := strings.Split(output.String(), "\n")
-    if false == strings.Contains(lines[0], "views_window=1h0m0s") || "VIEWS" != tableCells(lines[2])[5] || "VIEWS_WINDOW" != tableCells(lines[2])[6] {
+    if firstRow := tableCells(lines[4]); "149.99" != firstRow[5] || "12" != firstRow[6] || false == strings.HasSuffix(tableCells(lines[2])[9], "(UTC)") {
+        t.Fatalf("expected the price, the stock and the UTC times on every row, got %q", output.String())
+    }
+
+    if false == strings.Contains(lines[0], "views_window=1h0m0s") || "PRICE" != tableCells(lines[2])[5] || "STOCK" != tableCells(lines[2])[6] || "VIEWS" != tableCells(lines[2])[7] || "VIEWS_WINDOW" != tableCells(lines[2])[8] {
         t.Fatalf("expected the window on the first line and the two view columns, got %q", output.String())
     }
 
@@ -262,7 +266,7 @@ func TestProductListCommand_PrintsTheViewColumnsWithoutCounting(t *testing.T) {
             expected = []string{"2", "2"}
         }
 
-        if cells := tableCells(line); expected[0] != cells[5] || expected[1] != cells[6] {
+        if cells := tableCells(line); expected[0] != cells[7] || expected[1] != cells[8] {
             t.Fatalf("expected the row to carry %v, got %q", expected, line)
         }
     }
@@ -299,7 +303,7 @@ func TestProductListCommand_RendersUnreadableViewsAsDashesAndJournalsOnce(t *tes
     }
 
     for _, cells := range rows {
-        if "-" != cells[5] || "-" != cells[6] {
+        if "-" != cells[7] || "-" != cells[8] {
             t.Fatalf("expected the unreadable counters rendered as dashes, got %q", cells)
         }
     }
@@ -748,8 +752,8 @@ func TestProductListCommand_SpellsABackslashALineBreakAndAPipeOutAndTheWrapKeeps
         }
     }
 
-    if 9+2 != headerCells || 0 == wrappedLines {
-        t.Fatalf("expected nine columns and the forged row wrapped, got %d separators and %d continuation lines in %q", headerCells, wrappedLines, output.String())
+    if 11+2 != headerCells || 0 == wrappedLines {
+        t.Fatalf("expected eleven columns and the forged row wrapped, got %d separators and %d continuation lines in %q", headerCells, wrappedLines, output.String())
     }
 
     unwrapped := &bytes.Buffer{}

@@ -47,7 +47,7 @@ type StoreConfig struct {
 
     Headers melodymessagebus.HeaderLimitsConfig
 
-    /* MaintenanceBatchTimeout bounds one batch of a RequeueDead or PruneSent pass, its select and its statement, which run detached from the run's cancellation: 30s when left out, at least 1ms, bound.UnlimitedDuration() leaving a batch bounded by the database alone. */
+    /* MaintenanceBatchTimeout bounds one batch of a RequeueDead or PruneSent pass, its select and its statement, which run detached from the run's cancellation, and the pass's first read of its highest id, which the run's cancellation ends too: 30s when left out, at least 1ms, bound.UnlimitedDuration() leaving a batch bounded by the database alone. */
     MaintenanceBatchTimeout bound.Duration
 }
 
@@ -737,14 +737,9 @@ func (instance *Store) maintenancePass(
     apply func(ctx context.Context, ids []int64) (int, error),
     selectFailure string,
 ) (int, error) {
-    var ceiling int64
-    ceilingErr := filter(instance.database.NewSelect().
-        Model((*Message)(nil)).
-        ModelTableExpr(aliasedTableExpression, instance.table).
-        ColumnExpr("COALESCE(MAX(id), 0)")).
-        Scan(ctx, &ceiling)
+    ceiling, ceilingErr := instance.maintenanceCeiling(ctx, filter, selectFailure)
     if nil != ceilingErr {
-        return 0, exception.NewError(selectFailure, nil, ceilingErr)
+        return 0, ceilingErr
     }
 
     total := 0
@@ -776,6 +771,32 @@ func (instance *Store) maintenancePass(
     }
 
     return total, nil
+}
+
+/* maintenanceCeiling reads the pass's highest id under MaintenanceBatchTimeout as a batch does, the run's cancellation kept, since the status filter alone may walk the whole table */
+func (instance *Store) maintenanceCeiling(ctx context.Context, filter func(query *bun.SelectQuery) *bun.SelectQuery, selectFailure string) (int64, error) {
+    ceilingContext := ctx
+    if false == instance.maintenanceBatchTimeout.Unlimited {
+        var cancel context.CancelFunc
+        ceilingContext, cancel = context.WithTimeout(ctx, instance.maintenanceBatchTimeout.Value)
+        defer cancel()
+    }
+
+    var ceiling int64
+    ceilingErr := filter(instance.database.NewSelect().
+        Model((*Message)(nil)).
+        ModelTableExpr(aliasedTableExpression, instance.table).
+        ColumnExpr("COALESCE(MAX(id), 0)")).
+        Scan(ceilingContext, &ceiling)
+    if nil != ceilingErr {
+        if nil == ctx.Err() {
+            return 0, instance.maintenanceBatchFailure(ceilingContext, exception.NewError(selectFailure, nil, ceilingErr))
+        }
+
+        return 0, exception.NewError(selectFailure, nil, ceilingErr)
+    }
+
+    return ceiling, nil
 }
 
 func (instance *Store) maintenanceBatch(

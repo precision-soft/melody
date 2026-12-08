@@ -201,7 +201,6 @@ func everyAccountKnown(runtimeInstance melodycontainercontract.Runtime, userId s
     return true, nil
 }
 
-/* dispatchCommandContext names the three accounts after the flags */
 func dispatchCommandContext(command *WelcomeResendCommand, arguments []string, writer io.Writer) *melodyclicontract.CommandContext {
     commandContext, parseErr := parseCommandFlags(command, append(append([]string{}, arguments...), "user-1", "user-2", "user-3"), writer)
     if nil != parseErr {
@@ -293,6 +292,85 @@ func TestWelcomeResendCommand_CountsOnlyItsOwnEnvelopes(t *testing.T) {
 
     if 5 != transport.acks {
         t.Fatalf("expected every handled message acked, its own three and the other two, got %d acks", transport.acks)
+    }
+}
+
+/* refusingForeignBus refuses the messages no run of the command stamped, as a handler meeting ErrWelcomeEmailInFlight does */
+type refusingForeignBus struct {
+    handleErr error
+}
+
+func (instance *refusingForeignBus) Dispatch(runtimeInstance melodycontainercontract.Runtime, message any, options melodymessagebuscontract.DispatchOptions) (melodymessagebuscontract.Envelope, error) {
+    envelope, _ := message.(melodymessagebuscontract.Envelope)
+    if messageId, _ := melodymessagebus.MessageId(envelope); true == strings.HasPrefix(messageId, "another-producer") {
+        return envelope, instance.handleErr
+    }
+
+    return envelope, nil
+}
+
+func TestWelcomeResendCommand_HandsBackAnotherProducersMessageItsHandlerRefusesInsteadOfDeadLetteringIt(t *testing.T) {
+    fixture := newCommandFixture(t)
+    transport := newRecordingTransport(t)
+    captured := &bytes.Buffer{}
+
+    if sendErr := transport.Send(fixture.runtime, otherProducerEnvelope("another-producer-1")); nil != sendErr {
+        t.Fatalf("expected the other producer's message to be queued, got %v", sendErr)
+    }
+
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &refusingForeignBus{handleErr: errors.New("in flight elsewhere")}, transport, newManualClock(), everyAccountKnown)
+    if runErr := command.Run(fixture.runtime, dispatchCommandContext(command, nil, captured)); nil != runErr {
+        t.Fatalf("expected the run to end once its own three were consumed, got %v", runErr)
+    }
+
+    transport.mutex.Lock()
+    defer transport.mutex.Unlock()
+
+    if 0 == len(transport.nacks) {
+        t.Fatalf("expected the refused message of another producer handed back")
+    }
+
+    for _, nack := range transport.nacks {
+        if false == nack.Requeue {
+            t.Fatalf("expected the other producer's refused message requeued, never dead-lettered, got %+v", transport.nacks)
+        }
+    }
+
+    if false == strings.Contains(captured.String(), "handed back a message of another producer its handler refused") || false == strings.Contains(captured.String(), "consumed own messages: 3 of 3") {
+        t.Fatalf("expected the hand-back named and the own three counted, got %q", captured.String())
+    }
+}
+
+func TestWelcomeResendCommand_EndsWhenARefusedMessageOfAnotherProducerComesBackAgain(t *testing.T) {
+    fixture := newCommandFixture(t)
+    transport := newRecordingTransport(t)
+    captured := &bytes.Buffer{}
+
+    if sendErr := transport.Send(fixture.runtime, otherProducerEnvelope("another-producer-1")); nil != sendErr {
+        t.Fatalf("expected the other producer's message to be queued, got %v", sendErr)
+    }
+
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport, skip: map[int]bool{1: true, 2: true, 3: true}}, &refusingForeignBus{handleErr: errors.New("in flight elsewhere")}, transport, newManualClock(), everyAccountKnown)
+
+    runDone := make(chan error, 1)
+    go func() {
+        runDone <- command.Run(fixture.runtime, dispatchCommandContext(command, nil, captured))
+    }()
+
+    select {
+    case runErr := <-runDone:
+        if nil == runErr || false == strings.Contains(runErr.Error(), "handed back again") {
+            t.Fatalf("expected the run ended naming the message handed back again, got %v", runErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the run to end rather than loop on the message the queue hands back")
+    }
+
+    transport.mutex.Lock()
+    defer transport.mutex.Unlock()
+
+    if 2 != len(transport.nacks) || false == transport.nacks[0].Requeue || false == transport.nacks[1].Requeue {
+        t.Fatalf("expected the message handed back twice, never dead-lettered, got %+v", transport.nacks)
     }
 }
 

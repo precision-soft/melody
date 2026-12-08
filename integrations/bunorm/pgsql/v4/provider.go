@@ -3,6 +3,7 @@ package pgsql
 import (
     "context"
     "crypto/tls"
+    "crypto/x509"
     "database/sql"
     "fmt"
     "net"
@@ -58,7 +59,7 @@ type Provider struct {
     tlsConfigSkipsVerification bool
 }
 
-/* Open opens under the runtime's context: a nil runtime, or one carrying no context, is refused before anything is routed; an already-cancelled context is refused before the attempt, the retry sleeps watch it beside the clock, and the configuration hook and the boot ping derive their budgets from it; pgdialect makes no server round trip at construction, so the first packet is the boot ping's dial. A nil logger reads as the emergency logger for the open's own records and a typed nil is refused naming the argument, since the terminal branches mark the returned error as logged; the diagnostics routing takes the logger as handed, so a nil, like an already-cancelled context, routes nothing and leaves bun's channel where the last routing put it. */
+/* Open opens under the runtime's context, a nil runtime or one carrying no context refused; a nil logger reads as the emergency logger and a typed nil is refused naming the argument. */
 func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parameters bunorm.ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "pgsql.Provider.Open"); nil != runtimeErr {
         return nil, runtimeErr
@@ -83,7 +84,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
     return instance.openWithRetry(runtimeInstance, parameters, resolvedLogger)
 }
 
-/* OpenForMigration opens the same database with the driver deadlines lifted: ReadTimeout and WriteTimeout are per-operation socket deadlines baked into the connector, sized for request traffic, and a DDL statement that legitimately runs past them — an ALTER TABLE adding constraints on a large table, a long CREATE INDEX — is cut mid-statement with an i/o timeout. The connect timeout stays armed (a down database must still fail fast), the pool is kept to the two connections a sequential migration run needs, and no connection is recycled mid-run — a lifetime rotation under a running statement is the same cut by another name. It runs under the runtime as Open does. */
+/* OpenForMigration opens the same database with ReadTimeout and WriteTimeout lifted, so a long DDL statement is not cut mid-statement; the connect timeout stays armed and no connection is recycled mid-run. */
 func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters bunorm.ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "pgsql.Provider.OpenForMigration"); nil != refuseErr {
         return nil, refuseErr
@@ -390,7 +391,7 @@ func isWordCharacterAt(value string, index int) bool {
         '_' == character
 }
 
-/* isTransientSqlState answers on the class of a SQLSTATE the server sent: 08 (connection exception), 53 (insufficient resources — too many connections) and 57 (operator intervention — the database system is starting up, or shutting down) are the server saying it cannot take the connection NOW; every other class with an identity — 3D000 for an unknown database, 28P01 for a refused password, a permission — is the server saying no, and a message that happens to carry a transient marker does not make it an outage. */
+/* classes 08, 53 and 57 are the server unable to take the connection now; any other class with an identity is a refusal */
 func isTransientSqlState(sqlState string) bool {
     if 2 > len(sqlState) {
         return false
@@ -404,7 +405,7 @@ func isTransientSqlState(sqlState string) bool {
     return false
 }
 
-/* unreachable files an open failure the transient classifier admitted — and the retry budget could not get past — under bunorm.ErrDatabaseUnreachable, the class a read/write splitter absorbs. The exception keeps its message and its context; the link sits under it as the cause, so a journal renders the class once, where the driver failure stood, and errors.As still reaches that failure through it. */
+/* filed under bunorm.ErrDatabaseUnreachable, the class a read/write splitter absorbs, the driver failure kept as its cause */
 func unreachable(openErr error) *exception.Error {
     failure := exception.FromError(openErr)
 
@@ -413,7 +414,7 @@ func unreachable(openErr error) *exception.Error {
 
 const transientErrorLinkLimit = 64
 
-/* isTransientError answers whether an open failure is worth another attempt and, on the last attempt, whether it is filed as unreachable. A failure carrying the server's identity is classified on that identity before any message is read, since the server quotes operands such as a database named "timeout" in its message; without one, the net.Error checks and the markers decide. */
+/* classified on the server's identity before any message is read, since the server quotes operands such as a database named "timeout" */
 func (instance *Provider) isTransientError(inputErr error) bool {
     if nil == inputErr {
         return false
@@ -421,6 +422,10 @@ func (instance *Provider) isTransientError(inputErr error) bool {
 
     if sqlState := sqlStateOf(inputErr); "" != sqlState {
         return isTransientSqlState(sqlState)
+    }
+
+    if true == isTlsRefusal(inputErr) {
+        return false
     }
 
     var dnsErr *net.DNSError
@@ -471,7 +476,19 @@ func (instance *Provider) isTransientError(inputErr error) bool {
     return false
 }
 
-/* this major hands the provider the connection values rather than the parameter names it would read them under, so the provider knows no configuration key and names no credential of its own. Marking one is the application's call, through the framework's own application/contract.ParameterRegistrar — RegisterSecretParameter for a parameter the application declares, MarkParameterSecret for one melody registered from the .env artifacts: the party that resolved the values is the party that knows the keys, and the mark propagates to every parameter whose template reads the secret, so the assembled dsn is redacted with it. */
+/* isTlsRefusal answers a certificate verdict, which no retry changes, ahead of the markers its text may quote, such as a host named timeout */
+func isTlsRefusal(inputErr error) bool {
+    var verificationErr *tls.CertificateVerificationError
+    var hostnameErr x509.HostnameError
+    var authorityErr x509.UnknownAuthorityError
+    var invalidErr x509.CertificateInvalidError
+
+    return true == exception.ChainAs(inputErr, &verificationErr) ||
+        true == exception.ChainAs(inputErr, &hostnameErr) ||
+        true == exception.ChainAs(inputErr, &authorityErr) ||
+        true == exception.ChainAs(inputErr, &invalidErr)
+}
+
 var _ bunorm.Provider = (*Provider)(nil)
 
 const defaultPort = "5432"
@@ -498,7 +515,7 @@ func sessionSkipsVerification(session *tls.Config) bool {
     return nil != session && true == session.InsecureSkipVerify && nil == session.VerifyPeerCertificate && nil == session.VerifyConnection
 }
 
-/* tlsServerNameOf answers the name a certificate is verified against for the configured host: a bracketed IPv6 literal loses its brackets and a scoped one its zone, since no certificate carries either and a name keeping them can never verify, while a host name or a plain address is answered as it is */
+/* no certificate carries an IPv6 literal's brackets or zone, so a name keeping them can never verify */
 func tlsServerNameOf(host string) string {
     name := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
     if zone := strings.IndexByte(name, '%'); -1 != zone {

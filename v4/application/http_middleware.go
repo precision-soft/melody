@@ -22,7 +22,7 @@ const (
     MiddlewarePrioritySecurityHeaders = -2000
     MiddlewareNameSecurityHeaders     = "security_headers"
 
-    /* MiddlewarePriorityStatic puts the static file server outermost, below the default priority: a request for a file that exists is answered before anything registered through Use observes it, so the rate limiter, the compressor and any access log written as a middleware are skipped for it, while the framework's own access log, a kernel.terminate listener, still records it. A middleware that must see static requests registers below this priority. */
+    /* MiddlewarePriorityStatic puts the static file server outermost: a request for an existing file is answered before anything registered through Use; a middleware that must see static requests registers below this priority. */
     MiddlewarePriorityStatic = -1000
     MiddlewareNameStatic     = "static"
 
@@ -48,7 +48,7 @@ func newHttpMiddlewareRegistry(staticConfig static.Config) *httpMiddlewareRegist
 }
 
 /* forModule answers a registrar whose registrations carry the owner's name, so a module declares nothing to be named in a refusal */
-func (instance *httpMiddlewareRegistry) forModule(moduleName string) applicationcontract.HttpMiddlewareRegistrar {
+func (instance *httpMiddlewareRegistry) forModule(moduleName string) *moduleMiddlewareRegistrar {
     return &moduleMiddlewareRegistrar{
         target:     instance,
         moduleName: moduleName,
@@ -60,7 +60,6 @@ func (instance *httpMiddlewareRegistry) useFor(moduleName string, registration a
     instance.useFactories(moduleName, registration.Priority, registration.Factories)
 }
 
-/* registrationContext answers the context of a refusal made at registration, naming the module when one registers */
 func registrationContext(moduleName string, field string, index int) exceptioncontract.Context {
     context := exceptioncontract.Context{"field": field, "index": index}
 
@@ -74,9 +73,19 @@ func registrationContext(moduleName string, field string, index int) exceptionco
 type moduleMiddlewareRegistrar struct {
     target     *httpMiddlewareRegistry
     moduleName string
+    sealed     bool
 }
 
+/* Use refuses a registrar a module kept past RegisterHttpMiddlewares: a middleware added then is never installed */
 func (instance *moduleMiddlewareRegistrar) Use(registration applicationcontract.MiddlewareRegistration) {
+    if true == instance.sealed {
+        exception.Panic(exception.NewError(
+            "a module used its http middleware registrar after RegisterHttpMiddlewares returned",
+            exceptioncontract.Context{"module": instance.moduleName, "door": "Use"},
+            nil,
+        ))
+    }
+
     instance.target.useFor(instance.moduleName, registration)
 }
 
@@ -125,7 +134,7 @@ func (instance *httpMiddlewareRegistry) useFactories(moduleName string, priority
             Priority: priority,
             Groups:   []string{MiddlewareGroupHttp},
             Factory: func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error) {
-                /* a factory that yields nil, or a typed nil, is refused at the build: an application factory has no way to declare a middleware inactive, so a nil is a wiring mistake that would otherwise run every request without it. A conditional middleware is left unregistered at the composition root. */
+                /* an application factory cannot declare a middleware inactive, so a nil is a wiring mistake */
                 middlewareInstance, factoryErr := factoryInstance(kernelInstance)
                 /* the builder refuses the build with it, naming the middleware */
                 if nil != factoryErr {

@@ -22,6 +22,7 @@ Storage is opt-in. Userland builds a `Storage` and registers it under [`ServiceS
     - [`ErrRangeNotSatisfiable`](../../storage/contract/error.go) — the cause of a `Get` whose range starts at or past the end of the object
     - [`ErrPresignUnsupported`](../../storage/contract/error.go) — the cause of a presigned url the backend cannot sign, or cannot sign for the method asked
     - [`ErrContentTypeNotStored`](../../storage/contract/error.go) — the cause of a `Put` that stored the object but not the content type it declared; the object is live and reads as no content type
+    - [`ErrDeclaredSizeMismatch`](../../storage/contract/error.go) — the cause of a `Put` whose body is longer or shorter than the size it declared; nothing is stored at the key.
 - Provide a filesystem implementation:
     - [`LocalStorage`](../../storage/local.go), [`NewLocalStorage`](../../storage/local.go)
 - Provide the bound view:

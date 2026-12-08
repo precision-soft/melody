@@ -103,6 +103,14 @@ func (instance *Recorder) record(
     before any,
     after any,
 ) error {
+    if beforeType, afterType, disagree := changeSidesDisagree(before, after); true == disagree {
+        return exception.NewError(
+            "the audit before and after values are of different types",
+            map[string]any{"entity": entity, "operation": operation, "beforeType": beforeType.String(), "afterType": afterType.String()},
+            nil,
+        )
+    }
+
     ignoredFields := instance.registry.ignoredFieldsFor(entity)
     changes := changeSetWithIgnore(before, after, ignoredFields, instance.registry.encryptedColumnsUnmasked)
 

@@ -13,7 +13,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* createTheLogsRoot creates the logs directory before anything is rendered, since under system cron a shell whose redirection cannot create its file aborts the command, once the entries are known: a generator running as root refuses, before creating anything, a root its entries' users could not use, since the root it would create is root's and nothing hands it over. Only a template that runs every entry as a user is judged, and GeneratorConfig.LogsDirectoryCheckDisabled skips the judgement. */
+/* created before anything is rendered: under system cron a redirection that cannot create its file aborts the command */
 func createTheLogsRoot(scheduledCommands []*ScheduledCommand, options *runOptions, requiresLogPath bool) error {
     root := options.logsDirectory
     if "" == root || false == requiresLogPath {
@@ -94,7 +94,8 @@ func logsRootWriters(root string, scheduledCommands []*ScheduledCommand, options
         }
     }
 
-    if true == options.heartbeatEnabled && "" != options.heartbeatPath {
+    /* a heartbeat command replaces the touch, so the heartbeat path is nobody's file then */
+    if true == options.heartbeatEnabled && 0 == len(options.heartbeatCommand) && "" != options.heartbeatPath {
         record(options.defaultUserName, "heartbeat", options.heartbeatPath)
     }
 
@@ -121,7 +122,7 @@ const (
     accessSearch = 0o1
 )
 
-/* judgeTheLogsRoot refuses a root a user an entry runs as could not use: a missing one, which root would create as its own under createMode, for a user that writes a file directly in it or that logs in a subdirectory and could not enter it; an existing one that user cannot write and enter, or, for a user logging in a subdirectory, cannot enter. A user the host does not know, uid 0 under any name, a user whose groups cannot be read and a directory carrying an access control list are not judged, since its mode bits do not tell; a direct writer whose log file exists already is judged on that file. */
+/* mode bits do not tell for an unknown user, uid 0, unreadable groups or an access control list, so those are not judged */
 func judgeTheLogsRoot(root string, writers []logsRootWriter, createMode os.FileMode) error {
     known := make([]logsRootWriter, 0, len(writers))
     accounts := map[string]*user.User{}
@@ -149,6 +150,11 @@ func judgeTheLogsRoot(root string, writers []logsRootWriter, createMode os.FileM
         unenterableUsers, unenterableCommands := make([]string, 0), make([]string, 0)
         for _, writer := range known {
             if 0 < len(writer.directFiles) {
+                groups, groupsKnown := accountGroups(accounts[writer.user])
+                if true == groupsKnown && true == holdsAccess(createMode, "0", "0", accounts[writer.user], groups, accessWrite|accessSearch) {
+                    continue
+                }
+
                 missingUsers = append(missingUsers, writer.user)
                 missingCommands = append(missingCommands, writer.commands...)
 
@@ -174,7 +180,7 @@ func judgeTheLogsRoot(root string, writers []logsRootWriter, createMode os.FileM
             return logsRootRefusal("cron: the logs directory "+root+" does not exist, and created by a generator running as root it would be root's with the mode "+createMode.String()+", which "+strings.Join(unenterableUsers, ", ")+" could not enter to reach their log subdirectories; create it beforehand with an owner or a mode they can enter, or set GeneratorConfig.DirectoryMode to a mode granting others search", root, unenterableUsers, unenterableCommands, createMode.String())
         }
 
-        return logsRootRefusal("cron: the logs directory "+root+" does not exist, and created by a generator running as root it would be root's, where "+strings.Join(missingUsers, ", ")+" write their log files directly; create it beforehand with an owner or a mode they can write, or give those entries log file names in directories of their own", root, missingUsers, missingCommands, "")
+        return logsRootRefusal("cron: the logs directory "+root+" does not exist, and created by a generator running as root it would be root's, with the mode "+createMode.String()+", where "+strings.Join(missingUsers, ", ")+" could not write the log files they write directly; create it beforehand with an owner or a mode they can write, set GeneratorConfig.DirectoryMode to a mode granting others write and search, or give those entries log file names in directories of their own", root, missingUsers, missingCommands, createMode.String())
     }
 
     if false == information.IsDir() {
@@ -222,7 +228,7 @@ func logsRootRefusal(message string, root string, users []string, commands []str
     return exception.NewError(message, context, ErrLogsDirectoryNotWritable)
 }
 
-/* accountGroups answers the account's primary group and its supplementary ones, false when they cannot be read */
+/* false when the groups cannot be read */
 func accountGroups(account *user.User) ([]string, bool) {
     extraGroups, groupsErr := logDirectoryGroupIds(account)
     if nil != groupsErr {

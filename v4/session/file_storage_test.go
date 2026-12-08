@@ -79,6 +79,18 @@ func TestFileStorage_Close_ClosesOwnedFile(t *testing.T) {
         t.Fatalf("unexpected close error: %s", closeErr.Error())
     }
 
+    /* what the storage owned is released: a storage that refuses a held lock at once opens the path and reads the session */
+    reopened, reopenErr := NewFileStorage(path, FileStorageConfig{LockWaitTimeout: bound.Of(time.Duration(0))})
+    if nil != reopenErr {
+        t.Fatalf("expected the path released by the close, got %v", reopenErr)
+    }
+
+    if _, exists, loadErr := reopened.Load(sessionRuntime(), "abc"); nil != loadErr || false == exists {
+        t.Fatalf("expected the session persisted before the close, got %t %v", exists, loadErr)
+    }
+
+    _ = reopened.CloseWithContext(t.Context())
+
     _ = os.Remove(path)
 }
 
@@ -963,6 +975,21 @@ func TestNewFileStorage_AcceptsAReadWriteHandleAndSaves(t *testing.T) {
 
     if saveErr := storage.Save(sessionRuntime(), "sid-1", map[string]any{"key": "value"}, bound.UnlimitedDuration()); nil != saveErr {
         t.Fatalf("unexpected save error over a read-write handle: %s", saveErr.Error())
+    }
+
+    _ = storage.CloseWithContext(t.Context())
+
+    reloaded, reloadErr := NewFileStorage(fileInstance.Name(), FileStorageConfig{})
+    if nil != reloadErr {
+        t.Fatalf("unexpected reload error: %s", reloadErr.Error())
+    }
+    defer func() {
+        _ = reloaded.CloseWithContext(t.Context())
+    }()
+
+    values, exists, loadErr := reloaded.Load(sessionRuntime(), "sid-1")
+    if nil != loadErr || false == exists || "value" != values["key"] {
+        t.Fatalf("expected the save over the handle persisted, got %v %t %v", values, exists, loadErr)
     }
 }
 

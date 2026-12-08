@@ -1,6 +1,7 @@
 package awss3
 
 import (
+    "encoding/json"
     "errors"
     "fmt"
     "time"
@@ -57,12 +58,12 @@ func incompleteCredentialField(config Config) string {
 type Config struct {
     AccessKey string
     SecretKey string
-    /* Insecure selects plaintext http; the zero value is https, so a configuration that names nothing crosses the network encrypted. Over plaintext, credentials and objects cross the network in clear and every presigned url is http: set it only for localhost or a loopback address, since a plaintext endpoint off this machine is named once per process, at WARNING, as the boot warning aws.s3.plaintextEndpoint. */
+    /* Insecure selects plaintext http, the zero value https; a plaintext endpoint off this machine raises the boot warning aws.s3.plaintextEndpoint. */
     Insecure bool
     Region   string
 }
 
-/* String and Format keep AccessKey and SecretKey out of every rendering fmt routes through this value's methods, each secret reduced to whether it was set; Format answers %#v and the numeric verbs too, and value receivers make a Config and a pointer to it redact alike. %p and %w never reach Format, and a Config held in an unexported field of another struct is walked by reflection with no method called. */
+/* String and Format reduce AccessKey and SecretKey to whether they were set; a Config inside an unexported field of another struct is walked by reflection, no method called. */
 func (instance Config) String() string {
     return fmt.Sprintf(
         "aws.s3.Config{Region:%q, Insecure:%v, AccessKey:[redacted set=%v], SecretKey:[redacted set=%v]}",
@@ -75,6 +76,29 @@ func (instance Config) String() string {
 
 func (instance Config) Format(state fmt.State, verb rune) {
     _, _ = state.Write([]byte(instance.String()))
+}
+
+/* MarshalJSON writes the fields under their names with each secret reduced to whether it was set, so a Config logged or dumped as json carries no credential */
+func (instance Config) MarshalJSON() ([]byte, error) {
+    return json.Marshal(struct {
+        AccessKey string
+        SecretKey string
+        Insecure  bool
+        Region    string
+    }{
+        AccessKey: redactedSecret(instance.AccessKey),
+        SecretKey: redactedSecret(instance.SecretKey),
+        Insecure:  instance.Insecure,
+        Region:    instance.Region,
+    })
+}
+
+func redactedSecret(secret string) string {
+    if "" == secret {
+        return ""
+    }
+
+    return "[redacted]"
 }
 
 var ensureBucketOperationTimeoutRule = bound.Rule[time.Duration]{

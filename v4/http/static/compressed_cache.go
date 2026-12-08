@@ -15,7 +15,7 @@ import (
     "strconv"
     "strings"
     "sync"
-    "sync/atomic"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
@@ -25,7 +25,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* CompressedCacheConfig is the on-disk gzip cache of a file that has no precompressed sibling: the first request accepting gzip writes <Directory>/<sha256 of the path and level>-<size>-<sha256 of the source's bytes>.gz atomically, and every later one is served that entry as a sibling, ranges and sendfile included, under the tag of its compressed bytes and the source's modification time. The source's digest is read once per path, size and modification time a process sees, so an entry kept across a deploy, a directory on a volume, is never served for a source whose bytes changed under the same size and time, and two file servers sharing one directory share an entry only for the same bytes. One directory serves one process best: another process's live write is never swept, and an entry it wrote is adopted, but each evicts by what it counts. A sibling keeps priority over the cache. The rules of the compression middleware decide what is compressed, credentials aside: bytes at rest reflect no input. */
+/* CompressedCacheConfig is the on-disk gzip cache of a file with no precompressed sibling, each entry named by the digest of the source's bytes, so an entry is never served for a source whose bytes changed under the same size and time; a sibling keeps priority. */
 type CompressedCacheConfig struct {
     /* Enabled keeps the cache; off by default. */
     Enabled bool
@@ -44,6 +44,9 @@ type CompressedCacheConfig struct {
 
     /* MinSize is the file size below which a file is served identity: 1024 by default, at least 1, unlimited refused. */
     MinSize bound.Count
+
+    /* WriteFailureBackoff is how long every file is served identity after a write into the directory failed: 1 minute by default, at least 1 second, unlimited never trying again. */
+    WriteFailureBackoff bound.Duration
 
     /* Level is gzip's level as CompressionConfig.Level reads it, the default level for 0 and -1; it is part of the entry's name. */
     Level int
@@ -77,6 +80,13 @@ var compressedCacheMinSizeRule = bound.Rule[int]{
     Name:    "CompressedCacheConfig.MinSize",
     Default: 1024,
     Minimum: 1,
+}
+
+var compressedCacheWriteFailureBackoffRule = bound.Rule[time.Duration]{
+    Name:              "CompressedCacheConfig.WriteFailureBackoff",
+    Default:           time.Minute,
+    Minimum:           time.Second,
+    UnlimitedAdmitted: true,
 }
 
 /* compressedCacheEntryName is the shape of an entry's name; anything else in the directory is not the cache's */
@@ -115,7 +125,13 @@ type compressedCache struct {
     /* the source digest last read for each path, read again once its size or modification time moves */
     sourceDigests map[string]compressedCacheSourceDigest
 
-    compressions atomic.Int64
+    createTemporary func(directory string, pattern string) (*os.File, error)
+
+    writeFailureBackoff bound.Resolved[time.Duration]
+    now                 func() time.Time
+    /* no write is tried before it, after a write failed */
+    writeRetryAt time.Time
+    writeFailed  bool
 }
 
 type compressedCacheSourceDigest struct {
@@ -197,6 +213,11 @@ func newCompressedCache(config Config, publicDirectory string) *compressedCache 
         resolved = append(resolved, value)
     }
 
+    writeFailureBackoff, backoffErr := bound.Resolve(cacheConfig.WriteFailureBackoff, compressedCacheWriteFailureBackoffRule)
+    if nil != backoffErr {
+        exception.Panic(exception.FromError(backoffErr))
+    }
+
     maxTotalBytes := int64(-1)
     if false == resolved[1].Unlimited {
         maxTotalBytes = int64(resolved[1].Value)
@@ -216,12 +237,16 @@ func newCompressedCache(config Config, publicDirectory string) *compressedCache 
         entries:       map[string]*compressedCacheEntry{},
         inFlight:      map[string]*compressedCacheCall{},
         sourceDigests: map[string]compressedCacheSourceDigest{},
+
+        createTemporary: os.CreateTemp,
+
+        writeFailureBackoff: writeFailureBackoff,
+        now:                 time.Now,
     }
 
     return cache
 }
 
-/* openCompressedCache builds the cache as newCompressedCache resolves it, then probes the directory and sweeps it */
 func openCompressedCache(config Config, publicDirectory string) *compressedCache {
     cache := newCompressedCache(config, publicDirectory)
     if nil == cache {
@@ -246,6 +271,10 @@ func CompressedCacheUnavailable(config Config) error {
 }
 
 func probeCompressedCacheDirectory(directory string) error {
+    return probeCompressedCacheDirectoryCreating(directory, os.CreateTemp)
+}
+
+func probeCompressedCacheDirectoryCreating(directory string, createTemporary func(directory string, pattern string) (*os.File, error)) error {
     directoryInfo, statErr := os.Stat(directory)
     if nil != statErr {
         return statErr
@@ -255,14 +284,19 @@ func probeCompressedCacheDirectory(directory string) error {
         return &fs.PathError{Op: "stat", Path: directory, Err: errors.New("not a directory")}
     }
 
-    probe, createErr := os.CreateTemp(directory, compressedCacheTemporaryPrefix+"probe-*")
+    probe, createErr := createTemporary(directory, compressedCacheTemporaryPrefix+"probe-*")
     if nil != createErr {
         return createErr
     }
 
     _ = probe.Close()
 
-    return os.Remove(probe.Name())
+    /* another process's boot sweep may remove the probe first: the directory was writable all the same */
+    if removeErr := os.Remove(probe.Name()); nil != removeErr && false == errors.Is(removeErr, fs.ErrNotExist) {
+        return removeErr
+    }
+
+    return nil
 }
 
 func pathIsWithin(candidate string, parent string) bool {
@@ -332,17 +366,44 @@ func (instance *compressedCache) sweep() {
 }
 
 /* a temporary a live write holds is locked by its writer, in this process or another sharing the directory, and is left to it */
+/* lockCompressedCacheTemporary is the sweep's lock, a seam for the tests */
+var lockCompressedCacheTemporary = internal.TryExclusiveLockOfOpenFile
+
 func removeAbandonedCompressedCacheTemporary(temporaryPath string) {
-    lockFile, lockErr := internal.TryExclusiveFileLock(temporaryPath, 0o600)
-    if true == errors.Is(lockErr, internal.ErrExclusiveFileLockBusy) {
+    /* opened for writing, as an emulated exclusive lock (NFS) requires, and without O_CREATE: a temporary renamed away meanwhile is not recreated */
+    lockFile, openErr := os.OpenFile(temporaryPath, os.O_RDWR, 0)
+    if nil != openErr {
+        return
+    }
+    defer func() {
+        _ = lockFile.Close()
+    }()
+
+    /* any refusal leaves the file: only a lock taken proves no writer holds it */
+    if lockErr := lockCompressedCacheTemporary(lockFile); nil != lockErr {
         return
     }
 
     _ = os.Remove(temporaryPath)
+}
 
-    if nil != lockFile {
-        _ = lockFile.Close()
+/* temporaryStillNamed answers an error when the path names another file than the open temporary, or none, a sweep having removed it before the lock */
+func temporaryStillNamed(temporary *os.File, temporaryPath string) error {
+    openInfo, openStatErr := temporary.Stat()
+    if nil != openStatErr {
+        return openStatErr
     }
+
+    pathInfo, pathStatErr := os.Stat(temporaryPath)
+    if nil != pathStatErr {
+        return pathStatErr
+    }
+
+    if false == os.SameFile(openInfo, pathInfo) {
+        return &fs.PathError{Op: "lock", Path: temporaryPath, Err: errors.New("the temporary was replaced before its lock")}
+    }
+
+    return nil
 }
 
 /* evictLocked removes the least recently served entries until the total fits, never the one just written */
@@ -375,8 +436,8 @@ func (instance *compressedCache) evictLocked(keptName string) {
     }
 }
 
-/* entryName keys an entry on the path and level, then the source's size and the digest of its bytes, read through readSource once per path, size and modification time */
-func (instance *compressedCache) entryName(relativePath string, fileInfo fs.FileInfo, readSource func() ([]byte, error)) (string, bool) {
+/* entryName keys an entry on the path and level, then the source's size and the digest of its bytes, streamed through openSource once per path, size and modification time */
+func (instance *compressedCache) entryName(relativePath string, fileInfo fs.FileInfo, openSource func() (io.ReadCloser, error)) (string, bool) {
     modified := fileInfo.ModTime().UnixNano()
 
     instance.mutex.Lock()
@@ -385,13 +446,12 @@ func (instance *compressedCache) entryName(relativePath string, fileInfo fs.File
 
     digest := known.digest
     if false == found || known.size != fileInfo.Size() || known.modified != modified {
-        content, readErr := readSource()
-        if nil != readErr {
+        sourceDigest, digestErr := compressedCacheSourceDigestOf(openSource)
+        if nil != digestErr {
             return "", false
         }
 
-        contentDigest := sha256.Sum256(content)
-        digest = hex.EncodeToString(contentDigest[:16])
+        digest = sourceDigest
 
         instance.mutex.Lock()
         instance.sourceDigests[relativePath] = compressedCacheSourceDigest{size: fileInfo.Size(), modified: modified, digest: digest}
@@ -403,7 +463,6 @@ func (instance *compressedCache) entryName(relativePath string, fileInfo fs.File
     return hex.EncodeToString(pathDigest[:]) + "-" + strconv.FormatInt(fileInfo.Size(), 10) + "-" + digest + ".gz", true
 }
 
-/* admits applies the shared compression rules to the file as the server would answer it */
 func (instance *compressedCache) admits(fileInfo fs.FileInfo, contentType string, acceptEncoding string) compression.Refusal {
     if fileInfo.Size() > instance.maxFileBytes {
         return compressedCacheRefusalAboveMaxFileBytes
@@ -457,6 +516,12 @@ func (instance *compressedCache) open(
         return file, fileInfo, entityTag, found
     }
 
+    if true == instance.writeFailed && (true == instance.writeFailureBackoff.Unlimited || instance.now().Before(instance.writeRetryAt)) {
+        instance.mutex.Unlock()
+
+        return nil, nil, "", false
+    }
+
     select {
     case instance.slots <- struct{}{}:
     default:
@@ -472,6 +537,15 @@ func (instance *compressedCache) open(
 
     writeErr := instance.writeReleasing(name, call, openSource)
     if nil != writeErr {
+        /* a refusal of one file says nothing of the directory, so it does not stop the other files' writes */
+        var entryRefusal *compressedCacheEntryRefusal
+        if false == errors.As(writeErr, &entryRefusal) {
+            instance.mutex.Lock()
+            instance.writeFailed = true
+            instance.writeRetryAt = instance.now().Add(instance.writeFailureBackoff.Value)
+            instance.mutex.Unlock()
+        }
+
         logger.Warning(
             "static compressed cache write failed",
             exception.LogContext(
@@ -487,6 +561,10 @@ func (instance *compressedCache) open(
 
         return nil, nil, "", false
     }
+
+    instance.mutex.Lock()
+    instance.writeFailed = false
+    instance.mutex.Unlock()
 
     file, fileInfo, entityTag, found := instance.openExisting(name)
 
@@ -564,32 +642,52 @@ func (instance *compressedCache) writeReleasing(name string, call *compressedCac
     return instance.write(name, openSource)
 }
 
+/* compressedCacheEntryRefusal is a write failure of one file, its source gone, changed or unreadable, its entry larger than the cache or its temporary taken by a sweep, which arms no backoff */
+type compressedCacheEntryRefusal struct {
+    cause error
+}
+
+func (instance *compressedCacheEntryRefusal) Error() string {
+    return instance.cause.Error()
+}
+
+func (instance *compressedCacheEntryRefusal) Unwrap() error {
+    return instance.cause
+}
+
+/* compressedCacheSourceReader keeps the source's read error, so an encode failure tells the source from the directory */
+type compressedCacheSourceReader struct {
+    reader io.Reader
+    err    error
+}
+
+func (instance *compressedCacheSourceReader) Read(buffer []byte) (int, error) {
+    read, readErr := instance.reader.Read(buffer)
+    if nil != readErr && io.EOF != readErr {
+        instance.err = readErr
+    }
+
+    return read, readErr
+}
+
 /* write compresses the source into a temporary file of the directory and renames it into place, so a reader never sees a part of an entry */
 func (instance *compressedCache) write(name string, openSource func() (io.ReadCloser, error)) error {
-    instance.compressions.Add(1)
-
-    source, sourceErr := openSource()
+    opened, sourceErr := openSource()
     if nil != sourceErr {
-        return sourceErr
+        return &compressedCacheEntryRefusal{cause: sourceErr}
     }
     defer func() {
-        _ = source.Close()
+        _ = opened.Close()
     }()
 
-    temporary, createErr := os.CreateTemp(instance.directory, compressedCacheTemporaryPrefix+"*")
+    source := &compressedCacheSourceReader{reader: opened}
+
+    temporary, createErr := instance.createTemporary(instance.directory, compressedCacheTemporaryPrefix+"*")
     if nil != createErr {
         return createErr
     }
 
     temporaryPath := temporary.Name()
-
-    /* the lock tells a sweep of another process sharing the directory that this temporary is live */
-    temporaryLock, _ := internal.TryExclusiveFileLock(temporaryPath, 0o600)
-    defer func() {
-        if nil != temporaryLock {
-            _ = temporaryLock.Close()
-        }
-    }()
 
     renamed := false
     defer func() {
@@ -599,21 +697,43 @@ func (instance *compressedCache) write(name string, openSource func() (io.ReadCl
         }
     }()
 
+    /* the lock on the created descriptor tells a sweep of another process sharing the directory that this temporary is live; a sweep that took the path first leaves this write nothing to rename */
+    if lockErr := internal.TryExclusiveLockOfOpenFile(temporary); nil != lockErr {
+        return &compressedCacheEntryRefusal{cause: lockErr}
+    }
+
+    if sweptErr := temporaryStillNamed(temporary, temporaryPath); nil != sweptErr {
+        renamed = true
+        _ = temporary.Close()
+
+        return &compressedCacheEntryRefusal{cause: sweptErr}
+    }
+
     digest := sha256.New()
-    size, encodeErr := instance.encode(io.MultiWriter(temporary, digest), source)
+    sourceDigest := sha256.New()
+    size, encodeErr := instance.encode(io.MultiWriter(temporary, digest), io.TeeReader(source, sourceDigest))
     if nil != encodeErr {
+        if nil != source.err {
+            return &compressedCacheEntryRefusal{cause: encodeErr}
+        }
+
         return encodeErr
     }
 
+    /* the name carries the digest of the bytes read when it was taken: a source rewritten since is not stored under it */
+    if hex.EncodeToString(sourceDigest.Sum(nil)[:16])+".gz" != name[strings.LastIndex(name, "-")+1:] {
+        return &compressedCacheEntryRefusal{cause: exception.NewError("the source changed while it was compressed", exceptioncontract.Context{"entry": name}, nil)}
+    }
+
     if 0 <= instance.maxTotalBytes && size > instance.maxTotalBytes {
-        return exception.NewError(
+        return &compressedCacheEntryRefusal{cause: exception.NewError(
             "the compressed entry is larger than the cache",
             exceptioncontract.Context{
                 "size":          size,
                 "maxTotalBytes": instance.maxTotalBytes,
             },
             nil,
-        )
+        )}
     }
 
     if syncErr := temporary.Sync(); nil != syncErr {
@@ -643,6 +763,24 @@ func (instance *compressedCache) write(name string, openSource func() (io.ReadCl
     instance.evictLocked(name)
 
     return nil
+}
+
+/* compressedCacheSourceDigestOf streams the source into its digest, so no source is held whole in memory */
+func compressedCacheSourceDigestOf(openSource func() (io.ReadCloser, error)) (string, error) {
+    source, sourceErr := openSource()
+    if nil != sourceErr {
+        return "", sourceErr
+    }
+    defer func() {
+        _ = source.Close()
+    }()
+
+    digest := sha256.New()
+    if _, copyErr := io.Copy(digest, source); nil != copyErr {
+        return "", copyErr
+    }
+
+    return hex.EncodeToString(digest.Sum(nil)[:16]), nil
 }
 
 func (instance *compressedCache) encode(destination io.Writer, source io.Reader) (int64, error) {

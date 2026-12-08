@@ -273,10 +273,9 @@ func TestBootWarnings_Csrf_LoginFirewallDisabled_Named(t *testing.T) {
 
 func TestBootWarnings_Csrf_Protected_None(t *testing.T) {
     builder := NewBuilder()
-    builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, csrfLoginFirewallConfig(FirewallCsrfConfig{}))
     builder.AddFirewall("api", security.NewPathPrefixMatcher("/api"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{AccessControl: openAccessControl()}, Csrf: FirewallCsrfConfig{Mode: security.CsrfModeDisabled}})
+    builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, csrfLoginFirewallConfig(FirewallCsrfConfig{}))
 
-    defer func() { _ = recover() }()
     builder.BuildAndCompile()
 
     for _, warning := range builder.BootWarnings() {
@@ -310,7 +309,7 @@ func (instance *keyRecordingLimiter) Reset(runtimeInstance containercontract.Run
     return nil
 }
 
-func (instance *keyRecordingLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+func (instance *keyRecordingLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     return nil
 }
 

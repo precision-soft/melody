@@ -34,6 +34,8 @@ import (
     "github.com/precision-soft/melody/v4/session"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
     "github.com/precision-soft/melody/v4/session/storagetest"
+
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
 )
 
 const sessionStorageTestId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -94,7 +96,7 @@ func liveSessionPrefix(t *testing.T, client redisclient.Client) string {
 func sessionKeysUnder(t *testing.T, client redisclient.Client, prefix string) []string {
     t.Helper()
 
-    keys, keysErr := client.Do(context.Background(), client.B().Keys().Pattern(escapeRedisGlobMeta(prefix)+"*").Build()).AsStrSlice()
+    keys, keysErr := client.Do(context.Background(), client.B().Keys().Pattern(redisglob.Escape(prefix)+"*").Build()).AsStrSlice()
     if nil != keysErr {
         t.Fatalf("could not list the keys: %v", keysErr)
     }
@@ -1276,7 +1278,7 @@ func TestSessionStorage_PassesTheStorageConformanceTable(t *testing.T) {
                 Advance: func(elapsed time.Duration) { ageSessionKeys(t, client, prefix, elapsed) },
             }
         },
-        storagetest.Config{EvictedIdsUnnamed: true},
+        storagetest.Config{EvictedIdsUnnamed: true, WritesFenced: true},
     )
 }
 

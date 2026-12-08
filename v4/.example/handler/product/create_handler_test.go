@@ -261,6 +261,27 @@ func TestApiCreateDoor_RefusesAPriceAtTheBound(t *testing.T) {
     }
 }
 
+func TestApiCreateDoor_RefusesAPricePastItsCents(t *testing.T) {
+    fixture := newProductDoorFixture(t)
+
+    for _, price := range []string{"0.004", "19.999", "1.001"} {
+        status, body := fixture.call(t, ApiCreateHandler(), nethttp.MethodPost, productBody("prod-cents", price), nil)
+        if nethttp.StatusBadRequest != status || false == strings.Contains(body, "price: at most two decimals") {
+            t.Fatalf("price %s: expected 400 naming the decimals, got %d %q", price, status, body)
+        }
+    }
+
+    if _, found := fixture.stored(t, "prod-cents"); true == found {
+        t.Fatalf("expected no product stored past its cents")
+    }
+
+    for index, price := range []string{"0.01", "19.9", "20"} {
+        if status, body := fixture.call(t, ApiCreateHandler(), nethttp.MethodPost, productBody(fmt.Sprintf("prod-cents-%d", index), price), nil); nethttp.StatusCreated != status {
+            t.Fatalf("price %s: expected created, got %d %q", price, status, body)
+        }
+    }
+}
+
 func TestApiCreateDoor_TagSpellsTheRepositoryBound(t *testing.T) {
     for _, dto := range []any{CreateProductRequest{}, UpdateProductRequest{}} {
         field, _ := reflect.TypeOf(dto).FieldByName("Price")

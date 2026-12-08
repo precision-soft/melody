@@ -38,7 +38,7 @@ type CompressionConfig struct {
     /* ExcludedPaths are the request path prefixes never compressed; nil or empty excludes none. */
     ExcludedPaths []string
 
-    /* CompressAuthenticatedResponses compresses the answer to a request carrying the session cookie or an Authorization header, left out by default: the length of a compressed body beside a per-user secret and reflected input leaks that secret (BREACH). The session cookie means any session holder, logged in or not. A token source reading another cookie or header, HmacTokenSource and ImpersonationTokenSource among them, is not seen, and excludes its paths through ExcludedPaths. */
+    /* CompressAuthenticatedResponses compresses the answer to a request carrying the session cookie or an Authorization header, off by default against BREACH; a token source reading another cookie or header excludes its paths through ExcludedPaths. */
     CompressAuthenticatedResponses bool
 }
 
@@ -232,10 +232,6 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             return response, nil
         }
     }
-}
-
-func acceptsGzip(acceptEncoding string) bool {
-    return compression.AcceptsCoding(acceptEncoding, compression.CodingGzip)
 }
 
 /* closeBodyReader closes the application's body reader on the request goroutine, where a panic in its Close reaches the kernel's recovery as any handler panic does; its error is dropped, the body being abandoned */

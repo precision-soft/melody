@@ -348,6 +348,10 @@ func TestNewStaticFileServerConfig_AnOverriddenMissingPublicDirectoryNamesTheOve
         if config.KernelPublicDirectory != refusal.Context()["parameterName"] || true != refusal.Context()["overridden"] {
             t.Fatalf("expected the override named, got %v", refusal.Context())
         }
+
+        if _, namesTheKey := refusal.Context()["environmentKey"]; true == namesTheKey {
+            t.Fatalf("expected the key the override made unread left out, got %v", refusal.Context())
+        }
     }()
 
     refuseAnUnservablePublicDirectory(configuration, config.ModeHttp)

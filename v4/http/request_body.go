@@ -92,8 +92,7 @@ func bindJsonBody(instance httpcontract.Request, target any, mediaTypeUnchecked 
     limitedReader := io.LimitReader(instance.HttpRequest().Body, overCapAllowance(maxBytes))
     bodyBytes, err := io.ReadAll(limitedReader)
     if nil != err {
-        var maxBytesError *nethttp.MaxBytesError
-        if true == exception.ChainAs(err, &maxBytesError) {
+        if true == bodyReadPastCap(err) {
             return newRequestBodyTooLargeError(maxBytes, err)
         }
 
@@ -162,6 +161,13 @@ func boundBodyValidationAnswer(validationError error) error {
 }
 
 /* overCapAllowance answers the bytes a body read under the cap is allowed: one byte past the cap tells an at-cap body from an oversized one, saturating at the top of the int64 range */
+/* bodyReadPastCap answers whether a body read failed on the cap: net/http's MaxBytesError, or the 413 an earlier framework read left in place of a body it found past the cap */
+func bodyReadPastCap(readErr error) bool {
+    var maxBytesError *nethttp.MaxBytesError
+
+    return true == exception.ChainAs(readErr, &maxBytesError) || true == exception.ChainIs(readErr, ErrRequestBodyTooLarge)
+}
+
 func overCapAllowance(maxBodyBytes int) int64 {
     allowance := int64(maxBodyBytes)
     if allowance < math.MaxInt64 {

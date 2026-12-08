@@ -3,6 +3,7 @@ package container
 import (
     "context"
     "errors"
+    "fmt"
     "reflect"
     "strconv"
     "strings"
@@ -715,6 +716,7 @@ func TestResolverContext_ACollectionAndAResolutionThroughARunningProvidersResolv
             return &lateLeafB{leafA: leafA}, nil
         }, RegisterOptions{})
 
+        failures := make(chan error, workers)
         MustRegister[*lateLeafOwner](serviceContainer, "app.owner", func(resolver containercontract.Resolver) (*lateLeafOwner, error) {
             start := make(chan struct{})
             var waitGroup sync.WaitGroup
@@ -725,12 +727,18 @@ func TestResolverContext_ACollectionAndAResolutionThroughARunningProvidersResolv
                     <-start
 
                     if 0 == worker%2 {
-                        _, _ = FromResolver[*lateLeafB](resolver.Runtime().Context(), resolver, "leaf.b")
+                        /* the provider's own resolver shared across goroutines is one chain, so a concurrent entry may be refused as a ring, never answered half-built */
+                        leafB, leafErr := FromResolver[*lateLeafB](resolver.Runtime().Context(), resolver, "leaf.b")
+                        if (nil != leafErr && false == errors.Is(leafErr, ErrCircularDependency)) || (nil == leafErr && (nil == leafB || nil == leafB.leafA)) {
+                            failures <- fmt.Errorf("leaf.b answered %v, %v", leafB, leafErr)
+                        }
 
                         return
                     }
 
-                    _, _ = AllImplementing[lateLeafNamer](resolver.Runtime().Context(), resolver)
+                    if _, collectErr := AllImplementing[lateLeafNamer](resolver.Runtime().Context(), resolver); nil != collectErr && false == errors.Is(collectErr, ErrCircularDependency) {
+                        failures <- collectErr
+                    }
                 }(worker)
             }
 
@@ -740,6 +748,11 @@ func TestResolverContext_ACollectionAndAResolutionThroughARunningProvidersResolv
             return &lateLeafOwner{}, nil
         }, RegisterOptions{})
         MustFromResolver[*lateLeafOwner](t.Context(), serviceContainer, "app.owner")
+
+        close(failures)
+        for failure := range failures {
+            t.Fatalf("round %d: %v", round, failure)
+        }
     }
 }
 

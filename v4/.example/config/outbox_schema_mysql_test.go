@@ -57,8 +57,8 @@ func TestOutboxSchema_ACreatedTableHoldsEveryColumnAndAnExistingOneIsNotAlteredO
     }
 
     sentAtType := ""
-    if scanErr := database.NewRaw("SELECT column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'schema_outbox' AND column_name = 'sent_at'").Scan(ctx, &sentAtType); nil != scanErr || "datetime" != sentAtType {
-        t.Fatalf("expected sent_at as datetime, got %q: %v", sentAtType, scanErr)
+    if scanErr := database.NewRaw("SELECT column_type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'schema_outbox' AND column_name = 'sent_at'").Scan(ctx, &sentAtType); nil != scanErr || "datetime(6)" != sentAtType {
+        t.Fatalf("expected sent_at as datetime(6), got %q: %v", sentAtType, scanErr)
     }
 
     nullable := 0

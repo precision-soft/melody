@@ -47,7 +47,7 @@ func Configure(ctx context.Context, app *melodyapplication.Application, applicat
         HandlerDecorators: []melodyapplicationcontract.HttpHandlerDecorator{moduleInstance.lifecycleDecorator},
         Prometheus:        moduleInstance.prometheusMetrics,
         MetricsPath:       metricsPath,
-        MetricsRouteName:  "example.metrics",
+        MetricsRouteName:  MetricsRouteName,
     }))
 
     app.RegisterModule(moduleInstance)
@@ -121,7 +121,7 @@ type httpShutdownRegistrar interface {
 /* hubShutdownWarningLogger journals a hub close that outlived the http shutdown's budget, the hook carrying no runtime of its own; a variable so a test can capture it. */
 var hubShutdownWarningLogger = melodylogging.EmergencyLogger
 
-/* registerHubShutdown closes the hub its provider built when the http server begins to shut down: http.Server.Shutdown neither cancels an in-flight request's context nor tracks a hijacked connection, so a connected SSE or websocket client would otherwise hold the whole shutdown timeout. It is also the backplane's first close, through the hub's CloseWithContext, bounded by the shutdown's context: the hub drains and closes the backplane it holds, and hands it to a closer of its own when a publish outlives the budget, which the hook journals. The container's teardown closes the hub again through the same idempotent door, the only close a process without an http server reaches. */
+/* http.Server.Shutdown neither cancels an in-flight request nor tracks a hijacked connection, so an open stream would hold the whole shutdown timeout */
 func (instance *Module) registerHubShutdown(registrar httpShutdownRegistrar) {
     registrar.OnHttpShutdown(func(shutdownContext context.Context) {
         serverSentEventHub := instance.builtServerSentEventHub.Load()

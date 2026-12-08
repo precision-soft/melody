@@ -2,14 +2,18 @@ package security
 
 import (
     "errors"
+    "fmt"
     "strings"
     "testing"
     "time"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
+    melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 func accountBudgetOverPassword(limiter *scriptedRuntimeLimiter, config AccountSignInBudgetConfig) *AccountSignInBudget {
@@ -46,6 +50,41 @@ func TestAccountSignInBudget_ASpentBudgetRefusesBeforeThePasswordIsChecked(t *te
     var refusal *AccountSignInBudgetSpentError
     if nil != token || false == errors.As(spentErr, &refusal) || 42 != refusal.RetryAfter || false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
         t.Fatalf("expected the right password refused as spent with the decision's RetryAfter, got %v %v", token, spentErr)
+    }
+}
+
+type spentBudgetJournalLogger struct {
+    melodyloggingcontract.Logger
+    messages []string
+    contexts []melodyloggingcontract.Context
+}
+
+func (instance *spentBudgetJournalLogger) Warning(message string, context melodyloggingcontract.Context) {
+    instance.messages = append(instance.messages, message)
+    instance.contexts = append(instance.contexts, context)
+}
+
+func TestAccountSignInBudget_ASpentBudgetIsJournaledNamingTheAccountDigestAndTheClient(t *testing.T) {
+    journal := &spentBudgetJournalLogger{Logger: melodylogging.NewNopLogger()}
+    request := passwordRequest(t, "Editor", "secret")
+    request.RuntimeInstance().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
+
+    limiter := &scriptedRuntimeLimiter{t: t, allowed: false}
+    if _, spentErr := accountBudgetOverPassword(limiter, AccountSignInBudgetConfig{}).Authenticate(request.RuntimeInstance(), request); false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
+        t.Fatalf("expected the spent budget refused, got %v", spentErr)
+    }
+
+    if 1 != len(journal.messages) || AccountSignInBudgetSpentMessage != journal.messages[0] {
+        t.Fatalf("expected one spent budget line, got %v", journal.messages)
+    }
+
+    account, _ := journal.contexts[0]["account"].(string)
+    if strings.TrimPrefix(AccountSignInBudgetKey("editor"), "account:") != account || true == strings.Contains(fmt.Sprint(journal.contexts[0]), "ditor") {
+        t.Fatalf("expected the account named by its digest alone, got %v", journal.contexts[0])
+    }
+
+    if _, named := journal.contexts[0]["clientAddress"]; false == named {
+        t.Fatalf("expected the client address named, got %v", journal.contexts[0])
     }
 }
 

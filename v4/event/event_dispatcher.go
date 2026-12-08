@@ -3,6 +3,7 @@ package event
 import (
     "errors"
     "fmt"
+    nethttp "net/http"
     "reflect"
     "runtime"
     "runtime/debug"
@@ -38,20 +39,25 @@ func NewEventDispatcher(config EventDispatcherConfig) *EventDispatcher {
         listeners:      make(map[string][]listenerWithPriority),
         subscribers:    newSubscriberBookkeeping[subscriberRegistration](),
         clock:          clockInstance,
-        priorityFloors: make(map[string]int),
+        priorityFloors: make(map[string]priorityFloor),
         eventConfigs:   make(map[string]eventConfigEntry),
     }
 }
 
-/* EventDispatcher holds the listeners of every event and the installations of every subscriber, read and written for the life of the process. The listeners and the listener counter are read and written under mutex; the subscriber installations are the bookkeeping's, which serializes whole installations and removals and whose locks are taken after mutex, never before it. */
+type priorityFloor struct {
+    priority   int
+    listenerId uint64
+}
+
+/* the bookkeeping's locks are taken after mutex, never before it */
 type EventDispatcher struct {
     mutex          sync.RWMutex
     listeners      map[string][]listenerWithPriority
     subscribers    *subscriberBookkeeping[subscriberRegistration]
     clock          clockcontract.Clock
     nextListenerId uint64
-    /* eventName -> the priority InstallFloorListener reserved; read and written under mutex */
-    priorityFloors map[string]int
+    /* eventName -> the priority InstallFloorListener reserved and the listener holding it; read and written under mutex */
+    priorityFloors map[string]priorityFloor
     /* eventName -> what DeclareEvent recorded; read and written under mutex */
     eventConfigs map[string]eventConfigEntry
 }
@@ -85,7 +91,8 @@ func (instance *EventDispatcher) AddListener(
 
     instance.mutex.Lock()
 
-    if reservedPriority, reserved := instance.priorityFloors[eventName]; true == reserved && priority <= reservedPriority {
+    if floor, reserved := instance.priorityFloors[eventName]; true == reserved && priority <= floor.priority {
+        reservedPriority := floor.priority
         instance.mutex.Unlock()
 
         exception.Panic(
@@ -182,7 +189,7 @@ func (instance *EventDispatcher) InstallFloorListener(
 
     registration := instance.appendListenerLocked(eventName, listener, config)
 
-    instance.priorityFloors[eventName] = config.Priority
+    instance.priorityFloors[eventName] = priorityFloor{priority: config.Priority, listenerId: registration.ListenerId}
 
     return registration, true
 }
@@ -278,12 +285,11 @@ func (instance *EventDispatcher) installSubscriberListener(planned plannedSubscr
     }
 }
 
-/* removeSubscriberListener removes the listener one record names and answers how many it removed. */
 func (instance *EventDispatcher) removeSubscriberListener(entry subscriberRegistration) int {
     return instance.removeListenerById(entry.eventName, entry.listenerId)
 }
 
-/* Dispatch runs the listeners of the event's name in priority order until propagation is stopped or a listener fails, a returned error and a recovered panic alike: the first failure ends the dispatch, and only the listeners behind it carrying a tag the event declared to run after a failure still run, each handed the event itself and a runtime PriorFailureOf reads the failure from. The answer is the first failure itself, the failures joined in run order when a tagged listener failed too, the join reading already logged only when every failure does, or the refusal of a required listener that did not run, with the failures as its cause. */
+/* Dispatch runs the event's listeners in priority order until a stop or a failure, then only the listeners tagged to run after a failure; the answer is the first failure, joined in run order with the tagged listeners' failures, or the refusal of a required listener that did not run. */
 func (instance *EventDispatcher) Dispatch(runtimeInstance containercontract.Runtime, event eventcontract.Event) (eventcontract.Event, error) {
     return instance.dispatchSafely(
         runtimeInstance,
@@ -406,6 +412,11 @@ func (instance *EventDispatcher) dispatchSafely(runtimeInstance containercontrac
         /* an exit carries its code on the wrapper, so it passes through unwrapped, as logging.LogOnRecover passes it */
         if exitValue, isExit := internal.RecoveredExitError(recoveredValue); true == isExit {
             exception.Exit(exitValue)
+        }
+
+        /* the abort sentinel travels by identity to the http kernel, which aborts the connection silently */
+        if nethttp.ErrAbortHandler == recoveredValue {
+            panic(recoveredValue)
         }
 
         exceptionValue, ok := recoveredValue.(*exception.Error)
@@ -556,8 +567,8 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
                     return
                 }
 
-                /* an exit leaves the cleanup pass and the dispatch at once, so the failures collected so far reach no caller: they are filed here, their only record */
-                if _, isExit := internal.RecoveredExitError(recoveredValue); true == isExit {
+                /* an exit or an abort leaves the cleanup pass and the dispatch at once, so the failures collected so far reach no caller: they are filed here, their only record */
+                if _, isExit := internal.RecoveredExitError(recoveredValue); true == isExit || nethttp.ErrAbortHandler == recoveredValue {
                     logging.LogError(logger, joinListenerErrors(failureErrs))
                 }
 
@@ -740,7 +751,7 @@ func entryNameOf(entry listenerWithPriority) string {
     return listenerNameOf(entry.listener)
 }
 
-/* refuseSkippedRequiredListeners answers the error an early end of the dispatch owes, by a stop or a failure alike, when a required listener sits among those it skipped, so the dispatch fails closed; the listener that ended it may be explicitly allowed to skip them. The cause is the dispatch's failure, nil when it was a stop. */
+/* the listener that ended the dispatch may be explicitly allowed to skip them */
 func refuseSkippedRequiredListeners(
     eventName string,
     skippedListenerList []listenerWithPriority,
@@ -787,6 +798,10 @@ func (instance *EventDispatcher) callListenerSafely(
         /* the exit code lives on the wrapper, so an exit is not folded into a listener error */
         if exitValue, isExit := internal.RecoveredExitError(recoveredValue); true == isExit {
             exception.Exit(exitValue)
+        }
+
+        if nethttp.ErrAbortHandler == recoveredValue {
+            panic(recoveredValue)
         }
 
         durationMs := time.Since(listenerStartedAt).Milliseconds()
@@ -888,6 +903,11 @@ func (instance *EventDispatcher) removeListenerById(eventName string, listenerId
     filtered := make([]listenerWithPriority, 0, len(listenerList))
     removedCount := 0
 
+    /* the floor goes with its listener, so the event takes registrations and another floor again */
+    if floor, reserved := instance.priorityFloors[eventName]; true == reserved && listenerId == floor.listenerId {
+        delete(instance.priorityFloors, eventName)
+    }
+
     for _, entry := range listenerList {
         if listenerId == entry.listenerId {
             removedCount++
@@ -930,7 +950,7 @@ type subscriberRegistration struct {
 
 var _ eventcontract.EventDispatcher = (*EventDispatcher)(nil)
 
-/* requireEventSubscriber refuses a subscriber that cannot be installed and answers the type name its installation is filed under, for inspection. The nil test reads through the interface, since SubscribedEvents would dereference a typed nil. A value subscriber is installable, since the installation is filed under an id the dispatcher issues. */
+/* the nil test reads through the interface, since SubscribedEvents would dereference a typed nil */
 func requireEventSubscriber(
     subscriber eventcontract.EventSubscriber,
     action string,

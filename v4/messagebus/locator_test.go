@@ -7,6 +7,7 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
@@ -111,19 +112,16 @@ func TestHandleMessageMiddleware_HandsTheDispatchedEnvelopeToTheHandler(t *testi
 func TestHandlerLocator_RegisterRefusesANilTypeAndANilHandler(t *testing.T) {
     var typedNilHandler *functionHandler[taskCreated]
 
-    for name, register := range map[string]func(){
-        "nil type":          func() { NewHandlerLocator().Register(nil, &functionHandler[taskCreated]{}) },
-        "nil handler":       func() { NewHandlerLocator().Register(reflect.TypeOf(taskCreated{}), nil) },
-        "typed nil handler": func() { NewHandlerLocator().Register(reflect.TypeOf(taskCreated{}), typedNilHandler) },
+    for name, probe := range map[string]struct {
+        register func()
+        message  string
+    }{
+        "nil type":          {register: func() { NewHandlerLocator().Register(nil, &functionHandler[taskCreated]{}) }, message: "message handler type is nil"},
+        "nil handler":       {register: func() { NewHandlerLocator().Register(reflect.TypeOf(taskCreated{}), nil) }, message: "message handler is nil"},
+        "typed nil handler": {register: func() { NewHandlerLocator().Register(reflect.TypeOf(taskCreated{}), typedNilHandler) }, message: "message handler is nil"},
     } {
         t.Run(name, func(t *testing.T) {
-            defer func() {
-                if nil == recover() {
-                    t.Fatalf("expected the registration refused")
-                }
-            }()
-
-            register()
+            testhelper.AssertPanicsWithError(t, probe.register, probe.message)
         })
     }
 }

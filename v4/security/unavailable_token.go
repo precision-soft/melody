@@ -66,7 +66,7 @@ func AuthenticationUnavailableCause(token securitycontract.Token) (error, bool) 
         return nil, false
     }
 
-    unavailable, ok := token.(securitycontract.AuthenticationUnavailable)
+    unavailable, ok := markedToken(token).(securitycontract.AuthenticationUnavailable)
     if false == ok {
         return nil, false
     }

@@ -43,7 +43,7 @@ type HttpClient struct {
     maxResponseBodyBytes int
 }
 
-/* NewHttpClient builds a client over its own net/http transport and idle connection pool: hold the client while the application calls the service, and close it when done, rather than building one per call. A configuration the client cannot honour is refused, naming the field: a limit below its minimum, an unlimited the field does not admit, a base url that does not parse, is not absolute or has a path without its trailing slash, two spellings of one header, MaxRedirects beside RedirectsDisabled, or a round tripper decorator that is nil or answers nil. */
+/* NewHttpClient builds a client over its own transport and idle pool, to hold and close rather than build per call; a configuration it cannot honour is refused naming the field. */
 func NewHttpClient(config HttpClientConfig) (*HttpClient, error) {
     if baseUrlErr := refuseMalformedBaseUrl(config.BaseUrl); nil != baseUrlErr {
         return nil, baseUrlErr
@@ -186,7 +186,7 @@ type requestCredentialHeadersKeyType struct{}
 
 var requestCredentialHeadersKey = requestCredentialHeadersKeyType{}
 
-/* credentialStrippingRedirectPolicy keeps the client's redirect cap, ten by default as net/http's own, and removes every credential the client attaches from every hop once the chain has left the original origin, a scheme downgrade included, even a hop that comes back to it, since net/http builds each hop from the first request's headers; net/http strips only Authorization, WWW-Authenticate and Cookie, and only across domains. It is a method, not a closure over the header map, since net/http runs it on the request goroutine while SetHeader may be writing that map. */
+/* net/http builds each hop from the first request's headers and strips only across domains; a method, since net/http runs it while SetHeader may write the map */
 func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.Request, via []*nethttp.Request) error {
     if instance.maxRedirects <= len(via) {
         return exception.NewError(
@@ -341,7 +341,7 @@ func sanitizeUrlForDiagnostics(urlString string) string {
     return parsed.String()
 }
 
-/* mergeQueryOptions sets the option pairs on a raw query: a pair of the url naming an option key is replaced, every other pair is kept byte for byte, since a round trip through url.Values drops a pair net/url refuses, a bare ";" or a bad escape, and re-encodes the rest */
+/* a round trip through url.Values would drop a pair net/url refuses and re-encode the rest */
 func mergeQueryOptions(rawQuery string, query map[string]string) string {
     options := url.Values{}
     for key, value := range query {
@@ -369,7 +369,7 @@ func mergeQueryOptions(rawQuery string, query map[string]string) string {
     return strings.Join(pairs, "&")
 }
 
-/* misreadCredentialTail reports an "@" in the path, in a query name or in the fragment of a url whose authority net/url split at a ":", a userinfo or a host and port, a password holding "/", "?" or "#" leaving its tail there. A query value may carry an "@" of its own; a url with a port and an "@" in its path or its fragment loses its diagnostics with the rest, the price of failing closed. */
+/* a password holding "/", "?" or "#" leaves its tail past the split; failing closed costs such a url its diagnostics */
 func misreadCredentialTail(parsed *url.URL) bool {
     if nil == parsed.User && false == strings.Contains(parsed.Host, ":") {
         return false
@@ -389,7 +389,7 @@ func misreadCredentialTail(parsed *url.URL) bool {
     return false
 }
 
-/* sanitizeUrlTextually removes the userinfo, the whole query and the fragment from a url net/url refused to parse. The userinfo is cut wherever the reference can carry one, since "//user:secret@host:notaport/path" reaches here with no "://". An "@" past the first "/", "?" or "#" of the authority leaves no trustworthy end to it, a password holding one of the three being the usual cause, so such a url keeps only what precedes its authority. */
+/* an "@" past the authority's first "/", "?" or "#" leaves no trustworthy end, so only what precedes the authority is kept */
 func sanitizeUrlTextually(urlString string) string {
     authorityStart, hasAuthority := authorityStartIndex(urlString)
     if true == hasAuthority {
@@ -416,7 +416,7 @@ func sanitizeUrlTextually(urlString string) string {
     return redactAuthorityUserinfo(sanitized, authorityStart)
 }
 
-/* authorityStartIndex reports where the region that can hold a userinfo begins: after the "://" of an absolute url, the leading "//" of a scheme-relative reference, or the ":" of an opaque one. The separator is the one that ends a scheme, so a "://" in a relative reference's query or path opens no authority. A relative path has no authority, and an "@" in it belongs to the path. */
+/* the separator is the one ending a scheme, so a "://" in a relative reference's query or path opens no authority */
 func authorityStartIndex(value string) (int, bool) {
     if true == strings.HasPrefix(value, "//") {
         return len("//"), true
@@ -598,7 +598,7 @@ func (instance *HttpClient) exchange(runtimeInstance containercontract.Runtime, 
     ), nil
 }
 
-/* RequestStream hands the caller a response whose body is still on the wire, bound to the context: cancelling it ends the request and the body read. The caller owns the response and closes it on every path. The whole stream is bounded like a buffered exchange: an absent Timeout takes the client's, a value bounds it, and bound.UnlimitedDuration() is the door of a long-lived stream with no whole-exchange deadline, its header phase still bounded by the transport. The response body cap bounds the stream as it bounds a buffered body, the client's cap included; a stream alone admits an unlimited cap, which reads the body to its end. */
+/* RequestStream hands the caller a response whose body is still on the wire, bound to the context; the caller closes it on every path. An absent Timeout takes the client's, bound.UnlimitedDuration() the door of a long-lived stream. */
 func (instance *HttpClient) RequestStream(
     runtimeInstance containercontract.Runtime,
     method string,
@@ -643,7 +643,7 @@ func (instance *HttpClient) RequestStream(
     ), nil
 }
 
-/* newRequestFailedError reports a failed exchange without the url net/http embeds in its error, which carries the query and userinfo into the logged cause chain. The *url.Error stays in the chain for errors.As, carrying the sanitized url, and the sanitized url sits in the context too. */
+/* net/http embeds the url, with its query and userinfo, in its error */
 func newRequestFailedError(method string, requestUrl *url.URL, err error) error {
     urlForDiagnostics := ""
     if nil != requestUrl {
@@ -746,7 +746,7 @@ func (instance *HttpClient) buildRequest(
     ), nil
 }
 
-/* signRequest writes the signer's header over the request as it is sent: the target the request line carries, the escaped path with its query, "/" for none, and the encoded body. A header the transport drops, rewrites or consumes on the way, an empty value and a name already on the request are refused naming the signer, since each would send the request unsigned. */
+/* a header the transport drops, rewrites or consumes would send the request unsigned, so it is refused naming the signer */
 func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtime, request *nethttp.Request, sentBody []byte, requestOptions resolvedRequestOptions) (string, error) {
     signedHeader, signErr := requestOptions.signer.SignRequest(
         runtimeInstance,
@@ -821,7 +821,6 @@ var transportOwnedHeaderNames = withHeaderNames(
     []string{"Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authorization", "Te", "Upgrade"},
 )
 
-/* headerSourceOf names the option a header already on the request came from */
 func (instance *HttpClient) headerSourceOf(headerName string, requestOptions resolvedRequestOptions) string {
     if _, exists := requestOptions.headers[headerName]; true == exists {
         return "RequestOptions.Headers"
@@ -878,7 +877,7 @@ func isHeaderFieldValue(value string) bool {
     return true
 }
 
-/* applyAuthorization writes the credential the caller asked for, a bearer token or basic, which travels whenever asked for, empty halves included. It runs after every header door, so a typed credential wins over the client's own Authorization header; one beside the request's own is refused when the options are resolved. */
+/* runs after every header door, so a typed credential wins over the client's own Authorization header */
 func applyAuthorization(request *nethttp.Request, requestOptions resolvedRequestOptions) {
     if "" != requestOptions.bearerToken {
         request.Header.Set("Authorization", "Bearer "+requestOptions.bearerToken)
@@ -952,7 +951,7 @@ func (instance *HttpClient) CloseWithContext(closeContext context.Context) error
     return nil
 }
 
-/* buildUrl resolves the target against the base url by RFC 3986 reference resolution: an absolute-path target replaces the base path, a relative one merges over its last segment, an empty one names the base itself, and "//host/x" takes the base scheme. With a base url, a target whose resolved url leaves the base origin is refused, so the configured credentials never travel to a host the target chose; without one, a relative target is refused. */
+/* a target resolving off the base origin is refused, so the configured credentials never travel to a host the target chose */
 func (instance *HttpClient) buildUrl(urlString string, query map[string]string) (string, error) {
     baseUrl := instance.baseUrl
 
@@ -1010,7 +1009,7 @@ func (instance *HttpClient) buildUrl(urlString string, query map[string]string) 
     return resolvedUrl.String(), nil
 }
 
-/* sanitizeUrlParseError keeps what net/url says about a refused url and drops the url itself, which its message quotes with userinfo and query. The message also quotes the span it refused, a port or an escape, which can be the head of a password net/url read as a port, an "@" written "%40" included, so every quoted span is redacted. */
+/* the quoted span may be the head of a password net/url read as a port, so every quoted span is redacted */
 func sanitizeUrlParseError(err error) string {
     if urlErr, ok := err.(*url.Error); true == ok && nil != urlErr.Err {
         return redactQuotedSpans(urlErr.Err.Error())

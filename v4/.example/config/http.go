@@ -59,8 +59,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
         melodyhttp.RouteOptions{Name: route.OpenApiName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
     )
 
-    router.Handle(route.PlatformCheckPattern, handler.PlatformCheckHandler(), melodyhttp.RouteOptions{Name: route.PlatformCheckName, Methods: []string{"GET"}})
-
     /* the write budget is built before the first door it guards */
     if true == instance.redisConfigured() {
         instance.buildCatalogWriteThrottle()
@@ -68,14 +66,16 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
         instance.buildInProcessCatalogWriteThrottle(kernelInstance.Clock())
     }
 
+    router.Handle(route.PlatformCheckPattern, instance.platformCheckHandler(), melodyhttp.RouteOptions{Name: route.PlatformCheckName, Methods: []string{"GET"}})
+
     /* the example.metrics route is contributed by the opentelemetry module */
 
     /* the /ws route is contributed by the websocket module */
 
     deviceIdentifierMaximumBytes := instance.deviceIdentifierMaximumBytes()
-    melodyhttp.HandleJson(router, route.AccessTokenIssuePattern, accesstoken.Issue(deviceIdentifierMaximumBytes), melodyhttp.RouteOptions{Name: route.AccessTokenIssueName, Methods: []string{"POST"}}, melodyhttp.JsonHandlerConfig{})
+    router.Handle(route.AccessTokenIssuePattern, instance.accessTokenIssueHandler(deviceIdentifierMaximumBytes), melodyhttp.RouteOptions{Name: route.AccessTokenIssueName, Methods: []string{"POST"}, RequestType: reflect.TypeFor[accesstoken.IssueRequest]()})
     router.Handle(route.AccessTokenRevokeDevicePattern, instance.accessTokenRevokeDeviceHandler(), melodyhttp.RouteOptions{Name: route.AccessTokenRevokeDeviceName, Methods: []string{"POST"}, RequestType: reflect.TypeFor[accesstoken.RevokeDeviceRequest]()})
-    melodyhttp.HandleJson(router, route.AccessTokenRevokeUserPattern, accesstoken.RevokeUser, melodyhttp.RouteOptions{Name: route.AccessTokenRevokeUserName, Methods: []string{"POST"}}, melodyhttp.JsonHandlerConfig{})
+    router.Handle(route.AccessTokenRevokeUserPattern, instance.accessTokenRevokeUserHandler(), melodyhttp.RouteOptions{Name: route.AccessTokenRevokeUserName, Methods: []string{"POST"}, RequestType: reflect.TypeFor[accesstoken.RevokeUserRequest]()})
     router.Handle(route.DeviceIdentityPattern, handlersecure.MeHandler(), melodyhttp.RouteOptions{Name: route.DeviceIdentityName, Methods: []string{"GET"}})
 
     router.Handle(route.LoginPagePattern, handler.LoginPageHandler(instance.loginSeededCredentialsHint()), melodyhttp.RouteOptions{Name: route.LoginPageName, Methods: []string{"GET"}})
@@ -253,6 +253,20 @@ func (instance *Module) accessTokenRevokeDeviceHandler() melodyhttpcontract.Hand
     return instance.throttledWrite(melodyhttp.JsonHandler(accesstoken.RevokeDevice, melodyhttp.JsonHandlerConfig{}))
 }
 
+/* every call stores a token for an hour, so the issue spends the write budget as the device revocation does */
+func (instance *Module) accessTokenIssueHandler(deviceIdentifierMaximumBytes int) melodyhttpcontract.Handler {
+    return instance.throttledWrite(melodyhttp.JsonHandler(accesstoken.Issue(deviceIdentifierMaximumBytes), melodyhttp.JsonHandlerConfig{}))
+}
+
+func (instance *Module) accessTokenRevokeUserHandler() melodyhttpcontract.Handler {
+    return instance.throttledWrite(melodyhttp.JsonHandler(accesstoken.RevokeUser, melodyhttp.JsonHandlerConfig{}))
+}
+
+/* every call takes the distributed lock and writes, reads and removes an object in storage */
+func (instance *Module) platformCheckHandler() melodyhttpcontract.Handler {
+    return instance.throttledWrite(handler.PlatformCheckHandler())
+}
+
 /* reads are left unthrottled on purpose: a catalogue is meant to be browsed */
 func (instance *Module) throttledWrite(next melodyhttpcontract.Handler) melodyhttpcontract.Handler {
     if nil == instance.catalogWriteThrottle {
@@ -279,8 +293,8 @@ func (instance *lateBoundRateLimiter) Reset(runtimeInstance melodycontainercontr
     return instance.limiter.Reset(runtimeInstance, key)
 }
 
-func (instance *lateBoundRateLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
-    return instance.limiter.Refund(runtimeInstance, key, units)
+func (instance *lateBoundRateLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int, options melodyhttpcontract.RefundOptions) error {
+    return instance.limiter.Refund(runtimeInstance, key, units, options)
 }
 
 var _ melodyhttpcontract.RateLimiter = (*lateBoundRateLimiter)(nil)

@@ -126,26 +126,22 @@ func TestVerifyHandlerChecksTheTokensEnrollmentWhateverTheRequestNames(t *testin
     }
 }
 
-func TestVerifyHandlerRedeemsAgainstTheTokensEnrollmentWhateverTheRequestNames(t *testing.T) {
+func TestVerifyHandlerRefusesARecoveryCodeBeforeItIsRead(t *testing.T) {
     store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
     request, runtimeInstance := authenticatedTwoFactorRequest(
         t,
-        "/twofactor/verify?user=admin",
+        "/twofactor/verify",
         "alice",
         map[string]string{melodysecurity.DefaultTotpRecoveryHeaderName: "recovery-one"},
     )
 
     response, handlerErr := VerifyHandler(fixedStore(store), nil, nil)(runtimeInstance, httptest.NewRecorder(), request)
-    if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
-        t.Fatalf("expected the token's own recovery code to be redeemed with 200, got %v, %v, statements %q", response, handlerErr, connector.recorded())
+    if nil != handlerErr || nil == response || nethttp.StatusBadRequest != response.StatusCode() {
+        t.Fatalf("expected the recovery code refused 400 at the verification door, got %v, %v", response, handlerErr)
     }
 
-    statements := connector.recorded()
-
-    for _, statement := range statements {
-        if true == strings.Contains(statement, "'admin'") {
-            t.Fatalf("expected the recovery door never to reach the account the request named, got %q", statement)
-        }
+    if statements := connector.recorded(); 0 != len(statements) {
+        t.Fatalf("expected the recovery code neither read nor redeemed, got %q", statements)
     }
 }
 
@@ -920,4 +916,68 @@ func TestEnrollHandler_TrimsTheCurrentPasswordAsTheSignInDoes(t *testing.T) {
     if nil != handlerErr || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected the padded password accepted as the sign-in accepts it, got %v, %v", response, handlerErr)
     }
+}
+
+func TestStore_EveryConfirmedEnrollmentAndRedeemedRecoveryCodeIsRecordedInItsTransaction(t *testing.T) {
+    type recorded struct {
+        userIdentifier string
+        change         store2fa.Change
+    }
+
+    recordingConfig := func(records *[]recorded, recordErr error) store2fa.StoreConfig {
+        return store2fa.StoreConfig{ChangeRecord: func(transactionRuntime melodycontainercontract.Runtime, userIdentifier string, change store2fa.Change) error {
+            *records = append(*records, recorded{userIdentifier: userIdentifier, change: change})
+
+            return recordErr
+        }}
+    }
+
+    t.Run("a first factor confirmed", func(t *testing.T) {
+        var records []recorded
+        secret, _ := totp.GenerateSecret()
+        store, connector := enrolledStoreWith(t, "", "", recordingConfig(&records, nil))
+        withPending(t, connector, "alice", secret)
+
+        outcome, confirmErr := store.ConfirmEnrollment(exampleTestRuntime(), "alice", secret)
+        if nil != confirmErr || store2fa.ConfirmMoved != outcome || 1 != len(records) || (recorded{"alice", store2fa.ChangeFactorEnrolled}) != records[0] {
+            t.Fatalf("expected the enrollment recorded as enrolled, got %v %v %v", outcome, confirmErr, records)
+        }
+    })
+
+    t.Run("a factor replaced", func(t *testing.T) {
+        var records []recorded
+        activeSecret, _ := totp.GenerateSecret()
+        pendingSecret, _ := totp.GenerateSecret()
+        store, connector := enrolledStoreWith(t, "alice", activeSecret, recordingConfig(&records, nil))
+        withPending(t, connector, "alice", pendingSecret)
+        connector.pendingReplaces = true
+
+        outcome, confirmErr := store.ConfirmEnrollment(exampleTestRuntime(), "alice", pendingSecret)
+        if nil != confirmErr || store2fa.ConfirmMoved != outcome || 1 != len(records) || (recorded{"alice", store2fa.ChangeFactorReplaced}) != records[0] {
+            t.Fatalf("expected the enrollment recorded as replaced, got %v %v %v", outcome, confirmErr, records)
+        }
+    })
+
+    t.Run("a recovery code redeemed", func(t *testing.T) {
+        var records []recorded
+        activeSecret, _ := totp.GenerateSecret()
+        store, _ := enrolledStoreWith(t, "alice", activeSecret, recordingConfig(&records, nil))
+
+        redeemed, redeemErr := store.RedeemRecoveryCode(exampleTestRuntime(), "alice", "recovery-one")
+        if nil != redeemErr || false == redeemed || 1 != len(records) || (recorded{"alice", store2fa.ChangeRecoveryCodeRedeemed}) != records[0] {
+            t.Fatalf("expected the redemption recorded, got %v %v %v", redeemed, redeemErr, records)
+        }
+    })
+
+    t.Run("a refused record refuses the redemption", func(t *testing.T) {
+        var records []recorded
+        activeSecret, _ := totp.GenerateSecret()
+        refusal := errors.New("audit trail down")
+        store, _ := enrolledStoreWith(t, "alice", activeSecret, recordingConfig(&records, refusal))
+
+        redeemed, redeemErr := store.RedeemRecoveryCode(exampleTestRuntime(), "alice", "recovery-one")
+        if false == errors.Is(redeemErr, refusal) || true == redeemed {
+            t.Fatalf("expected the redemption refused with the record's error, got %v %v", redeemed, redeemErr)
+        }
+    })
 }

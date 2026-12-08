@@ -38,7 +38,7 @@ Every limit is a [`bound`](../../../../v4/bound) limit: left out it takes the li
 
 `MaxIdleConnections: bound.Of(0)` keeps no idle connection, for a serverless or proxy-pooled database. The connect timeout cannot be lifted: it bounds the dial, the handshake, the initial `PingContext` and the post-build hook, and a database that never answers must still fail the open.
 
-A left-out `RetryConfig` is the **default retry**, three attempts; a single attempt is written `RetryConfig{MaxAttempts: bound.Of(1)}`. Only transient failures are retried; a non-transient error fails at once. Every terminal failure is journaled through the logger the open is handed and marked as logged, a single attempt's included.
+A left-out `RetryConfig` is the **default retry**, three attempts; a single attempt is written `RetryConfig{MaxAttempts: bound.Of(1)}`. Only transient failures are retried; a non-transient error fails at once. A connection dropped during the authentication exchange (`ErrInvalidConn`) is transient; a certificate verdict is not, whatever words its message quotes. Every terminal failure is journaled through the logger the open is handed and marked as logged, a single attempt's included.
 
 The lock's own release/verify round trips are bounded separately by [`LockerConfig.ReleaseTimeout`](./lock.go): `5s` by default, at least `1ms`, unlimited refused. A release handed a runtime whose context carries an earlier deadline, still ahead, ends at that one, and the session it could not release on is ended, which frees the lock server-side.
 

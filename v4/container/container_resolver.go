@@ -7,6 +7,7 @@ import (
     "reflect"
     "runtime"
     "runtime/debug"
+    "strings"
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -398,7 +399,7 @@ func (instance *container) serviceWithCreationGuardLocked(
     /* behind a provider declaring an interface the type was unknown at the registration, so a value carrying Close alone is refused here, closed once */
     if nil == err && true == closeOnlyValueRefused(createdValue, createdCloser) {
         unlockCreation()
-        refusal := refuseCloseOnlyValue(creatingKey, createdValue, instance.closeFailureStackBytes)
+        refusal := refuseCloseOnlyValue(strings.TrimPrefix(creatingKey, scopedNameNodeKey("")), createdValue, instance.closeFailureStackBytes)
         lockCreation()
 
         err = refusal
@@ -495,7 +496,7 @@ func newContainerClosedError(creatingKey string) error {
     )
 }
 
-/* closeValueAfterContainerClose closes a value no holder will ever close through the door the teardown would have used, a registration's closer included, under the context of the call that built it: the resolution waits for that close, so the caller's own budget bounds it. */
+/* under the context of the call that built it, so the caller's own budget bounds the close */
 func closeValueAfterContainerClose(closeContext context.Context, value any, closer *declaredCloser, stackLimit bound.Resolved[int]) error {
     contextCloseable, carriesTheDoor := closeDoorWithCloser(value, closer)
     if false == carriesTheDoor {

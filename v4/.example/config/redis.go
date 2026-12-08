@@ -30,14 +30,14 @@ const (
     inProcessWriteThrottleMaxAddresses = 10000
 )
 
-/* every key this application writes opens with the application namespace, MELODY_NAMESPACE, which carries the major: the four example applications share one redis in development, the cache holds gob-encoded entities whose wire format is keyed on the fully qualified type name, which carries the major, and the rate-limit counter is asserted on exactly by the end-to-end harness. The components inherit it from the connection; the two names below are written out because something else shares them or carries more. */
+/* the four examples share one redis in development, so every key opens with MELODY_NAMESPACE, which carries the major */
 
 /* redisTokenStoreKeyPrefix is the token store's default, written out because the token namespace reads the same keys */
 func redisTokenStoreKeyPrefix(namespace string) string {
     return namespace + ":token"
 }
 
-/* cacheKeyPrefix is the cache namespace with the layout token of the cached types inside it: the entities are gob-encoded under keys that lapse with their ttl, and gob decodes an older payload into a newer struct with the new field at zero, silently. A build reads only under the prefix of its own layout; the entries an older build left stand orphaned under their own token: example:db:reset clears the current layout's namespace alone, and an older one lapses with its ttl or is removed sooner by hand, as the readme says. */
+/* gob decodes an older payload into a newer struct with the new field at zero, silently, so a build reads only under its own layout's token */
 func cacheKeyPrefix(namespace string) string {
     return namespace + ":cache:" + examplecache.LayoutToken() + ":"
 }
@@ -59,7 +59,6 @@ func (instance *Module) buildRedis() {
     instance.redisParameters = melodyrueidis.ConnectionParameters{Address: address}
 }
 
-/* redisConfigured is the wiring fact every redis-backed choice reads: the address is set, so the connection service is registered */
 func (instance *Module) redisConfigured() bool {
     return nil != instance.redisProvider
 }
@@ -141,13 +140,13 @@ func (instance *runtimeResolvedRateLimiter) Reset(runtimeInstance melodycontaine
     return limiter.Reset(runtimeInstance, key)
 }
 
-func (instance *runtimeResolvedRateLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int) error {
+func (instance *runtimeResolvedRateLimiter) Refund(runtimeInstance melodycontainercontract.Runtime, key string, units int, options melodyhttpcontract.RefundOptions) error {
     limiter, resolveErr := melodyruntime.FromRuntime[melodyhttpcontract.RateLimiter](runtimeInstance, instance.serviceName)
     if nil != resolveErr {
         return resolveErr
     }
 
-    return limiter.Refund(runtimeInstance, key, units)
+    return limiter.Refund(runtimeInstance, key, units, options)
 }
 
 var _ melodyhttpcontract.RateLimiter = (*runtimeResolvedRateLimiter)(nil)

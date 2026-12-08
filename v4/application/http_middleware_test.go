@@ -466,3 +466,34 @@ func describedSelectedNames(t *testing.T, registry *httpMiddlewareRegistry) []st
 
     return report.SelectedNames()
 }
+
+type middlewareRegistrarKeepingModule struct {
+    fakeModule
+    kept applicationcontract.HttpMiddlewareRegistrar
+}
+
+func (instance *middlewareRegistrarKeepingModule) RegisterHttpMiddlewares(kernelInstance kernelcontract.Kernel, registrar applicationcontract.HttpMiddlewareRegistrar) {
+    instance.kept = registrar
+}
+
+func TestBoot_AMiddlewareRegistrarKeptPastItsHookIsRefused(t *testing.T) {
+    applicationInstance := newEnvironmentKeyBootApplication(t, nil)
+    applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeCli})
+    applicationInstance.httpMiddlewares = newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), applicationInstance.configuration))
+
+    module := &middlewareRegistrarKeepingModule{fakeModule: fakeModule{name: "billing"}}
+    applicationInstance.RegisterModule(module)
+    applicationInstance.Boot()
+
+    definitionsBefore := len(applicationInstance.httpMiddlewares.definitions)
+    refusal := refusalOf(t, func() {
+        module.kept.Use(applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{func(next httpcontract.Handler) httpcontract.Handler { return next }}})
+    })
+    if nil == refusal || "billing" != refusal.Context()["module"] || "Use" != refusal.Context()["door"] {
+        t.Fatalf("expected the kept registrar refused naming the module, got %v", refusal)
+    }
+
+    if definitionsBefore != len(applicationInstance.httpMiddlewares.definitions) {
+        t.Fatal("expected nothing appended by the refused registration")
+    }
+}

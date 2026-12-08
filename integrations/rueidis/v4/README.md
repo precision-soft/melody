@@ -14,11 +14,11 @@ Import path: `github.com/precision-soft/melody/integrations/rueidis/v4`
 
 ## Names
 
-The provider is handed the application namespace, and every component built over a connection derives its default name from it, so applications sharing one Redis differ by their namespace alone. The namespace is the framework's `MELODY_NAMESPACE`, read as `configuration.Kernel().Namespace()`, `melody` when nothing names one; `config.DefaultNamespace` keeps every name of the third major.
+The provider is handed the application namespace, and every component built over a connection derives its default name from it, so applications sharing one Redis differ by their namespace alone. The namespace is the framework's `MELODY_NAMESPACE`, read as `configuration.Kernel().Namespace()`, `melody` when nothing names one; `config.DefaultNamespace` keeps every name of the third major but the rate limiter's, whose hash counters stay off the third major's string counters.
 
 | Component | Field | Default |
 |---|---|---|
-| rate limiter | `RateLimiterConfig.KeyPrefix` | `<namespace>:rate_limit:` |
+| rate limiter | `RateLimiterConfig.KeyPrefix` | `<namespace>:rate_limiter:` |
 | server-sent event backplane | `ServerSentEventBackplaneConfig.Channel` | `<namespace>:sse` |
 | nonce guard | `NonceGuardConfig.KeyPrefix` | `<namespace>:nonce` |
 | token store | `TokenStoreConfig.Prefix` | `<namespace>:token` |
@@ -158,8 +158,8 @@ The same guard fits any `security/contract.NonceGuard` slot, for example the TOT
 
 ## Rate limiter
 
-[`NewRateLimiter(connection, name, limit, window, RateLimiterConfig)`](./rate_limit.go) is a Redis-backed fixed-window limiter shared by every application instance — the distributed drop-in for the in-process limiters of the core `http/middleware` package. It implements `http/contract.RateLimiter`, so it goes straight into `middleware.RateLimitMiddleware`: `Allow(runtimeInstance, key, httpcontract.AllowOptions{})` charges one call on the runtime's context capped by the call timeout and answers a `RateLimitDecision`, `Remaining` and `Limit` on every call and `RetryAfter`, the counter's ttl, on a denial, `Reset(runtimeInstance, key)` drops one counter and answers its failure, and `Refund(runtimeInstance, key, units)` takes back up to `units` calls from the counter in one script, never below zero, its ttl kept, an absent counter left absent; `Name()` answers the name it was built with. The counter is incremented atomically in a single Lua round trip, so N instances enforce one shared limit; because the window is fixed rather than sliding, up to twice the limit can pass across a window edge. A counter is keyed `<KeyPrefix><name>:<key>`, under the
-`<namespace>:rate_limit:` prefix by default, so two limiters over one client never share a counter, a limiter keeps its counters when its limit or window changes, and the limiter shares a Redis instance with the cache, the lock and the token store without colliding. The name is 1 to 64 bytes of `[A-Za-z0-9._-]`, the colon left out so the key splits one way only; a malformed name, a limit below 1 and a window below 1ms panic at construction naming the argument.
+[`NewRateLimiter(connection, name, limit, window, RateLimiterConfig)`](./rate_limit.go) is a Redis-backed fixed-window limiter shared by every application instance — the distributed drop-in for the in-process limiters of the core `http/middleware` package. It implements `http/contract.RateLimiter`, so it goes straight into `middleware.RateLimitMiddleware`: `Allow(runtimeInstance, key, httpcontract.AllowOptions{})` charges one call on the runtime's context capped by the call timeout and answers a `RateLimitDecision`, `Remaining` and `Limit` on every call and `RetryAfter`, the counter's ttl, on a denial, `Reset(runtimeInstance, key)` drops one counter and answers its failure, and `Refund(runtimeInstance, key, units, httpcontract.RefundOptions{Window: decision.Window})` takes back up to `units` calls from the counter in one script, never below zero, its ttl kept, an absent counter left absent and a counter of another window left as it is: the counter is a hash holding the count and the window's name, taken from the server's clock when the counter is created, which an admitted decision answers as `Window`, and a key of another type is left as it is, the call answering `WRONGTYPE` under the failure mode; `Name()` answers the name it was built with. The counter is incremented atomically in a single Lua round trip, so N instances enforce one shared limit; because the window is fixed rather than sliding, up to twice the limit can pass across a window edge. A counter is keyed `<KeyPrefix><name>:<key>`, under the
+`<namespace>:rate_limiter:` prefix by default, not the third major's `melody:rate_limit:`, whose string counters a third-major replica sharing the store keeps incrementing during a rolling deploy, so two limiters over one client never share a counter, a limiter keeps its counters when its limit or window changes, and the limiter shares a Redis instance with the cache, the lock and the token store without colliding. The name is 1 to 64 bytes of `[A-Za-z0-9._-]`, the colon left out so the key splits one way only; a malformed name, a limit below 1 and a window below 1ms panic at construction naming the argument.
 
 ```go
 limiter := rueidis.NewRateLimiter(connection, "login", 60, time.Minute, rueidis.RateLimiterConfig{})
@@ -169,7 +169,7 @@ rateLimit := middleware.RateLimitMiddleware(limiter, middleware.RateLimitConfig{
 
 [`RateLimiterConfig`](./rate_limit.go), every field being the default when left out, and a value outside its rule panicking at `NewRateLimiter`, naming the field:
 
-- `KeyPrefix` — opens every counter, used verbatim; empty is the default `<namespace>:rate_limit:`. A prefix ends with its separator, or `app:x` with the name `y` and `app:` with the name `xy` share a counter.
+- `KeyPrefix` — opens every counter, used verbatim; empty is the default `<namespace>:rate_limiter:`. A prefix ends with its separator, or `app:x` with the name `y` and `app:` with the name `xy` share a counter.
 - `FailureMode` — `FailureModeClosed` when left out, or `FailureModeOpen`; any other value is refused, so a misspelt mode is not read as closed.
 - `CallTimeout` — bounds one store round trip on top of the runtime's context: 250ms when left out, at least 1ms, unlimited refused.
 

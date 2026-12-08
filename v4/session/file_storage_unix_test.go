@@ -131,5 +131,24 @@ func runFileStorageWriteWindowChild() {
         return
     }
 
+    _ = storage.CloseWithContext(context.Background())
+
+    reloaded, reloadErr := NewFileStorage(path, FileStorageConfig{})
+    if nil != reloadErr {
+        _, _ = os.Stdout.WriteString("reload-failed\n")
+
+        return
+    }
+    defer func() {
+        _ = reloaded.CloseWithContext(context.Background())
+    }()
+
+    values, exists, loadErr := reloaded.Load(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    if nil != loadErr || false == exists || "u-1" != values["userId"] {
+        _, _ = os.Stdout.WriteString("seeded-session-lost\n")
+
+        return
+    }
+
     _, _ = os.Stdout.WriteString("intact\n")
 }

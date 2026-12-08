@@ -56,7 +56,7 @@ func newResolutionStack() *resolutionStack {
     }
 }
 
-/* chainWithRepeatLocked spells the chain with the key that closes a cycle appended; the caller holds the mutex */
+/* the caller holds the mutex */
 func (instance *resolutionStack) chainWithRepeatLocked(repeatedKey string) string {
     parts := make([]string, 0, len(instance.keys)+1)
     parts = append(parts, instance.keys...)
@@ -83,7 +83,7 @@ type resolverContext struct {
     providerReturned atomic.Bool
 }
 
-/* childOwnedBy is the view handed to one node's provider: the same container, scope, resolution id and live stack, with the owning node and the context of the call that started the creation written on it. The suspension rides on the view, so the caller above keeps seeing the scope. */
+/* the suspension rides on the view, so the caller above keeps seeing the scope */
 func (instance *resolverContext) childOwnedBy(ctx context.Context, nodeKey string, scopeSuspended bool) *resolverContext {
     child := &resolverContext{
         containerInstance: instance.containerInstance,
@@ -101,7 +101,7 @@ func (instance *resolverContext) childOwnedBy(ctx context.Context, nodeKey strin
     return child
 }
 
-/* ForGoroutine answers a view for a goroutine the provider starts: it behaves as this view does once its provider has returned, so every resolution through it starts a chain of its own while the owner's dependency edge is still recorded, and it never reads the chain the provider is resolving on. It carries no context, so its Runtime() is detached and the goroutine passes its own context to every door. */
+/* ForGoroutine answers a view for a goroutine the provider starts: every resolution through it starts a chain of its own, the owner's edge still recorded; its Runtime() is detached, so the goroutine passes its own context to every door. */
 func (instance *resolverContext) ForGoroutine() containercontract.Resolver {
     goroutineView := &resolverContext{
         containerInstance: instance.containerInstance,
@@ -119,7 +119,7 @@ func (instance *resolverContext) ForGoroutine() containercontract.Resolver {
     return goroutineView
 }
 
-/* lateResolution answers the view a resolution through this one starts from once its provider has returned: a chain and a resolution id of its own, with the owner, the scope and the suspension kept, so the owner's dependency edge is still recorded while concurrent resolutions through one retained view — a Lazy built over a provider's resolver — never push onto one chain. The new chain is recorded in the wait graph as awaited by the resolution that handed this view out, so a cycle closed through the retained view while that resolution is still building is refused as circular instead of waiting on a creation its own caller holds; the edge can refuse only a wait on a creation that resolution owns, so it is written only while that resolution owns one, which spares a retained resolver used after the boot the exclusive lock, and the release, deferred by the caller, removes it. A view whose provider is still running answers nil and resolves on the live chain. */
+/* the new chain is recorded as awaited by the resolution that handed this view out, so a cycle closed through the retained view is refused rather than waiting on its own caller's creation */
 func (instance *resolverContext) lateResolution() (*resolverContext, func()) {
     if false == instance.providerReturned.Load() {
         return nil, nil
@@ -158,7 +158,7 @@ func (instance *resolverContext) lateResolution() (*resolverContext, func()) {
     }
 }
 
-/* registerContainerEdgeLocked writes the edge into the container's graph, refusing one that would close a ring, and answers its release: the resolution holds the edge until it answers, keeping it on success. A type standing for one name is written as that name, so a name registered under the type later cannot unfold an edge already resolved. The container mutex is held, at the release too. */
+/* a type standing for one name is written as that name, so a name registered under the type later cannot unfold an edge already resolved */
 func (instance *resolverContext) registerContainerEdgeLocked(parentKey string, nodeKey string) (func(acquired bool), error) {
     parentKey = instance.containerInstance.ringNodeKeyLocked(parentKey, nil)
     nodeKey = instance.containerInstance.ringNodeKeyLocked(nodeKey, nil)
@@ -183,7 +183,6 @@ func (instance *resolverContext) registerScopedEdgeLocked(scopeInstance *scope, 
     return holdProvisionalEdge(scopeInstance.dependencyGraph, scopeInstance.provisionalDependencyEdges, parentKey, nodeKey), nil
 }
 
-/* parentNodeKey answers the node a resolution starting here depends on: the node being built, or the owner once its provider returned. */
 func (instance *resolverContext) parentNodeKey() string {
     instance.stack.mutex.Lock()
     defer instance.stack.mutex.Unlock()
@@ -216,7 +215,7 @@ func (instance *resolverContext) lateKind() containercontract.Kind {
     return containercontract.KindDetached
 }
 
-/* bootScopedRefusal refuses at boot a name or type the container's live plan holds as scoped, read from the live plan since the boot scope opens before the registrations, and before the container's own answer, so a scoped service replacing a container one is refused too. It reads the scope even while suspended: a singleton built at boot that depends on a scoped service is the likeliest way here. Once the boot scope closed the boot is over, and the name answers as it does for a singleton built in a request. */
+/* read from the live plan, since the boot scope opens before the registrations; once the boot scope closed, the name answers as for a singleton built in a request */
 func (instance *resolverContext) bootScopedRefusal(serviceName string, serviceType reflect.Type) error {
     if nil == instance.scopeInstance || false == instance.scopeInstance.boot || nil == instance.scopeInstance.container.Load() {
         return nil
@@ -250,7 +249,7 @@ func (instance *resolverContext) uncoalescedPhaseRefusalLocked(serviceName strin
     return instance.phaseRefusal(serviceName)
 }
 
-/* phaseRefusal judges the kind of the resolution in flight: the visible scope's bound kind, otherwise the kind the chain carries, a late creation or a handle over the container carrying its caller's, so the three sources a name is reached through answer alike */
+/* the scope's bound kind, else the chain's, so the three sources a name is reached through answer alike */
 func (instance *resolverContext) phaseRefusal(serviceName string) error {
     reservedKinds, reserved := instance.containerInstance.phaseReservation(serviceName)
     if false == reserved {
@@ -351,7 +350,7 @@ func (instance *resolverContext) isScopeClosed() bool {
     return true == instance.scopeVisible() && true == instance.scopeInstance.isScopeClosed()
 }
 
-/* containerNameStore keeps a finished service under its name, and under the canonical type for a type-keyed resolution, under the container mutex. An override installed while the provider ran wins and the built value is handed back as the loser; otherwise the name is marked container-built. */
+/* an override installed while the provider ran wins, and the built value is handed back as the loser */
 func containerNameStore(
     containerInstance *container,
     serviceName string,
@@ -431,10 +430,15 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
 
         /* an installed override answers before anything is built */
         if true == exists {
-            /* the edge is recorded even when the scope already holds the service */
-            if "" != parentKey && true == isScopedNodeKey(parentKey) && true == isScopedNodeKey(nodeKey) {
+            /* the edge is recorded even when the scope already holds the service; an override the scope closes is its scoped node, whatever the name's registration */
+            edgeTargetKey := nodeKey
+            if false == isScopedNodeKey(nodeKey) && true == instance.scopeInstance.holdsClosedWithScopeOverride(serviceName) {
+                edgeTargetKey = scopedNameNodeKey(serviceName)
+            }
+
+            if "" != parentKey && true == isScopedNodeKey(parentKey) && true == isScopedNodeKey(edgeTargetKey) {
                 instance.containerInstance.mutex.Lock()
-                releaseEdge, edgeErr := instance.registerScopedEdgeLocked(instance.scopeInstance, parentKey, nodeKey)
+                releaseEdge, edgeErr := instance.registerScopedEdgeLocked(instance.scopeInstance, parentKey, edgeTargetKey)
                 if nil == edgeErr {
                     releaseEdge(true)
                 }
@@ -629,7 +633,7 @@ func (instance *resolverContext) MustGet(ctx context.Context, serviceName string
     return value
 }
 
-/* panicNamingService is the panic of every Must door resolving a name, told apart by a direct assertion where FromResolver asks errors.As: a melody error whole, the service name in its context unless a nested failure already named the service that failed, and a foreign error, a melody error under a foreign wrapper included, wrapped naming the service. */
+/* told apart by a direct assertion where FromResolver asks errors.As */
 func panicNamingService(getErr error, serviceName string) {
     melodyErr, isMelodyErr := getErr.(*exception.Error)
     if true == isMelodyErr && nil != melodyErr {
@@ -721,10 +725,17 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
         }
 
         if true == exists {
-            /* an already-held scoped instance is depended on, as in Get */
-            if "" != parentKey && true == isScopedNodeKey(parentKey) && true == isScopedNodeKey(nodeKey) {
+            /* an already-held scoped instance is depended on, as in Get, an override the scope closes through its scoped node */
+            edgeTargetKey := nodeKey
+            if false == isScopedNodeKey(nodeKey) {
+                if overrideName, closedWithScope := instance.scopeInstance.closedWithScopeOverrideNameOfType(canonicalTargetType, value); true == closedWithScope {
+                    edgeTargetKey = scopedNameNodeKey(overrideName)
+                }
+            }
+
+            if "" != parentKey && true == isScopedNodeKey(parentKey) && true == isScopedNodeKey(edgeTargetKey) {
                 instance.containerInstance.mutex.Lock()
-                releaseEdge, edgeErr := instance.registerScopedEdgeLocked(instance.scopeInstance, parentKey, nodeKey)
+                releaseEdge, edgeErr := instance.registerScopedEdgeLocked(instance.scopeInstance, parentKey, edgeTargetKey)
                 if nil == edgeErr {
                     releaseEdge(true)
                 }
@@ -1068,7 +1079,7 @@ func (instance *resolverContext) ReferencesImplementing(interfaceType reflect.Ty
     return instance.containerInstance.ReferencesImplementing(interfaceType)
 }
 
-/* isResolvingReference reports whether the reference is the service this context is creating now, the innermost node; only that one is excluded from a collection, so a deeper one fails as the circular dependency it is. On a type node the exclusion narrows to the name held in creation, by reflect.Type identity. */
+/* only the innermost node is excluded, so a deeper one fails as the circular dependency it is */
 func (instance *resolverContext) isResolvingReference(reference containercontract.ServiceReference) bool {
     /* a view whose provider returned creates nothing, and the chain it shares is the resolution above it */
     if true == instance.providerReturned.Load() {

@@ -367,12 +367,27 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
 
 var _ httpcontract.UrlGenerator = (*UrlGenerator)(nil)
 
-/* escapeCatchAllSegment keeps the %2F the matcher writes for a slash decoded inside one segment, so a bound catch-all generates the path it was bound from */
+/* escapeCatchAllSegment reads back the %2F and %25 the matcher writes for a slash and a percent sign decoded inside one segment, any other percent sign kept as written, so a bound catch-all generates the path it was bound from */
 func escapeCatchAllSegment(segment string) string {
-    pieces := strings.Split(segment, "%2F")
-    for index, piece := range pieces {
-        pieces[index] = url.PathEscape(piece)
+    decoded := strings.Builder{}
+    for index := 0; index < len(segment); index++ {
+        if '%' == segment[index] && index+2 < len(segment) {
+            switch segment[index+1 : index+3] {
+            case "2F":
+                decoded.WriteByte('/')
+                index = index + 2
+
+                continue
+            case "25":
+                decoded.WriteByte('%')
+                index = index + 2
+
+                continue
+            }
+        }
+
+        decoded.WriteByte(segment[index])
     }
 
-    return strings.Join(pieces, "%2F")
+    return url.PathEscape(decoded.String())
 }

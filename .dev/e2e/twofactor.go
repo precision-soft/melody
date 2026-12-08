@@ -22,7 +22,7 @@ const (
     twoFactorConfirmRoute = "/twofactor/enroll/confirm"
 )
 
-/* target.table(exampleTwoFactorTableName) and twoFactorPrimaryKeyColumn name the demo enrollment table (.example/twofactor/store.go). The primary key is the USER IDENTIFIER, and the identifier is no longer the section's to choose: both routes take it from the authenticated token, so the row this section writes is the seeded editor's own and the same one on every run. That is only re-runnable because enrolling replaces an enrollment that is already there — until it did, this section had to mint a throwaway identifier per run, and the workaround was the shape of the defect. */
+/* the identifier is the token's, so enrolling again replaces the seeded editor's own row */
 const (
     twoFactorPrimaryKeyColumn  = "user_identifier"
     twoFactorCodeHeader        = "X-2FA-Code"
@@ -30,7 +30,6 @@ const (
     twoFactorExpiredPeriodBack = 5
 )
 
-/* twoFactorCollisionRetryCount is how many further periods the expired-code search may walk back when a candidate happens to render the same six digits as the current code. */
 const twoFactorCollisionRetryCount = 5
 
 type twoFactorEnrollPayload struct {
@@ -40,11 +39,7 @@ type twoFactorEnrollPayload struct {
     RecoveryCodes  []string `json:"recoveryCodes"`
 }
 
-/* runTwoFactorCheck enrolls the signed-in editor, verifies a code its own authenticator-app stand-in produced (totp:code), and then attacks the verification four ways. The replay pair is the interesting one: an accepted TOTP code stays arithmetically valid for its whole window, so the only thing stopping a captured code from being reused inside that window is the replay guard — and the SECOND replay proves the guard keys on the NORMALIZED code, which is what makes "409 643" fail to buy a second use of a code already spent as "409643".
-
-   Two arms guard the door rather than the codes. The anonymous one is the reason the route is not public any more: unauthenticated, the enrollment door handed out a secret for any identifier the caller named, the administrator's included. The re-enrollment one is what makes an account whose authenticator is lost recoverable, behind a current factor: a session alone is refused with the challenge, a code of the stored secret replaces it — and the cleanup at the end is what lets this section run twice against the same seeded identifier.
-
-   The section signs in, so it goes through the throttled login door: the budget the EXAMPLE OVER HTTP section deliberately exhausts is reset first. Once the editor is enrolled, the login door itself asks for the second factor (assertTwoFactorSignIn). */
+/* the second replay proves the guard keys on the normalized code: "409 643" is "409643" already spent */
 func runTwoFactorCheck(target supervisedExample, redisAddress string) {
     baseUrl := target.baseUrl
 
@@ -81,9 +76,23 @@ func runTwoFactorCheck(target supervisedExample, redisAddress string) {
     cleanUpTwoFactorEnrollment(target, user)
 }
 
-/* assertTwoFactorRecoveryCodeRedeemsOnce spends one of the recovery codes the enrollment handed out: it verifies once and is refused the second time. The codes are stored encrypted, so the out-of-band half reads the stored column as opaque bytes: the redemption must rewrite it, since the spent code leaves the set, and the refused second use must leave it as the first use left it. A 401 on the second use with the column unchanged by the first would be a code that was never redeemed at all. */
+/* the redemption must rewrite the stored column and the refused second use must leave it unchanged */
 func assertTwoFactorRecoveryCodeRedeemsOnce(target supervisedExample, client *liveExampleClient, user string, recoveryCode string) {
     before := readTwoFactorRecoveryColumn(target, user)
+
+    /* from the fourth major the verification door grants nothing for a recovery code, so it refuses one unread; the login door redeems it */
+    if 4 <= target.major {
+        refused := twoFactorRecover(client, recoveryCode)
+        requireLiveExampleStatus(twoFactorLabel, twoFactorVerifyRoute+" with an unused recovery code", refused, http.StatusBadRequest)
+
+        if after := readTwoFactorRecoveryColumn(target, user); nil != before && false == bytes.Equal(before, after) {
+            fail("%s: the refused recovery code rewrote the stored recovery codes of %q", twoFactorLabel, user)
+        }
+
+        pass("the verification door refused a recovery code 400 and left the stored set as it was")
+
+        return
+    }
 
     first := twoFactorRecover(client, recoveryCode)
     requireLiveExampleStatus(twoFactorLabel, twoFactorVerifyRoute+" with an unused recovery code", first, http.StatusOK)
@@ -132,7 +141,7 @@ func twoFactorRecover(client *liveExampleClient, recoveryCode string) liveExampl
     })
 }
 
-/* readTwoFactorRecoveryColumn reads the stored, encrypted recovery codes of one enrollment through the harness's own connection; nil when MYSQL_DSN is not set. */
+/* nil when MYSQL_DSN is not set */
 func readTwoFactorRecoveryColumn(target supervisedExample, user string) []byte {
     dsn := target.mysqlDsn()
     if "" == dsn {
@@ -153,7 +162,6 @@ func readTwoFactorRecoveryColumn(target supervisedExample, user string) []byte {
     return stored
 }
 
-/* assertTwoFactorAnonymousEnrollmentRefused is the door's own guard, not the codes'. While the route was public and the identifier came from a query parameter, this request answered 200 and bound a second factor the caller held to whatever identifier it named — and the account was then stuck with it, because a second enrollment collided with the row. Both halves are the same repair, so both are asserted here. */
 func assertTwoFactorAnonymousEnrollmentRefused(baseUrl string) {
     anonymous := newLiveExampleClient(baseUrl)
 
@@ -174,7 +182,7 @@ func assertTwoFactorAnonymousEnrollmentRefused(baseUrl string) {
     pass("the enrollment door refuses an unauthenticated caller, with and without a named identifier")
 }
 
-/* assertTwoFactorReEnrollmentReplacesTheSecret proves the door an account needs when its authenticator is lost, and its guard. Enrolling again REPLACES the factor, so it asks for a current one: a session alone is answered 401 with the challenge, since a stolen session must not become the thief's second factor; with a code the stored secret produces, it answers a NEW secret for the SAME identifier. A plain insert once answered an opaque 500 here and left the account bound to its first secret for good. */
+/* a session alone is refused with the challenge, so a stolen session cannot become the thief's second factor */
 func assertTwoFactorReEnrollmentReplacesTheSecret(target supervisedExample, client *liveExampleClient, previous twoFactorEnrollPayload) twoFactorEnrollPayload {
     refused := client.call(twoFactorLabel, twoFactorEnrollRequest(client.password, nil))
     if http.StatusUnauthorized != refused.statusCode || false == strings.Contains(string(refused.body), `"factor":"totp"`) {
@@ -292,7 +300,7 @@ func assertTwoFactorVerifyRefused(client *liveExampleClient, code string, what s
     pass("%s was refused with 401", what)
 }
 
-/* assertTwoFactorExpiredCodeRefused generates a code for a timestamp several periods in the past. The command has no --at flag, so this is computed in-process through the same totp package the application verifies with, which is what keeps the two from drifting apart on a config change. The generated code is checked against the current one first: on the roughly one-in-a-million chance that they collide, the section would otherwise assert that a VALID code is refused. */
+/* computed in-process through the totp package the application verifies with, since the command has no --at flag */
 func assertTwoFactorExpiredCodeRefused(client *liveExampleClient, secret string) {
     expired, _, periodsBack, computeErr := twoFactorExpiredCodeAt(secret, time.Now())
     if nil != computeErr {
@@ -312,9 +320,7 @@ func assertTwoFactorExpiredCodeRefused(client *liveExampleClient, secret string)
     pass("a code generated %d periods in the past was refused with 401 (the window is bounded)", periodsBack)
 }
 
-/* twoFactorExpiredCodeAt returns a code that sits outside the verification window at the reference instant, the code that IS current there, and how many periods back it had to reach.
-
-   Two details make it worth its own function. The period comes from the totp package's own resolved config, so the "N periods back" distance can never drift from the window Verify honours. And the candidate is compared against the CURRENT code: a six-digit code repeats about once in a million periods, and on that collision the section would be asserting that a perfectly valid code must be refused — a red run with no defect behind it. The search walks further back until the two differ, and reports a failure rather than returning a colliding code. */
+/* the period is the totp package's own, and a candidate equal to the current code is walked past */
 func twoFactorExpiredCodeAt(secret string, reference time.Time) (string, string, int, error) {
     resolved := totp.Config{}.Resolve()
     step := time.Duration(resolved.Period) * time.Second
@@ -342,7 +348,7 @@ func twoFactorExpiredCodeAt(secret string, reference time.Time) (string, string,
     )
 }
 
-/* assertTwoFactorNeverEnrolledFailsClosed signs in as a DIFFERENT seeded account, one this section never enrolls, because the identifier is now the token's rather than the request's: an un-enrolled caller is a second session, not a second query parameter. The failure it guards against is fail-OPEN: a lookup that reported "no enrollment" and treated the absent second factor as satisfied would answer 200 and hand every un-enrolled account a free pass through the second factor. */
+/* guards against fail-open: an absent second factor read as satisfied would answer 200 */
 func assertTwoFactorNeverEnrolledFailsClosed(target supervisedExample) {
     unenrolled := newSignedInLiveExampleClient(target, exampleHttpUserUsername, exampleHttpUserPassword)
     user := exampleHttpUserUsername
@@ -369,7 +375,7 @@ func twoFactorVerify(client *liveExampleClient, code string) liveExampleResponse
     })
 }
 
-/* twoFactorSpacedCode splits a six-digit code the way an authenticator app displays it. Verification normalizes before comparing, so this is the SAME code — which is precisely why the replay guard has to key on the normalized form. */
+/* verification normalizes first, so this is the same code */
 func twoFactorSpacedCode(code string) string {
     if 6 != len(code) {
         return code
@@ -378,7 +384,7 @@ func twoFactorSpacedCode(code string) string {
     return code[:3] + " " + code[3:]
 }
 
-/* cleanUpTwoFactorEnrollment deletes the row the section created. The identifier is the seeded editor's own, so the row is one and the same on every run and a leftover would not accumulate — but it would leave a seeded account carrying a second factor nobody asked for, which is state this section owes back (the enrollment is what the section wrote, and giving shared state back is the rule). When MYSQL_DSN is cleared the row is announced rather than left silent: a reader who later finds unexplained rows in the demo table must be able to trace them to this section. */
+/* with MYSQL_DSN cleared the row is announced, so a leftover can be traced to this section */
 func cleanUpTwoFactorEnrollment(target supervisedExample, user string) {
     dsn := target.mysqlDsn()
     if "" == dsn {
@@ -407,7 +413,6 @@ func cleanUpTwoFactorEnrollment(target supervisedExample, user string) {
     pass("removed the enrollment row for %q from %s", user, target.table(exampleTwoFactorTableName))
 }
 
-/* enrollSupervisedTwoFactor enrolls the signed-in account and, on a target whose enrollment stays pending until a code computed from its secret confirms it, confirms it, so the enrollment answered is the account's factor either way */
 func enrollSupervisedTwoFactor(target supervisedExample, label string, client *liveExampleClient) twoFactorEnrollPayload {
     if 4 <= target.major {
         for _, password := range []string{"", client.password + "-wrong"} {
@@ -430,7 +435,6 @@ func enrollSupervisedTwoFactor(target supervisedExample, label string, client *l
     return enrollment
 }
 
-/* confirmSupervisedTwoFactor turns the pending set-up of the secret into the account's factor, on a target whose enrollment waits for a code; elsewhere the enrollment is the factor already */
 func confirmSupervisedTwoFactor(target supervisedExample, label string, client *liveExampleClient, secret string) {
     if false == target.twoFactorConfirm || "" == secret {
         return
@@ -446,7 +450,7 @@ func confirmSupervisedTwoFactor(target supervisedExample, label string, client *
     requireLiveExampleStatus(label, twoFactorConfirmRoute, confirmed, http.StatusOK)
 }
 
-/* mintSupervisedTotpCode runs the target's totp:code over the secret, on standard input where the target reads it there and never from an argument */
+/* on standard input where the target reads it there, never as an argument */
 func mintSupervisedTotpCode(target supervisedExample, label string, secret string) (string, time.Duration) {
     if false == target.totpSecretOnStdin {
         return runExampleMintCommand(target, label, "totp:code", "--secret", secret)

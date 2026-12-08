@@ -246,6 +246,23 @@ func TestRenderMessage_RejectsControlCharacterInStructuredIdentifierHeader(t *te
     }
 }
 
+func TestRenderMessage_RejectsANonAsciiRuneOrAnInvalidByteInStructuredIdentifierHeader(t *testing.T) {
+    for _, value := range []string{"<café@example.com>", "<a\xffb@example.com>"} {
+        _, renderErr := RenderMessage(mailercontract.Message{
+            From:    mailercontract.Address{Email: "shop@example.com"},
+            To:      []mailercontract.Address{{Email: "ada@example.com"}},
+            Subject: "Hello",
+            Text:    "body",
+            Headers: map[string]string{
+                "References": value,
+            },
+        })
+        if nil == renderErr || false == strings.Contains(renderErr.Error(), "outside printable ascii") {
+            t.Fatalf("expected %q refused naming printable ascii, got: %v", value, renderErr)
+        }
+    }
+}
+
 func TestRenderMessage_AcceptsMultiTokenStructuredIdentifierHeaderWithinLimit(t *testing.T) {
     first := "<" + strings.Repeat("a", 600) + "@example.com>"
     second := "<" + strings.Repeat("b", 600) + "@example.com>"

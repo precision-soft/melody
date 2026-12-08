@@ -2,12 +2,12 @@ package static
 
 import (
     "bytes"
+    "encoding/hex"
     "errors"
     "io"
     "mime"
     "mime/multipart"
     goruntime "runtime"
-    "strconv"
     "strings"
     "testing"
 )
@@ -323,10 +323,12 @@ func TestNewMultipartBoundary_IsSixtyHexCharacters(t *testing.T) {
         t.Fatalf("expected two distinct 60-character boundaries, got %q %q %v", first, second, firstErr)
     }
 
-    if _, parseErr := strconv.ParseUint(first[:15], 16, 64); nil != parseErr {
-        t.Fatalf("expected hex, got %q", first)
+    if _, decodeErr := hex.DecodeString(first); nil != decodeErr || strings.ToLower(first) != first {
+        t.Fatalf("expected lower-case hex over all 60 characters, got %q", first)
     }
+}
 
+func TestFormatUnsatisfiedContentRange_NamesOnlyTheSize(t *testing.T) {
     if "bytes */10" != formatUnsatisfiedContentRange(10) {
         t.Fatalf("unexpected unsatisfied range %q", formatUnsatisfiedContentRange(10))
     }

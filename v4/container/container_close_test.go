@@ -4985,6 +4985,11 @@ func TestScopeResolve_ACloseOnlyValueBehindAnInterfaceProviderIsRefusedAtCreatio
         t.Fatalf("expected the scoped creation refused with ErrCloseDoorRequired, got %v", getErr)
     }
 
+    var refusal *exception.Error
+    if false == errors.As(getErr, &refusal) || "scoped.interface.typed" != refusal.Context()["serviceName"] {
+        t.Fatalf("expected the refusal to name the service, not its node key, got %v", getErr)
+    }
+
     if closeErr := scope.CloseWithContext(context.Background()); nil != closeErr {
         t.Fatalf("unexpected scope close error: %v", closeErr)
     }

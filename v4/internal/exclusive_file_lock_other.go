@@ -13,3 +13,8 @@ const ExclusiveFileLockSupported = false
 func TryExclusiveFileLock(path string, fileMode os.FileMode) (*os.File, error) {
     return nil, nil
 }
+
+/* TryExclusiveLockOfOpenFile takes no lock outside unix. */
+func TryExclusiveLockOfOpenFile(file *os.File) error {
+    return nil
+}

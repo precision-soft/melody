@@ -580,3 +580,31 @@ func TestNewServerSentEventBackplane_RefusesASupportedFormatVersionWithoutATrans
 
     NewServerSentEventBackplane(newTestConnection(client), melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ServerSentEventBackplaneConfig{SupportedFormatVersions: []serializercontract.FormatVersion{2}})
 }
+
+func TestServerSentEventBackplane_ClosingAReplacedBackplaneLeavesItsSuccessorInstalled(t *testing.T) {
+    client := newTokenStoreClient(t)
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    replaced := NewServerSentEventBackplane(newTestConnection(client), hub, ServerSentEventBackplaneConfig{Channel: "melody:sse:test:replaced"})
+
+    if clearErr := hub.ClearBackplane(context.Background()); nil != clearErr {
+        t.Fatalf("clear: %v", clearErr)
+    }
+
+    successor := NewServerSentEventBackplane(newTestConnection(client), hub, ServerSentEventBackplaneConfig{Channel: "melody:sse:test:replaced"})
+    defer successor.CloseWithContext(context.Background())
+
+    if closeErr := replaced.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close of the replaced backplane: %v", closeErr)
+    }
+
+    /* the hub refuses a different backplane only while one is installed, so the refusal proves the successor stayed */
+    var installErr any
+    func() {
+        defer func() { installErr = recover() }()
+        NewServerSentEventBackplane(newTestConnection(client), hub, ServerSentEventBackplaneConfig{Channel: "melody:sse:test:replaced"})
+    }()
+
+    if nil == installErr || false == strings.Contains(fmt.Sprint(installErr), "already carries a backplane") {
+        t.Fatalf("expected the replaced backplane's close to leave its successor installed, got %v", installErr)
+    }
+}

@@ -1151,6 +1151,45 @@ func TestServerSentEventHub_ClearBackplaneAnswersAtOnceWithNothingInFlight(t *te
     }
 }
 
+func TestServerSentEventHub_ClearBackplaneIfCurrentLeavesASuccessorInstalled(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{})
+    replaced := &closeRecordingBackplane{}
+    successor := &closeRecordingBackplane{}
+    hub.SetBackplane(replaced)
+
+    if clearErr := hub.ClearBackplane(context.Background()); nil != clearErr {
+        t.Fatalf("clear: %v", clearErr)
+    }
+    hub.SetBackplane(successor)
+
+    if clearErr := hub.ClearBackplaneIfCurrent(context.Background(), replaced); nil != clearErr {
+        t.Fatalf("expected clearing a backplane no longer installed to answer nil, got %v", clearErr)
+    }
+
+    hub.mutex.RLock()
+    generation := hub.generation
+    hub.mutex.RUnlock()
+
+    if nil == generation || successor != generation.backplane {
+        t.Fatalf("expected the replaced backplane's clear to leave its successor installed")
+    }
+
+    if clearErr := hub.ClearBackplaneIfCurrent(context.Background(), successor); nil != clearErr {
+        t.Fatalf("clear of the current backplane: %v", clearErr)
+    }
+
+    hub.mutex.RLock()
+    generation = hub.generation
+    hub.mutex.RUnlock()
+
+    if nil != generation {
+        t.Fatalf("expected the current backplane's clear to remove it")
+    }
+
+    requireRefusalNamingDoor(t, hub.ClearBackplaneIfCurrent(context.Background(), nil), "the backplane to clear is nil", "ServerSentEventHub.ClearBackplaneIfCurrent")
+    requireRefusalNamingDoor(t, hub.ClearBackplaneIfCurrent(nil, successor), "the clear context is nil", "ServerSentEventHub.ClearBackplaneIfCurrent")
+}
+
 type generationProbeBackplane struct {
     release chan struct{}
 }

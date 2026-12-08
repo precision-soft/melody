@@ -5,6 +5,7 @@ import (
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
     mailercontract "github.com/precision-soft/melody/v4/mailer/contract"
 )
 
@@ -44,14 +45,8 @@ func TestMailerMustFromResolver_PanicWhenUnregistered(t *testing.T) {
         {name: "container", read: func() { _ = MailerMustFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{})) }},
         {name: "resolver", read: func() { _ = MailerMustFromResolver(t.Context(), container.NewContainer(container.ContainerConfig{}).NewScope()) }},
     } {
-        func() {
-            defer func() {
-                if nil == recover() {
-                    t.Fatalf("%s: expected the strict reader to panic when nothing is registered", probe.name)
-                }
-            }()
-
-            probe.read()
-        }()
+        t.Run(probe.name, func(t *testing.T) {
+            testhelper.AssertPanicsWithError(t, probe.read, "service is not registered")
+        })
     }
 }

@@ -6,6 +6,7 @@ import (
     "context"
     "errors"
     "io/fs"
+    "math"
     "path"
     "sort"
     "strings"
@@ -20,7 +21,7 @@ import (
 )
 
 const (
-    /* the two markers stand in for a dollar while the file goes through godotenv, which would otherwise expand it against that one file's keys; wrapped in NUL, no typed value collides with them, and with no dollar, backslash or quote in them godotenv passes them through */
+    /* stand in for a dollar so godotenv does not expand it against one file's keys; wrapped in NUL, no typed value collides */
     dollarReferenceMarker = "\x00melodyDotEnvReference\x00"
     dollarLiteralMarker   = "\x00melodyDotEnvLiteralDollar\x00"
 )
@@ -110,7 +111,7 @@ func (instance *EnvironmentSource) Load(ctx context.Context) (map[string]string,
     return values, nil
 }
 
-/* refuseEnvironmentRename fails the load when .env.<name> or .env.<name>.local leaves MELODY_ENV naming another environment than the one that selected them: the process would run the selected files under another name, the production files as dev with the debug tooling on. The name is compared once the references are expanded, and an absent or empty value reads as dev, as it does when the files are selected. A name assembled from other keys is reported by those keys, never by the value they gave it. */
+/* the selected files would otherwise run under another name, the production files as dev with the debug tooling on */
 func refuseEnvironmentRename(values map[string]string, environmentName string, assembledFrom []string) error {
     overwritingName := strings.TrimSpace(values[EnvironmentNameKey])
 
@@ -279,7 +280,7 @@ func (instance *EnvironmentSource) loadExistingDotEnvFile(values map[string]stri
     return nil
 }
 
-/* refuseRewrittenDotEnvValue fails a file whose bytes are not valid UTF-8 when godotenv rewrote such a byte to U+FFFD in a value, which it does for an unquoted value and never for a quoted one: the parameter would hold another value than the file, a Latin-1 password among them. The parser's own reading is judged, so a comment, a second statement on a line or a key's spelling follow godotenv's grammar; a value the file spells verbatim, a U+FFFD typed into it, is no rewrite. The key and the file are named and the value never is. */
+/* godotenv rewrites an invalid UTF-8 byte of an unquoted value to U+FFFD, so the parameter would hold another value than the file */
 func refuseRewrittenDotEnvValue(data []byte, parsed map[string]string, pathValue string) error {
     if true == utf8.Valid(data) {
         return nil
@@ -310,7 +311,7 @@ func refuseRewrittenDotEnvValue(data []byte, parsed map[string]string, pathValue
     )
 }
 
-/* sanitizeDotEnvParseFailure keeps the failure's shape and drops the file content it quotes. The unterminated-value failure is read by its prefix before the " near " cut, since godotenv appends the value's first line to it raw; the malformed-name failure carries " near " ahead of the content it quotes. */
+/* godotenv appends the value's first line raw, so the failure is read by its prefix before " near " */
 func sanitizeDotEnvParseFailure(parseErr error) string {
     message := parseErr.Error()
 
@@ -333,7 +334,7 @@ func (instance *EnvironmentSource) dotEnvAssembledFrom() map[string][]string {
     return instance.provenance.assembledFrom
 }
 
-/* expandDotEnvReferences resolves the ${KEY} and $KEY references of every loaded .env artifact over the merged set, since the parser alone resolves them per file and a reference across files would become the empty string. A reference that names no key fails the boot, as %env(KEY)% does; a dollar escaped with a backslash is data. */
+/* the parser resolves references per file, so a reference across files would become the empty string */
 func expandDotEnvReferences(values map[string]string) (map[string][]string, error) {
     assembledFrom := make(map[string][]string)
     resolved := make(map[string]string, len(values))
@@ -361,7 +362,7 @@ func expandDotEnvReferences(values map[string]string) (map[string][]string, erro
     return assembledFrom, nil
 }
 
-/* expandDotEnvValue resolves one key's references and memoizes the result. A referenced value is spliced in as data, never rescanned, so a password holding a dollar survives. The resolving set turns a key that reads itself, or a ring of keys, into a named error. */
+/* spliced in as data, never rescanned, so a password holding a dollar survives */
 func expandDotEnvValue(
     key string,
     values map[string]string,
@@ -555,10 +556,16 @@ func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
     /* an editor saving UTF-8 with a byte order mark puts U+FEFF before the first key; it is not whitespace, and godotenv would reject the line */
     content = strings.TrimPrefix(content, "\ufeff")
 
+    /* the scanner's buffer holds a line with its "\r\n", so a line of exactly maxLineBytes is read and the length is judged on the line itself */
+    scannerBufferBytes := maxLineBytes
+    if math.MaxInt-2 >= maxLineBytes {
+        scannerBufferBytes = maxLineBytes + 2
+    }
+
     scanner := bufio.NewScanner(strings.NewReader(content))
     scanner.Buffer(
-        make([]byte, 0, min(64*1024, maxLineBytes)),
-        maxLineBytes,
+        make([]byte, 0, min(64*1024, scannerBufferBytes)),
+        scannerBufferBytes,
     )
 
     lines := make([]string, 0)
@@ -567,8 +574,14 @@ func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
     inQuotes := false
     var quoteChar byte = 0
 
+    lineTooLong := false
     for true == scanner.Scan() {
         line := scanner.Text()
+        if maxLineBytes < len(line) {
+            lineTooLong = true
+
+            break
+        }
 
         /* walked byte by byte: a rune round-trip would rewrite bytes that are not valid UTF-8 */
         output := make([]byte, 0, len(line))
@@ -589,6 +602,10 @@ func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
                     if quoteChar == character && '\\' != previousChar {
                         inQuotes = false
                         quoteChar = 0
+
+                        /* godotenv reads what follows a closing quote as the next statement, so its separator and its quote are tracked afresh */
+                        sawSeparator = false
+                        valueStarted = false
                     }
                 } else if true == sawSeparator && false == valueStarted {
                     inQuotes = true
@@ -653,7 +670,7 @@ func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
         lines = append(lines, processed)
     }
 
-    if true == errors.Is(scanner.Err(), bufio.ErrTooLong) {
+    if true == lineTooLong || true == errors.Is(scanner.Err(), bufio.ErrTooLong) {
         return "", exception.NewError(
             "an env line is longer than the limit",
             exceptioncontract.Context{

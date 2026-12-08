@@ -1003,6 +1003,7 @@ func TestInMemoryTokenStore_PassesTheTokenStoreConformanceTable(t *testing.T) {
         return tokenstoretest.Harness{
             Store:                NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: storeClock, MaxDeviceGenerations: bound.Of(4)}),
             ClockLead:            func(lead time.Duration) { storeClock.lead.Store(int64(lead)) },
+            Elapse:               storeClock.inner.Advance,
             MaxDeviceGenerations: 4,
         }
     })

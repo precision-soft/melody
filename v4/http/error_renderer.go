@@ -9,6 +9,7 @@ import (
     "strings"
     "time"
 
+    "github.com/precision-soft/melody/v4/clock"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
@@ -20,7 +21,21 @@ import (
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
-/* renderErrorResponse builds the framework's error response, the one door every default rendering goes through. The body is negotiated as on the success path, except that an Accept refusing every media type keeps the error's status and is served the default json body: the error status is the signal, so no 406 masks it. Any serializer failure falls back to that json body, so an error response always exists. The body is the error envelope, the status, the moment and the request id beside the error object that carries the message; the payloadExtras entries an error object holds, the client-facing code, key and parameters and the debug context and cause, join that object, and every other entry joins the body at the top level, where the envelope's own keys win. */
+/* errorResponseTime reads the kernel's clock, the one every other answer of the request is stamped by, the wall clock when the runtime carries none */
+func errorResponseTime(runtimeInstance containercontract.Runtime) time.Time {
+    if true == exception.IsNil(runtimeInstance) {
+        return time.Now()
+    }
+
+    kernelClock, clockErr := clock.ClockFromRuntime(runtimeInstance)
+    if nil != clockErr || true == exception.IsNil(kernelClock) {
+        return time.Now()
+    }
+
+    return kernelClock.Now()
+}
+
+/* an Accept refusing every media type keeps the error's status and is served the default json body: the error status is the signal, so no 406 masks it */
 func renderErrorResponse(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
@@ -59,7 +74,7 @@ func renderErrorResponse(
         }
 
         payload[errorResponseKeyStatus] = statusCode
-        payload[errorResponseKeyTime] = time.Now().Format(time.RFC3339)
+        payload[errorResponseKeyTime] = errorResponseTime(runtimeInstance).Format(time.RFC3339)
         payload[errorResponseKeyError] = errorObject
         if "" != requestId {
             payload[errorResponseKeyRequestId] = requestId
@@ -164,7 +179,7 @@ func jsonErrorResponseFromPayload(statusCode int, message string, payload map[st
     return JsonErrorResponse(statusCode, message)
 }
 
-/* joinedAcceptHeader joins every Accept line before parsing, as the success path does. */
+/* as the success path does */
 func joinedAcceptHeader(request httpcontract.Request) string {
     if true == exception.IsNil(request) {
         return ""
@@ -222,7 +237,7 @@ func isPlainTextMediaType(contentType string) bool {
     return "text/plain" == mediaType
 }
 
-/* plainTextErrorResponse writes the error envelope for a text/plain client as lines: the status and the message first, then the request id, the time and every other entry in key order, the error object's own entries among them, written as the plain-text serializer writes a value, its keys spelled as words. The message is one line, a control character in it spelled as its escape, as the walk spells it in every entry. */
+/* a control character in the message is spelled as its escape, so the message stays one line */
 func plainTextErrorResponse(statusCode int, message string, payload map[string]any, contentType string) httpcontract.Response {
     options := plaintext.DefaultOptions()
     options.LabelKeys = true

@@ -196,6 +196,14 @@ func TestModule_ARelayCommandConfigurationWithNoRelayIsRefusedNamingIt(t *testin
     NewModule(ModuleConfig{RelayCommand: RelayCommandConfig{ErrorBackoff: bound.Backoff{Max: bound.Of(3 * time.Second)}}}).RegisterServices(&spyServiceRegistrar{})
 }
 
+func TestModule_APruneSentCommandConfigurationWithNoStoreIsRefusedNamingIt(t *testing.T) {
+    expectPanicNamingField(t, "ModuleConfig.PruneSentCommand", func() {
+        NewModule(ModuleConfig{PruneSentCommand: PruneSentCommandConfig{MinimumAge: bound.Of(time.Hour)}}).RegisterServices(&spyServiceRegistrar{})
+    })
+
+    NewModule(ModuleConfig{PruneSentCommand: PruneSentCommandConfig{Disabled: true}, RequeueDeadCommand: RequeueDeadCommandConfig{Disabled: true}}).RegisterServices(&spyServiceRegistrar{})
+}
+
 func TestModule_ABootModeWithoutAStoreBuiltAtBootIsRefused(t *testing.T) {
     storeFactory := func(resolver containercontract.Resolver) (*Store, error) { return &Store{}, nil }
 

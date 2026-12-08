@@ -118,7 +118,7 @@ type ScanRequest struct {
     BuildTags        []string
 }
 
-/* Scan walks the directory of a package binding and returns every constructor it can wire, reading the files a build carrying buildTags would compile, so a constructor gated on a //go:build tag is scanned once its tag is passed and named as excluded otherwise. A directory below the declared one is scanned as its own package, its import path derived from the relative path. A symlink at the declared directory is resolved before the walk; a symlinked subdirectory stays out of the scan, as the go tool leaves it out of a build. */
+/* Scan returns every constructor of a package binding a build carrying buildTags compiles; a subdirectory is its own package, and a symlinked one stays out as the go tool leaves it out. */
 func Scan(request ScanRequest) (*ScanResult, error) {
     projectDirectory, packageBinding, buildTags := request.ProjectDirectory, request.PackageBinding, request.BuildTags
     if nil == packageBinding {
@@ -307,6 +307,10 @@ func scanFile(
         }
 
         if false == isConstructorCandidate(functionDeclaration) {
+            if refusal := refuseDirectiveOnNonConstructor(fileSet, currentPath, functionDeclaration); nil != refusal {
+                return refusal
+            }
+
             continue
         }
 
@@ -384,6 +388,33 @@ func refuseDetachedDirectives(fileSet *token.FileSet, currentPath string, fileNo
                 nil,
             )
         }
+    }
+
+    return nil
+}
+
+/* refuseDirectiveOnNonConstructor refuses a directive in the doc comment of a function the scan does not take as a constructor, a method, an unexported or a non-New function: it would be neither applied nor reported. */
+func refuseDirectiveOnNonConstructor(fileSet *token.FileSet, currentPath string, functionDeclaration *ast.FuncDecl) error {
+    if nil == functionDeclaration.Doc {
+        return nil
+    }
+
+    for _, comment := range functionDeclaration.Doc.List {
+        text := strings.TrimSpace(comment.Text)
+        if false == strings.HasPrefix(text, directivePrefix) {
+            continue
+        }
+
+        return exception.NewError(
+            "a melody directive is written on a function the scan does not take as a constructor; a constructor is an exported function named New or New followed by an upper-case letter",
+            map[string]any{
+                "directive": text,
+                "function":  functionDeclaration.Name.Name,
+                "file":      currentPath,
+                "line":      fileSet.Position(comment.Pos()).Line,
+            },
+            nil,
+        )
     }
 
     return nil
@@ -515,6 +546,19 @@ func parseDirectives(
                 )
             }
 
+            /* a second service directive would replace the first silently, so it is refused */
+            if "" != directives.serviceNameIdentifier {
+                return nil, exception.NewError(
+                    "a constructor carries one service directive",
+                    map[string]any{
+                        "constructor": functionDeclaration.Name.Name,
+                        "file":        currentPath,
+                        "line":        fileSet.Position(comment.Pos()).Line,
+                    },
+                    nil,
+                )
+            }
+
             directives.serviceNameIdentifier = fields[0]
 
             continue
@@ -545,6 +589,20 @@ func parseDirectives(
                         "a bind directive assignment must be spelled argument=parameter",
                         map[string]any{
                             "assignment":  assignment,
+                            "constructor": functionDeclaration.Name.Name,
+                            "file":        currentPath,
+                            "line":        fileSet.Position(comment.Pos()).Line,
+                        },
+                        nil,
+                    )
+                }
+
+                /* a second bind of one argument would replace the first silently, as BindSet.Name refuses it */
+                if _, bound := directives.binds[assignment[:separatorIndex]]; true == bound {
+                    return nil, exception.NewError(
+                        "a bind directive binds an argument once",
+                        map[string]any{
+                            "argument":    assignment[:separatorIndex],
                             "constructor": functionDeclaration.Name.Name,
                             "file":        currentPath,
                             "line":        fileSet.Position(comment.Pos()).Line,
@@ -596,7 +654,7 @@ func parseDirectives(
     return directives, nil
 }
 
-/* refuseBlockCommentDirective refuses a directive written as a block comment, melody:scoped between block delimiters for //melody:scoped: the scan reads line-comment directives alone, so it would read as prose and fail open as a typo does, a scoped service registered as a singleton, an ignored constructor registered */
+/* the scan reads line-comment directives alone, so a block-comment one would fail open as a typo does */
 func refuseBlockCommentDirective(fileSet *token.FileSet, currentPath string, comment *ast.Comment, constructorName string) error {
     text := strings.TrimSpace(comment.Text)
     if false == strings.HasPrefix(text, "/*") {
@@ -765,7 +823,7 @@ func describeConstructor(
     }, ""
 }
 
-/* describeType renders a type expression as the generated file must write it. A type named without a qualifier belongs to the scanned package and gains one; a qualified type keeps its qualifier and carries the import path the alias resolves to. Anything the generator cannot address by name from another package — an inline struct, a map, a channel — is reported as unrenderable rather than guessed at. */
+/* a type the generator cannot address by name from another package is reported unrenderable rather than guessed at */
 func describeType(
     expression ast.Expr,
     importPath string,
@@ -855,7 +913,6 @@ func isNamedType(typeReference *TypeReference, importPath string, name string) b
     return 0 <= separatorIndex && name == typeReference.Expression[separatorIndex+1:]
 }
 
-/* structKey identifies a named type by import path and bare name, a pointer to it included */
 func structKey(typeReference *TypeReference) string {
     if nil == typeReference {
         return ""

@@ -9,10 +9,13 @@ import (
     "math"
     "os"
     "path/filepath"
+    "strconv"
     "strings"
     "sync"
     "syscall"
     "time"
+    "unicode"
+    "unicode/utf8"
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -115,7 +118,7 @@ func NewLocalStorage(baseDirectory string, config LocalStorageConfig) *LocalStor
     }
 
     /* no root is kept: a held one would keep reading a directory replaced while the process runs */
-    root, rootErr := os.OpenRoot(cleanBaseDirectory)
+    root, rootErr := openStorageBaseDirectory(cleanBaseDirectory)
     if nil != rootErr {
         exception.Panic(
             exception.NewError(
@@ -138,7 +141,7 @@ func NewLocalStorage(baseDirectory string, config LocalStorageConfig) *LocalStor
     }
 }
 
-/* LocalStorage stores each object as a file under its base directory. It reads no context from the runtime it is handed, a local file operation taking none; a Put whose directory flush fails after its renames is journaled on the runtime's logger and answers nil, the object stored. The content type a Put declares is kept in a metadata object beside the file, so one whose metadata could pass 4096 bytes is refused naming PutOptions.ContentType. */
+/* LocalStorage stores each object as a file under its base directory, its content type in a metadata object beside it; a directory flush failing after the renames is journaled and the Put answers nil. */
 type LocalStorage struct {
     baseDirectory     string
     temporaryStaleAge bound.Resolved[time.Duration]
@@ -168,8 +171,8 @@ func (instance *LocalStorage) Put(
     }
 
     /* refused before anything is created, so a nil reader leaves neither a temporary object nor a directory behind */
-    if nil == reader {
-        return exception.NewError("storage payload reader is nil", map[string]any{"key": key}, nil)
+    if true == exception.IsNil(reader) {
+        return exception.NewError("storage payload reader is nil", map[string]any{"key": diagnosticStorageKey(key)}, nil)
     }
 
     if contentTypeErr := refuseStorageContentTypeTooLong(key, options.ContentType); nil != contentTypeErr {
@@ -178,28 +181,28 @@ func (instance *LocalStorage) Put(
 
     /* the base directory is created again if it was removed after the construction; os.OpenRoot then confines every key operation to it, each path component checked against symlink escape */
     if mkdirErr := os.MkdirAll(instance.baseDirectory, instance.directoryMode); nil != mkdirErr {
-        return exception.NewError("could not create the storage directory", map[string]any{"key": key}, mkdirErr)
+        return exception.NewError("could not create the storage directory", map[string]any{"key": diagnosticStorageKey(key)}, mkdirErr)
     }
 
     root, rootErr := os.OpenRoot(instance.baseDirectory)
     if nil != rootErr {
-        return exception.NewError("could not open the storage base directory", map[string]any{"key": key}, rootErr)
+        return exception.NewError("could not open the storage base directory", map[string]any{"key": diagnosticStorageKey(key)}, rootErr)
     }
     defer root.Close()
 
     directory := filepath.Dir(relativeKey)
     if mkdirErr := instance.createKeyDirectory(root, directory); nil != mkdirErr {
-        return exception.NewError("could not create the storage object's directory", map[string]any{"key": key, "directory": directory}, mkdirErr)
+        return exception.NewError("could not create the storage object's directory", map[string]any{"key": diagnosticStorageKey(key), "directory": directory}, mkdirErr)
     }
 
     if info, lstatErr := root.Lstat(relativeKey); nil == lstatErr {
         /* a key whose leaf is an existing symlink is refused rather than replaced by the rename below */
         if 0 != info.Mode()&os.ModeSymlink {
-            return exception.NewError("storage key resolves to a symlink", map[string]any{"key": key}, nil)
+            return exception.NewError("storage key resolves to a symlink", map[string]any{"key": diagnosticStorageKey(key)}, nil)
         }
 
         if true == info.IsDir() {
-            return exception.NewError("storage key resolves to a directory", map[string]any{"key": key}, storagecontract.ErrKeyIsDirectory)
+            return exception.NewError("storage key resolves to a directory", map[string]any{"key": diagnosticStorageKey(key)}, storagecontract.ErrKeyIsDirectory)
         }
     }
 
@@ -215,7 +218,7 @@ func (instance *LocalStorage) Put(
     }
     if nil != createErr {
         removeEmptiedStorageDirectories(root, directory)
-        return exception.NewError("could not create the storage object", map[string]any{"key": key}, createErr)
+        return exception.NewError("could not create the storage object", map[string]any{"key": diagnosticStorageKey(key)}, createErr)
     }
 
     /* bounded one byte past the declared size, so a longer reader is refused without being written to its end */
@@ -229,19 +232,19 @@ func (instance *LocalStorage) Put(
         _ = file.Close()
         removeStorageTemporaryObject(root, temporaryKey)
         /* "copy", not "write": io.Copy answers one error for both sides, and the cause names which */
-        return exception.NewError("could not copy the payload into the storage object", map[string]any{"key": key}, copyErr)
+        return exception.NewError("could not copy the payload into the storage object", map[string]any{"key": diagnosticStorageKey(key)}, copyErr)
     }
 
     if 0 <= size && written != size {
         _ = file.Close()
         removeStorageTemporaryObject(root, temporaryKey)
-        return exception.NewError("storage object size does not match the declared size", map[string]any{"key": key, "declared": size, "written": written}, nil)
+        return exception.NewError(storagecontract.ErrDeclaredSizeMismatch.Error(), map[string]any{"key": diagnosticStorageKey(key), "declared": size, "written": written}, storagecontract.ErrDeclaredSizeMismatch)
     }
 
     if syncErr := file.Sync(); nil != syncErr {
         _ = file.Close()
         removeStorageTemporaryObject(root, temporaryKey)
-        return exception.NewError("could not flush the storage object", map[string]any{"key": key}, syncErr)
+        return exception.NewError("could not flush the storage object", map[string]any{"key": diagnosticStorageKey(key)}, syncErr)
     }
 
     /* read from the open file, so the content type is bound to the bytes this write flushed whatever happens to the name; the rename keeps the size and the modification time */
@@ -249,12 +252,12 @@ func (instance *LocalStorage) Put(
     if nil != temporaryStatErr {
         _ = file.Close()
         removeStorageTemporaryObject(root, temporaryKey)
-        return exception.NewError("could not stat the storage object", map[string]any{"key": key}, temporaryStatErr)
+        return exception.NewError("could not stat the storage object", map[string]any{"key": diagnosticStorageKey(key)}, temporaryStatErr)
     }
 
     if closeErr := file.Close(); nil != closeErr {
         removeStorageTemporaryObject(root, temporaryKey)
-        return exception.NewError("could not close the storage object", map[string]any{"key": key}, closeErr)
+        return exception.NewError("could not close the storage object", map[string]any{"key": diagnosticStorageKey(key)}, closeErr)
     }
 
     if renameErr := root.Rename(temporaryKey, relativeKey); nil != renameErr {
@@ -262,10 +265,10 @@ func (instance *LocalStorage) Put(
 
         /* a temporary gone before its rename was swept as stale by a concurrent Put or removed under it */
         if true == os.IsNotExist(renameErr) && false == instance.temporaryStaleAge.Unlimited && instance.temporaryStaleAge.Value <= time.Since(writeStartedAt) {
-            return exception.NewError("could not store the storage object: its temp object was swept as stale while this write stalled", map[string]any{"key": key, "staleAge": instance.temporaryStaleAge.Value.String()}, renameErr)
+            return exception.NewError("could not store the storage object: its temp object was swept as stale while this write stalled", map[string]any{"key": diagnosticStorageKey(key), "staleAge": instance.temporaryStaleAge.Value.String()}, renameErr)
         }
 
-        return exception.NewError("could not store the storage object", map[string]any{"key": key}, renameErr)
+        return exception.NewError("could not store the storage object", map[string]any{"key": diagnosticStorageKey(key)}, renameErr)
     }
 
     /* stored after the object, so a failed rename leaves the previous object and its type together */
@@ -282,7 +285,7 @@ func (instance *LocalStorage) Put(
     }
 
     if nil != metadataErr {
-        return exception.NewError("could not store the storage object's content type", map[string]any{"key": key}, errors.Join(storagecontract.ErrContentTypeNotStored, metadataErr))
+        return exception.NewError("could not store the storage object's content type", map[string]any{"key": diagnosticStorageKey(key)}, errors.Join(storagecontract.ErrContentTypeNotStored, metadataErr))
     }
 
     if false == instance.temporaryStaleAge.Unlimited && true == instance.claimDirectorySweep(directory) {
@@ -292,7 +295,7 @@ func (instance *LocalStorage) Put(
     return nil
 }
 
-/* createKeyDirectory creates the missing directories of a key; the base directory itself always exists here */
+/* the base directory itself always exists here */
 func (instance *LocalStorage) createKeyDirectory(root *os.Root, directory string) error {
     if "." == directory {
         return nil
@@ -334,7 +337,6 @@ func (instance *LocalStorage) claimDirectorySweep(directory string) bool {
     return true
 }
 
-/* removeStorageTemporaryObject removes a failed Put's temporary object and the directories that leaves empty */
 func removeStorageTemporaryObject(root *os.Root, temporaryKey string) {
     _ = root.Remove(temporaryKey)
     removeEmptiedStorageDirectories(root, filepath.Dir(temporaryKey))
@@ -360,7 +362,7 @@ func journalStorageDirectoryFlushFailure(runtimeInstance containercontract.Runti
 
     logger.Warning(
         "storage object persisted despite its directory flush failing; it may not survive a crash",
-        exception.LogContext(flushErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"key": key, "directory": directory}}),
+        exception.LogContext(flushErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"key": diagnosticStorageKey(key), "directory": directory}}),
     )
 }
 
@@ -378,7 +380,6 @@ func syncStorageDirectory(root *os.Root, directory string) error {
     return directoryFile.Sync()
 }
 
-/* storageTemporaryStaleAge is the default of LocalStorageConfig.TemporaryStaleAge. */
 const storageTemporaryStaleAge = 1 * time.Hour
 
 /* storageTemporaryObjectSuffix closes the name of every temporary object; the random part sits between the reserved prefix and it. */
@@ -391,7 +392,7 @@ func storageTemporaryPrefix(relativeKey string) string {
     return ".melody-storage-" + hex.EncodeToString(digest[:]) + "."
 }
 
-/* sweepStaleTemporaryObjects removes the abandoned temporary objects of every key of the directory after a successful Put, best-effort: a failure is retried by a later sweep. It costs one pass over the directory, the price of cleaning up after a crash without a journal of the temporary objects. */
+/* one pass over the directory, the price of cleaning up after a crash without a journal of the temporary objects */
 func sweepStaleTemporaryObjects(root *os.Root, directory string, staleAge time.Duration, batchSize int) {
     directoryFile, openErr := root.Open(directory)
     if nil != openErr {
@@ -428,10 +429,8 @@ func sweepStaleTemporaryObjects(root *os.Root, directory string, staleAge time.D
     }
 }
 
-/* storageMaxSweptDirectories is the default of LocalStorageConfig.MaxSweptDirectories. */
 const storageMaxSweptDirectories = 4096
 
-/* storageSweepBatchSize is the default of LocalStorageConfig.SweepBatchSize. */
 const storageSweepBatchSize = 256
 
 /* isStorageTemporaryRandomPart matches exactly the sixteen lowercase hex characters createStorageTemporaryFile generates. */
@@ -495,20 +494,20 @@ func (instance *LocalStorage) Get(
 
     root, rootErr := os.OpenRoot(instance.baseDirectory)
     if nil != rootErr {
-        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": key}, storageAbsenceCause(rootErr))
+        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": diagnosticStorageKey(key)}, storageAbsenceCause(rootErr))
     }
     defer root.Close()
 
     /* opened non-blocking, so a named pipe or a device under the key answers at once and is refused below; a blocking open of a pipe waits for a writer forever */
     file, openErr := root.OpenFile(relativeKey, os.O_RDONLY|syscall.O_NONBLOCK, 0)
     if nil != openErr {
-        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": key}, storageAbsenceCause(openErr))
+        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": diagnosticStorageKey(key)}, storageAbsenceCause(openErr))
     }
 
     fileInfo, statErr := file.Stat()
     if nil != statErr {
         _ = file.Close()
-        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": key}, statErr)
+        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": diagnosticStorageKey(key)}, statErr)
     }
 
     objectInfo, objectErr := localObjectInfo(root, relativeKey, key, fileInfo)
@@ -529,7 +528,7 @@ func (instance *LocalStorage) Get(
 
     if _, seekErr := file.Seek(offset, io.SeekStart); nil != seekErr {
         _ = file.Close()
-        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": key}, seekErr)
+        return storagecontract.Object{}, exception.NewError("could not open the storage object", map[string]any{"key": diagnosticStorageKey(key)}, seekErr)
     }
 
     return storagecontract.Object{Body: localRangeBody{Reader: io.LimitReader(file, length), Closer: file}, Info: objectInfo}, nil
@@ -557,14 +556,14 @@ func (instance *LocalStorage) Stat(
 
     root, rootErr := os.OpenRoot(instance.baseDirectory)
     if nil != rootErr {
-        return storagecontract.ObjectInfo{}, exception.NewError("could not stat the storage object", map[string]any{"key": key}, storageAbsenceCause(rootErr))
+        return storagecontract.ObjectInfo{}, exception.NewError("could not stat the storage object", map[string]any{"key": diagnosticStorageKey(key)}, storageAbsenceCause(rootErr))
     }
     defer root.Close()
 
     /* followed only inside the root, as Get opens it; the file is not opened, so a pipe is judged without waiting for a writer */
     fileInfo, statErr := root.Stat(relativeKey)
     if nil != statErr {
-        return storagecontract.ObjectInfo{}, exception.NewError("could not stat the storage object", map[string]any{"key": key}, storageAbsenceCause(statErr))
+        return storagecontract.ObjectInfo{}, exception.NewError("could not stat the storage object", map[string]any{"key": diagnosticStorageKey(key)}, storageAbsenceCause(statErr))
     }
 
     return localObjectInfo(root, relativeKey, key, fileInfo)
@@ -573,11 +572,11 @@ func (instance *LocalStorage) Stat(
 /* localObjectInfo judges what Get and Stat found under the key, so the two doors cannot disagree on what an object is */
 func localObjectInfo(root *os.Root, relativeKey string, key string, fileInfo os.FileInfo) (storagecontract.ObjectInfo, error) {
     if true == fileInfo.IsDir() {
-        return storagecontract.ObjectInfo{}, exception.NewError("storage key resolves to a directory", map[string]any{"key": key}, storagecontract.ErrKeyIsDirectory)
+        return storagecontract.ObjectInfo{}, exception.NewError("storage key resolves to a directory", map[string]any{"key": diagnosticStorageKey(key)}, storagecontract.ErrKeyIsDirectory)
     }
 
     if false == fileInfo.Mode().IsRegular() {
-        return storagecontract.ObjectInfo{}, exception.NewError("storage key resolves to a file that is not a regular object", map[string]any{"key": key}, nil)
+        return storagecontract.ObjectInfo{}, exception.NewError("storage key resolves to a file that is not a regular object", map[string]any{"key": diagnosticStorageKey(key)}, nil)
     }
 
     return storagecontract.ObjectInfo{
@@ -602,7 +601,7 @@ func refuseStorageContentTypeTooLong(key string, contentType string) error {
         return exception.NewError(
             "the storage content type is too long to be stored",
             exceptioncontract.Context{
-                "key":          key,
+                "key":          diagnosticStorageKey(key),
                 "field":        "PutOptions.ContentType",
                 "length":       len(contentType),
                 "maximumBytes": storageMetadataMaximumBytes,
@@ -665,7 +664,7 @@ func writeStorageMetadata(root *os.Root, relativeKey string, temporaryInfo os.Fi
     return nil
 }
 
-/* readStorageContentType answers the content type the metadata object keeps for the object, honoured only when it was written for this object's size and modification time; a metadata object that is absent, unreadable, too large or of another write answers none, never an error */
+/* honoured only when written for this object's size and modification time */
 func readStorageContentType(root *os.Root, relativeKey string, fileInfo os.FileInfo) string {
     file, openErr := root.OpenFile(storageMetadataKey(relativeKey), os.O_RDONLY|syscall.O_NONBLOCK, 0)
     if nil != openErr {
@@ -730,18 +729,18 @@ func (instance *LocalStorage) Delete(
             return nil
         }
 
-        return exception.NewError("could not delete the storage object", map[string]any{"key": key}, rootErr)
+        return exception.NewError("could not delete the storage object", map[string]any{"key": diagnosticStorageKey(key)}, rootErr)
     }
     defer root.Close()
 
     /* a directory is a prefix, not an object, and the leaf is read without following a symlink */
     if info, lstatErr := root.Lstat(relativeKey); nil == lstatErr && true == info.IsDir() {
-        return exception.NewError("could not delete the storage object", map[string]any{"key": key}, storagecontract.ErrKeyIsDirectory)
+        return exception.NewError("could not delete the storage object", map[string]any{"key": diagnosticStorageKey(key)}, storagecontract.ErrKeyIsDirectory)
     }
 
     removeErr := root.Remove(relativeKey)
     if nil != removeErr && false == storageObjectAbsent(removeErr) {
-        return exception.NewError("could not delete the storage object", map[string]any{"key": key}, removeErr)
+        return exception.NewError("could not delete the storage object", map[string]any{"key": diagnosticStorageKey(key)}, removeErr)
     }
 
     _ = root.Remove(storageMetadataKey(relativeKey))
@@ -764,33 +763,33 @@ func (instance *LocalStorage) PresignedUrl(
         return "", refuseErr
     }
 
-    return "", exception.NewError("presigned urls are not supported by local storage", map[string]any{"key": key}, storagecontract.ErrPresignUnsupported)
+    return "", exception.NewError("presigned urls are not supported by local storage", map[string]any{"key": diagnosticStorageKey(key)}, storagecontract.ErrPresignUnsupported)
 }
 
-/* storageRelativeKey folds a key to the path it names under the base: a backslash reads as a separator, and "." and empty segments and a leading slash fold away. A ".." segment is refused by name rather than folded, since a fold would hand "tenant-b/../tenant-a/secret.txt" the object of "tenant-a/secret.txt" and an application that isolates its callers by key prefix would be crossed by it; the S3 backend refuses it the same way. */
+/* a ".." segment is refused rather than folded, which would cross an application isolating its callers by key prefix */
 func storageRelativeKey(key string) (string, error) {
     normalized := strings.ReplaceAll(key, "\\", "/")
 
     if true == storageKeyCarriesParentSegment(normalized) {
-        return "", exception.NewError("storage key carries a \"..\" segment", map[string]any{"key": key}, nil)
+        return "", exception.NewError("storage key carries a \"..\" segment", map[string]any{"key": diagnosticStorageKey(key)}, nil)
     }
 
     cleaned := strings.TrimPrefix(filepath.Clean("/"+normalized), "/")
 
     if "" == cleaned || "." == cleaned {
-        return "", exception.NewError("storage key is empty or invalid", map[string]any{"key": key}, nil)
+        return "", exception.NewError("storage key is empty or invalid", map[string]any{"key": diagnosticStorageKey(key)}, nil)
     }
 
     /* every segment is judged, not only the leaf: a directory spelled like a reserved name would sit where another key's temporary or metadata object is written, and fail every write of that key */
     for _, segment := range strings.Split(filepath.ToSlash(cleaned), "/") {
         /* a key spelled exactly like a temporary object would be swept by a later Put of the key whose digest it carries, so the reserved namespace is refused at every door */
         if true == isStorageTemporaryObjectName(segment) {
-            return "", exception.NewError("storage key names a temp object of the reserved .melody-storage- namespace", map[string]any{"key": key}, nil)
+            return "", exception.NewError("storage key names a temp object of the reserved .melody-storage- namespace", map[string]any{"key": diagnosticStorageKey(key)}, nil)
         }
 
         /* a key spelled like a metadata object would be read as the content type of another key, and replaced or removed by its writes */
         if true == isStorageMetadataObjectName(segment) {
-            return "", exception.NewError("storage key names a metadata object of the reserved .melody-storage- namespace", map[string]any{"key": key}, nil)
+            return "", exception.NewError("storage key names a metadata object of the reserved .melody-storage- namespace", map[string]any{"key": diagnosticStorageKey(key)}, nil)
         }
     }
 
@@ -853,3 +852,20 @@ func isStorageMetadataObjectName(name string) bool {
 }
 
 var _ storagecontract.Storage = (*LocalStorage)(nil)
+
+/* openStorageBaseDirectory is the construction's open, a seam so its refusal is provable under a user whom no mode refuses */
+var openStorageBaseDirectory = os.OpenRoot
+
+const storageDiagnosticKeyLimit = 256
+
+/* diagnosticStorageKey is the key a refusal or a journal record names: cut on a rune boundary, its control characters and invalid bytes escaped, since a key may come from a request */
+func diagnosticStorageKey(key string) string {
+    bounded := internal.BoundDiagnosticTextWithin(key, storageDiagnosticKeyLimit)
+    if -1 == strings.IndexFunc(bounded, unicode.IsControl) && true == utf8.ValidString(bounded) {
+        return bounded
+    }
+
+    quoted := strconv.Quote(bounded)
+
+    return quoted[1 : len(quoted)-1]
+}

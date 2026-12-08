@@ -24,7 +24,7 @@ type ServerSentEvent struct {
 
 /* ServerSentEventWriterConfig is what the writer declares beyond the response it writes to; the zero value is the default. */
 type ServerSentEventWriterConfig struct {
-    /* WriteBudget is the deadline every frame re-arms on the connection from the moment it is written, since net/http arms WriteTimeout once for the whole stream: 30s by default, at least 1ms; unlimited leaves the deadline as the server armed it, so a client that stops reading holds the stream until the server's own timeout, if it has one. It bounds a write, not the stream's life, which is the handler's to bound. A writer that cannot reach the connection writes every frame as without a budget. */
+    /* WriteBudget is the deadline every frame re-arms, since net/http arms WriteTimeout once for the whole stream: 30s by default, at least 1ms, unlimited leaving the server's own deadline. */
     WriteBudget bound.Duration
 }
 
@@ -35,7 +35,7 @@ var serverSentEventWriteBudgetRule = bound.Rule[time.Duration]{
     UnlimitedAdmitted: true,
 }
 
-/* NewServerSentEventWriter resolves the configuration, then commits the event-stream headers and returns the writer that emits frames onto them. A refused budget, a nil writer, a response already committed, a writer chain whose Unwrap reaches itself or runs past the limit, and a connection that cannot flush, read through the wrappers to the connection, are answered as errors before the commit, since after it nothing can be answered. The writer is safe for concurrent use and must not outlive the handler. */
+/* NewServerSentEventWriter answers every refusal before it commits the event-stream headers, since nothing can be answered after; the writer is safe for concurrent use and must not outlive the handler. */
 func NewServerSentEventWriter(writer nethttp.ResponseWriter, config ServerSentEventWriterConfig) (*ServerSentEventWriter, error) {
     writeBudget, writeBudgetErr := bound.Resolve(config.WriteBudget, serverSentEventWriteBudgetRule)
     if nil != writeBudgetErr {
@@ -80,7 +80,7 @@ func NewServerSentEventWriter(writer nethttp.ResponseWriter, config ServerSentEv
 
 const responseWriterChainLimit = 65536
 
-/* streamingFlusherOf finds the flusher that reaches the connection, unwrapping the writer chain as http.ResponseController does, since the kernel's recording writer carries a Flush that may flush nothing. A chain whose Unwrap reaches itself, or runs past the limit, is refused here, before the response controller walks the same chain without a bound. */
+/* the kernel's recording writer carries a Flush that may flush nothing, and the response controller walks the chain without a bound */
 func streamingFlusherOf(writer nethttp.ResponseWriter) (nethttp.Flusher, bool, error) {
     current := writer
     seen := map[nethttp.ResponseWriter]struct{}{}
@@ -154,7 +154,7 @@ func (instance systemServerSentEventClock) Now() time.Time {
     return time.Now()
 }
 
-/* Send emits one event frame. An event name with no data is refused, since the grammar dispatches nothing for it, as is a frame carrying no field at all; an id or a retry alone takes effect and is written. A field value that collapses to empty once its control bytes are removed is refused too, since an empty id resets the client's resume cursor. After a frame fails part way, every later call is refused. */
+/* Send emits one event frame; a field that collapses to empty once its control bytes are removed is refused, since an empty id resets the client's resume cursor; after a frame fails part way, every later call is refused. */
 func (instance *ServerSentEventWriter) Send(event ServerSentEvent) error {
     if refusalErr := validateServerSentEvent(event); nil != refusalErr {
         return refusalErr
@@ -164,7 +164,7 @@ func (instance *ServerSentEventWriter) Send(event ServerSentEvent) error {
 
     if "" != event.Id {
         builder.WriteString("id: ")
-        builder.WriteString(sanitizeServerSentEventId(event.Id))
+        builder.WriteString(sanitizeServerSentEventField(event.Id))
         builder.WriteString(serverSentEventLineTerminator)
     }
 
@@ -206,7 +206,7 @@ func validateServerSentEvent(event ServerSentEvent) error {
         )
     }
 
-    if "" != event.Id && "" == sanitizeServerSentEventId(event.Id) {
+    if "" != event.Id && "" == sanitizeServerSentEventField(event.Id) {
         return exception.NewError("server sent event id is empty once its control bytes are removed", nil, nil)
     }
 
@@ -255,7 +255,19 @@ func (instance *ServerSentEventWriter) writeFrame(frame string) error {
         return writeErr
     }
 
-    instance.flusher.Flush()
+    /* Flusher.Flush answers nothing: the response controller reads the connection's flush error, so a frame that never left is not answered sent */
+    flushErr := nethttp.NewResponseController(instance.writer).Flush()
+    if true == exception.ChainIs(flushErr, nethttp.ErrNotSupported) {
+        instance.flusher.Flush()
+
+        return nil
+    }
+
+    if nil != flushErr {
+        instance.broken = true
+
+        return flushErr
+    }
 
     return nil
 }
@@ -290,10 +302,6 @@ var (
 )
 
 func sanitizeServerSentEventField(value string) string {
-    return serverSentEventControlByteReplacer.Replace(value)
-}
-
-func sanitizeServerSentEventId(value string) string {
     return serverSentEventControlByteReplacer.Replace(value)
 }
 

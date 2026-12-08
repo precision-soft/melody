@@ -893,8 +893,8 @@ func TestTickDedup_TwoRunnersOneLockerClocksApart(t *testing.T) {
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
 
-    startLoop := func() chan error {
-        runner := newTickDedupRunner(job, EntryConfig{}, RunnerConfig{TickDedup: TickDedupConfig{Locker: locker}})
+    startLoop := func(countingLocker *creationCountingLocker) chan error {
+        runner := newTickDedupRunner(job, EntryConfig{}, RunnerConfig{TickDedup: TickDedupConfig{Locker: countingLocker}})
 
         var nowCallCount atomic.Int32
         runner.now = func() time.Time {
@@ -913,7 +913,9 @@ func TestTickDedup_TwoRunnersOneLockerClocksApart(t *testing.T) {
         return finished
     }
 
-    firstFinished := startLoop()
+    firstLocker := &creationCountingLocker{Locker: locker}
+    secondLocker := &creationCountingLocker{Locker: locker}
+    firstFinished := startLoop(firstLocker)
 
     select {
     case <-job.ran:
@@ -922,8 +924,18 @@ func TestTickDedup_TwoRunnersOneLockerClocksApart(t *testing.T) {
     }
 
     time.Sleep(300 * time.Millisecond)
-    secondFinished := startLoop()
-    time.Sleep(300 * time.Millisecond)
+    secondFinished := startLoop(secondLocker)
+
+    /* the second loop has to have asked for the minute, or one run proves nothing */
+    asked := time.After(2 * time.Second)
+    for 0 == secondLocker.created.Load() {
+        select {
+        case <-asked:
+            t.Fatal("expected the second loop to ask the locker for the minute")
+        case <-time.After(10 * time.Millisecond):
+        }
+    }
+    time.Sleep(100 * time.Millisecond)
 
     cancel()
     <-firstFinished
@@ -932,6 +944,18 @@ func TestTickDedup_TwoRunnersOneLockerClocksApart(t *testing.T) {
     if 1 != job.runCount.Load() {
         t.Fatalf("expected one run for the minute across both loops, ran %d", job.runCount.Load())
     }
+}
+
+/* creationCountingLocker counts the locks a runner creates, one per tick it asks for */
+type creationCountingLocker struct {
+    lockcontract.Locker
+    created atomic.Int64
+}
+
+func (instance *creationCountingLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    instance.created.Add(1)
+
+    return instance.Locker.CreateLock(name, options)
 }
 
 func TestTickDedup_ALockerThatIsNotASharedLeaseIsNamedOnceAtRun(t *testing.T) {

@@ -34,6 +34,94 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Container: a scope override refuses a type bound to another phase name
+
+**What changed.** A scope's `OverrideInstance` and `OverrideProtectedInstance` refuse a value whose type [`ReservePhaseServiceType`](../container/container.go) binds to another reserved name, with `container.ErrPhaseServiceTypeReserved` naming the override, the type and the reserved name, as `Register` and the scoped registrations refuse it.
+
+**Symptom.** An override of `app.audit.context` holding a `*security.SecurityContext` fails where it was installed and every later resolution of that type answered `ErrServiceTypeAmbiguous`.
+
+**Remedy.** Install the value under the reserved name, or wrap it in a type of the application's own.
+
+### Application, wiring and event: refusals of what was silently dropped
+
+**What changed.** A [`HttpMiddlewareRegistrar`](../application/contract/http_middleware_module.go) a module keeps past `RegisterHttpMiddlewares` panics at `Use`, naming the module; [`wiring.Scan`](../wiring/scanner.go) refuses a `//melody:` directive in the doc comment of a function it does not take as a constructor, a second `//melody:service` on one constructor and a second bind of one argument, each naming its line; the event dispatcher re-raises a listener's panic with `net/http`'s `ErrAbortHandler`, matched by identity, so the http kernel aborts the connection silently.
+
+**Symptom.** A module that registers a middleware from a goroutine or a later hook panics at boot; a scan stops on a directive above a method, `newFoo` or `BuildFoo`, or on a repeated directive; a `kernel.request` or `kernel.response` listener panicking with the sentinel closes the connection where it was answered `500` with a listener failure in the journal.
+
+**Remedy.** Register middlewares inside the hook; move the directive to a constructor named `New…`, or remove it, and keep one service directive and one bind per argument; a listener that means a `500` returns an error.
+
+### Http: a catch-all writes a percent sign as `%25`
+
+**What changed.** A catch-all parameter re-escapes a percent sign decoded inside a segment as `%25`, beside the `%2F` it writes for a decoded slash, and [`UrlGenerator`](../http/url_generator.go) reads both back, so `/files/a%252Fb` binds `a%252Fb`, apart from `/files/a%2Fb`, which binds `a%2Fb`, and each remainder generates the path it was bound from.
+
+**Symptom.** A handler reading a catch-all over a name holding `%`, `/files/100%25`, receives `100%25` where it received `100%`.
+
+**Remedy.** Unescape the remainder once, `url.PathUnescape(value)`, where the handler replaced `%2F` by hand; a remainder handed back to `GeneratePath` needs no change. A catch-all value the caller builds is read in the same bound spelling, so a name holding `%` or a `/` inside one segment is written segment by segment through `url.PathEscape` before `GeneratePath`: `100%25`, not `100%`, for the file `100%`, which the generator would otherwise keep, and `a%2Fb` read back as the separator. A route helper of the frontend reads both escapes back before it encodes a part, as the example's `melody-routes.ts` does.
+
+### Http: the static file server answers `If-Match` and `If-Unmodified-Since`
+
+**What changed.** [`static.FileServer`](../http/static/file_server.go) evaluates `If-Match`, compared strongly with `*` met by any file, else `If-Unmodified-Since`, ahead of `If-None-Match`, as RFC 9110 orders them, and answers `412 Precondition Failed` with no body, `Content-Type` or `Cache-Control` to a request the file does not meet; under `Config.CacheDisabled`, which sends no validator, the preconditions are not read. A date `If-Range` never admits a range over a precompressed sibling or a compressed cache entry; only its entity tag does.
+
+**Symptom.** A resumed download whose `If-Match` names a tag the file no longer carries is answered `412` where it was answered `206` of the new bytes; a date `If-Range` over a coded answer gets the whole representation.
+
+**Remedy.** None; a client resuming a coded answer sends its entity tag in `If-Range`.
+
+### Httpclient: a base url names http or https
+
+**What changed.** [`NewHttpClient`](../httpclient/http_client.go) refuses a `BaseUrl` whose scheme is neither `http` nor `https`, naming `HttpClientConfig.BaseUrl`.
+
+**Symptom.** A client configured with `ftp://host/` fails to build where it failed at every request.
+
+**Remedy.** Name an `http` or `https` base.
+
+### Http and session: the conformance kits pin more of their contracts
+
+**What changed.** [`tokenstoretest`](../security/tokenstoretest/tokenstoretest.go) runs rows of the claims a stored token resolves, the ttl of a Put and a lapsed token, a delete, an identifier no write accepts and a nil runtime, and its done-context row asks the context's error, marked; `Harness.Elapse` moves the store's expiry time, nil sleeping. [`storagetest`](../session/storagetest/storagetest.go) runs a row of concurrent admissions of one account and, under `Config.WritesFenced`, the rows of a fenced write-back; its absent-runtime row no longer reads the refusal's text.
+
+**Symptom.** A token store or a session storage of the application's own that passed the kits fails a new row.
+
+**Remedy.** Repair the store where the row names a broken contract; a token store on a frozen clock sets `Harness.Elapse`, and a storage that fences writes across instances sets `WritesFenced`.
+
+### Amqp: a requeue whose republish cannot be built is not returned uncounted
+
+**What changed.** A [`Transport`](../../integrations/amqp/v4/transport.go) `Nack` with `Requeue` whose republished message fails to build, under `DeadLetterDisabled`, rejects the delivery without requeue and journals the cause, and a `Nack` with `Requeue` whose republish failed answers an error saying the requeue was not performed when the delivery was dead-lettered or discarded.
+
+**Symptom.** Under `DeadLetterDisabled` such a message is discarded with an error line where it was redelivered at once and without end; the consume command journals `message requeue failed` beside the transport's line.
+
+**Remedy.** Keep the dead-letter topology on, the default, to keep such a message in `<queue>.dlq`.
+
+### Lock: a stop renewal limit beside a session lock is refused
+
+**What changed.** [`ExclusiveOptions.StopRenewalLimit`](../lock/run_exclusive.go), `ExclusiveCommandConfig.StopRenewalLimit` and `LeaderGateConfig.StopRenewalLimit` set beside an unlimited `Ttl` are refused naming the field.
+
+**Symptom.** `RunExclusive` answers the refusal, `NewExclusiveCommand` panics with it and `NewLeaderGate` refuses the configuration, where the limit was ignored: a session lock's probe runs until the work returns.
+
+**Remedy.** Leave `StopRenewalLimit` out beside an unlimited `Ttl`.
+
+### Mailer: a structured identifier header is printable ascii
+
+**What changed.** [`RenderMessage`](../mailer/message.go) refuses a `Message-ID`, `In-Reply-To`, `References` or `Content-ID` header holding a character outside printable ascii or an invalid byte.
+
+**Symptom.** A send whose `Headers` carry such an identifier, `<café@example.com>`, fails naming the header, where it was written as raw 8-bit bytes.
+
+**Remedy.** Write the identifier in ascii, a message id minted by the mailer already is.
+
+### Bunorm migrate: `db:create` takes the migration name as one argument
+
+**What changed.** [`db:create`](../../integrations/bunorm/migrate/v4/command_create.go) refuses a migration name given in several arguments, naming its usage.
+
+**Symptom.** `db:create add invoice index` fails with `migration name is one argument`, where it created a migration named `add`.
+
+**Remedy.** Write the name as one word, `db:create add_invoice_index`.
+
+### Bunorm audit: a before and an after of different types are refused
+
+**What changed.** [`Recorder.RecordUpdate`](../../integrations/bunorm/v4/audit/recorder.go), `RecordInsert` and `RecordDelete` refuse a before and an after whose struct types differ, a value and a pointer to one type admitted.
+
+**Symptom.** The record call answers `the audit before and after values are of different types` and stores nothing, where an update was stored in the shape of a delete.
+
+**Remedy.** Hand both sides as the same model type.
+
 ### Security: a revocation generation carries its store's incarnation, and the json web token claim with it
 
 **What changed.** [`contract.RevocationGeneration`](../security/contract/token_store.go) carries `Incarnation`, the identity of the counters it was read from, and the `revocation_generation` claim [`JwtIssueOptions.RevocationGeneration`](../security/jwt_issuer.go) writes is `{"user":n,"device":n,"incarnation":"…"}`. [`JwtConfig.RevocationGenerationStore`](../security/jwt_token_validator.go) refuses a claim without the string member and a token whose incarnation differs from the store's, as it refuses one whose counters differ. [`NewInMemoryTokenStore`](../security/in_memory_token_store.go) draws a random incarnation at construction; the rueidis store's generation read creates the hash's incarnation when it holds none and makes the hash persistent, so a hash lost, evicted or cleared comes back under another one. [`tokenstoretest`](../security/tokenstoretest/tokenstoretest.go) gains `Harness.LoseGenerations` and the rows that pin both.
@@ -42,13 +130,37 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Re-issue the json web tokens after the upgrade, or run it past the longest token lifetime. Keep the revocations in a shared store (the rueidis one) where tokens must outlive a process or be minted by another. A store of the application's own answers an incarnation that changes whenever its counters could have restarted, and passes `tokenstoretest.Run` with `LoseGenerations`.
 
+### Amqp: `RegisterMessage` refuses a nil registry, an empty name and an interface type
+
+**What changed.** [`RegisterMessage`](../../integrations/amqp/v4/registry.go) panics naming what it refuses when handed a nil registry, an empty message name or an interface type argument.
+
+**Symptom.** A registration that compiled now panics at boot, where an interface type was registered and every message of that name failed to decode later.
+
+**Remedy.** Register the concrete type, a pointer to it admitted, under a non-empty name.
+
+### Outbox: a prune command configuration without a store is refused
+
+**What changed.** A [`ModuleConfig.PruneSentCommand`](../../integrations/outbox/v4/module.go) set beyond `Disabled` without a `ModuleConfig.Store` is refused at registration naming the field, and `Relay.RunOnce` refuses a nil runtime naming the door.
+
+**Symptom.** The module panics at registration, where the configuration was ignored.
+
+**Remedy.** Hand the module its `Store`, or leave `PruneSentCommand` at its zero value.
+
+### Storage: a declared size mismatch carries `ErrDeclaredSizeMismatch`
+
+**What changed.** Every `Put` whose body is longer or shorter than its declared size answers an error whose cause is [`storagecontract.ErrDeclaredSizeMismatch`](../storage/contract/error.go), on the local storage and the aws s3 storage; the s3 multipart path answers it bare where it came wrapped in `object storage put failed`.
+
+**Symptom.** A caller matching the s3 wrapper's message on a multipart mismatch no longer finds it.
+
+**Remedy.** Test `errors.Is(putErr, storagecontract.ErrDeclaredSizeMismatch)`.
+
 ### Http: a `RateLimiter` refunds the units its caller did not spend
 
-**What changed.** [`httpcontract.RateLimiter`](../http/contract/middleware.go) declares `Refund(runtimeInstance, key, units) error`: it takes back up to `units` calls counted against the key in its current window, never below zero and never into another window, leaves a key it does not hold as it is, and refuses a `units` below 1 with `httpcontract.ErrRefundUnitsBelowOne`. `FixedWindowLimiter`, `SlidingWindowLimiter` and the rueidis `RateLimiter` implement it.
+**What changed.** [`httpcontract.RateLimiter`](../http/contract/middleware.go) declares `Refund(runtimeInstance, key, units, RefundOptions) error`: it takes back up to `units` calls counted against the key in the window `RefundOptions.Window` names, the `RateLimitDecision.Window` of the calls given back, never below zero and never into another window, leaves a key it does not hold, or whose current window is another, as it is, and refuses a `units` below 1 with `httpcontract.ErrRefundUnitsBelowOne` and an empty window with `httpcontract.ErrRefundWindowMissing`. A limiter answers `RateLimitDecision.Window` on every admitted call. `FixedWindowLimiter`, `SlidingWindowLimiter` and the rueidis `RateLimiter` implement it.
 
 **Symptom.** `*MyLimiter does not implement RateLimiter (missing method Refund)`.
 
-**Remedy.** A limiter of the application's own adds `Refund`, atomic with its count where the count is shared; a limiter that wraps another hands it on. Where a caller gave back a unit with `Reset`, dropping every unit the window counted, `Refund(runtimeInstance, key, 1)` gives back that unit alone. `LimiterConfig.FullTable` is new and changes nothing when left out, the full table evicting its least recently seen key as before; set `middleware.LimiterFullTableKeepSpent` on a limiter keyed on a value the client chooses, a username or an account, where an eviction would hand a spent budget back.
+**Remedy.** A limiter of the application's own adds `Refund` and answers a `Window` that changes when its window turns, the refund atomic with its count where the count is shared; a limiter that wraps another hands it on. Where a caller gave back a unit with `Reset`, dropping every unit the window counted, `Refund(runtimeInstance, key, 1, httpcontract.RefundOptions{Window: decision.Window})` gives back that unit alone, in the window it was counted in. `LimiterConfig.FullTable` is new and changes nothing when left out, the full table evicting its least recently seen key as before; set `middleware.LimiterFullTableKeepSpent` on a limiter keyed on a value the client chooses, a username or an account, where an eviction would hand a spent budget back.
 
 ### Session: a second file storage waits for the lock, under `LockWaitTimeout`
 
@@ -1240,8 +1352,8 @@ The `Register…Service` functions of the module and of its cache package, `Serv
 
 ### Application: one namespace names what the stores share
 
-**What changed.** The application has one namespace, the framework key `MELODY_NAMESPACE`, whose default is [`ApplicationConfig.Namespace`](../application/application_new.go), whose default is `melody`, read as `Kernel().Namespace()` (see [CONFIG.md](package/CONFIG.md#application-namespace)). [`rueidis.NewProvider`](../../integrations/rueidis/v4/provider.go), [`rueidis.NewConnection`](../../integrations/rueidis/v4/connection.go) and [`amqp.NewProvider`](../../integrations/amqp/v4/connection.go) take it positionally, and the six rueidis components, `NewLocker`, `NewTokenStore`, `NewRateLimiter`, `NewNonceGuard`, `NewServerSentEventBackplane` and `cache.NewBackend` with `cache.NewBackendService`, take the `*rueidis.Connection` in place of the client. Every default name derives from the namespace: `<namespace>:rate_limit:`, `<namespace>:sse`, `<namespace>:nonce`, `<namespace>:token`, `<namespace>:cache:`, the amqp backplane's `<namespace>.sse` exchange, the exclusive command's
-`<namespace>:command:<name>` and the outbox relay's `<namespace>:outbox:relay`, each byte-identical under `melody`, a relay naming a `TransportName` taking `<namespace>:outbox:relay:<transport>`. A redis lock is keyed `<namespace>:lock:<name>`, where its bare name was the key: the one name that changes under the default namespace. Not namespaced, since a database or a broker topology is already the application's: a transport's queue, exchange and routing key, the migration tables, the outbox table, service, parameter and command names.
+**What changed.** The application has one namespace, the framework key `MELODY_NAMESPACE`, whose default is [`ApplicationConfig.Namespace`](../application/application_new.go), whose default is `melody`, read as `Kernel().Namespace()` (see [CONFIG.md](package/CONFIG.md#application-namespace)). [`rueidis.NewProvider`](../../integrations/rueidis/v4/provider.go), [`rueidis.NewConnection`](../../integrations/rueidis/v4/connection.go) and [`amqp.NewProvider`](../../integrations/amqp/v4/connection.go) take it positionally, and the six rueidis components, `NewLocker`, `NewTokenStore`, `NewRateLimiter`, `NewNonceGuard`, `NewServerSentEventBackplane` and `cache.NewBackend` with `cache.NewBackendService`, take the `*rueidis.Connection` in place of the client. Every default name derives from the namespace: `<namespace>:rate_limiter:`, `<namespace>:sse`, `<namespace>:nonce`, `<namespace>:token`, `<namespace>:cache:`, the amqp backplane's `<namespace>.sse` exchange, the exclusive command's
+`<namespace>:command:<name>` and the outbox relay's `<namespace>:outbox:relay`, each byte-identical under `melody`, a relay naming a `TransportName` taking `<namespace>:outbox:relay:<transport>`. A redis lock is keyed `<namespace>:lock:<name>`, where its bare name was the key, and a rate limiter's counter `<namespace>:rate_limiter:<name>:<key>`, a hash, where the third major's string counter was `melody:rate_limit:<key>`: the two names that change under the default namespace. Not namespaced, since a database or a broker topology is already the application's: a transport's queue, exchange and routing key, the migration tables, the outbox table, service, parameter and command names.
 
 **Symptom.** `not enough arguments in call to rueidis.NewProvider`, `rueidis.NewConnection` and `amqp.NewProvider`; `cannot use client (variable of interface type rueidis.Client) as *rueidis.Connection value` at the six component constructors; `undefined: Namespace` in a fake of `configcontract.KernelConfiguration`. Behaviour: during a rolling deploy an old and a new replica holding a redis lock of one name do not exclude each other, one locking `x` and the other `<namespace>:lock:x`. After `MELODY_NAMESPACE` is set, every derived name changes at once: caches start cold, counters restart, tokens under the old prefix are not found and their sessions end, the server-sent event fan-out splits between old and new replicas for the length of the rollout, and the amqp backplane's old exchange stays on the broker.
 
@@ -3056,7 +3168,7 @@ teardown by the edges the providers wrote, a declared ring was admitted and repo
 
 ### Container: `CloseWithContext` is the one teardown door, and a service carrying `Close` alone is refused
 
-**What changed.** The teardown closes a service through `CloseWithContext(closeContext context.Context) error` alone, handing it what is left of the budget; the third major closed a value carrying only `Close() error` through it, bounded by nothing. Such a value is refused with the new [`ErrCloseDoorRequired`](../container/errors.go) before it can be filed: at the registration whose provider declares a concrete type carrying it — `Register`, `RegisterType` and both scoped registrations, on the container and on a scope — at an override the container or the scope would close, and at the creation behind a provider declaring an interface, where the refused value's `Close` is called once and its failure joined to the refusal. A [`RegisterOptions.Closer`](../container/register_option.go) admits it. The framework's service contracts follow: `cache/contract.Cache` and `Backend`, `session/contract.Storage` and `Manager`, `messagebus/contract.Transport` and `http.ServerSentEventBackplane`
+**What changed.** The teardown closes a service through `CloseWithContext(closeContext context.Context) error` alone, handing it what is left of the budget; the third major closed a value carrying only `Close() error` through it, bounded by nothing. Such a value is refused with the new [`ErrCloseDoorRequired`](../container/errors.go) before it can be filed: at the registration whose provider declares a concrete type carrying it — `Register`, `RegisterType` and both scoped registrations, on the container and on a scope — at an override the container or the scope would close, and at the creation behind a provider declaring an interface, where the refused value's `Close` is called once per refused creation and its failure joined to the refusal. A [`RegisterOptions.Closer`](../container/register_option.go) admits it. The framework's service contracts follow: `cache/contract.Cache` and `Backend`, `session/contract.Storage` and `Manager`, `messagebus/contract.Transport` and `http.ServerSentEventBackplane`
 declare `CloseWithContext` in place of `Close`, and every framework service the container closes — the cache and session managers and storages, the in-memory transport and `TransportsCloser`, `httpclient.HttpClient`, `http.ServerSentEventHub`, the JSON logger, and the integrations' connections, backends, backplanes, managers, registries and recorders — carries `CloseWithContext` and no `Close`.
 
 **Symptom.** A registration or an override of a type with `Close() error` and no `CloseWithContext` answers an error whose cause is `ErrCloseDoorRequired`, "the service's type carries Close without CloseWithContext", and the `Must` forms panic with it; a provider declaring an interface whose value carries `Close` alone fails its resolution with the same cause. A type written against one of the six contracts no longer satisfies it, and a call to `Close()` on one of the framework's services no longer compiles.
@@ -4956,9 +5068,9 @@ doors, so the default service is spelled `cors.NewService(cors.Config{})`, which
 **What changed.** [`RateLimiter`](../../integrations/rueidis/v4/rate_limit.go) implements the one `RateLimiter` contract (see "Http: one `RateLimiter` contract answers a decision, and a `429` carries `Retry-After`"): `Allow(runtimeInstance, key, options)` and `Reset(runtimeInstance, key)` run on the runtime's context capped by `CallTimeout`, a cut naming `RateLimiterConfig.CallTimeout`, and return their failure, marked when the store could not answer and unrecorded, so the http middleware and the gate record it once and a caller of `Reset` records its own. `RateLimiterConfig.OnError` and `Logger` are removed: both existed because `Allow` answered a bool and `Reset` nothing. The script answers the counter's ttl beside the count, `RetryAfter` on a denial, a key without a ttl answering none and being re-armed. A counter is keyed `<KeyPrefix><name>:<key>`, so two limiters over one client, which shared a counter under the default prefix, count apart, and a limiter keeps its counters when
 its limit or window changes.
 
-**Symptom.** `unknown field OnError in struct literal of type rueidis.RateLimiterConfig`; `limiter.Reset(key)` no longer compiles; a failed reset no longer reaches a journal by itself. Every counter restarts once at the upgrade, and a monitoring script matching `melody:rate_limit:<key>` finds nothing.
+**Symptom.** `unknown field OnError in struct literal of type rueidis.RateLimiterConfig`; `limiter.Reset(key)` no longer compiles; a failed reset no longer reaches a journal by itself. Every counter restarts once at the upgrade, and a monitoring script matching `melody:rate_limit:<key>` finds nothing: the default prefix is `<namespace>:rate_limiter:`, so a third-major replica sharing the store during a rolling deploy keeps its own string counters, the two majors counting apart until the last third-major replica stops.
 
-**Remedy.** Drop `OnError` and `Logger`; record the error `Reset` returns, `if resetErr := limiter.Reset(runtimeInstance, key); nil != resetErr { … }`; an application that counts failures wraps the limiter. Match `<prefix><name>:<key>`; nothing is needed for the counters, which start afresh.
+**Remedy.** Drop `OnError` and `Logger`; record the error `Reset` returns, `if resetErr := limiter.Reset(runtimeInstance, key); nil != resetErr { … }`; an application that counts failures wraps the limiter. Match `<prefix><name>:<key>`, the counter a hash whose `count` field holds the calls; a `KeyPrefix` set to the third major's prefix puts the two majors on one key, where the fourth major's call answers `WRONGTYPE` under its failure mode, so keep the default or a prefix of its own; nothing is needed for the counters, which start afresh.
 
 ### Rueidis cache: a negative ttl is refused, and a batch failure names one key deterministically
 

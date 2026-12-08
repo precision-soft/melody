@@ -9,7 +9,7 @@ type ListenerRegistration struct {
     ListenerId uint64
 }
 
-/* SubscriberRegistration identifies one installation of a subscriber, as ListenerRegistration identifies one registration of a listener: AddSubscriber answers it and RemoveSubscriber takes it. The subscriber value cannot identify itself, since every zero-size value shares one address; the id is issued by the dispatcher and unique for its life, so two installations of one subscriber are removed independently. */
+/* SubscriberRegistration identifies one installation of a subscriber: a zero-size subscriber cannot identify itself, since every zero-size value shares one address. */
 type SubscriberRegistration struct {
     SubscriberId uint64
 }
@@ -37,7 +37,7 @@ type ListenerFailureConfig struct {
     /* MaySkipRequiredListeners lets this listener stop the dispatch ahead of required listeners without the refusal, by StopPropagation or by answering a payload that stops on its answer, the http kernel's kernel.request, kernel.controller and kernel.exception payloads among them; it is not read when the listener failed. */
     MaySkipRequiredListeners bool `json:"maySkipRequiredListeners"`
 
-    /* ReplacesResponseAfterFailure lets this listener, when it runs after a failure through its tags, replace the response of a payload that guards it, or its refusal; the http kernel's kernel.request, kernel.controller, kernel.response and kernel.exception payloads do. Without it the write is ignored; either way the kernel writes a warning naming the listener. It is not read in a dispatch nothing failed in, and does not waive a required listener that did not run. */
+    /* ReplacesResponseAfterFailure lets this listener, run after a failure through its tags, replace the response of a payload that guards it; without it the write is ignored; either way the kernel warns naming the listener. */
     ReplacesResponseAfterFailure bool `json:"replacesResponseAfterFailure"`
 }
 
@@ -50,7 +50,7 @@ type EventConfig struct {
 type EventDispatcher interface {
     AddListener(eventName string, listener EventListener, config ListenerConfig) ListenerRegistration
 
-    /* InstallFloorListener gives the bottom of one event's order to the listener that answers last, registered and reserved as one step at config.Priority: a later registration on that event at or below the priority could never run, so it is refused by name. A registration made before stands, and the order is not changed. A second installation on an event already holding a floor adds nothing and answers false, so kernels sharing a dispatcher install one listener. */
+    /* InstallFloorListener reserves the bottom of one event's order for the listener that answers last, so a later registration at or below config.Priority is refused by name; a second installation answers false and adds nothing. */
     InstallFloorListener(eventName string, listener EventListener, config ListenerConfig) (ListenerRegistration, bool)
 
     RemoveListener(registration ListenerRegistration) bool
@@ -64,7 +64,7 @@ type EventDispatcher interface {
     /* RemoveSubscriber removes the listeners installed by one AddSubscriber call and answers how many were removed. An unknown registration removes nothing and answers zero. */
     RemoveSubscriber(registration SubscriberRegistration) int
 
-    /* Dispatch runs the listeners registered for the event's name in descending priority order. The first listener that fails, by a returned error or a recovered panic, ends the dispatch, as a stop does; only the listeners behind it carrying a tag the event declared in EventConfig.TagsToRunAfterFailure still run. The answer is that failure, joined in run order with the failures of the tagged listeners, each reachable through errors.Is and errors.As, and is the cause of a RequiredListenerSkippedError when a required listener did not run. */
+    /* Dispatch runs the event's listeners in descending priority; the first failure ends it and only listeners carrying a tag of EventConfig.TagsToRunAfterFailure still run; the failures are joined in run order, and a required listener that did not run answers RequiredListenerSkippedError. */
     Dispatch(runtimeInstance containercontract.Runtime, event Event) (Event, error)
 
     /* DispatchName behaves like Dispatch for an event of the name and payload, stamped with the dispatcher's clock. */

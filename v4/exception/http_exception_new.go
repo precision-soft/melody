@@ -39,7 +39,7 @@ type HttpErrorConfig struct {
     /* Parameters are the values the key's translation interpolates; copied at construction, left out when empty. */
     Parameters map[string]any
 
-    /* Cause is the wrapped error; nil for none. */
+    /* Cause is the wrapped error; nil or a typed nil for none. */
     Cause error
 
     /* RetryAfter is how long the client should wait before it asks again, served by the error renderer as the Retry-After header in whole seconds rounded up; zero serves none, a negative value is refused. */
@@ -49,7 +49,7 @@ type HttpErrorConfig struct {
     Challenge string
 }
 
-/* NewHttpError builds an http exception answering statusCode, refused outside 400..599 as NewHttpException is, with the identity the config declares: the error renderer serves code, key and parameters inside the error object beside the message, each left out when empty, so a client branches on the code and translates the key without parsing the message. The framework translates nothing. */
+/* NewHttpError builds an http exception answering statusCode, 400..599, whose code, key and parameters the error renderer serves beside the message so a client branches without parsing it. */
 func NewHttpError(statusCode int, config HttpErrorConfig) *HttpException {
     refuseStatusCodeOutOfRange(statusCode)
 
@@ -68,6 +68,11 @@ func NewHttpError(statusCode int, config HttpErrorConfig) *HttpException {
 
     refuseInvalidChallenge(statusCode, config.Challenge)
 
+    causeErr := config.Cause
+    if true == IsNil(causeErr) {
+        causeErr = nil
+    }
+
     return &HttpException{
         statusCode: statusCode,
         message:    config.Message,
@@ -75,7 +80,7 @@ func NewHttpError(statusCode int, config HttpErrorConfig) *HttpException {
         key:        config.Key,
         parameters: copyStringMap(config.Parameters),
         context:    make(exceptioncontract.Context),
-        causeErr:   config.Cause,
+        causeErr:   causeErr,
         retryAfter: config.RetryAfter,
         challenge:  config.Challenge,
     }

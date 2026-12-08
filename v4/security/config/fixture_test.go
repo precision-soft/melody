@@ -151,7 +151,7 @@ func (instance *allowingRateLimiter) Reset(runtimeInstance containercontract.Run
     return nil
 }
 
-func (instance *allowingRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int) error {
+func (instance *allowingRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     return nil
 }
 

@@ -1232,12 +1232,12 @@ func matchesLocale(locales []string, parameters map[string]string) bool {
     return false
 }
 
-/* only a separator is re-escaped, so "/files/a%2Fb/c" and "/files/a/b/c" bind different tails */
+/* a percent sign and a separator are re-escaped, so "/files/a%2Fb/c", "/files/a%252Fb/c" and "/files/a/b/c" bind three different tails */
 func joinCatchAllSegments(pathSegments []string) string {
     escapedSegments := make([]string, 0, len(pathSegments))
 
     for _, segment := range pathSegments {
-        escapedSegments = append(escapedSegments, strings.ReplaceAll(segment, "/", "%2F"))
+        escapedSegments = append(escapedSegments, strings.ReplaceAll(strings.ReplaceAll(segment, "%", "%25"), "/", "%2F"))
     }
 
     return strings.Join(escapedSegments, "/")

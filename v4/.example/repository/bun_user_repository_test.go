@@ -526,3 +526,22 @@ func indexOfPrefix(queries []string, prefix string) int {
 
     return -1
 }
+
+func TestBunUserRepositoryDeletedAccountRecorded_ReadsTheAuditTrailsDeletionOfTheAccount(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    repositoryInstance := newBunUserRepository(persistence.NewCatalogStorage(database))
+
+    if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), " "); nil != deletedErr || true == deleted || 0 != len(recorder.recordedQueries()) {
+        t.Fatalf("expected an empty identifier answered without a query, got %v %v %q", deleted, deletedErr, recorder.recordedQueries())
+    }
+
+    _, _ = repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), "user-7")
+
+    readsTheDeletion := func(query string) bool {
+        return true == strings.Contains(query, "EXISTS") && true == strings.Contains(query, persistence.AuditTable) &&
+            true == strings.Contains(query, "'"+persistence.AuditEntityUser+"'") && true == strings.Contains(query, "'user-7'") && true == strings.Contains(query, "'DELETE'")
+    }
+    if 1 != recorder.countMatching(readsTheDeletion) {
+        t.Fatalf("expected one read of the account's deletion in the audit trail, got %q", recorder.recordedQueries())
+    }
+}

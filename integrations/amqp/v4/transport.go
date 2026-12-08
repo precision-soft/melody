@@ -777,7 +777,7 @@ func (instance *Transport) connect(ctx context.Context) (*amqp091.Connection, er
     return instance.dialInterruptibly(ctx)
 }
 
-/* dialInterruptibly starts the dial on a goroutine of its own, under the caller's context values but not its cancellation, bounded by DialTimeout and ended by the close, and waits for it while the caller does: a caller whose context ends first stops waiting, and the dial goes on to install the connection the next send finds. */
+/* under the caller's context values but not its cancellation, so the dial a caller stopped waiting for still installs the connection */
 func (instance *Transport) dialInterruptibly(ctx context.Context) (*amqp091.Connection, error) {
     /* a caller whose context already ended is answered before any dial, so no connection is opened only to be drained */
     if nil != ctx.Err() {
@@ -788,9 +788,11 @@ func (instance *Transport) dialInterruptibly(ctx context.Context) (*amqp091.Conn
         return nil, exception.NewError("amqp dial left by the caller's context", map[string]any{"queue": instance.queue}, ctx.Err())
     }
 
-    dialContext, cancelDial := context.WithCancel(instance.plaintextDial.dialContext(context.WithoutCancel(ctx)))
+    detachedContext := instance.plaintextDial.dialContext(context.WithoutCancel(ctx))
+    dialContext, cancelDial := context.WithCancel(detachedContext)
     if 0 < instance.dialTimeout {
-        dialContext, cancelDial = context.WithTimeout(dialContext, instance.dialTimeout)
+        cancelDial()
+        dialContext, cancelDial = context.WithTimeout(detachedContext, instance.dialTimeout)
     }
     outcome := make(chan dialOutcome, 1)
     go func() {
@@ -1710,11 +1712,11 @@ func (instance *Transport) republish(
     publishing, buildErr := instance.buildPublishing(envelopeInstance, expiration, true)
     if nil != buildErr {
         /* a serialization failure is deterministic, so it is not retried */
-        return instance.rejectUncountedRequeue(runtimeInstance, channel, stamp, "amqp requeue re-publish build failed", buildErr)
+        return instance.rejectUncountedRequeue(runtimeInstance, channel, stamp, "amqp requeue re-publish build failed", buildErr, true)
     }
 
     if publishErr := instance.publishRequeue(runtimeInstance, exchange, routingKey, publishing); nil != publishErr {
-        return instance.rejectUncountedRequeue(runtimeInstance, channel, stamp, "amqp requeue re-publish failed", publishErr)
+        return instance.rejectUncountedRequeue(runtimeInstance, channel, stamp, "amqp requeue re-publish failed", publishErr, false)
     }
 
     if stamp.Generation != instance.currentGeneration() {
@@ -1764,6 +1766,7 @@ func (instance *Transport) rejectUncountedRequeue(
     stamp DeliveryStamp,
     message string,
     cause error,
+    deterministic bool,
 ) error {
     if true == instance.isClosing() || nil != runtimeInstance.Context().Err() {
         instance.logError(runtimeInstance, message+", leaving the delivery unacked for redelivery", cause)
@@ -1771,12 +1774,14 @@ func (instance *Transport) rejectUncountedRequeue(
         return cause
     }
 
-    /* with a dead-letter queue the delivery is routed there; without one it goes back, at the cost of its counts */
-    requeue := requeueOnRejectedRepublish(instance.deadLetter)
+    /* with a dead-letter queue the delivery is routed there; without one it goes back, at the cost of its counts, unless the failure is one every redelivery would meet again */
+    requeue := requeueOnRejectedRepublish(instance.deadLetter, deterministic)
 
     rejectMessage := message + ", dead-lettering rather than returning it uncounted"
     if true == requeue {
         rejectMessage = message + ", returning it to the queue with the counts it arrived with (no dead-letter queue configured, so refusing it outright would destroy it)"
+    } else if false == instance.deadLetter {
+        rejectMessage = message + ", discarding it: every redelivery would fail the same build without advancing its counts, and no dead-letter queue is configured"
     }
 
     instance.logError(runtimeInstance, rejectMessage, cause)
@@ -1785,12 +1790,20 @@ func (instance *Transport) rejectUncountedRequeue(
         return cause
     }
 
-    return instance.nackChannel(channel, stamp.Tag, requeue)
+    if nackErr := instance.nackChannel(channel, stamp.Tag, requeue); nil != nackErr {
+        return nackErr
+    }
+
+    if true == requeue {
+        return nil
+    }
+
+    return exception.NewError("amqp requeue was not performed, the delivery was rejected without requeue", map[string]any{"deadLettered": instance.deadLetter}, cause)
 }
 
-/* requeueOnRejectedRepublish requeues without a dead-letter exchange, where a reject would discard the message. */
-func requeueOnRejectedRepublish(deadLetter bool) bool {
-    return false == deadLetter
+/* requeueOnRejectedRepublish requeues without a dead-letter exchange, where a reject would discard the message, unless the failure is deterministic, where a requeue would only loop it uncounted. */
+func requeueOnRejectedRepublish(deadLetter bool, deterministic bool) bool {
+    return false == deadLetter && false == deterministic
 }
 
 func (instance *Transport) consumeChannelForAck() (*amqp091.Channel, uint64) {

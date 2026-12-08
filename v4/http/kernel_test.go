@@ -7598,3 +7598,35 @@ func TestKernel_PublishForwardedHeadersPolicyHandsADecoratorTheMethodTheKernelRo
         t.Fatalf("expected a decorator outside the kernel to read POST, got %q", seen)
     }
 }
+
+func TestKernel_AnAbortHandlerPanicFromAListenerAbortsTheConnectionSilently(t *testing.T) {
+    for _, eventName := range []string{kernelcontract.EventKernelRequest, kernelcontract.EventKernelResponse} {
+        router := NewRouter()
+        router.Handle(
+            "/abort",
+            func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                return TextResponse(nethttp.StatusOK, "handled"), nil
+            },
+            RouteOptions{Methods: []string{nethttp.MethodGet}},
+        )
+
+        serviceContainer := newHttpTestContainer()
+        dispatcher := event.EventDispatcherMustFromResolver(t.Context(), serviceContainer)
+        dispatcher.AddListener(
+            eventName,
+            func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+                panic(nethttp.ErrAbortHandler)
+            },
+            eventcontract.ListenerConfig{Priority: 50},
+        )
+
+        server := httptest.NewServer(NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer))
+        response, requestErr := server.Client().Get(server.URL + "/abort")
+        server.Close()
+        if nil == requestErr {
+            response.Body.Close()
+
+            t.Fatalf("%s: expected the connection closed without a response, got status %d", eventName, response.StatusCode)
+        }
+    }
+}

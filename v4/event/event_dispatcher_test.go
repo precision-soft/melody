@@ -2566,14 +2566,40 @@ func TestEventDispatcher_AFloorLeavesAHigherListenerAndOtherEventsAlone(t *testi
 
     dispatcher.InstallFloorListener("floor.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -100})
 
+    var recovered any
     func() {
-        defer func() { _ = recover() }()
+        defer func() { recovered = recover() }()
 
         dispatcher.AddListener("floor.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -100})
     }()
+    if nil == recovered {
+        t.Fatal("expected a listener at the floor refused")
+    }
 
-    dispatcher.AddListener("floor.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -99})
-    dispatcher.AddListener("other.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -100})
+    higher := dispatcher.AddListener("floor.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -99})
+    other := dispatcher.AddListener("other.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -100})
+    if 0 == higher.ListenerId || 0 == other.ListenerId {
+        t.Fatalf("expected both registrations to stand, got %v and %v", higher, other)
+    }
+
+    if 2 != len(dispatcher.listeners["floor.event"]) || 1 != len(dispatcher.listeners["other.event"]) {
+        t.Fatalf("expected the floor and the higher listener on the event and one on the other, got %d and %d", len(dispatcher.listeners["floor.event"]), len(dispatcher.listeners["other.event"]))
+    }
+}
+
+func TestEventDispatcher_RemovingTheFloorListenerLiftsTheReservation(t *testing.T) {
+    dispatcher, _ := testNewEventDispatcher()
+
+    registration, installed := dispatcher.InstallFloorListener("floor.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -100})
+    if false == installed || false == dispatcher.RemoveListener(registration) {
+        t.Fatal("expected the floor listener installed and removed")
+    }
+
+    dispatcher.AddListener("floor.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -100})
+
+    if _, installedAgain := dispatcher.InstallFloorListener("floor.event", testNoopEventListener, eventcontract.ListenerConfig{Priority: -200}); false == installedAgain {
+        t.Fatal("expected a new floor installed once the first was removed")
+    }
 }
 
 func TestEventDispatcher_AListenerRegisteredBeforeTheFloorStands(t *testing.T) {

@@ -586,6 +586,11 @@ func TestIsTransientErrorClassification(t *testing.T) {
             transient: true,
         },
         {
+            name:      "a certificate refusal quoting a marker word is not transient",
+            inputErr:  fmt.Errorf("tls handshake: %w", x509.HostnameError{Certificate: &x509.Certificate{DNSNames: []string{"timeout.internal"}}, Host: "db.example"}),
+            transient: false,
+        },
+        {
             name:      "database in recovery is transient",
             inputErr:  errors.New("FATAL: the database system is in recovery mode (SQLSTATE=57P03)"),
             transient: true,

@@ -27,6 +27,11 @@ export interface RouteManifest {
 
 export type RouteParameters = Record<string, string | number | boolean | undefined>;
 
+/* reads back the %2F and %25 the router writes for a slash and a percent sign decoded inside one catch-all segment, as the Go generator does, so a bound value is not escaped twice */
+function decodeCatchAllSegment(segment: string): string {
+    return segment.replace(/%(2F|25)/g, (_match: string, code: string) => ("2F" === code ? "/" : "%"));
+}
+
 export class RouteGenerator {
     private readonly byName: Map<string, RouteManifestEntry>;
 
@@ -120,7 +125,7 @@ export class RouteGenerator {
                     if ("" === part) {
                         continue;
                     }
-                    resultSegments.push(encodeURIComponent(part));
+                    resultSegments.push(encodeURIComponent(decodeCatchAllSegment(part)));
                 }
 
                 continue;

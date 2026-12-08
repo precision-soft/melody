@@ -1,8 +1,12 @@
 package internal
 
 import (
+    "errors"
+    "fmt"
+    "strconv"
     "strings"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/exception"
 )
@@ -67,5 +71,54 @@ func TestParseError_ARefusedTextIsBoundedInTheContext(t *testing.T) {
 
     if BoundDiagnosticText(refused) != value || DiagnosticTextMaxLength+64 < len(value) {
         t.Fatalf("expected the refused text cut at %d bytes, got %d bytes", DiagnosticTextMaxLength, len(value))
+    }
+}
+
+func TestParseError_TheParseCauseQuotesTheRefusedTextCutAsTheContextDoes(t *testing.T) {
+    longValue := "x" + strings.Repeat("9", 4*DiagnosticTextMaxLength)
+
+    _, _, intErr := Int(longValue, "probe")
+    _, _, durationErr := Duration(longValue, "probe")
+    for _, parseErr := range []error{intErr, durationErr} {
+        if nil == parseErr {
+            t.Fatal("expected the long value refused")
+        }
+
+        for current := errors.Unwrap(parseErr); nil != current; current = errors.Unwrap(current) {
+            if true == strings.Contains(current.Error(), longValue) {
+                t.Fatalf("expected no cause to quote the value whole, got %d bytes", len(current.Error()))
+            }
+        }
+    }
+
+    var numberErr *strconv.NumError
+    if false == errors.As(intErr, &numberErr) || false == errors.Is(intErr, strconv.ErrSyntax) {
+        t.Fatalf("expected the strconv cause and its sentinel kept, got %v", intErr)
+    }
+}
+
+func TestParseError_AWrappedParseCauseKeepsItsTypeAndSentinelCut(t *testing.T) {
+    longValue := "x" + strings.Repeat("9", 4*DiagnosticTextMaxLength)
+
+    _, numberErr := strconv.Atoi(longValue)
+    _, timeErr := time.Parse(time.RFC3339, longValue)
+    for _, causeErr := range []error{fmt.Errorf("reading the parameter: %w", numberErr), fmt.Errorf("reading the parameter: %w", timeErr)} {
+        parseErr := ParseError("probe", "int", longValue, causeErr)
+
+        for current := errors.Unwrap(parseErr); nil != current; current = errors.Unwrap(current) {
+            if true == strings.Contains(current.Error(), longValue) {
+                t.Fatalf("expected no cause to quote the value whole, got %d bytes", len(current.Error()))
+            }
+        }
+
+        var typedNumber *strconv.NumError
+        var typedTime *time.ParseError
+        if false == errors.As(parseErr, &typedNumber) && false == errors.As(parseErr, &typedTime) {
+            t.Fatalf("expected the wrapped parse error's type kept, got %v", parseErr)
+        }
+    }
+
+    if false == errors.Is(ParseError("probe", "int", longValue, fmt.Errorf("reading the parameter: %w", numberErr)), strconv.ErrSyntax) {
+        t.Fatalf("expected the wrapped sentinel kept")
     }
 }

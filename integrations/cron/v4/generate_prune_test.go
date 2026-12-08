@@ -3,6 +3,7 @@ package cron
 import (
     "encoding/json"
     "errors"
+    "io/fs"
     "os"
     "path/filepath"
     "strings"
@@ -1001,5 +1002,62 @@ func TestRunPruneOverAnOutputPathUnderARegularFileIsRefused(t *testing.T) {
     _, pruneErr := pruneStaleDestinations(&runOptions{template: defaultCrontabTemplate, outputPath: filepath.Join(blocker, "crontab"), prune: true, applicationName: "app"}, nil)
     if nil == pruneErr || false == strings.Contains(pruneErr.Error(), "could not read the output directory to prune it") {
         t.Fatalf("expected a directory that cannot be read, short of missing, refused, got %v", pruneErr)
+    }
+}
+
+func TestRunPruneLeavesADestinationThisRunWroteUnderAnotherSpelling(t *testing.T) {
+    realDirectory := t.TempDir()
+    linkDirectory := filepath.Join(t.TempDir(), "link")
+    if linkErr := os.Symlink(realDirectory, linkDirectory); nil != linkErr {
+        t.Skipf("symlinks unavailable: %v", linkErr)
+    }
+
+    destinationPath := filepath.Join(realDirectory, "reports.crontab")
+    commands := []clicontract.Command{
+        newFakeCommandWithConfig("reports:daily", EntryConfig{
+            Schedule:        &Schedule{Minute: "0", Hour: "3"},
+            DestinationFile: destinationPath,
+        }),
+    }
+    arguments := []string{
+        "--out", filepath.Join(linkDirectory, "crontab"),
+        "--logs-directory", filepath.Join(realDirectory, "logs"),
+        "--binary", "/usr/local/bin/fakeapp",
+        "--user", "deploy",
+        "--prune",
+    }
+
+    for run := 1; run <= 2; run++ {
+        if _, runErr := runGenerateCommand(t, commands, arguments); nil != runErr {
+            t.Fatalf("generation %d failed: %v", run, runErr)
+        }
+    }
+
+    content, readErr := os.ReadFile(destinationPath)
+    if nil != readErr || false == strings.Contains(string(content), "reports:daily") {
+        t.Fatalf("expected the destination the run wrote kept, got %q %v", content, readErr)
+    }
+}
+
+func TestRunPruneGoesOnPastACandidateItMayNotOpen(t *testing.T) {
+    tempDir := t.TempDir()
+    blockedPath := filepath.Join(tempDir, "blocked.crontab")
+    if writeErr := os.WriteFile(blockedPath, []byte("# not ours\n"), 0o644); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    previousOpen := openPruneCandidate
+    t.Cleanup(func() { openPruneCandidate = previousOpen })
+    openPruneCandidate = func(path string) (*os.File, error) {
+        if blockedPath == path {
+            return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+        }
+
+        return previousOpen(path)
+    }
+
+    owned, ownershipErr := fileCarriesOwnershipMarker(blockedPath, "# marker")
+    if nil != ownershipErr || true == owned {
+        t.Fatalf("expected a candidate it may not open read as another's, got %v %v", owned, ownershipErr)
     }
 }

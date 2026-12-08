@@ -8,7 +8,7 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* NewTwoFactorPendingToken wraps the principal whose primary credential was accepted but who still owes a second factor. The resulting token reports IsAuthenticated()=false and an empty identifier/roles, so authorization treats the request as unauthenticated, while the pending principal stays readable through the TwoFactorPending interface so the application can prompt for a code. */
+/* NewTwoFactorPendingToken wraps a principal that still owes a second factor: unauthenticated to authorization, readable through TwoFactorPending so the application can prompt for a code. */
 func NewTwoFactorPendingToken(pending securitycontract.Token) *TwoFactorPendingToken {
     if true == exception.IsNil(pending) {
         exception.Panic(exception.NewError("can not build a two-factor pending token from nil", nil, nil))
@@ -17,7 +17,7 @@ func NewTwoFactorPendingToken(pending securitycontract.Token) *TwoFactorPendingT
     return &TwoFactorPendingToken{pending: pending}
 }
 
-/* NewTwoFactorRejectedToken wraps the principal whose primary credential was accepted and whose second factor was supplied and refused: a wrong or replayed code, or a recovery code the store did not redeem. It is the pending token of NewTwoFactorPendingToken, so the application prompts again, and it reports SecondFactorRejected()=true, so AuthenticatorTokenSource announces the refusal as a login failure. */
+/* NewTwoFactorRejectedToken is the pending token of a principal whose second factor the check refused, reporting SecondFactorRejected()=true so the refusal is announced as a login failure. */
 func NewTwoFactorRejectedToken(pending securitycontract.Token) *TwoFactorPendingToken {
     token := NewTwoFactorPendingToken(pending)
     token.rejected = true
@@ -25,7 +25,7 @@ func NewTwoFactorRejectedToken(pending securitycontract.Token) *TwoFactorPending
     return token
 }
 
-/* NewTwoFactorLockedToken wraps the principal whose account presented more refused second factors than its authenticator admits inside the lockout window: the factor of this request was not verified. It is the rejected token of NewTwoFactorRejectedToken and reports SecondFactorLocked()=true with the time until the window lapses, which the login door and AuthenticatorTokenSource answer as 429 with Retry-After. A negative retryAfter panics naming the argument. */
+/* NewTwoFactorLockedToken is the rejected token of an account past its lockout, reporting SecondFactorLocked()=true and the wait answered as 429 with Retry-After; a negative retryAfter panics. */
 func NewTwoFactorLockedToken(pending securitycontract.Token, retryAfter time.Duration) *TwoFactorPendingToken {
     if 0 > retryAfter {
         exception.Panic(exception.NewError("a two-factor lockout can not end in the past", exceptioncontract.Context{"argument": "retryAfter"}, nil))
@@ -90,7 +90,7 @@ func PendingUserFromToken(token securitycontract.Token) (string, bool) {
         return "", false
     }
 
-    pending, isPending := token.(securitycontract.TwoFactorPending)
+    pending, isPending := markedToken(token).(securitycontract.TwoFactorPending)
     if false == isPending {
         return "", false
     }

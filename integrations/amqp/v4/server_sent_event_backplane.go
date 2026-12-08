@@ -35,10 +35,10 @@ var serverSentEventBackplaneCloseTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* sentinel matched with exception.ChainIs when the connection is gone and no dialer is configured, which the listen loop treats as terminal instead of backing off forever. It is a plain sentinel wrapped in a fresh melody error at the return site, because a package-level *exception.Error carries the already-logged mark and one logged occurrence would silence every later one process-wide. */
+/* terminal for the listen loop; a plain sentinel, since a shared *exception.Error would carry its logged mark process-wide */
 var errServerSentEventBackplaneConnectionGone = errors.New("amqp sse backplane connection is closed and no dialer is configured")
 
-/* sentinel matched with exception.ChainIs when a publish did not return inside the call timeout, its write or its wait for a turn. Publish retries neither and keeps the channel on both: a retry after a timed-out write would first close the channel that write still holds, and after a timed-out turn it would queue behind the same broadcasts. The message says which of the two it was; plain and wrapped fresh at the return site, for the reason above. */
+/* never retried: a retry after a timed-out write would first close the channel that write still holds */
 var errServerSentEventBackplanePublishTimedOut = errors.New("amqp sse backplane publish did not return within the call timeout")
 
 /* sentinel matched with exception.ChainIs when the caller's context ended while the publish waited for its turn: the socket was never touched, so the channel is kept and nothing is retried */
@@ -82,7 +82,7 @@ type ServerSentEventBackplaneConfig struct {
     Logger     loggingcontract.Logger
     /* Reconnect is the re-subscribe backoff, each field left out inherited from the provider that built the backplane, or the package default. */
     Reconnect ReconnectConfig
-    /* CallTimeout bounds each of the two stretches one Publish spends time in: the wait for its turn and the write. The amqp client discards the publish context, so a broker that stops reading would otherwise hold the write, every later broadcast and the hub's shutdown; a write that outlives the timeout fails and an owned connection is cut, redialed on the next publish when the cut freed the write and refusing publishes until the write returns when it did not, while a broadcast that ran out waiting for its turn marks nothing and is never written. It sizes one attempt over an open channel; opening or reopening the channel, or the one retry after a failure that was not a timeout, pays channel RPCs the client bounds only by the socket. 1s when left out, at least 1ms, unlimited refused. */
+    /* CallTimeout bounds the wait for a turn and the write of one Publish, since the amqp client discards the publish context; a timed-out write cuts an owned connection: 1s when left out, at least 1ms, unlimited refused. */
     CallTimeout bound.Duration
     /* CloseTimeout bounds each stretch of CloseWithContext that cannot observe its signal, the close of an owned connection and of a dial that lands after the close began included, and every wait on a call the client may park behind a wedged write: the provider's when built through one, 30s otherwise, at least 1ms, unlimited refused. */
     CloseTimeout bound.Duration
@@ -160,7 +160,7 @@ func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source Conn
     return backplane
 }
 
-/* Publish is best-effort by design, unlike the transport's confirmed publish: the channel runs without confirms, so an event the broker discards after accepting the frame is lost with no error, and the hub's backplane-failure counter counts local refusals only, as over redis pub/sub. A server-sent event is ephemeral fan-out state, corrected by the next event or a client refresh. The turn and the write are each bounded by the call timeout, and a timed-out write is not retried, since the retry would begin by closing the channel that write still holds. */
+/* Publish is best-effort: the channel runs without confirms, so an event the broker discards after accepting the frame is lost with no error; a timed-out write is not retried. */
 func (instance *ServerSentEventBackplane) Publish(runtimeInstance containercontract.Runtime, topic string, event melodyhttp.ServerSentEvent) error {
     if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "amqp.ServerSentEventBackplane.Publish"); nil != refusal {
         return refusal
@@ -205,7 +205,7 @@ func refuseServerSentEventPublishForDoneContext(callerContext context.Context, t
     return exception.NewError("sse backplane publish refused: the caller's context is done", map[string]any{"topic": topic}, context.Cause(callerContext))
 }
 
-/* refusalKeepsTheChannel reports whether a publish failure leaves the cached channel in place: a closing backplane has nothing to reopen, a timed-out write still holds the channel, so closing it would join that write over the same socket, and a timed-out turn waited behind writes that hold it too. Both attempts read this one door. */
+/* a timed-out write still holds the channel, so closing it would join that write over the same socket */
 func (instance *ServerSentEventBackplane) refusalKeepsTheChannel(publishErr error) bool {
     if true == instance.isClosing() {
         return true
@@ -214,12 +214,12 @@ func (instance *ServerSentEventBackplane) refusalKeepsTheChannel(publishErr erro
     return exception.ChainIs(publishErr, errServerSentEventBackplanePublishTimedOut) || exception.ChainIs(publishErr, errServerSentEventBackplanePublishCallerDone)
 }
 
-/* CloseWithContext is bounded on every stretch, because no amqp client RPC observes a context and all share the send locks a blocked write holds: it joins the publish half under the call timeout, cuts an owned connection with a deadline, at once over a write genuinely in flight and one close timeout ahead otherwise, closes the channels under the join timeout, except where the close could only block — an owned connection whose close did not return within its bound, a caller-owned connection with a wedged write — and joins the listen goroutine under the same bound. No amqp call runs under instance.mutex, so isClosing and the publish path stay answerable while teardown waits. A failed join is read together with the writes in flight, as publishJoin.wedgedWrite does, since a queued broadcast holds the publish half as firmly as a wedged write. A dial that lands after the close began is closed on a goroutine of its own, which outlives this call by at most one close timeout counted from the landing; a dial still in flight when the close cancelled is waited for on that goroutine for as long as the dialer takes, so only the dialer's own timeout bounds that wait. The hub's clear waits for the broadcasts holding this backplane under that deadline. The publish join and the owned connection's close are the publishHalf's; every stretch takes the smaller of what is left of the deadline and its own ceiling, the transport's for the same operation: this backplane's call timeout for the publish join, and the close timeout for the owned connection's close and the channel closes. */
+/* CloseWithContext bounds every stretch, since no amqp client call observes a context: the publish join by the call timeout, the owned connection's and the channels' closes by the close timeout, each within the caller's deadline. */
 func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.Context) error {
     var closeErrs []error
 
     /* the hub's clear waits for the broadcasts holding this backplane under the same deadline, so a broadcast the hub cannot end does not hold the close past it */
-    if clearErr := instance.hub.ClearBackplane(closeContext); nil != clearErr {
+    if clearErr := instance.hub.ClearBackplaneIfCurrent(closeContext, instance); nil != clearErr {
         closeErrs = append(closeErrs, clearErr)
     }
 
@@ -262,7 +262,7 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
             nil,
         ))
     case true == ownsConnection && nil == connection && true == join.wedgedWrite():
-        /* the owned connection was already cut and let go of with its channels, by a timed-out publish or an earlier close, and a write on it has not returned yet: there is nothing left here to cut or close, and the write ends when the operating system fails it */
+        /* already cut and let go of with its channels; the pending write ends when the operating system fails it */
         closeErrs = append(closeErrs, exception.NewError(
             "amqp sse backplane close left a publish write blocked on the owned connection, already cut; it ends when that write returns",
             map[string]any{"exchange": instance.exchange},
@@ -295,7 +295,7 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
     return errors.Join(closeErrs...)
 }
 
-/* publishOnce is one broadcast through the embedded publish half, whose doc says why the write runs on its own goroutine and why the turn and the write are bounded apart: a busy fan-out queues broadcasts as its ordinary state, and a queued broadcast must not be answered as a blocked write. */
+/* a busy fan-out queues broadcasts as its ordinary state, so a queued broadcast must not be answered as a blocked write */
 func (instance *ServerSentEventBackplane) publishOnce(callerContext context.Context, payload []byte) (*amqp091.Channel, error) {
     channel, channelConnection, channelErr := instance.ensurePublishChannel()
     if nil != channelErr {
@@ -333,6 +333,10 @@ func (instance *ServerSentEventBackplane) publishOnce(callerContext context.Cont
             )
         }
 
+        if nil != instance.ctx.Err() {
+            return channel, exception.NewError("amqp sse backplane is closing", map[string]any{"exchange": instance.exchange}, nil)
+        }
+
         /* the socket was never touched by this broadcast, so nothing here may mark the backplane wedged or name a blocked write: what ran out was this broadcast's wait for its turn behind the ones ahead of it */
         return channel, exception.NewError(
             "amqp sse backplane publish did not reach the socket within the call timeout while earlier broadcasts still held it",
@@ -357,7 +361,7 @@ func (instance *ServerSentEventBackplane) resolveExpiredWrite(channelConnection 
     return instance.abandonWedgedPublish(channelConnection, written)
 }
 
-/* abandonWedgedPublish is the timed-out branch of publishOnce, mapping the verdict of the shared abandon onto this backplane's refusals: a cut owned connection is redialed through liveConnection on the next publish; a caller-owned connection marked wedged refuses every publish until the write returns. */
+/* a caller-owned connection marked wedged refuses every publish until the write returns */
 func (instance *ServerSentEventBackplane) abandonWedgedPublish(channelConnection *amqp091.Connection, written <-chan struct{}) error {
     verdict := instance.abandonWedgedWrite(&instance.mutex, func() publishOwnerState {
         return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection, connection: instance.connection}
@@ -411,7 +415,7 @@ func (instance *ServerSentEventBackplane) listen() {
 
         deliveries, subscribeErr := instance.subscribe()
         if nil != subscribeErr {
-            /* the connection is gone and no dialer is configured, so re-subscribing can never recover and the loop stops; a transient channel loss on a live static connection does not reach here, because liveConnection still hands back the live connection */
+            /* without a dialer re-subscribing can never recover, so the loop stops */
             if true == exception.ChainIs(subscribeErr, errServerSentEventBackplaneConnectionGone) {
                 instance.logError("amqp sse backplane connection lost and no dialer is configured, stopping: this node permanently stops receiving remote server-sent events", subscribeErr)
 
@@ -699,7 +703,7 @@ func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection,
     return connection, nil
 }
 
-/* closes the cached publish channel only when it is still the one the caller failed on, so a concurrent publisher that already reopened a healthy channel is not torn down; a nil failed channel identifies no specific channel and is a no-op, mirroring the transport's resetPublishChannel. */
+/* only the channel the caller failed on is closed, so a healthy channel a concurrent publisher reopened is kept */
 func (instance *ServerSentEventBackplane) resetPublishChannel(failed *amqp091.Channel) {
     instance.mutex.Lock()
 

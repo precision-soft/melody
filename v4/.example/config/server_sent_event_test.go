@@ -79,6 +79,14 @@ func TestHub_WithoutRedisTheProviderInstallsNoBackplane(t *testing.T) {
     moduleInstance.registerServerSentEventHubService(containerRegistrar{Container: containerInstance})
 
     hub := melodycontainer.MustFromResolver[*melodyhttp.ServerSentEventHub](t.Context(), containerInstance, subscriber.ServiceCatalogNotificationHub)
+
+    /* a hub already carrying a backplane panics on a second one, so an install answered is a hub that carried none */
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            t.Fatalf("expected the hub to carry no backplane without redis, got %v", recovered)
+        }
+    }()
+
     hub.SetBackplane(refusingBackplane{})
 }
 

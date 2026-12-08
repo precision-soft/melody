@@ -10,7 +10,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* crond and the robfig scheduler read three-letter names in the month and day-of-week fields; the bounds validation folds them onto their numbers so it reads the same schedule the target schedulers do. An unknown alphabetic token stays in place and fails the numeric parse. */
+/* folded so the bounds validation reads the schedule the target schedulers do; an unknown token fails the numeric parse */
 var cronMonthNameValues = map[string]int{
     "jan": 1,
     "feb": 2,
@@ -36,7 +36,7 @@ var cronDayOfWeekNameValues = map[string]int{
     "sat": 6,
 }
 
-/* normalizeCronNameTokens folds a name only where the target schedulers read one — as a complete range endpoint. A name glued to digits ("1jan") or in step position (behind the slash) stays put and fails the numeric parse, exactly as crond and the robfig scheduler refuse it. */
+/* a name glued to digits ("1jan") or behind the slash stays put and fails, as crond and robfig refuse it */
 func normalizeCronNameTokens(value string, nameValues map[string]int) string {
     if nil == nameValues {
         return value
@@ -78,16 +78,18 @@ var CrontabForbiddenCharacters = []ForbiddenCharacter{
 }
 
 func ValidateNoForbiddenCharacters(tokens []string, forbidden []ForbiddenCharacter, context string) error {
-    for _, token := range tokens {
+    for tokenIndex, token := range tokens {
         for _, character := range forbidden {
             if true == strings.ContainsRune(token, character.Character) {
+                /* the token is named by position and length, never quoted: a url-encoded password holds a % */
                 return exception.NewError(
-                    fmt.Sprintf("cron: token %q in %s contains forbidden character %q: %s", token, context, character.Character, character.Reason),
+                    fmt.Sprintf("cron: token #%d (%d bytes) in %s contains forbidden character %q: %s", tokenIndex+1, len(token), context, character.Character, character.Reason),
                     exceptioncontract.Context{
-                        "token":     token,
-                        "context":   context,
-                        "character": string(character.Character),
-                        "reason":    character.Reason,
+                        "tokenPosition": tokenIndex + 1,
+                        "tokenBytes":    len(token),
+                        "context":       context,
+                        "character":     string(character.Character),
+                        "reason":        character.Reason,
                     },
                     ErrForbiddenCharacter,
                 )
@@ -98,7 +100,7 @@ func ValidateNoForbiddenCharacters(tokens []string, forbidden []ForbiddenCharact
     return nil
 }
 
-/* ValidateUserField holds the user column to the schedule fields' whitespace rule, any unicode space, since crond splits the line on a vertical tab or a no-break space as on a plain one, and then to CrontabForbiddenCharacters; label names the field in the refusal. It is exported for a custom dialect that places the user on a crontab line, as ansible.builtin.cron does. */
+/* ValidateUserField refuses any unicode space, since crond splits the line on a vertical tab or a no-break space too, and CrontabForbiddenCharacters; label names the field in the refusal. */
 func ValidateUserField(label string, value string) error {
     if -1 != strings.IndexFunc(value, unicode.IsSpace) {
         return exception.NewError(
@@ -118,7 +120,7 @@ func ValidateUserField(label string, value string) error {
     )
 }
 
-/* ValidateApplicationName refuses an application name carrying a control character, a line break above all: the name is written verbatim into the ownership line, which has to stay one comment line, so a newline in it would start an active line of the rendered file. It is exported for a custom dialect that renders the name, as the builtins do before rendering. */
+/* ValidateApplicationName refuses a control character: the name is written verbatim into the ownership line, where a newline would start an active line. */
 func ValidateApplicationName(applicationName string) error {
     if -1 != strings.IndexFunc(applicationName, unicode.IsControl) {
         return exception.NewError(
@@ -131,7 +133,7 @@ func ValidateApplicationName(applicationName string) error {
     return nil
 }
 
-/* steppedSingleValueItem reports the first list item that steps a single value ("5/15"), which the target schedulers disagree on: vixie crond refuses the whole crontab, busybox accepts it and the robfig scheduler reads a range to the field maximum. The matcher and the generator refuse it; the explicit range the error names ("5-59/15") reads identically everywhere. */
+/* vixie crond refuses a stepped single value ("5/15"), busybox accepts it and robfig reads a range to the field maximum */
 func steppedSingleValueItem(expression string) (string, bool) {
     for _, item := range strings.Split(expression, ",") {
         slashIndex := strings.Index(item, "/")
@@ -173,7 +175,7 @@ func exampleSteppedRangeOf(item string, fieldName string) string {
     return item[:slashIndex] + "-" + maximum + item[slashIndex:]
 }
 
-/* busyboxDayFieldsDiverge reports whether busybox crond would run this pair of day fields under a different rule than vixie crond and the in-process matcher: vixie reads the spelling's first character, busybox the expanded set, so a field admitting every value counts as unused there and the other field governs alone. Both models are evaluated over every day combination and any disagreement is the divergence. It expects fields that passed ValidateScheduleFields and answers false for one that does not parse. */
+/* vixie reads the spelling's first character, busybox the expanded set, so both models are evaluated over every day combination */
 func busyboxDayFieldsDiverge(dayOfMonthExpression string, dayOfWeekExpression string) bool {
     dayOfMonth, dayOfMonthErr := parseCronField(dayOfMonthExpression, cronFieldBounds{name: "DayOfMonth", minimum: dayOfMonthMinimum, maximum: dayOfMonthMaximum})
     if nil != dayOfMonthErr {
@@ -244,7 +246,7 @@ func busyboxDayDecision(dayMatches bool, dayUnused bool, weekdayMatches bool, we
     return dayMatches || weekdayMatches
 }
 
-/* ValidateScheduleFields refuses a schedule the scheduler behind dialect would read differently from the in-process matcher, or not at all: whitespace inside a field, a character of forbidden, a step on a single value, a field outside the dialect's bounds after names are folded, and "?" except under kubernetes, which keeps it only as the whole day-of-month or day-of-week field. A nil Schedule passes. A custom template writing the five fields into a crontab calls it with CrontabForbiddenCharacters and RunnerDialectCrontab. */
+/* ValidateScheduleFields refuses a schedule the scheduler behind dialect would read differently from the in-process matcher, or not at all; a nil Schedule passes. */
 func ValidateScheduleFields(entry Entry, forbidden []ForbiddenCharacter, dialect RunnerDialect) error {
     if nil == entry.Schedule {
         return nil

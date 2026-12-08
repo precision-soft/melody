@@ -18,3 +18,6 @@ var ErrPresignUnsupported = errors.New("storage presign is not supported")
 
 /* ErrContentTypeNotStored is the cause of a Put that stored the object but not the content type it declared: the object is live and reads as no content type, so a caller may store it again rather than treat the key as unwritten. */
 var ErrContentTypeNotStored = errors.New("storage object stored without its content type")
+
+/* ErrDeclaredSizeMismatch is the cause of a Put whose body is longer or shorter than the size it declared: nothing is stored at the key. */
+var ErrDeclaredSizeMismatch = errors.New("storage object size does not match the declared size")

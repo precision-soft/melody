@@ -19,7 +19,7 @@ var ErrTeardownDependencyNameIsRequired = errors.New("teardown dependency name i
 /* ErrTeardownDependencyTypeIsRequired is the cause of a Register refusal for a TeardownDependencyTypes entry carrying a nil type. */
 var ErrTeardownDependencyTypeIsRequired = errors.New("teardown dependency type is required")
 
-/* ErrTeardownDependencyWasNeverRegistered is the cause of a VerifyDeclaredTeardownDependencies refusal, and of the refusal Close reports, under the waves, for a strict declared teardown dependency naming a service nothing registered under any spelling, and of a DeclareTeardownDependency refusal whose declaring service is not registered. A service registered and never built is not refused. */
+/* ErrTeardownDependencyWasNeverRegistered is the cause of a strict declared teardown dependency naming a service nothing registered, and of a DeclareTeardownDependency whose declaring service is not registered; a service registered and never built is not refused. */
 var ErrTeardownDependencyWasNeverRegistered = errors.New("a declared teardown dependency names a service that was never registered")
 
 /* ErrTeardownDependencyIsScoped is the cause of a refusal at Register, DeclareTeardownDependency, VerifyDeclaredTeardownDependencies or Close, under the waves, for a teardown dependency naming a scoped service by name or type. */
@@ -77,7 +77,7 @@ var ErrServiceNotRegistered = errors.New("service is not registered")
 /* ErrPhaseServiceNotInstalled is the cause of a resolution's refusal for a reserved phase name, or a type bound to one, in a scope of a kind the name is reserved for whose phase installed no value; it wraps ErrServiceNotRegistered. */
 var ErrPhaseServiceNotInstalled = fmt.Errorf("the phase service is not installed in this scope: %w", ErrServiceNotRegistered)
 
-/* ErrPhaseServiceTypeReserved is the cause of a registration's refusal for a type bound to a reserved phase name the registration does not carry, and of a binding's refusal for a type another name is registered under: the phase's value and the registration would answer the type alike. */
+/* ErrPhaseServiceTypeReserved is the cause of a registration's or a scope override's refusal for a type bound to a reserved phase name it does not carry, and of a binding's refusal for a type another name is registered under: the phase's value and the registration would answer the type alike. */
 var ErrPhaseServiceTypeReserved = errors.New("the service type is bound to a phase service")
 
 /* ErrServiceTypeAmbiguous is the cause of a by-type resolution's refusal for a type more than one service is registered under, in the container or in a scope. */
@@ -98,7 +98,7 @@ var ErrCreationWaitersExceeded = errors.New("too many resolutions are waiting on
 /* ErrCircularDependency is the cause of every refusal that would close a ring of dependencies: a provider resolving what resolves it — on one chain, across concurrent creations, or through a Lazy handle or a retained resolver after its owner was built — and a declared teardown dependency closing a ring with the edges already recorded. */
 var ErrCircularDependency = errors.New("circular service dependency")
 
-/* ErrCloseDoorRequired is the cause of a refusal for a service that carries Close and not CloseWithContext, with no registration Closer taking it: refused at the registration whose provider declares such a concrete type, at an override installing such a value the container or the scope would close, and at the creation of such a value behind a provider declaring an interface, its Close called once so it does not leak. The teardown hands every close its remaining budget, which a plain Close cannot take. */
+/* ErrCloseDoorRequired is the cause of a refusal for a service carrying Close and not CloseWithContext with no registration Closer: the teardown hands every close its remaining budget, which a plain Close cannot take. */
 var ErrCloseDoorRequired = errors.New("a service that closes must take the teardown's context")
 
 /* ErrLazyHandleNameNotRegistered is the cause of a VerifyLazyNames refusal for a Lazy or LazyByType handle whose name or type no container registration answers. */

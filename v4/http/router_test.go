@@ -1012,7 +1012,7 @@ func TestRouter_CatchAllKeepsAnEncodedSeparatorInsideItsSegment(t *testing.T) {
     }
 }
 
-func TestRouter_CatchAllBindsALiteralEncodedSeparatorAsTheEncodedSeparator(t *testing.T) {
+func TestRouter_CatchAllKeepsALiteralEncodedSeparatorApartFromAnEncodedSeparator(t *testing.T) {
     router := NewRouter()
 
     captured := make([]string, 0, 2)
@@ -1045,8 +1045,16 @@ func TestRouter_CatchAllBindsALiteralEncodedSeparatorAsTheEncodedSeparator(t *te
         t.Fatalf("expected both requests to reach the handler, got %d", len(captured))
     }
 
-    if "a%2Fb" != captured[0] || captured[0] != captured[1] {
-        t.Fatalf("expected both targets to bind the encoded separator a%%2Fb, got %q and %q", captured[0], captured[1])
+    if "a%252Fb" != captured[0] || "a%2Fb" != captured[1] {
+        t.Fatalf("expected the literal a%%252Fb and the encoded separator a%%2Fb bound apart, got %q and %q", captured[0], captured[1])
+    }
+
+    generator := NewUrlGenerator(router.RouteRegistry(), UrlGeneratorConfig{})
+    for index, target := range []string{"/files/a%252Fb", "/files/a%2Fb"} {
+        generated, generateErr := generator.GeneratePath("files.serve", httpcontract.PathOptions{Parameters: map[string]string{"path": captured[index]}})
+        if nil != generateErr || target != generated {
+            t.Fatalf("expected the bound %q to generate %q, got %q (%v)", captured[index], target, generated, generateErr)
+        }
     }
 }
 

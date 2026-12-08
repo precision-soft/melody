@@ -1364,3 +1364,24 @@ func TestRegister_TheErrorLineCarriesTheCauseChain(t *testing.T) {
         t.Fatalf("expected the cause chain on the error line, got %q", errorBuffer.String())
     }
 }
+
+func TestAggregateCliErrors_ACloseFailureOfASucceededCommandIsTheCauseAndKeepsItsExitCode(t *testing.T) {
+    closeErr := errors.New("scope close failed")
+
+    aggregatedErr := aggregateCliErrors(nil, map[string]error{"scope": closeErr})
+    if false == exception.ChainIs(aggregatedErr, closeErr) {
+        t.Fatalf("expected the close failure in the chain, got %v", aggregatedErr)
+    }
+
+    exitCloseErr := exception.NewExitError(7, exception.NewError("teardown refused", nil, nil))
+    aggregatedErr = aggregateCliErrors(nil, map[string]error{"scope": exitCloseErr})
+
+    var exitError *exception.ExitError
+    if false == errors.As(aggregatedErr, &exitError) || 7 != exitError.ExitCode() {
+        t.Fatalf("expected the close failure's exit code kept, got %v", aggregatedErr)
+    }
+
+    if false == strings.Contains(exitError.Error(), "failed to shutdown cli") {
+        t.Fatalf("expected the shutdown message, got %q", exitError.Error())
+    }
+}

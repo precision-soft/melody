@@ -216,12 +216,28 @@ check_section_start "PROCESS ROLE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 # the marked file and the backup, which the next run's restore settles the same way
 EXAMPLE_ENV_LOCAL_MARKER_STRING="# written by the e2e process-role check"
 
+EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER=3
+
 backup_example_env_local() {
-    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ ! -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ]; then mv '${EXAMPLE_ENV_LOCAL_PATH_STRING}' '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup'; fi" </dev/null
+    # a backup beside a .env.local the restore kept is an earlier killed run's beside the developer's newer file: neither is overwritten
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ]; then exit ${EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER}; fi; mv '${EXAMPLE_ENV_LOCAL_PATH_STRING}' '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup'; fi" </dev/null
 }
 
 restore_example_env_local() {
     docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' = \"\$(head -n 1 '${EXAMPLE_ENV_LOCAL_PATH_STRING}')\" ]; then rm -f '${EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi; if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ] && [ ! -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then mv '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' '${EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi" </dev/null || true
+}
+
+# every section that writes .env.local calls this first, and again after a restore it writes past
+move_example_env_local_aside() {
+    restore_example_env_local
+
+    local BACKUP_STATUS_INTEGER=0
+    backup_example_env_local || BACKUP_STATUS_INTEGER=$?
+    if [[ "${EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER}" == "${BACKUP_STATUS_INTEGER}" ]]; then
+        fail "the example's .env.local could not be moved aside: a .env.local.e2e-backup an earlier killed run left sits beside a .env.local of yours, so the run stops before it overwrites either; keep the one you want, remove the other and run again"
+    elif [[ "0" != "${BACKUP_STATUS_INTEGER}" ]]; then
+        fail "the example's .env.local could not be moved aside: docker exec into ${E2E_SERVICE_NAME_STRING} answered ${BACKUP_STATUS_INTEGER}, so the run stops before it writes the file"
+    fi
 }
 
 trap restore_example_env_local EXIT
@@ -229,10 +245,7 @@ trap restore_example_env_local EXIT
 # a prior run killed before its EXIT trap ran (SIGKILL, host/terminal death, or a docker failure the trap
 # swallows with || true) can leave MELODY_PROCESS_ROLE=web behind in .env.local on the repo bind mount, which
 # would poison the default-role check below. Settle it first, then move the developer's own file aside
-restore_example_env_local
-if ! backup_example_env_local; then
-    check_fail "the example's .env.local could not be moved aside; the process-role checks would read it"
-fi
+move_example_env_local_aside
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . app:info 2>/dev/null | grep '^process_role:'"
 DEFAULT_ROLE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -1700,7 +1713,7 @@ check_section_end "PARAMETER SECRETS" "${TAG_VALIDATE}" "e2e"
 check_section_start "OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
 trap restore_example_env_local EXIT
-restore_example_env_local
+move_example_env_local_aside
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
 OPTIONAL_DEFAULT_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
@@ -1719,7 +1732,7 @@ fi
 # what is under test is that %env(default::KEY)% answers "" for a key with no value, and the parameter is
 # only the vehicle.
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf 'APP_REPORTING_EXPORT_ENDPOINT=\n' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+    bash -c "printf '%s\nAPP_REPORTING_EXPORT_ENDPOINT=\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
 OPTIONAL_BLANKED_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
@@ -1731,12 +1744,12 @@ else
     check_fail "the empty fallback did not resolve to an empty value: ${EXPORT_ENDPOINT_ENTRY_STRING:-<entry missing>}"
 fi
 
-restore_example_env_local
+move_example_env_local_aside
 
 # melody resolves config from .env files, never the process environment, so the override lands in
 # .env.local (git-ignored, restored by the trap)
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf 'APP_REPORTING_REFRESH_INTERVAL=90s\n' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+    bash -c "printf '%s\nAPP_REPORTING_REFRESH_INTERVAL=90s\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
 OPTIONAL_OVERRIDE_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
@@ -3294,12 +3307,11 @@ fi
 # land their base in .env.local, which overrides .env and is git-ignored. The trap and the pre-clear are the
 # same hygiene the process-role section uses: a run killed before its EXIT trap would otherwise leave a base
 # behind that poisons every later section.
-restore_example_env_local
-
 trap restore_example_env_local EXIT
+move_example_env_local_aside
 
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf 'RATES_BASE_URL=http://rates.melody.localhost.precision-soft.com/unavailable/\n' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+    bash -c "printf '%s\nRATES_BASE_URL=http://rates.melody.localhost.precision-soft.com/unavailable/\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
 # the exit code is the property, not the message: this command runs unattended on a schedule, and a provider
 # it could not read has to reach an operator somehow. A zero here would leave the catalogue quoting stale
@@ -3324,7 +3336,7 @@ fi
 # integration carries. It is a no-op that says so and exits zero, so a deployment without a rate provider
 # runs the schedule without failing it.
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf 'RATES_BASE_URL=\n' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+    bash -c "printf '%s\nRATES_BASE_URL=\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
 # pipefail is set explicitly because the container runs this string through a fresh `bash -c`, which does
 # NOT inherit it from this script: without it the status of a pipeline is sed's, and sed always exits zero,
@@ -3344,7 +3356,7 @@ fi
 # the command reports the export as not done and fails, and the balancer's own log, read out of band, holds the one
 # POST it answered 307 and no request at all to the sink it redirected to
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf 'APP_REPORTING_EXPORT_ENDPOINT=http://rates.melody.localhost.precision-soft.com/v1/moved-sink\n' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+    bash -c "printf '%s\nAPP_REPORTING_EXPORT_ENDPOINT=http://rates.melody.localhost.precision-soft.com/v1/moved-sink\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 V3_REDIRECT_SINCE_STRING="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . catalog:report:refresh 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep '|'"
 V3_REDIRECT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"

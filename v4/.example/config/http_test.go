@@ -160,6 +160,59 @@ func TestAccessTokenRevokeDeviceHandler_SpendsTheWriteBudget(t *testing.T) {
     }
 }
 
+func TestPlatformCheckAndAccessTokenDoors_SpendTheWriteBudget(t *testing.T) {
+    doors := map[string]func(moduleInstance *Module) melodyhttpcontract.Handler{
+        "platform check":    func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.platformCheckHandler() },
+        "access token issue": func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.accessTokenIssueHandler(64) },
+        "access token revoke user": func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.accessTokenRevokeUserHandler() },
+    }
+
+    for name, door := range doors {
+        t.Run(name, func(t *testing.T) {
+            moduleInstance := &Module{trustedProxyResolver: newTrustedProxyResolver("", time.Now)}
+            moduleInstance.buildInProcessCatalogWriteThrottle(melodyclock.NewFrozenClock(time.Unix(1700000000, 0)))
+
+            spend := moduleInstance.throttledWrite(func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
+                return melodyhttp.EmptyResponse(nethttp.StatusNoContent), nil
+            })
+            guarded := door(moduleInstance)
+
+            containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+            runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+
+            statusFrom := func(handler melodyhttpcontract.Handler) int {
+                httpRequest := httptest.NewRequest(nethttp.MethodPost, "/door/", strings.NewReader(`{}`))
+                httpRequest.Header.Set("Content-Type", "application/json")
+                httpRequest.RemoteAddr = "10.1.1.7:41234"
+                request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("door-budget-test", time.Now())})
+
+                response, handlerErr := handler(runtimeInstance, httptest.NewRecorder(), request)
+                if nil != handlerErr {
+                    var httpException *melodyexception.HttpException
+                    if false == errors.As(handlerErr, &httpException) {
+                        t.Fatalf("expected a response or an http exception, got %v", handlerErr)
+                    }
+
+                    return httpException.StatusCode()
+                }
+
+                return response.StatusCode()
+            }
+
+            for write := 1; write <= catalogWriteAllowance; write++ {
+                if status := statusFrom(spend); nethttp.StatusNoContent != status {
+                    t.Fatalf("expected write %d of the allowance through, got %d", write, status)
+                }
+            }
+
+            /* the door's own handler is never reached once the address spent its budget */
+            if status := statusFrom(guarded); nethttp.StatusTooManyRequests != status {
+                t.Fatalf("expected the %s past the write allowance refused 429, got %d", name, status)
+            }
+        })
+    }
+}
+
 func TestBuildInProcessCatalogWriteThrottle_RefusesTheThirtyFirstWriteOfAnAddressInAMinute(t *testing.T) {
     moduleInstance := &Module{trustedProxyResolver: newTrustedProxyResolver("", time.Now)}
     moduleInstance.buildInProcessCatalogWriteThrottle(melodyclock.NewFrozenClock(time.Unix(1700000000, 0)))

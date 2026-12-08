@@ -6,7 +6,7 @@ import (
 
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/presenter"
-    "github.com/precision-soft/melody/v4/.example/repository"
+    "github.com/precision-soft/melody/v4/.example/service"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
@@ -23,11 +23,12 @@ type CurrencyResponse struct {
 
 func ApiReadAllHandler() melodyhttpcontract.Handler {
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
-        currencyRepository := repository.MustGetCurrencyRepository(runtimeInstance.Context(), runtimeInstance.Scope())
+        currencyService := service.MustGetCurrencyService(runtimeInstance.Context(), runtimeInstance.Scope())
 
-        currencies, allErr := currencyRepository.All(runtimeInstance)
-        if nil != allErr {
-            return nil, allErr
+        /* the listing is the cached one the writes drop through the currency listeners */
+        currencies, listErr := currencyService.List(runtimeInstance)
+        if nil != listErr {
+            return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed to list currencies", listErr), nil
         }
 
         payload := CurrencyList(MapCurrencies(currencies))

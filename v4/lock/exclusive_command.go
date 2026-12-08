@@ -17,13 +17,13 @@ const exclusiveCommandLockNameInfix = ":command:"
 
 /* ExclusiveCommandConfig is what an exclusive command declares beyond the command and its locker; its zero value is the default. */
 type ExclusiveCommandConfig struct {
-    /* LockName is the lock every instance competes for: "" reads as the application namespace, ":command:" and the command's name, melody:command:<name> under the default namespace, resolved at each run from the runtime's configuration; a name set here is used verbatim. Name one when two differently-named commands must share one lock, or one command needs distinct locks per deployment. */
+    /* LockName is the lock every instance competes for: "" reads as <namespace>:command:<name>, resolved at each run; a name set here is used verbatim. */
     LockName string
 
     /* Ttl is the lease handed to the locker, the crash safety and never the run cadence, as ExclusiveOptions.Ttl reads it: 30s by default, at least 2ms, unlimited selecting a session-style lock. */
     Ttl bound.Duration
 
-    /* StopRenewalLimit is how long after the stop the lease is still renewed while the command winds down, as ExclusiveOptions.StopRenewalLimit reads it: 30s by default, raised to the refresh interval when that is longer; when set, at least 1ms and not below the refresh interval; unlimited renews until the command returns. A cron runner granting its commands a longer grace sets it to that grace. */
+    /* StopRenewalLimit is how long after the stop the lease is still renewed while the command winds down: 30s by default, never below the refresh interval, unlimited renewing until the command returns. */
     StopRenewalLimit bound.Duration
 
     /* ProbeInterval is the liveness-probe cadence of a session-style lock, as ExclusiveOptions.ProbeInterval reads it: 15s by default, at least 1ms, unlimited refused, refused beside a lease Ttl. */
@@ -84,7 +84,7 @@ func NewExclusiveCommand(
     }
 
     refreshInterval, _ := resolveRefreshSchedule(ttl, probeInterval)
-    if _, stopRenewalLimitErr := resolveStopRenewalLimit("ExclusiveCommandConfig.StopRenewalLimit", config.StopRenewalLimit, refreshInterval); nil != stopRenewalLimitErr {
+    if _, stopRenewalLimitErr := resolveStopRenewalLimit("ExclusiveCommandConfig.StopRenewalLimit", config.StopRenewalLimit, refreshInterval, ttl.Unlimited); nil != stopRenewalLimitErr {
         exception.Panic(exception.FromError(stopRenewalLimitErr))
     }
 
@@ -100,7 +100,7 @@ func NewExclusiveCommand(
     }
 }
 
-/* ExclusiveCommand decorates a cli command with RunExclusive, overlap protection across instances: one run at a time, the lock released when the run returns, so two launches further apart than the run lasts both run it; the in-process cron runner deduplicates ticks itself. The ttl is crash-safety only, since the lease is refreshed while the command runs and released when it returns, so it is never tuned against the cron interval. */
+/* ExclusiveCommand runs a cli command under RunExclusive: one run at a time across instances, the ttl only crash-safety, so it is never tuned against the cron interval. */
 type ExclusiveCommand struct {
     command         clicontract.Command
     locker          lockcontract.Locker
@@ -109,7 +109,6 @@ type ExclusiveCommand struct {
     exclusiveOptions ExclusiveOptions
 }
 
-/* resolvedLockName answers the declared name verbatim, else the default under the runtime's namespace */
 func (instance *ExclusiveCommand) resolvedLockName(runtimeInstance containercontract.Runtime) string {
     if "" != instance.lockName {
         return instance.lockName

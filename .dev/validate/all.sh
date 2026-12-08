@@ -86,6 +86,11 @@ GO_TAG_LIST_STRING_LIST=(
     "melody_env_embedded melody_static_embedded"
 )
 
+# go's test cache does not see an edit outside the module these tests walk, so they run uncached
+declare -A SOURCE_WALK_PACKAGE_LIST_MAP=(
+    ["v4"]="./bound/ ./container/runtime/ ./wiring/"
+)
+
 CONTAINER_ROOT_PATH="/app"
 
 # the files a generator writes are not committed, and the v3 and v4 examples compile only with their generated wiring; the
@@ -115,21 +120,29 @@ run_go_checks() {
 
     local BATCH_COMMAND_LIST=()
 
+    local MODULE_DIRECTORY_STRING="${COMPONENT_DIRECTORY_STRING#${REPOSITORY_ROOT_DIRECTORY_STRING}/}"
+    if [[ "${COMPONENT_DIRECTORY_STRING}" = "${REPOSITORY_ROOT_DIRECTORY_STRING}" ]]; then
+        MODULE_DIRECTORY_STRING="."
+    fi
+
+    local SOURCE_WALK_PACKAGE_LIST_STRING="${SOURCE_WALK_PACKAGE_LIST_MAP[${MODULE_DIRECTORY_STRING}]-}"
+
     local TAGS_STRING
     for TAGS_STRING in "${GO_TAG_LIST_STRING_LIST[@]}"; do
         if [[ "" = "${TAGS_STRING}" ]]; then
             BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go vet ./...")
             BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go test ./...")
+            if [[ "" != "${SOURCE_WALK_PACKAGE_LIST_STRING}" ]]; then
+                BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go test -count=1 ${SOURCE_WALK_PACKAGE_LIST_STRING}")
+            fi
         else
             BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go vet -tags '${TAGS_STRING}' ./...")
             BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go test -tags '${TAGS_STRING}' ./...")
+            if [[ "" != "${SOURCE_WALK_PACKAGE_LIST_STRING}" ]]; then
+                BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go test -count=1 -tags '${TAGS_STRING}' ${SOURCE_WALK_PACKAGE_LIST_STRING}")
+            fi
         fi
     done
-
-    local MODULE_DIRECTORY_STRING="${COMPONENT_DIRECTORY_STRING#${REPOSITORY_ROOT_DIRECTORY_STRING}/}"
-    if [[ "${COMPONENT_DIRECTORY_STRING}" = "${REPOSITORY_ROOT_DIRECTORY_STRING}" ]]; then
-        MODULE_DIRECTORY_STRING="."
-    fi
 
     run_cached_unit "go" "${MODULE_DIRECTORY_STRING}" "$(validation_cache_module_key "go" "${MODULE_DIRECTORY_STRING}" "${MODULE_DIRECTORY_STRING}")" \
         "${COMPONENT_TITLE_STRING}" "${TAG_VALIDATE}" "go" -- \
@@ -1001,6 +1014,18 @@ validation_cache_closure_digest_list() {
     awk 'NR == FNR { wanted[$0] = 1; next } $1 in wanted' <(validation_cache_module_closure "$@") "${VALIDATION_CACHE_WORK_DIRECTORY_PATH}/module-digest.list"
 }
 
+# nested modules count too, the examples included, so an edit there re-runs the walking tests
+validation_cache_source_walk_module_list() {
+    local MODULE_DIRECTORY_STRING
+    for MODULE_DIRECTORY_STRING in "$@"; do
+        if [[ "" = "${SOURCE_WALK_PACKAGE_LIST_MAP[${MODULE_DIRECTORY_STRING}]-}" ]]; then
+            continue
+        fi
+
+        awk -v major="${MODULE_DIRECTORY_STRING##*/}" -v module="${MODULE_DIRECTORY_STRING}" '$0 ~ ("^integrations/(.+/)?" major "(/.+)?$") || 1 == index($0, module "/")' "${VALIDATION_CACHE_WORK_DIRECTORY_PATH}/module.list"
+    done
+}
+
 validation_cache_key() {
     if [[ "true" != "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
         return 0
@@ -1021,7 +1046,10 @@ validation_cache_module_key() {
         return 0
     fi
 
-    validation_cache_key "lane ${LANE_STRING}" "unit ${UNIT_STRING}" "$(validation_cache_closure_digest_list "$@")"
+    local SOURCE_WALK_MODULE_LIST=()
+    mapfile -t SOURCE_WALK_MODULE_LIST < <(validation_cache_source_walk_module_list "$@")
+
+    validation_cache_key "lane ${LANE_STRING}" "unit ${UNIT_STRING}" "$(validation_cache_closure_digest_list "$@" "${SOURCE_WALK_MODULE_LIST[@]}")"
 }
 
 validation_cache_has() {

@@ -551,3 +551,34 @@ func TestSetRequestSessionTtl_GivesTheRequestsSessionItsOwnTtlAndRefusesOnePastT
         t.Fatal("expected a nil request refused")
     }
 }
+
+type ttlCountingSessionManager struct {
+    sessioncontract.Manager
+    setTtlCalls int64
+}
+
+func (instance *ttlCountingSessionManager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
+    atomic.AddInt64(&instance.setTtlCalls, 1)
+
+    return nil
+}
+
+func TestSetRequestSessionTtl_RefusesAnUnavailableSessionWithoutAskingTheManager(t *testing.T) {
+    manager := &ttlCountingSessionManager{Manager: newCountingSessionManager().Manager}
+    serviceContainer := newHttpTestContainerWithSessionManager(manager)
+
+    request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil), runtime.NewRequest(context.Background(), serviceContainer.NewScope()), RequestConfig{})
+    cause := errors.New("the application's store is down")
+    if publishErr := SetRequestSession(request, session.NewUnavailableSession(cause)); nil != publishErr {
+        t.Fatalf("unexpected publish error: %v", publishErr)
+    }
+
+    ttlErr := SetRequestSessionTtl(request, bound.Of(time.Hour))
+    if false == errors.Is(ttlErr, cause) || false == errors.Is(ttlErr, session.ErrSessionUnavailable) || false == exception.AnswersUnavailable(ttlErr) {
+        t.Fatalf("expected the ttl of the unavailable session refused as an outage, got %v", ttlErr)
+    }
+
+    if 0 != atomic.LoadInt64(&manager.setTtlCalls) {
+        t.Fatalf("expected the manager not asked, got %d calls", manager.setTtlCalls)
+    }
+}

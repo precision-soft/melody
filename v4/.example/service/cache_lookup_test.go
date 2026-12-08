@@ -56,6 +56,10 @@ func (instance *countingUserRepository) GrantRole(runtimeInstance melodycontaine
     return nil, repository.GrantRoleAccountAbsent, nil
 }
 
+func (instance *countingUserRepository) DeletedAccountRecorded(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+    return false, nil
+}
+
 func (instance *countingUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard repository.UserGuard) (*entity.User, error) {
     return nil, nil
 }
