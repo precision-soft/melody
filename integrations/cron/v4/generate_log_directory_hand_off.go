@@ -12,11 +12,10 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* logDirectoryOwnership is what a run knows of the owners of the log directories it creates: whether its template runs every entry as a user, and the directories it left root's for a user the host does not know */
 type logDirectoryOwnership struct {
     rendersUserColumn bool
     unowned           []unownedLogDirectory
-    /* handedTo names the user each directory this run handed over belongs to, so a later entry of another user is refused before its >> fails every tick */
+    /* a later entry of another user is refused before its >> fails every tick */
     handedTo map[string]handedLogDirectory
 }
 
@@ -25,7 +24,7 @@ type handedLogDirectory struct {
     command string
 }
 
-/* refuseAnotherUsersDirectory answers an entry whose log file sits in a directory this run handed to another user's entry, which the entry's user cannot write */
+/* the entry's user cannot write a directory handed to another user */
 func (instance *logDirectoryOwnership) refuseAnotherUsersDirectory(commandName string, owner string, logPath string) error {
     if nil == instance || "" == logPath {
         return nil
@@ -79,11 +78,12 @@ var (
     logDirectoryLookupUser      = user.Lookup
 )
 
-/* a user the generating host does not know is the ordinary build-host case: the directories stay root's and the run warns */
+/* the ordinary build-host case: the directories stay root's and the run warns */
 type logDirectoryHandOff struct {
     commandName      string
     owner            string
     resolved         bool
+    unknownOwner     bool
     hands            bool
     userId           int
     groupId          int
@@ -91,36 +91,50 @@ type logDirectoryHandOff struct {
     handed           []string
 }
 
+func (instance *logDirectoryHandOff) resolve(directory string) error {
+    if true == instance.resolved {
+        return nil
+    }
+
+    instance.resolved = true
+
+    if "" == instance.owner || 0 != logDirectoryEffectiveUserId() {
+        return nil
+    }
+
+    ownerAccount, lookupErr := logDirectoryLookupUser(instance.owner)
+    if nil != lookupErr {
+        instance.unknownOwner = true
+
+        return nil
+    }
+
+    userId, userIdErr := strconv.Atoi(ownerAccount.Uid)
+    groupId, groupIdErr := strconv.Atoi(ownerAccount.Gid)
+    if nil != userIdErr || nil != groupIdErr {
+        return exception.NewError(
+            "cron: the log directory created for the entry cannot be handed to its user, whose ids are not numeric",
+            exceptioncontract.Context{
+                "command":   instance.commandName,
+                "directory": directory,
+                "user":      instance.owner,
+            },
+            errors.Join(userIdErr, groupIdErr),
+        )
+    }
+
+    instance.hands, instance.userId, instance.groupId = true, userId, groupId
+
+    return nil
+}
+
 func (instance *logDirectoryHandOff) hand(directory string, descriptor int) error {
-    if false == instance.resolved {
-        instance.resolved = true
+    if resolveErr := instance.resolve(directory); nil != resolveErr {
+        return resolveErr
+    }
 
-        if "" == instance.owner || 0 != logDirectoryEffectiveUserId() {
-            return nil
-        }
-
-        ownerAccount, lookupErr := logDirectoryLookupUser(instance.owner)
-        if nil != lookupErr {
-            instance.unownedDirectory = directory
-
-            return nil
-        }
-
-        userId, userIdErr := strconv.Atoi(ownerAccount.Uid)
-        groupId, groupIdErr := strconv.Atoi(ownerAccount.Gid)
-        if nil != userIdErr || nil != groupIdErr {
-            return exception.NewError(
-                "cron: the log directory created for the entry cannot be handed to its user, whose ids are not numeric",
-                exceptioncontract.Context{
-                    "command":   instance.commandName,
-                    "directory": directory,
-                    "user":      instance.owner,
-                },
-                errors.Join(userIdErr, groupIdErr),
-            )
-        }
-
-        instance.hands, instance.userId, instance.groupId = true, userId, groupId
+    if true == instance.unknownOwner && "" == instance.unownedDirectory {
+        instance.unownedDirectory = directory
     }
 
     if false == instance.hands {
@@ -142,4 +156,42 @@ func (instance *logDirectoryHandOff) hand(directory string, descriptor int) erro
     instance.handed = append(instance.handed, directory)
 
     return nil
+}
+
+/* another account owns it and neither its group nor others may write it */
+func (instance *logDirectoryHandOff) judge(directory string, descriptor int) error {
+    if resolveErr := instance.resolve(directory); nil != resolveErr {
+        return resolveErr
+    }
+
+    if false == instance.hands {
+        return nil
+    }
+
+    ownerUserId, permission, statusErr := logDirectoryStatus(descriptor)
+    if nil != statusErr {
+        return exception.NewError(
+            "cron: could not read the owner of the log directory",
+            exceptioncontract.Context{
+                "command":   instance.commandName,
+                "directory": directory,
+            },
+            statusErr,
+        )
+    }
+
+    if ownerUserId == instance.userId || 0 != permission&0o022 {
+        return nil
+    }
+
+    return exception.NewError(
+        "cron: the log directory "+directory+" exists, owned by user id "+strconv.Itoa(ownerUserId)+" and writable by neither its group nor others, where "+instance.commandName+" writes its log file as "+instance.owner+"; give the entries of different users log file names in directories of their own, or hand the directory to that user",
+        exceptioncontract.Context{
+            "command":     instance.commandName,
+            "directory":   directory,
+            "user":        instance.owner,
+            "ownerUserId": ownerUserId,
+        },
+        ErrLogsDirectoryNotWritable,
+    )
 }

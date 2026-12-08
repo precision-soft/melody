@@ -212,6 +212,30 @@ func TestMiddleware_NonPreflightAddsHeaders(t *testing.T) {
     }
 }
 
+func TestMiddleware_AResponseWhoseHeadersAnswersACopyIsDecorated(t *testing.T) {
+    response := &copyingHeadersResponse{}
+    handler := Middleware(NewService(Config{AllowOrigins: []string{AllowOriginAll}}))(
+        func(
+            runtimeInstance containercontract.Runtime,
+            writer nethttp.ResponseWriter,
+            request httpcontract.Request,
+        ) (httpcontract.Response, error) {
+            return response, nil
+        },
+    )
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/x", nil)
+    request.Header.Set("Origin", "https://example.com")
+
+    if _, handlerErr := handler(nil, httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request)); nil != handlerErr {
+        t.Fatalf("unexpected error: %v", handlerErr)
+    }
+
+    if "" == response.headers.Get("Access-Control-Allow-Origin") || "Origin" != response.headers.Get("Vary") {
+        t.Fatalf("expected the cors headers written through SetHeaders, got %v", response.headers)
+    }
+}
+
 func TestMiddleware_DisallowedOriginPassesThrough(t *testing.T) {
     service := NewService(Config{AllowOrigins: []string{"https://allowed.example.com"}})
     middleware := Middleware(service)

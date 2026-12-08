@@ -21,7 +21,7 @@ import (
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
-/* errorResponseTime reads the kernel's clock, the one every other answer of the request is stamped by, the wall clock when the runtime carries none */
+/* the kernel's clock stamps every answer of the request */
 func errorResponseTime(runtimeInstance containercontract.Runtime) time.Time {
     if true == exception.IsNil(runtimeInstance) {
         return time.Now()
@@ -35,7 +35,7 @@ func errorResponseTime(runtimeInstance containercontract.Runtime) time.Time {
     return kernelClock.Now()
 }
 
-/* an Accept refusing every media type keeps the error's status and is served the default json body: the error status is the signal, so no 406 masks it */
+/* the error status is the signal, so no 406 masks it */
 func renderErrorResponse(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
@@ -84,13 +84,13 @@ func renderErrorResponse(
     }
 
     if "" != requestId && "" == response.Headers().Get(HeaderRequestId) {
-        response.Headers().Set(HeaderRequestId, requestId)
+        setResponseHeader(response, HeaderRequestId, requestId)
     }
 
     return response
 }
 
-/* htmlErrorDetails lists the entries the json and plain bodies carry, escaped, so an html client loses no validation error or client-facing code; a value whose String or Error panics leaves the list out */
+/* a value whose String or Error panics leaves the list out */
 func htmlErrorDetails(payloadExtras map[string]any) (details string) {
     if 0 == len(payloadExtras) {
         return ""
@@ -135,7 +135,7 @@ func renderNegotiatedErrorPayload(
     message string,
     payload map[string]any,
 ) httpcontract.Response {
-    /* resolved quietly: a runtime without a serializer manager keeps its error bodies json, and a record per rendered error would let a refused request write to the log */
+    /* resolved quietly: a record per rendered error would let a refused request write to the log */
     serializerManager := (*serializer.SerializerManager)(nil)
     if nil != runtimeInstance {
         serializerManager, _ = runtime.FromRuntime[*serializer.SerializerManager](runtimeInstance, serializer.ServiceSerializerManager)
@@ -179,7 +179,6 @@ func jsonErrorResponseFromPayload(statusCode int, message string, payload map[st
     return JsonErrorResponse(statusCode, message)
 }
 
-/* as the success path does */
 func joinedAcceptHeader(request httpcontract.Request) string {
     if true == exception.IsNil(request) {
         return ""
@@ -206,7 +205,7 @@ func requestIdFromRequest(request httpcontract.Request) string {
     return requestContext.RequestId()
 }
 
-/* serializeErrorPayloadSafely contains a serializer that panics, since the renderer runs inside the kernel's recovery defer; the panic is answered as an error and the json fallback serves the page. */
+/* the renderer runs inside the kernel's recovery defer */
 func serializeErrorPayloadSafely(serializerInstance serializercontract.Serializer, payload any) (serializedBytes []byte, serializeErr error) {
     defer func() {
         recoveredValue := recover()
@@ -227,7 +226,6 @@ func serializeErrorPayloadSafely(serializerInstance serializercontract.Serialize
     return serializerInstance.Serialize(payload)
 }
 
-/* isPlainTextMediaType answers whether a serializer's content type is text/plain, whatever its parameters, so an application's own text serializer takes the same door as the framework's. */
 func isPlainTextMediaType(contentType string) bool {
     mediaType, _, err := mime.ParseMediaType(contentType)
     if nil != err {
@@ -287,7 +285,7 @@ func plainTextErrorResponse(statusCode int, message string, payload map[string]a
     return response
 }
 
-/* plainTextErrorResponseSafely contains a value whose String or Error panics, since the renderer runs inside the kernel's recovery defer; it answers false and the caller serves the json body instead */
+/* the renderer runs inside the kernel's recovery defer */
 func plainTextErrorResponseSafely(statusCode int, message string, payload map[string]any, contentType string) (response httpcontract.Response, rendered bool) {
     defer func() {
         if nil != recover() {
@@ -299,7 +297,6 @@ func plainTextErrorResponseSafely(statusCode int, message string, payload map[st
     return plainTextErrorResponse(statusCode, message, payload, contentType), true
 }
 
-/* setResponseHeader sets one header on a rendered response, whose headers may be nil */
 func setResponseHeader(response httpcontract.Response, name string, value string) {
     headers := response.Headers()
     if nil == headers {

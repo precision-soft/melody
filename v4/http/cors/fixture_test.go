@@ -2,6 +2,8 @@ package cors
 
 import (
     "errors"
+    "io"
+    nethttp "net/http"
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -34,3 +36,19 @@ func assertPanicsWithContext(t *testing.T, callback func(), expectedMessage stri
 
     callback()
 }
+
+type copyingHeadersResponse struct {
+    headers nethttp.Header
+}
+
+func (instance *copyingHeadersResponse) StatusCode() int { return nethttp.StatusOK }
+
+func (instance *copyingHeadersResponse) SetStatusCode(statusCode int) {}
+
+func (instance *copyingHeadersResponse) Headers() nethttp.Header { return instance.headers.Clone() }
+
+func (instance *copyingHeadersResponse) SetHeaders(headers nethttp.Header) { instance.headers = headers }
+
+func (instance *copyingHeadersResponse) BodyReader() io.Reader { return nil }
+
+func (instance *copyingHeadersResponse) SetBodyReader(reader io.Reader) {}

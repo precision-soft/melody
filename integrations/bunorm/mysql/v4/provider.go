@@ -25,7 +25,7 @@ import (
 
 /* NewProvider resolves the configuration once and keeps it: a limit outside its rule panics naming the field, before any database is opened. */
 func NewProvider(config ProviderConfig) *Provider {
-    /* an explicit TLS session and a plaintext opt-out cannot both be meant, so neither is read over the other */
+    /* an explicit TLS session and the plaintext opt-out cannot both be meant */
     if true == config.Insecure && nil != config.TlsConfig {
         exception.Panic(exception.NewError(
             "bunorm provider: Insecure and TlsConfig are both set; drop Insecure to dial the TLS session, or TlsConfig to dial plaintext",
@@ -77,7 +77,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
 
     ctx := runtimeInstance.Context()
 
-    /* routed before the emergency logger fallback: a nil logger leaves bun's channel where it is, and a cancelled context routes nothing since the open refuses it */
+    /* before the emergency logger fallback: a nil logger leaves bun's channel where it is */
     if nil == ctx.Err() {
         bunorm.RouteDiagnostics(logger)
     }
@@ -95,7 +95,7 @@ func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Run
         return nil, scopeErr
     }
 
-    /* judged here, so a typed nil is refused under this door's name rather than the Open it delegates to */
+    /* judged here so the refusal names this door, not Open */
     if _, loggerErr := logging.ResolveOptionalLogger(logger, "mysql provider", "mysql.Provider.OpenForMigration.logger"); nil != loggerErr {
         return nil, loggerErr
     }
@@ -103,7 +103,7 @@ func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Run
     return instance.migrationProvider().Open(runtimeInstance, parameters, logger)
 }
 
-/* refuseARuntimeWithoutAScope refuses, when a post-build hook is configured, a runtime whose scope is nil: the hook is handed the runtime re-wrapped over its own context, and the re-wrap panics on a nil scope */
+/* the hook's re-wrap of the runtime panics on a nil scope */
 func (instance *Provider) refuseARuntimeWithoutAScope(runtimeInstance containercontract.Runtime, door string) error {
     if nil == instance.postBuildHook || false == exception.IsNil(runtimeInstance.Scope()) {
         return nil
@@ -116,7 +116,6 @@ func (instance *Provider) refuseARuntimeWithoutAScope(runtimeInstance containerc
     )
 }
 
-/* migrationProvider derives the provider OpenForMigration dials with: the same hook, retry policy and transport settings, over the migration pool and the lifted deadlines. */
 func (instance *Provider) migrationProvider() *Provider {
     derived := *instance
     derived.pool = migrationPool()
@@ -147,7 +146,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
             return database, nil
         }
 
-        /* the ping budget's own DeadlineExceeded may be the database, so a cancellation is read off the context alone */
+        /* the ping budget's own DeadlineExceeded may be the database's */
         if nil != ctx.Err() {
             cancelledErr := exception.FromError(openErr)
             logger.Warning(
@@ -162,7 +161,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
         }
 
         if false == instance.isTransientError(openErr) {
-            /* the error carries the logged mark, so the exit handler does not write the outage again */
+            /* the logged mark keeps the exit handler from writing the outage again */
             terminalErr := exception.FromError(openErr)
             logger.Error(
                 "database connection failed with non-transient error",
@@ -190,7 +189,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
 
         delay := instance.computeBackoffDelay(attempt)
 
-        /* the retry warnings carry the terminal records' shape: LogContext lifts the failure's own context, the address dialled, the pool sizing and the deadlines, and its cause chain */
+        /* the retry warnings carry the terminal records' shape */
         retryErr := exception.FromError(openErr)
 
         logger.Warning(
@@ -213,7 +212,7 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
         case <-ctx.Done():
             delayTimer.Stop()
 
-            /* marked here, since an unmarked cancellation travelling up is filed at error by whichever writer meets it */
+            /* an unmarked cancellation would be filed at error upstream */
             cancelledErr := exception.NewError(
                 "database connection retry cancelled by the caller's context",
                 lastOpenFailureContext(openErr, attempt),
@@ -231,9 +230,9 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
     }
 }
 
-/* the default verifies the certificate against the system roots: the driver's skip-verify and plaintext fallback would downgrade silently */
+/* the driver's skip-verify and plaintext fallback would downgrade silently */
 func (instance *Provider) connectionTlsConfig(host string) *tls.Config {
-    /* a copy per open, so a post-build hook changing it, or the driver filling its server name, touches no other pool */
+    /* a copy per open, so a hook or the driver changing it touches no other pool */
     if nil != instance.tlsConfig {
         return instance.tlsConfig.Clone()
     }
@@ -251,7 +250,7 @@ func (instance *Provider) connectionTlsConfig(host string) *tls.Config {
 func (instance *Provider) open(runtimeInstance containercontract.Runtime, parameters bunorm.ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     ctx := runtimeInstance.Context()
 
-    /* an already-cancelled context is refused before the attempt: so a shutdown-cancelled lazy open pays no dial against a database nothing waits for. */
+    /* a shutdown-cancelled lazy open pays no dial */
     if nil != ctx.Err() {
         return nil, exception.NewError(
             "database open cancelled before the attempt",
@@ -260,7 +259,7 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
         )
     }
 
-    /* the address ":port" dials the local system, so an unset host would connect to whatever listens there with the configured credentials */
+    /* ":port" dials the local system with the configured credentials */
     if "" == parameters.Host {
         return nil, exception.NewError("mysql database open refused: the host is empty", parameters.SafeContext(), nil)
     }
@@ -286,7 +285,7 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     driverConfig.ReadTimeout = driverDuration(instance.timeout.readTimeout)
     driverConfig.WriteTimeout = driverDuration(instance.timeout.writeTimeout)
 
-    /* a nil result leaves the connection plaintext, which only Insecure produces; the default and TlsConfig both set a config, so the driver never falls back to an unencrypted session by omission */
+    /* a nil result is plaintext, which only Insecure produces */
     driverConfig.TLS = instance.connectionTlsConfig(parameters.Host)
 
     if nil != instance.postBuildHook {
@@ -302,7 +301,7 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
             )
         }
 
-        /* the hook is handed the configuration last, so the session it leaves is judged again, as the driver resolves it: plaintext is Insecure's alone */
+        /* the hook runs last, so the session it leaves is judged again */
         session, plaintextFallback, resolved := resolvedTlsSession(driverConfig)
         if false == instance.insecure && true == resolved && (nil == session || true == plaintextFallback) {
             return nil, exception.NewError(
@@ -340,7 +339,7 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     pingContext, pingCancel := context.WithTimeout(ctx, instance.timeout.connectTimeout)
     defer pingCancel()
 
-    /* pinged before bun gets the pool: bun's mysql dialect reads the server version with no context, so a peer that never greets would hold the dial past the connect timeout */
+    /* bun's mysql dialect reads the server version with no context */
     pingErr := sqlDatabase.PingContext(pingContext)
     if nil != pingErr {
         _ = sqlDatabase.Close()
@@ -352,14 +351,14 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
         )
     }
 
-    database := bun.NewDB(sqlDatabase, mysqldialect.New())
+    /* the driver reads a DATETIME back as UTC */
+    database := bun.NewDB(sqlDatabase, mysqldialect.New(mysqldialect.WithTimeLocation("UTC")))
 
     sqlDatabase.SetMaxIdleConns(instance.pool.idleConnectionCount())
 
     return database, nil
 }
 
-/* toConnectionContext is the diagnostic context of a failed connection, the pgsql sibling's shape: the operator reading the record sees the pool sizing and the deadlines that governed the attempt, not only the address that refused. */
 func (instance *Provider) toConnectionContext(
     parameters bunorm.ConnectionParameters,
     dialedAddress string,
@@ -368,7 +367,7 @@ func (instance *Provider) toConnectionContext(
         "connection":    parameters.SafeContext(),
         "poolConfig":    instance.pool.context(),
         "timeoutConfig": instance.timeout.context(),
-        /* the post-build hook may rewrite the address, so the endpoint dialled is named apart from the configured one */
+        /* the post-build hook may rewrite the address */
         "dialedAddress": dialedAddress,
     }
 }
@@ -377,7 +376,7 @@ func (instance *Provider) computeBackoffDelay(attempt int) time.Duration {
     return instance.retry.backoff.Delay(attempt)
 }
 
-/* containsTransientMarker matches a marker as a word, bounded by any character that is not a letter, a digit or an underscore, so "eof" inside an identifier such as geofences does not read a permanent failure as transient. */
+/* matched as a word, so "eof" inside geofences is not transient */
 func containsTransientMarker(message string, marker string) bool {
     searchStart := 0
 
@@ -411,7 +410,7 @@ func isWordCharacterAt(value string, index int) bool {
         '_' == character
 }
 
-/* the number is read rather than the SQLSTATE, since the server files its resource refusals under the generic 42000 and HY000 */
+/* the server files its resource refusals under the generic 42000 and HY000 */
 func isTransientServerErrorNumber(number uint16) bool {
     switch number {
     case 1040, 1053, 1159, 1203, 1226, 9001, 9002:
@@ -421,7 +420,7 @@ func isTransientServerErrorNumber(number uint16) bool {
     return false
 }
 
-/* filed under bunorm.ErrDatabaseUnreachable, the class a read/write splitter absorbs, the driver failure kept as its cause */
+/* the class a read/write splitter absorbs */
 func unreachable(openErr error) *exception.Error {
     failure := exception.FromError(openErr)
 
@@ -430,7 +429,7 @@ func unreachable(openErr error) *exception.Error {
 
 const transientErrorLinkLimit = 64
 
-/* classified on the server's identity before any message is read, since the server quotes operands such as a database named "timeout" */
+/* the server quotes operands, such as a database named "timeout" */
 func (instance *Provider) isTransientError(inputErr error) bool {
     if nil == inputErr {
         return false
@@ -445,7 +444,7 @@ func (instance *Provider) isTransientError(inputErr error) bool {
         return false
     }
 
-    /* the driver answers a connection dropped during the authentication exchange with ErrInvalidConn, which it maps to ErrBadConn only while it reads the greeting */
+    /* the driver maps ErrInvalidConn to ErrBadConn only while it reads the greeting */
     if true == exception.ChainIs(inputErr, driver.ErrInvalidConn) {
         return true
     }
@@ -471,7 +470,7 @@ func (instance *Provider) isTransientError(inputErr error) bool {
         "server closed the connection",
         "connection closed",
         "use of closed network connection",
-        /* the same aborted-connection error under the two spellings its platforms give it */
+        /* the same aborted-connection error under its two platform spellings */
         "software caused connection abort",
         "established connection was aborted",
         "bad connection",
@@ -484,7 +483,7 @@ func (instance *Provider) isTransientError(inputErr error) bool {
         "server shutdown in progress",
     }
 
-    /* an open failure can come from the application, a hook or a verifier, and its chain may reach itself; each pointer link is read once */
+    /* the chain may reach itself; each pointer link is read once */
     for _, link := range exception.BuildCauseChain(inputErr, transientErrorLinkLimit) {
         message := strings.ToLower(link)
 
@@ -498,7 +497,7 @@ func (instance *Provider) isTransientError(inputErr error) bool {
     return false
 }
 
-/* isTlsRefusal answers a certificate verdict, which no retry changes, ahead of the markers its text may quote, such as a host named timeout */
+/* a certificate verdict is judged before the markers its text may quote */
 func isTlsRefusal(inputErr error) bool {
     var verificationErr *tls.CertificateVerificationError
     var hostnameErr x509.HostnameError
@@ -523,7 +522,7 @@ func portOrDefault(port string) string {
     return port
 }
 
-/* dialAddressOf joins the host and the port the way a dialer reads them: a host carrying a colon is an IPv6 literal and is bracketed unless it already is, and a host name or an IPv4 literal is joined as it is. */
+/* a host carrying a colon is an IPv6 literal, bracketed unless it already is */
 func dialAddressOf(host string, port string) string {
     if true == strings.Contains(host, ":") && false == strings.HasPrefix(host, "[") {
         return "[" + host + "]:" + port
@@ -532,7 +531,7 @@ func dialAddressOf(host string, port string) string {
     return host + ":" + port
 }
 
-/* resolved through ParseDSN, the driver's one public door to NewConnector's resolution of a TLSConfig name */
+/* ParseDSN is the driver's one public door to its TLSConfig name resolution */
 func resolvedTlsSession(driverConfig *driver.Config) (*tls.Config, bool, bool) {
     if nil != driverConfig.TLS || "" == driverConfig.TLSConfig {
         return driverConfig.TLS, driverConfig.AllowFallbackToPlaintext, true
@@ -546,7 +545,7 @@ func resolvedTlsSession(driverConfig *driver.Config) (*tls.Config, bool, bool) {
     return probe.TLS, true == driverConfig.AllowFallbackToPlaintext || true == probe.AllowFallbackToPlaintext, true
 }
 
-/* sessionSkipsVerification answers whether a TLS session checks no certificate: InsecureSkipVerify with neither a VerifyPeerCertificate nor a VerifyConnection of its own, the shape of a custom verification */
+/* a VerifyPeerCertificate or VerifyConnection of its own is a custom verification */
 func sessionSkipsVerification(session *tls.Config) bool {
     return nil != session && true == session.InsecureSkipVerify && nil == session.VerifyPeerCertificate && nil == session.VerifyConnection
 }
@@ -561,7 +560,6 @@ func tlsServerNameOf(host string) string {
     return name
 }
 
-/* lastOpenFailureContext lifts the failed open's context under its own names, its message and cause chain prefixed with lastOpen, so a record of the cancellation that followed carries the cancellation as its cause */
 func lastOpenFailureContext(openErr error, attempt int) map[string]any {
     lifted := exception.LogContext(exception.FromError(openErr), exception.LogContextOptions{})
 
@@ -588,7 +586,7 @@ var lastOpenFailureKeys = map[string]string{
     "causeContextChain": "lastOpenCauseContextChain",
 }
 
-/* cancellationOf answers the context's cause with its error under it, so errors.Is matches both the cause set through WithCancelCause and the cancellation class the classification upstream reads */
+/* errors.Is matches both the WithCancelCause cause and the cancellation class */
 func cancellationOf(ctx context.Context) error {
     ctxErr := ctx.Err()
     cause := context.Cause(ctx)

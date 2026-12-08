@@ -14,7 +14,6 @@ import (
     "golang.org/x/sys/unix"
 )
 
-/* directoryOwner answers the uid and gid owning a directory, false where the platform does not report them */
 func directoryOwner(information os.FileInfo) (string, string, bool) {
     status, isStatus := information.Sys().(*syscall.Stat_t)
     if false == isStatus {
@@ -24,13 +23,22 @@ func directoryOwner(information os.FileInfo) (string, string, bool) {
     return strconv.FormatUint(uint64(status.Uid), 10), strconv.FormatUint(uint64(status.Gid), 10), true
 }
 
-/* logDirectoryChown hands an open directory to a user through its descriptor, a door so a pin drives it without running as root */
+/* a door so a pin drives it without running as root */
 var logDirectoryChown = func(directory string, descriptor int, userId int, groupId int) error {
     return unix.Fchown(descriptor, userId, groupId)
 }
 
-/* every component, an existing one too, is opened with O_NOFOLLOW, so a link planted anywhere in the path is never followed */
-func makeDirectoriesBelow(root string, directory string, mode os.FileMode, hand func(directory string, descriptor int) error) error {
+func logDirectoryStatus(descriptor int) (int, uint32, error) {
+    var status unix.Stat_t
+    if statusErr := unix.Fstat(descriptor, &status); nil != statusErr {
+        return 0, 0, statusErr
+    }
+
+    return int(status.Uid), uint32(status.Mode) & 0o7777, nil
+}
+
+/* every component is opened with O_NOFOLLOW; hand receives each one it created, judgeExisting an existing leaf */
+func makeDirectoriesBelow(root string, directory string, mode os.FileMode, hand func(directory string, descriptor int) error, judgeExisting func(directory string, descriptor int) error) error {
     relative, relativeErr := filepath.Rel(root, directory)
     if nil != relativeErr {
         return relativeErr
@@ -78,6 +86,14 @@ func makeDirectoriesBelow(root string, directory string, mode os.FileMode, hand 
                 _ = unix.Close(child)
 
                 return handErr
+            }
+        }
+
+        if false == created && filepath.Clean(directory) == current {
+            if judgeErr := judgeExisting(current, child); nil != judgeErr {
+                _ = unix.Close(child)
+
+                return judgeErr
             }
         }
 

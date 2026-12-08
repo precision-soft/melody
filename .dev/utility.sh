@@ -549,9 +549,10 @@ staged_files() {
 VALIDATION_LOCK_FILE_PATH="${ROOT_DIR}/.temp/validate.lock"
 
 # checkout_gate_pid_list prints the pids of the full gates running in this checkout: the script a gate runs, its first
-# argument or the one after its shell and the shell's options, resolved against the gate's working directory when
-# relative, is this checkout's all.sh, and no lane flag narrows the run, so an editor or a pager holding the file, a
-# lane run and a gate started in another checkout are not found, and one started by absolute path from outside is
+# argument or the one after its shell and the shell's options and their operands, resolved against the gate's working
+# directory when relative, is this checkout's all.sh, and no lane flag, `--skip-live` included, narrows the run, so an
+# editor or a pager holding the file, a lane run and a gate started in another checkout are not found, and one started
+# by absolute path from outside is found
 checkout_gate_pid_list() {
     local CHECKOUT_DIRECTORY_STRING
     CHECKOUT_DIRECTORY_STRING="$(readlink -f "${1:?}")"
@@ -575,8 +576,18 @@ checkout_gate_pid_list() {
         case "$(basename "${ARGUMENT_LIST[0]}")" in
             bash | sh | dash)
                 SCRIPT_INDEX_NUMBER=1
-                while [[ "${SCRIPT_INDEX_NUMBER}" -lt "${#ARGUMENT_LIST[@]}" ]] && [[ "${ARGUMENT_LIST[${SCRIPT_INDEX_NUMBER}]}" = -* ]]; do
-                    SCRIPT_INDEX_NUMBER=$((SCRIPT_INDEX_NUMBER + 1))
+                while [[ "${SCRIPT_INDEX_NUMBER}" -lt "${#ARGUMENT_LIST[@]}" ]]; do
+                    case "${ARGUMENT_LIST[${SCRIPT_INDEX_NUMBER}]}" in
+                        -o | +o | -O | +O)
+                            SCRIPT_INDEX_NUMBER=$((SCRIPT_INDEX_NUMBER + 2))
+                            ;;
+                        -* | +*)
+                            SCRIPT_INDEX_NUMBER=$((SCRIPT_INDEX_NUMBER + 1))
+                            ;;
+                        *)
+                            break
+                            ;;
+                    esac
                 done
                 ;;
         esac
@@ -589,7 +600,7 @@ checkout_gate_pid_list() {
         local FLAG_STRING
         for FLAG_STRING in "${ARGUMENT_LIST[@]:$((SCRIPT_INDEX_NUMBER + 1))}"; do
             case "${FLAG_STRING}" in
-                -h | --staged | --live | --e2e | --vulncheck | --compatibility | --apidiff | --defaults)
+                -h | --staged | --live | --e2e | --vulncheck | --compatibility | --apidiff | --defaults | --skip-live)
                     continue 2
                     ;;
             esac

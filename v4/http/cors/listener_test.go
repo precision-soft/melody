@@ -65,6 +65,24 @@ func TestRegisterResponseListener_AppliesHeadersToErrorResponse(t *testing.T) {
     }
 }
 
+func TestRegisterResponseListener_AResponseWhoseHeadersAnswersACopyIsDecorated(t *testing.T) {
+    dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
+
+    RegisterResponseListener(dispatcher, NewService(Config{AllowOrigins: []string{AllowOriginAll}}))
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/x", nil)
+    request.Header.Set("Origin", "https://example.com")
+
+    response := &copyingHeadersResponse{}
+    if _, dispatchErr := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(testhelper.NewHttpTestRequestFromHttpRequest(request), response)); nil != dispatchErr {
+        t.Fatalf("unexpected dispatch error: %v", dispatchErr)
+    }
+
+    if "" == response.headers.Get("Access-Control-Allow-Origin") || "Origin" != response.headers.Get("Vary") {
+        t.Fatalf("expected the cors headers written through SetHeaders, got %v", response.headers)
+    }
+}
+
 func TestRegisterResponseListener_SkipsWhenOriginMissing(t *testing.T) {
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
 

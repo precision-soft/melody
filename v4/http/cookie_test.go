@@ -223,7 +223,6 @@ func TestDeleteCookie_WritesNoDomain(t *testing.T) {
     }
 }
 
-/* copyingHeadersResponse answers a copy from Headers, as a response of the application's own may */
 type copyingHeadersResponse struct {
     headers nethttp.Header
 }
@@ -264,5 +263,29 @@ func TestDeleteCookie_APartitionedCookieIsDeletedPartitionedAndSecure(t *testing
     deletion := response.Headers().Get("Set-Cookie")
     if false == strings.Contains(deletion, "Partitioned") || false == strings.Contains(deletion, "Secure") || false == strings.Contains(deletion, "Max-Age=0") {
         t.Fatalf("expected the deletion of a partitioned cookie partitioned and secure, got %q", deletion)
+    }
+}
+
+func TestDeleteCookie_APartitionedCookieIsDeletedSameSiteNone(t *testing.T) {
+    for _, sameSite := range []nethttp.SameSite{0, nethttp.SameSiteLaxMode, nethttp.SameSiteStrictMode, nethttp.SameSiteNoneMode} {
+        response := EmptyResponse(200)
+
+        DeleteCookie(response, &nethttp.Cookie{Name: "embedded", Partitioned: true, SameSite: sameSite})
+
+        deletion := response.Headers().Get("Set-Cookie")
+        if false == strings.Contains(deletion, "SameSite=None") || false == strings.Contains(deletion, "Partitioned") || false == strings.Contains(deletion, "Secure") {
+            t.Fatalf("expected the deletion of a partitioned cookie set with SameSite %d to be SameSite=None, partitioned and secure, got %q", sameSite, deletion)
+        }
+    }
+}
+
+func TestDeleteCookie_AnUnpartitionedCookieIsDeletedWithoutSameSite(t *testing.T) {
+    response := EmptyResponse(200)
+
+    DeleteCookie(response, &nethttp.Cookie{Name: "plain", SameSite: nethttp.SameSiteNoneMode, Secure: true})
+
+    deletion := response.Headers().Get("Set-Cookie")
+    if true == strings.Contains(deletion, "SameSite") {
+        t.Fatalf("expected the deletion of an unpartitioned cookie to carry no SameSite, got %q", deletion)
     }
 }

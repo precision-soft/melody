@@ -302,9 +302,17 @@ func firewallConfigWithHierarchy(hierarchy *security.RoleHierarchy) FirewallConf
 
 type recordingBinderSource struct {
     anonymousTokenSource
+    verified      [][]securitycontract.RoleHierarchyBinding
     firewallNames []string
     hierarchies   []securitycontract.RoleHierarchy
+    verifyFailure error
     failure       error
+}
+
+func (instance *recordingBinderSource) VerifyRoleHierarchies(bindings []securitycontract.RoleHierarchyBinding) error {
+    instance.verified = append(instance.verified, bindings)
+
+    return instance.verifyFailure
 }
 
 func (instance *recordingBinderSource) BindRoleHierarchy(firewallName string, hierarchy securitycontract.RoleHierarchy) error {
@@ -415,6 +423,60 @@ func TestCompile_ARefusedCompileLeavesTheImpersonationSourceUnbound(t *testing.T
     })
     if nil != compileErr {
         t.Fatalf("expected the second compile to bind the source, got %v", compileErr)
+    }
+}
+
+func TestCompile_ARefusedCompileOfASourceOnDifferentHierarchiesLeavesItUnbound(t *testing.T) {
+    source := impersonationSourceForCompile(nil)
+
+    _, refusedErr := Compile(Configuration{
+        firewalls: []firewallDeclaration{
+            {name: "first", matcher: security.NewPathPrefixMatcher("/first"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
+            {name: "second", matcher: security.NewPathPrefixMatcher("/second"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
+        },
+    })
+    if nil == refusedErr {
+        t.Fatal("expected the two hierarchies refused")
+    }
+
+    corrected := security.NewRoleHierarchy(nil)
+    _, compileErr := Compile(Configuration{
+        firewalls: []firewallDeclaration{
+            {name: "first", matcher: security.NewPathPrefixMatcher("/first"), tokenSource: source, config: firewallConfigWithHierarchy(corrected)},
+            {name: "second", matcher: security.NewPathPrefixMatcher("/second"), tokenSource: source, config: firewallConfigWithHierarchy(corrected)},
+        },
+    })
+    if nil != compileErr {
+        t.Fatalf("expected the corrected compile to bind the source, got %v", compileErr)
+    }
+}
+
+func TestCompile_VerifiesEverySourceWithItsFirewallsBeforeTheFirstBind(t *testing.T) {
+    shared := &recordingBinderSource{}
+    refusing := &recordingBinderSource{verifyFailure: errors.New("the source refuses")}
+    hierarchy := security.NewRoleHierarchy(nil)
+
+    _, compileErr := Compile(Configuration{
+        firewalls: []firewallDeclaration{
+            {name: "first", matcher: security.NewPathPrefixMatcher("/first"), tokenSource: shared, config: firewallConfigWithHierarchy(hierarchy)},
+            {name: "second", matcher: security.NewPathPrefixMatcher("/second"), tokenSource: shared, config: openFirewallConfig()},
+            {name: "third", matcher: security.NewPathPrefixMatcher("/"), tokenSource: refusing, config: openFirewallConfig()},
+        },
+    })
+    if false == errors.Is(compileErr, refusing.verifyFailure) {
+        t.Fatalf("expected the verify refusal answered, got %v", compileErr)
+    }
+
+    if 1 != len(shared.verified) || 2 != len(shared.verified[0]) || "first" != shared.verified[0][0].FirewallName || "second" != shared.verified[0][1].FirewallName {
+        t.Fatalf("expected one verify carrying both firewalls of the shared source, got %v", shared.verified)
+    }
+
+    if securitycontract.RoleHierarchy(hierarchy) != shared.verified[0][0].Hierarchy || nil != shared.verified[0][1].Hierarchy {
+        t.Fatalf("expected each firewall's effective hierarchy, got %v", shared.verified[0])
+    }
+
+    if 0 != len(shared.firewallNames) || 0 != len(refusing.firewallNames) {
+        t.Fatalf("expected no source bound, got %v and %v", shared.firewallNames, refusing.firewallNames)
     }
 }
 

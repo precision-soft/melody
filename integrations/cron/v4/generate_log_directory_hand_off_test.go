@@ -96,7 +96,7 @@ func TestResolveEntryLogPath_AnEntryUserTheHostDoesNotKnowLeavesTheDirectoryRoot
 func TestResolveEntryLogPath_NothingIsHandedAwayWhenNotRootOrWithoutAUserOrWhenNothingWasCreated(t *testing.T) {
     logsDirectory := t.TempDir()
     chowned := withLogDirectoryOwnership(t, 1000, func(name string) (*user.User, error) {
-        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+        return &user.User{Username: name, Uid: fmt.Sprint(os.Getuid()), Gid: "5678"}, nil
     })
 
     if _, _, resolveErr := resolveEntryLogPath("reports:daily", &EntryConfig{LogFileName: "a/app.log"}, logsDirectory, 1, 1, true, "deploy", DefaultGeneratorDirectoryMode); nil != resolveErr {
@@ -191,7 +191,7 @@ func knownAccount(name string) (*user.User, error) {
 
 func TestExpandEntriesForCommand_AnotherUsersEntryInADirectoryHandedToTheFirstIsRefused(t *testing.T) {
     withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
-        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+        return &user.User{Username: name, Uid: fmt.Sprint(os.Getuid()), Gid: "5678"}, nil
     })
 
     logsDirectory := t.TempDir()
@@ -209,5 +209,40 @@ func TestExpandEntriesForCommand_AnotherUsersEntryInADirectoryHandedToTheFirstIs
     _, otherUserErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: schedule, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, ownership, DefaultGeneratorDirectoryMode)
     if false == errors.Is(otherUserErr, ErrLogsDirectoryNotWritable) || false == strings.Contains(otherUserErr.Error(), "handed to its user deploy") {
         t.Fatalf("expected another user's entry in the handed directory refused, got %v", otherUserErr)
+    }
+}
+
+func TestExpandEntriesForCommand_AnotherUsersEntryInADirectoryAnEarlierRunHandedOverIsRefused(t *testing.T) {
+    ownerUserId := os.Getuid()
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        if "deploy" == name {
+            return &user.User{Username: name, Uid: fmt.Sprint(ownerUserId), Gid: "5678"}, nil
+        }
+
+        return &user.User{Username: name, Uid: fmt.Sprint(ownerUserId + 1), Gid: "5678"}, nil
+    })
+
+    logsDirectory := t.TempDir()
+    schedule := &Schedule{Minute: "0", Hour: "3"}
+
+    if _, firstRunErr := expandEntriesForCommand("reports:daily", &EntryConfig{Schedule: schedule, User: "deploy", LogFileName: "shared/daily.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != firstRunErr {
+        t.Fatalf("first run: %v", firstRunErr)
+    }
+
+    if _, sameUserErr := expandEntriesForCommand("reports:daily", &EntryConfig{Schedule: schedule, User: "deploy", LogFileName: "shared/daily.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != sameUserErr {
+        t.Fatalf("expected the owner's entry admitted on the second run, got %v", sameUserErr)
+    }
+
+    _, otherUserErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: schedule, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750)
+    if false == errors.Is(otherUserErr, ErrLogsDirectoryNotWritable) || false == strings.Contains(otherUserErr.Error(), filepath.Join(logsDirectory, "shared")) {
+        t.Fatalf("expected another user's entry in the directory an earlier run handed over refused, got %v", otherUserErr)
+    }
+
+    if chmodErr := os.Chmod(filepath.Join(logsDirectory, "shared"), 0o1777); nil != chmodErr {
+        t.Fatalf("chmod: %v", chmodErr)
+    }
+
+    if _, writableErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: schedule, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != writableErr {
+        t.Fatalf("expected a directory others may write admitted, got %v", writableErr)
     }
 }

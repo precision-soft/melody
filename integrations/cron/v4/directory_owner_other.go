@@ -11,7 +11,6 @@ import (
     "strings"
 )
 
-/* directoryOwner answers no owner on a platform without unix ownership, where the logs directory is not judged */
 func directoryOwner(information os.FileInfo) (string, string, bool) {
     return "", "", false
 }
@@ -20,7 +19,12 @@ var logDirectoryChown = func(directory string, descriptor int, userId int, group
     return errors.New("cron: handing a directory to a user needs unix ownership")
 }
 
-func makeDirectoriesBelow(root string, directory string, mode os.FileMode, hand func(directory string, descriptor int) error) error {
+func logDirectoryStatus(descriptor int) (int, uint32, error) {
+    return 0, 0, errors.New("cron: reading a directory's owner needs unix ownership")
+}
+
+/* nothing is handed nor judged on a platform without unix ownership */
+func makeDirectoriesBelow(root string, directory string, mode os.FileMode, hand func(directory string, descriptor int) error, judgeExisting func(directory string, descriptor int) error) error {
     relative, relativeErr := filepath.Rel(root, directory)
     if nil != relativeErr {
         return relativeErr

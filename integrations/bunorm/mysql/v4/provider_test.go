@@ -38,7 +38,6 @@ func newTestParameters(host string, port string, database string, user string, p
 }
 
 func newTestProvider(config ProviderConfig) *Provider {
-    /* the development mysql speaks plain TCP, so the insecure opt-out is armed as the example's wiring does */
     config.Insecure = true
 
     return NewProvider(config)
@@ -406,6 +405,44 @@ func TestProviderOpenWithAnAbsentConnectTimeoutConnects(t *testing.T) {
         t.Fatalf("expected open to succeed with a zero ConnectTimeout resolved to the default connect deadline against a reachable database, got: %v", openErr)
     }
     defer database.Close()
+}
+
+func TestProviderOpen_ATimeOfAnyLocationRoundTripsAsTheSameInstant(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping mysql provider integration test")
+    }
+
+    dsnConfig, parseErr := driver.ParseDSN(dsn)
+    if nil != parseErr {
+        t.Fatalf("parse dsn: %v", parseErr)
+    }
+
+    host, port, splitErr := net.SplitHostPort(dsnConfig.Addr)
+    if nil != splitErr {
+        t.Skipf("MYSQL_DSN address %q is not host:port; skipping", dsnConfig.Addr)
+    }
+
+    database, openErr := newTestProvider(ProviderConfig{Retry: singleAttemptRetry}).Open(
+        testRuntime(),
+        newTestParameters(host, port, dsnConfig.DBName, dsnConfig.User, dsnConfig.Passwd),
+        nil,
+    )
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer database.Close()
+
+    written := time.Date(2026, time.March, 29, 3, 30, 15, 123456000, time.FixedZone("UTC+3", 3*60*60))
+
+    var read time.Time
+    if scanErr := database.NewSelect().ColumnExpr("CAST(? AS DATETIME(6))", written).Scan(context.Background(), &read); nil != scanErr {
+        t.Fatalf("select: %v", scanErr)
+    }
+
+    if false == read.Equal(written) {
+        t.Fatalf("expected %s read back as the same instant, got %s", written.UTC(), read.UTC())
+    }
 }
 
 type stubTimeoutError struct {
@@ -1561,7 +1598,6 @@ func TestOpen_AnAlreadyCancelledOpenLeavesBunDiagnosticsWhereTheLastRoutingPutTh
 
 var countingDialSequence atomic.Int64
 
-/* registerCountingDial takes a network name of its own per call, since the driver's registry is process-wide */
 func registerCountingDial(t *testing.T) (string, *atomic.Int64) {
     t.Helper()
 

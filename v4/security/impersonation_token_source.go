@@ -122,12 +122,49 @@ func (instance *ImpersonationTokenSource) BindRoleHierarchy(firewallName string,
         return nil
     }
 
+    return differentRoleHierarchiesError(firewallName, current.firewallName)
+}
+
+/* VerifyRoleHierarchies answers, binding nothing, the refusal BindRoleHierarchy would answer for these firewalls: two different hierarchies among them, or one different from the hierarchy already bound. */
+func (instance *ImpersonationTokenSource) VerifyRoleHierarchies(bindings []securitycontract.RoleHierarchyBinding) error {
+    if inner, isBinder := instance.inner.(securitycontract.RoleHierarchyBinder); true == isBinder {
+        if innerErr := inner.VerifyRoleHierarchies(bindings); nil != innerErr {
+            return innerErr
+        }
+    }
+
+    if nil != instance.roleHierarchy {
+        return nil
+    }
+
+    current := instance.boundHierarchy.Load()
+    for _, binding := range bindings {
+        hierarchy := binding.Hierarchy
+        if true == exception.IsNil(hierarchy) {
+            hierarchy = nil
+        }
+
+        if nil == current {
+            current = &boundRoleHierarchy{firewallName: binding.FirewallName, hierarchy: hierarchy}
+
+            continue
+        }
+
+        if false == isSameRoleHierarchy(current.hierarchy, hierarchy) {
+            return differentRoleHierarchiesError(binding.FirewallName, current.firewallName)
+        }
+    }
+
+    return nil
+}
+
+func differentRoleHierarchiesError(firewallName string, boundFirewallName string) error {
     return exception.NewError(
         "the impersonation source is held by two firewalls with different role hierarchies; declare its RoleHierarchy",
         exceptioncontract.Context{
             "field":             "ImpersonationTokenSourceConfig.RoleHierarchy",
             "firewallName":      firewallName,
-            "boundFirewallName": current.firewallName,
+            "boundFirewallName": boundFirewallName,
         },
         nil,
     )
@@ -145,7 +182,7 @@ func (instance *ImpersonationTokenSource) expandSwitchRoles(roles []string) []st
     return roles
 }
 
-/* isSameRoleHierarchy compares by identity; a hierarchy that cannot be compared is different, since == on it would panic */
+/* == on an incomparable hierarchy would panic */
 func isSameRoleHierarchy(first securitycontract.RoleHierarchy, second securitycontract.RoleHierarchy) bool {
     if nil == first || nil == second {
         return nil == first && nil == second
@@ -206,7 +243,7 @@ func (instance *ImpersonationTokenSource) Resolve(
             userErr,
         )
 
-        /* a failed resolution never runs with the caller's broader roles: unavailable when the resolver cannot answer, otherwise denied as anonymous */
+        /* a failed resolution never runs with the caller's broader roles */
         if true == exception.IsInfrastructureFailure(userErr) {
             return NewUnavailableToken(resolutionErr), nil
         }
@@ -219,7 +256,7 @@ func (instance *ImpersonationTokenSource) Resolve(
         return NewAnonymousToken(), nil
     }
 
-    /* a resolver may answer its outage as the unavailable token rather than a marked error: the same 503, never the anonymous 401 */
+    /* the same 503, never the anonymous 401 */
     if unavailableCause, unavailable := AuthenticationUnavailableCause(impersonatedToken); true == unavailable {
         return NewUnavailableToken(
             exception.NewError(

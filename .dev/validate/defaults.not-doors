@@ -62,6 +62,8 @@ v4/security.CompiledFirewallConfig.AccessDeniedHandlerSource ~ the diagnostic of
 v4/security.CompiledFirewallConfig.EntryPointSource ~ the diagnostic of where a compiled firewall's entry point came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
 v4/security.CompiledFirewallConfig.RoleHierarchySource ~ the diagnostic of where a compiled firewall's role hierarchy came from: SourceNone, SourceGlobal, SourceFirewall or SourceMerged, each read only by a diagnostic
 v4/security/config.FirewallOverride.MergeStrategy ~ orders the rules the deployment wrote: AccessControlMergeLocalFirst puts the firewall's before the global ones, AccessControlMergeGlobalFirst after them; neither drops a rule, the door that drops the global ones is GlobalAccessControlDisabled
+v4/security/contract.RoleHierarchyBinding.FirewallName ~ the name of the firewall a binding describes, handed by Compile to a token source; a datum, it turns nothing on or off
+v4/security/contract.RoleHierarchyBinding.Hierarchy ~ the effective hierarchy of the firewall a binding describes, handed by Compile to a token source to judge; a datum, it turns nothing on or off
 v4/session.ManagerConfig.OwnsStorage ~ ownership of a close: who closes the storage, nothing guarded
 v4/session/contract.DeleteOptions.Rotated ~ what the manager tells the storage of a delete: a rotation or an end, nothing guarded
 v4/session/contract.DeleteOptions.Retention ~ the manager's tombstone retention handed to the storage, whose door is ManagerConfig.TombstoneRetention

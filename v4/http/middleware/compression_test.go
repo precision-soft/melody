@@ -221,6 +221,46 @@ func TestCompressionMiddleware_SuccessfulCompression(t *testing.T) {
     }
 }
 
+func TestCompressionMiddleware_AResponseWhoseHeadersAnswersACopyCarriesTheCodingHeaders(t *testing.T) {
+    middleware := CompressionMiddleware(CompressionConfig{Level: 6, MinSize: bound.Of(10)})
+
+    body := strings.Repeat("hello world ", 200)
+    response := &copyingHeadersResponse{
+        headers: nethttp.Header{"Content-Length": []string{"2400"}, "Accept-Ranges": []string{"bytes"}, "Etag": []string{`"strong"`}},
+        body:    strings.NewReader(body),
+    }
+
+    handler := middleware(
+        func(
+            runtimeInstance containercontract.Runtime,
+            writer nethttp.ResponseWriter,
+            request httpcontract.Request,
+        ) (httpcontract.Response, error) {
+            return response, nil
+        },
+    )
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/test", nil)
+    request.Header.Set("Accept-Encoding", "gzip")
+
+    if _, handlerErr := handler(nil, httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request)); nil != handlerErr {
+        t.Fatalf("unexpected error: %v", handlerErr)
+    }
+
+    if "gzip" != response.headers.Get("Content-Encoding") || "" != response.headers.Get("Content-Length") || "" != response.headers.Get("Accept-Ranges") || `W/"strong"` != response.headers.Get("ETag") || "" == response.headers.Get("Content-Type") || "" == response.headers.Get("Vary") {
+        t.Fatalf("expected the coding headers written through SetHeaders, got %v", response.headers)
+    }
+
+    reader, readerErr := gzip.NewReader(response.body)
+    if nil != readerErr {
+        t.Fatalf("expected a gzip body, got %v", readerErr)
+    }
+    decoded, _ := io.ReadAll(reader)
+    if body != string(decoded) {
+        t.Fatalf("expected the body decoded back, got %d bytes", len(decoded))
+    }
+}
+
 func TestCompressionMiddleware_SkipsWhenBelowMinSize(t *testing.T) {
     config := CompressionConfig{
         Level:   6,

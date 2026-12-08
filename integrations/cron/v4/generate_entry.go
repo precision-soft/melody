@@ -63,7 +63,7 @@ func expandEntriesForCommand(
             ownership.unowned = append(ownership.unowned, unownedLogDirectory{command: commandName, directory: unownedDirectory, user: logDirectoryOwner})
         }
 
-        /* every entry carries its own schedule copy: Render is userland and Schedule.Defaults mutates in place, so a template calling it would otherwise rewrite the schedule of every sibling entry */
+        /* Schedule.Defaults mutates in place, so each entry carries its own copy */
         entry := Entry{
             Name:            commandName,
             User:            user,
@@ -84,7 +84,7 @@ func expandEntriesForCommand(
                 )
             }
 
-            /* the entry's own arguments come after the instance flags, so the manifest line runs the command line the in-process runner hands the child */
+            /* after the instance flags, as the in-process runner hands the child */
             arguments = append(arguments, config.Arguments...)
 
             entry.Binary = binary
@@ -97,7 +97,7 @@ func expandEntriesForCommand(
     return entries, nil
 }
 
-/* commandLineOf answers the manifest's own command line: Command replaces the binary and the command name only, so the entry's Arguments follow it as they follow the command name */
+/* Command replaces only the binary and the command name; Arguments follow it */
 func commandLineOf(config *EntryConfig) []string {
     if 0 == len(config.Command) {
         return config.Command
@@ -142,7 +142,7 @@ func resolveEntryLogPathHandingOver(
     /* under system cron the shell aborts the command when >> cannot create its file */
     handOff := &logDirectoryHandOff{commandName: commandName, owner: logDirectoryOwner}
 
-    if mkdirErr := makeDirectoriesBelow(cleanedLogsDirectory, filepath.Dir(joined), directoryMode, handOff.hand); nil != mkdirErr {
+    if mkdirErr := makeDirectoriesBelow(cleanedLogsDirectory, filepath.Dir(joined), directoryMode, handOff.hand, handOff.judge); nil != mkdirErr {
         /* a refusal of the hand-off names the entry's user already */
         var handOffErr *exception.Error
         if true == errors.As(mkdirErr, &handOffErr) {
@@ -162,7 +162,7 @@ func resolveEntryLogPathHandingOver(
     return joined, handOff.unownedDirectory, handOff.handed, nil
 }
 
-/* entryLogPath answers the log file an entry instance writes, creating nothing; "" for an entry that writes none */
+/* "" for an entry that writes no log */
 func entryLogPath(
     commandName string,
     config *EntryConfig,
@@ -175,7 +175,7 @@ func entryLogPath(
         return "", nil
     }
 
-    /* the active template does not redirect output to a log file (k8s), so there is no log path to resolve and no logs-directory to demand */
+    /* a template without log redirection (k8s) needs no log path */
     if false == requiresLogPath {
         return "", nil
     }
@@ -202,7 +202,7 @@ func entryLogPath(
     }
 
     if 1 < instances {
-        /* the extension is cut from the file's own name, so a dotted subdirectory is kept whole and the instances share it */
+        /* cut from the file's own name, so a dotted subdirectory stays whole */
         base, extension := splitLogFileExtension(filepath.Base(logFileName))
         logFileName = filepath.Join(filepath.Dir(logFileName), fmt.Sprintf("%s-%d%s", base, index, extension))
     }

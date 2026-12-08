@@ -2,6 +2,7 @@ package config
 
 import (
     "fmt"
+    "reflect"
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -36,7 +37,7 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
     }
 
     compiledFirewalls := make([]*security.CompiledFirewall, 0)
-    /* a bind is permanent, so it waits for every other refusal: a refused compile must leave a source bindable by the next one */
+    /* a bind is permanent, so it waits for every other refusal */
     pendingBinds := make([]pendingRoleHierarchyBind, 0)
     declaredFirewallNames := make(map[string]struct{}, len(configuration.firewalls))
 
@@ -259,6 +260,12 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
         return nil, fallbackErr
     }
 
+    for _, group := range groupRoleHierarchyBinds(pendingBinds) {
+        if verifyErr := group.binder.VerifyRoleHierarchies(group.bindings); nil != verifyErr {
+            return nil, verifyErr
+        }
+    }
+
     for _, pendingBind := range pendingBinds {
         if bindErr := pendingBind.binder.BindRoleHierarchy(pendingBind.firewallName, pendingBind.hierarchy); nil != bindErr {
             return nil, bindErr
@@ -275,6 +282,40 @@ type pendingRoleHierarchyBind struct {
     binder       securitycontract.RoleHierarchyBinder
     firewallName string
     hierarchy    securitycontract.RoleHierarchy
+}
+
+type pendingRoleHierarchyGroup struct {
+    binder   securitycontract.RoleHierarchyBinder
+    bindings []securitycontract.RoleHierarchyBinding
+}
+
+/* == on an incomparable source would panic, so it stands alone */
+func groupRoleHierarchyBinds(pendingBinds []pendingRoleHierarchyBind) []*pendingRoleHierarchyGroup {
+    groups := make([]*pendingRoleHierarchyGroup, 0, len(pendingBinds))
+
+    for _, pendingBind := range pendingBinds {
+        binding := securitycontract.RoleHierarchyBinding{FirewallName: pendingBind.firewallName, Hierarchy: pendingBind.hierarchy}
+
+        var holder *pendingRoleHierarchyGroup
+        if true == reflect.ValueOf(pendingBind.binder).Comparable() {
+            for _, group := range groups {
+                if true == reflect.ValueOf(group.binder).Comparable() && group.binder == pendingBind.binder {
+                    holder = group
+
+                    break
+                }
+            }
+        }
+
+        if nil == holder {
+            holder = &pendingRoleHierarchyGroup{binder: pendingBind.binder}
+            groups = append(groups, holder)
+        }
+
+        holder.bindings = append(holder.bindings, binding)
+    }
+
+    return groups
 }
 
 func refuseUndeclaredAccessControl(firewall firewallDeclaration) error {
@@ -294,7 +335,7 @@ func refuseUndeclaredAccessControl(firewall firewallDeclaration) error {
     )
 }
 
-/* a path no rule claims reaches its handler undecided, so every control states what an unnamed path gets; behind a prefix matcher a rule claiming the firewall's whole prefix is that statement */
+/* a path no rule claims reaches its handler undecided */
 func refuseAccessControlWithoutFallback(firewallName string, field string, accessControl *security.AccessControl, matcher securitycontract.Matcher) error {
     if nil == accessControl {
         return nil
@@ -326,7 +367,7 @@ func refuseAccessControlWithoutFallback(firewallName string, field string, acces
 
 const accessControlWithoutFallbackMessage = "security access control holds no rule claiming every path, so a path no rule names would reach its handler undecided; declare the fallback, a segment prefix rule on \"/\" (PUBLIC_ACCESS to keep the rest open, a role to refuse it), the empty raw prefix, a last \"^/\" regex rule or, in a firewall, a prefix rule claiming the firewall's whole prefix"
 
-/* refuseTypedNilDependency refuses a dependency that reads as declared and holds a typed nil: the fallback to the global one would be skipped and the first request behind the firewall would dereference it. The refusal names whether the value came from the global configuration or from the firewall's override. */
+/* the fallback to the global one would be skipped and the first request would dereference it */
 func refuseTypedNilDependency(firewallName string, dependencyName string, source security.Source, dependency any) error {
     if nil == dependency {
         return nil
@@ -438,7 +479,6 @@ func firewallPrefix(matcher securitycontract.Matcher) (string, bool, bool) {
     return "", false, false
 }
 
-/* prefixClaimsWhole reports whether the earlier prefix claims every path the later one claims */
 func prefixClaimsWhole(earlierPrefix string, isEarlierSegment bool, laterPrefix string, isLaterSegment bool) bool {
     if false == isEarlierSegment {
         if "" == earlierPrefix || "/" == earlierPrefix {
@@ -511,7 +551,7 @@ func refusePercentEscapedPath(firewallName string, field string, declaredPath st
     )
 }
 
-/* the merged rules meet NewAccessControl's refusals only here, so its panic is answered as Compile's error naming the firewall */
+/* NewAccessControl's panic is answered as Compile's error naming the firewall */
 func mergeAccessControls(
     firewallName string,
     globalAccessControl *security.AccessControl,
@@ -560,7 +600,7 @@ func mergeAccessControls(
     return security.NewAccessControl(mergedRules), nil
 }
 
-/* a rule attribute the hierarchy names is a role, and one no role voter supports is decided by the other voters alone, which may grant it to a token that does not hold it */
+/* a role attribute no role voter supports may be granted by the other voters */
 func refuseHierarchyRoleOutsideRolePrefix(firewallName string, accessControl *security.AccessControl, decisionManager securitycontract.AccessDecisionManager, roleHierarchy *security.RoleHierarchy) error {
     if nil == accessControl || nil == roleHierarchy {
         return nil
@@ -593,7 +633,7 @@ func refuseHierarchyRoleOutsideRolePrefix(firewallName string, accessControl *se
     return nil
 }
 
-/* splitRoleVoters answers the role voters and the other voters of the framework's decision manager; a manager of the application's own answers neither */
+/* a manager of the application's own answers neither */
 func splitRoleVoters(decisionManager securitycontract.AccessDecisionManager) ([]securitycontract.Voter, []securitycontract.Voter) {
     frameworkManager, isFrameworkManager := decisionManager.(*security.AccessDecisionManager)
     if false == isFrameworkManager || nil == frameworkManager {

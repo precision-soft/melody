@@ -18,10 +18,9 @@ import (
     "github.com/precision-soft/melody/v4/internal/compression"
 )
 
-/* maxConsecutiveEmptyPeekReads bounds the (0, nil) reads the peek loop accepts before declaring the reader stuck, the bound bufio uses. */
+/* the (0, nil) reads tolerated before the reader counts as stuck, as bufio */
 const maxConsecutiveEmptyPeekReads = 100
 
-/* peekChunkSize is the peek buffer's starting length; the buffer doubles toward MinSize as bytes arrive. */
 const peekChunkSize = 32 * 1024
 
 /* CompressionConfig is what the compression middleware declares; the zero value is the default: gzip's default level, a 1 KiB threshold, the media and archive content types excluded, no path excluded. CompressionMiddleware copies it, lists included. */
@@ -95,17 +94,20 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
                 return response, nextMiddlewareErr
             }
 
-            /* read through, not compared: a handler answering a typed nil is handed on as nil, so the kernel answers its empty 204 rather than this middleware dereferencing it */
+            /* a typed nil is handed on as nil, so the kernel answers its empty 204 */
             if true == exception.IsNil(response) {
                 return nil, nil
             }
 
-            if nil == response.Headers() {
-                response.SetHeaders(make(nethttp.Header))
+            /* written back through SetHeaders after every change, since a response of the application's own may answer a copy from Headers */
+            headers := response.Headers()
+            if nil == headers {
+                headers = make(nethttp.Header)
             }
 
             /* emitted on every path, the skipped ones included, so a shared cache cannot serve one encoding to a client that asked for another */
-            compression.AddVaryAcceptEncoding(response.Headers())
+            compression.AddVaryAcceptEncoding(headers)
+            response.SetHeaders(headers)
 
             httpRequest := request.HttpRequest()
             if nil == httpRequest {
@@ -128,7 +130,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             /* every line of a repeated Accept-Encoding field is joined before parsing, as the Accept readers do */
             refusal := settings.rules.Decide(compression.Candidate{
                 StatusCode:                response.StatusCode(),
-                Headers:                   response.Headers(),
+                Headers:                   headers,
                 RequestCarriesCredentials: requestCarriesCredentials(request, httpRequest),
                 AcceptEncoding:            strings.Join(httpRequest.Header.Values("Accept-Encoding"), ","),
             })
@@ -136,7 +138,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
                 return response, nil
             }
 
-            contentType := response.Headers().Get("Content-Type")
+            contentType := headers.Get("Content-Type")
 
             originalReader := response.BodyReader()
 
@@ -174,7 +176,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
                 }
 
                 if 0 == readCount {
-                    /* a (0, nil) read on a non-empty slice must be tolerated, not looped on forever, so the loop gives up as bufio does */
+                    /* a (0, nil) read is tolerated, not looped on forever */
                     emptyReads++
                     if maxConsecutiveEmptyPeekReads <= emptyReads {
                         peekErr = io.ErrNoProgress
@@ -203,7 +205,8 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             /* net/http never sniffs an encoded body, so both representations carry the type sniffed here */
             if "" == contentType {
                 contentType = nethttp.DetectContentType(peekBuffer[:peeked])
-                response.Headers().Set("Content-Type", contentType)
+                headers.Set("Content-Type", contentType)
+                response.SetHeaders(headers)
 
                 if true == settings.rules.ExcludesContentType(contentType) {
                     response.SetBodyReader(&peekedBodyReader{reader: source, original: originalReader})
@@ -216,25 +219,26 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             /* gzip consumes megabytes before writing a byte the closed pipe could refuse, so a leaving client closes the source */
             sourceCloser := &onceClosingReader{reader: originalReader}
             go streamGzipCompressInto(pipeWriter, source, sourceCloser, settings.level, compressionDone)
-            /* the pipe reader is tied to the request lifecycle, so an outer middleware panicking after next() cannot leave the gzip goroutine blocked in pipe.Write */
+            /* a panic outside next() cannot leave the gzip goroutine blocked in pipe.Write */
             go closePipeReaderOnRequestUnwind(httpRequest.Context(), pipeReader, compressionDone, sourceCloser)
 
             response.SetBodyReader(pipeReader)
-            response.Headers().Set("Content-Encoding", compression.CodingGzip)
-            response.Headers().Del("Content-Length")
+            headers.Set("Content-Encoding", compression.CodingGzip)
+            headers.Del("Content-Length")
             /* a coded stream made on the fly is not byte-stable, so no range of it can be answered */
-            response.Headers().Del("Accept-Ranges")
+            headers.Del("Accept-Ranges")
             /* the gzip representation is not byte-equal to the identity one a strong validator names */
-            if entityTag := response.Headers().Get("ETag"); "" != entityTag && false == strings.HasPrefix(entityTag, "W/") {
-                response.Headers().Set("ETag", "W/"+entityTag)
+            if entityTag := headers.Get("ETag"); "" != entityTag && false == strings.HasPrefix(entityTag, "W/") {
+                headers.Set("ETag", "W/"+entityTag)
             }
+            response.SetHeaders(headers)
 
             return response, nil
         }
     }
 }
 
-/* closeBodyReader closes the application's body reader on the request goroutine, where a panic in its Close reaches the kernel's recovery as any handler panic does; its error is dropped, the body being abandoned */
+/* a panic in Close reaches the kernel's recovery; the error is dropped */
 func closeBodyReader(reader io.Reader) {
     closer, ok := reader.(io.Closer)
     if false == ok {
@@ -244,7 +248,7 @@ func closeBodyReader(reader io.Reader) {
     _ = closer.Close()
 }
 
-/* closeBodyReaderQuiet closes the application's body reader on the gzip goroutine and on the unwind watcher, where a panic has no handler but the process; it is contained here, quietly, as its error is */
+/* no recovery stands over these goroutines, so a panic is contained here */
 func closeBodyReaderQuiet(reader io.Reader) {
     defer func() {
         _ = recover()
@@ -253,7 +257,6 @@ func closeBodyReaderQuiet(reader io.Reader) {
     closeBodyReader(reader)
 }
 
-/* closePipeReaderOnRequestUnwind closes the gzip pipe reader and the source when the request context is cancelled, and returns without touching it once compression finishes normally. */
 func closePipeReaderOnRequestUnwind(requestContext context.Context, pipeReader *io.PipeReader, compressionDone <-chan struct{}, sourceCloser io.Closer) {
     select {
     case <-compressionDone:
@@ -264,10 +267,9 @@ func closePipeReaderOnRequestUnwind(requestContext context.Context, pipeReader *
     }
 }
 
-/* sniffLength is how many leading bytes net/http reads to sniff the type of a body that carries none */
 const sniffLength = 512
 
-/* peekedBodyReader replays the peeked bytes ahead of the rest of the body and closes the application's reader, so a body handed back after the peek is closed as it would have been */
+/* closes the application's reader, as it would have been without the peek */
 type peekedBodyReader struct {
     reader   io.Reader
     original io.Reader
@@ -286,7 +288,6 @@ func (instance *peekedBodyReader) Close() error {
     return closer.Close()
 }
 
-/* onceClosingReader closes the reader it carries once, whoever asks first; a reader that is not an io.Closer is left alone */
 type onceClosingReader struct {
     reader io.Reader
     once   sync.Once
@@ -304,7 +305,7 @@ func (instance *onceClosingReader) Close() error {
     return nil
 }
 
-/* copyIntoGzipWriterSafely contains a panic of the application's body reader, since the copy runs on a goroutine no recovery stands over. The panic returns as the copy error, which fails this response alone. */
+/* the copy runs on a goroutine no recovery stands over */
 func copyIntoGzipWriterSafely(gzipWriter *gzip.Writer, source io.Reader) (copyErr error) {
     defer func() {
         recoveredValue := recover()

@@ -1,7 +1,6 @@
 package middleware
 
 import (
-    "io"
     nethttp "net/http"
     "testing"
 
@@ -96,22 +95,6 @@ func TestRegisterSecurityHeadersResponseListener_NilSecurityHeaders_Refused(t *t
         RegisterSecurityHeadersResponseListener(event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}), nil)
     }, "the security headers are nil", "securityHeaders", "RegisterSecurityHeadersResponseListener")
 }
-
-type copyingHeadersResponse struct {
-    headers nethttp.Header
-}
-
-func (instance *copyingHeadersResponse) StatusCode() int { return nethttp.StatusOK }
-
-func (instance *copyingHeadersResponse) SetStatusCode(statusCode int) {}
-
-func (instance *copyingHeadersResponse) Headers() nethttp.Header { return instance.headers.Clone() }
-
-func (instance *copyingHeadersResponse) SetHeaders(headers nethttp.Header) { instance.headers = headers }
-
-func (instance *copyingHeadersResponse) BodyReader() io.Reader { return nil }
-
-func (instance *copyingHeadersResponse) SetBodyReader(reader io.Reader) {}
 
 func TestSecurityHeadersResponseListener_AResponseWhoseHeadersAnswersACopyIsDecorated(t *testing.T) {
     dispatcher := securityHeadersDispatcher(t)

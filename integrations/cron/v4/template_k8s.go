@@ -14,23 +14,23 @@ const TemplateNameK8s = "k8s"
 
 const k8sDefaultRestartPolicy = "OnFailure"
 
-/* k8s resource names are RFC 1123 DNS labels; a CronJob name is further capped so the generated job/pod name suffixes stay within 63 octets */
+/* a CronJob name is capped so the job/pod name suffixes stay within 63 octets */
 const k8sNameMaxLength = 52
 
-/* line terminators are refused; every other value is emitted as a double-quoted YAML scalar with remaining control characters escaped by yamlQuote, so colons, spaces and wildcards survive */
+/* line terminators are refused; everything else is emitted double-quoted */
 var k8sForbiddenCharacters = []ForbiddenCharacter{
     {Character: '\n', Reason: "a literal newline terminates the YAML scalar and corrupts the manifest; remove it at the source"},
     {Character: '\r', Reason: "a carriage return terminates the YAML scalar on parsers that treat CR as a line break; remove it before rendering"},
 }
 
-/* schedule fields carry the same line-terminator restriction plus a % refusal, since % is not valid in a cron schedule field and the apiserver would refuse the manifest */
+/* % is not valid in a cron schedule field */
 var k8sScheduleForbiddenCharacters = []ForbiddenCharacter{
     {Character: '%', Reason: "not a valid character in a kubernetes CronJob schedule field; remove it at the source"},
     {Character: '\n', Reason: "a literal newline terminates the YAML scalar and corrupts the manifest; remove it at the source"},
     {Character: '\r', Reason: "a carriage return terminates the YAML scalar on parsers that treat CR as a line break; remove it before rendering"},
 }
 
-/* k8sHeaderBlock opens every rendered manifest with the ownership line as leading YAML comments, so --prune reconciles a k8s output directory's file set; emptying a manifest does not retire a CronJob already applied, which needs kubectl apply --prune or an explicit delete. */
+/* emptying a manifest does not retire a CronJob already applied */
 func k8sHeaderBlock(marker string) string {
     return "# GENERATED FILE\n# DO NOT EDIT LOCALLY\n" + marker + "\n"
 }
@@ -59,7 +59,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
         return "", applicationNameErr
     }
 
-    /* an empty render needs no image: it is what --prune writes into a stale manifest, and an emptied configuration makes every earlier manifest stale */
+    /* an empty render is what --prune writes into a stale manifest */
     if 0 == len(entries) {
         return k8sHeaderBlock(instance.OwnershipMarker(options.ApplicationName)), nil
     }
@@ -79,7 +79,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
         return "", validationErr
     }
 
-    /* yamlQuote iterates runes, so an invalid UTF-8 byte in the image would become U+FFFD and pull another image; it is refused */
+    /* yamlQuote would turn an invalid UTF-8 byte into U+FFFD */
     if false == utf8.ValidString(options.Image) {
         return "", exception.NewError(
             "cron: the k8s container image is not valid UTF-8; the manifest would silently rewrite it",
@@ -88,7 +88,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
         )
     }
 
-    /* the namespace is judged by the RFC 1123 label grammar the apiserver enforces, so a manifest kubectl apply would refuse fails generation */
+    /* a manifest kubectl apply would refuse fails generation */
     if "" != options.Namespace {
         if false == isRfc1123Label(options.Namespace) {
             return "", exception.NewError(
@@ -112,7 +112,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
         return "", validationErr
     }
 
-    /* a CronJob pod template accepts only OnFailure or Never; Always is rejected by the apiserver, so fail here with a clear message instead of emitting a manifest kubectl apply will refuse */
+    /* the apiserver rejects Always for a CronJob pod */
     if "OnFailure" != restartPolicy && "Never" != restartPolicy {
         return "", exception.NewError(
             fmt.Sprintf("cron: k8s restartPolicy %q is invalid; use OnFailure or Never", restartPolicy),
@@ -130,7 +130,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
 
     documentsWritten := 0
 
-    /* distinct command names can sanitize to the same k8s resource name (lowercasing, dash-collapsing, the 52-octet cap); two CronJob documents sharing one metadata.name would let kubectl apply silently overwrite the first, so reject the collision here */
+    /* two documents sharing one metadata.name would let kubectl apply overwrite the first */
     namesSeen := make(map[string]string, len(entries))
 
     for _, entry := range entries {
@@ -157,7 +157,7 @@ func (instance *K8sTemplate) Render(entries []Entry, options RenderOptions) (str
     return builder.String(), nil
 }
 
-/* Render sees one destination's entries, while the namespace is one global option, so commands split across destination files can still sanitise to the same resource name; the CLI calls this over every entry before rendering */
+/* commands split across destination files can still sanitise to the same name */
 func ensureK8sNamesUnique(entries []Entry) error {
     namesSeen := make(map[string]string, len(entries))
 
@@ -195,7 +195,6 @@ func buildCronJobManifest(entry Entry, image string, namespace string, restartPo
         return "", "", nameErr
     }
 
-    /* the same per-field schedule validation the crontab template applies; embedded whitespace, %, CR or LF are all invalid in a k8s cron schedule too, so reject them with a clear error rather than emitting a broken manifest */
     if scheduleValidationErr := ValidateScheduleFields(entry, k8sScheduleForbiddenCharacters, RunnerDialectKubernetes); nil != scheduleValidationErr {
         return "", "", scheduleValidationErr
     }
@@ -209,8 +208,6 @@ func buildCronJobManifest(entry Entry, image string, namespace string, restartPo
     if nil != invocationErr {
         return "", "", invocationErr
     }
-
-    /* the argv tokens are not judged for line terminators: yamlQuote escapes them, and each token is one argv element the pod receives as written */
 
     var builder strings.Builder
 
@@ -232,6 +229,7 @@ func buildCronJobManifest(entry Entry, image string, namespace string, restartPo
     builder.WriteString("            - name: " + yamlQuote(name) + "\n")
     builder.WriteString("              image: " + yamlQuote(image) + "\n")
     builder.WriteString("              " + invocationKey + ":\n")
+    /* one argv element the pod receives as written, so escaped rather than refused */
     for _, token := range invocationTokens {
         builder.WriteString("                - " + yamlQuote(token) + "\n")
     }
@@ -239,7 +237,7 @@ func buildCronJobManifest(entry Entry, image string, namespace string, restartPo
     return name, builder.String(), nil
 }
 
-/* a Command override replaces the image entrypoint (k8s "command"); otherwise the command name and its arguments go as "args" to the entrypoint. Both arrays refuse empty tokens: in the exec form each element is one argv entry with no shell or parsing before the pod, so the mistake is named at generation rather than as a CrashLoopBackOff */
+/* in the exec form an empty token is named at generation, not as a CrashLoopBackOff */
 func k8sInvocation(entry Entry) (string, []string, error) {
     if 0 < len(entry.Command) {
         if tokenErr := refuseEmptyTokens(entry.Name, "Command", entry.Command); nil != tokenErr {
@@ -274,7 +272,7 @@ func refuseEmptyTokens(entryName string, field string, tokens []string) error {
             )
         }
 
-        /* yamlQuote iterates runes, so an invalid UTF-8 byte would become U+FFFD and change the argv element; it is refused */
+        /* yamlQuote would turn an invalid UTF-8 byte into U+FFFD */
         if false == utf8.ValidString(token) {
             return exception.NewError(
                 fmt.Sprintf("cron: entry %q has a %s token at position %d that is not valid UTF-8; the manifest would silently rewrite it", entryName, field, index),
@@ -287,7 +285,6 @@ func refuseEmptyTokens(entryName string, field string, tokens []string) error {
     return nil
 }
 
-/* isRfc1123Label mirrors the apiserver's namespace grammar: lowercase alphanumerics and '-', starting and ending alphanumeric, at most 63 characters. */
 func isRfc1123Label(value string) bool {
     if 0 == len(value) || 63 < len(value) {
         return false
@@ -310,7 +307,7 @@ func isRfc1123Label(value string) bool {
     return true
 }
 
-/* a command expanded into several instances yields one Entry per run sharing the command name, so a -<index> suffix is appended when InstanceCount > 1 and the sanitised base is capped so base plus suffix fits k8sNameMaxLength */
+/* a -<index> suffix tells apart the instances of one command */
 func k8sResourceName(commandName string, instanceIndex int, instanceCount int) (string, error) {
     suffix := ""
     if 1 < instanceCount {
@@ -353,7 +350,7 @@ func k8sResourceName(commandName string, instanceIndex int, instanceCount int) (
     return name + suffix, nil
 }
 
-/* emits value as a double-quoted YAML scalar: the backslash and the double quote are escaped, common controls get their short escapes, any other C0/C1 control or DEL becomes \xNN, and the Unicode line and paragraph separators, which YAML 1.1 reads as breaks, become \uNNNN; printable runes pass through verbatim */
+/* YAML 1.1 reads the Unicode line and paragraph separators as breaks */
 func yamlQuote(value string) string {
     var builder strings.Builder
     builder.WriteByte('"')

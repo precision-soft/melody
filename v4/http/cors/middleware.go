@@ -25,28 +25,32 @@ func Middleware(service *Service) httpcontract.Middleware {
                 return response, nil
             }
 
-            /* applied to the writer before the handler runs, so a streaming handler that commits its own headers still carries them; for an ordinary handler the write path replaces them with the response's own copy */
+            /* applied before the handler, so a streaming handler that commits its own headers carries them */
             addVaryOrigin(writer.Header())
             if true == allowOrigin {
                 service.ApplyResponseHeaders(origin, writer.Header())
             }
 
             response, nextMiddlewareErr := next(runtimeInstance, writer, request)
-            /* read through, not compared: a handler answering a typed nil is handed on as nil, so the kernel answers its empty 204 rather than this middleware dereferencing it */
+            /* a typed nil is handed on as nil, so the kernel answers its empty 204 */
             if true == exception.IsNil(response) {
                 return nil, nextMiddlewareErr
             }
 
-            if nil == response.Headers() {
-                response.SetHeaders(make(nethttp.Header))
+            /* written back through SetHeaders, since a response of the application's own may answer a copy from Headers */
+            headers := response.Headers()
+            if nil == headers {
+                headers = make(nethttp.Header)
             }
 
             /* emitted on every path so a shared cache cannot serve an origin-less body to an allowed origin */
-            addVaryOrigin(response.Headers())
+            addVaryOrigin(headers)
 
             if true == allowOrigin {
-                service.ApplyResponseHeaders(origin, response.Headers())
+                service.ApplyResponseHeaders(origin, headers)
             }
+
+            response.SetHeaders(headers)
 
             return response, nextMiddlewareErr
         }

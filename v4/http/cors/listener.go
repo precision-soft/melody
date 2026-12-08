@@ -74,12 +74,15 @@ func RegisterResponseListener(eventDispatcher eventcontract.EventDispatcher, ser
                 return nil
             }
 
-            if nil == response.Headers() {
-                response.SetHeaders(make(nethttp.Header))
+            /* written back through SetHeaders, since a response of the application's own may answer a copy from Headers */
+            headers := response.Headers()
+            if nil == headers {
+                headers = make(nethttp.Header)
             }
+            defer response.SetHeaders(headers)
 
             /* emitted on every path so a shared cache cannot serve an origin-less body to an allowed origin */
-            addVaryOrigin(response.Headers())
+            addVaryOrigin(headers)
 
             origin := service.RequestOrigin(responseEvent.Request())
             if "" == origin {
@@ -90,12 +93,12 @@ func RegisterResponseListener(eventDispatcher eventcontract.EventDispatcher, ser
                 return nil
             }
 
-            /* a preflight answered or refused by a listener ahead of the request listener, the rate limiter among them, carries the preflight headers so the browser can read its answer; the status and the body are left untouched */
+            /* a preflight another listener answered still carries the preflight headers */
             if true == service.IsPreflight(responseEvent.Request()) {
-                service.ApplyPreflightHeaders(origin, response.Headers())
+                service.ApplyPreflightHeaders(origin, headers)
             }
 
-            service.ApplyResponseHeaders(origin, response.Headers())
+            service.ApplyResponseHeaders(origin, headers)
 
             return nil
         },

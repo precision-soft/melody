@@ -3,6 +3,7 @@ package middleware
 import (
     "context"
     "errors"
+    "io"
     nethttp "net/http"
     "testing"
 
@@ -184,3 +185,20 @@ func assertPanicsNamingContextKey(t *testing.T, callback func(), expectedMessage
 
     callback()
 }
+
+type copyingHeadersResponse struct {
+    headers nethttp.Header
+    body    io.Reader
+}
+
+func (instance *copyingHeadersResponse) StatusCode() int { return nethttp.StatusOK }
+
+func (instance *copyingHeadersResponse) SetStatusCode(statusCode int) {}
+
+func (instance *copyingHeadersResponse) Headers() nethttp.Header { return instance.headers.Clone() }
+
+func (instance *copyingHeadersResponse) SetHeaders(headers nethttp.Header) { instance.headers = headers }
+
+func (instance *copyingHeadersResponse) BodyReader() io.Reader { return instance.body }
+
+func (instance *copyingHeadersResponse) SetBodyReader(reader io.Reader) { instance.body = reader }

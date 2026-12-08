@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change**: `Open` builds the bun dialect with `mysqldialect.WithTimeLocation("UTC")`, so every time is written in UTC, the audit trail's and the application's alike, the zone the driver reads a `DATETIME` back in, where a non-UTC process wrote its local wall clock and read it back shifted; rows written so by an earlier build are corrected once with `CONVERT_TZ(<column>, '<zone>', '+00:00')`. See the framework's `UPGRADE.md`.
 - **Behavioural change**: `Open` refuses a host carrying a colon that is not an IPv6 literal, `db:3306`, under `bunorm.ErrConnectionHostIsInvalid` as a configuration error, where it was bracketed as an IPv6 literal, its failed lookup filed under `ErrDatabaseUnreachable`.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - the typed-nil checks read `exception.IsNil` of the framework in place of the module's own copy; the behaviour is unchanged.

@@ -273,7 +273,7 @@ func TestServerSentEventBackplane_EnsurePublishChannel_ReopensClosedChannel(t *t
         Exchange:   "melody.sse.reopen-publish",
     })
 
-    first, _, firstErr := backplane.ensurePublishChannel()
+    first, _, firstErr := backplane.ensurePublishChannel(context.Background())
     if nil != firstErr {
         t.Fatalf("first ensurePublishChannel: %v", firstErr)
     }
@@ -283,7 +283,7 @@ func TestServerSentEventBackplane_EnsurePublishChannel_ReopensClosedChannel(t *t
         t.Fatalf("expected the channel to report closed after Close")
     }
 
-    second, _, secondErr := backplane.ensurePublishChannel()
+    second, _, secondErr := backplane.ensurePublishChannel(context.Background())
     if nil != secondErr {
         t.Fatalf("second ensurePublishChannel: %v", secondErr)
     }
@@ -506,7 +506,7 @@ func TestServerSentEventBackplane_ACutOwnedConnectionIsLetGoBeforeTheAbandonRetu
         t.Fatalf("expected the cut connection and its channels let go of, got connection %v publish channel %v consume channel %v", connection, publishChannel, consumeChannel)
     }
 
-    connected, connectErr := instance.liveConnection()
+    connected, connectErr := instance.liveConnection(context.Background())
     if nil != connectErr {
         t.Fatalf("expected the next publish to redial, got %v", connectErr)
     }
@@ -706,7 +706,7 @@ func TestServerSentEventBackplane_IsClosingAnswersWhileAChannelCloseIsOnAWedgedS
     })
     awaitBackplaneSubscribed(t, backplane)
 
-    channel, _, channelErr := backplane.ensurePublishChannel()
+    channel, _, channelErr := backplane.ensurePublishChannel(context.Background())
     if nil != channelErr {
         t.Fatalf("ensurePublishChannel: %v", channelErr)
     }
@@ -1106,7 +1106,6 @@ func TestServerSentEventBackplane_CloseWithContextStillReportsACutWedgedWrite(t 
         t.Fatalf("the gated connection was never recorded; there is no socket to wedge")
     }
 
-    /* a healthy publish first: opening the publish channel is itself an RPC the wedge would block instead */
     if publishErr := backplane.Publish(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "healthy"}); nil != publishErr {
         t.Fatalf("the healthy publish failed, so nothing below measures a wedged one: %v", publishErr)
     }
@@ -1330,7 +1329,7 @@ func TestServerSentEventBackplane_ARedialOverAWedgedPublishChannelDoesNotHoldThe
     redialed := make(chan error, 1)
     started := time.Now()
     go func() {
-        _, redialErr := instance.liveConnection()
+        _, redialErr := instance.liveConnection(context.Background())
         redialed <- redialErr
     }()
 
@@ -1449,7 +1448,7 @@ func TestServerSentEventBackplane_ADialThatLandsAfterCloseBeganIsClosedOffTheCal
 
     connectOutcome := make(chan error, 1)
     go func() {
-        _, connectErr := backplane.liveConnection()
+        _, connectErr := backplane.liveConnection(context.Background())
         connectOutcome <- connectErr
     }()
 
@@ -1529,14 +1528,14 @@ func TestServerSentEventBackplane_TheFirstDialIsNotAReconnect(t *testing.T) {
         publishHalf: publishHalf{joinBound: closeJoinTimeout},
     }
 
-    _, firstErr := instance.liveConnection()
+    _, firstErr := instance.liveConnection(context.Background())
     if nil == firstErr || "amqp sse backplane first dial failed" != firstErr.Error() {
         t.Fatalf("expected the first dial named, got %v", firstErr)
     }
 
     instance.connectedOnce = true
 
-    _, reconnectErr := instance.liveConnection()
+    _, reconnectErr := instance.liveConnection(context.Background())
     if nil == reconnectErr || "amqp sse backplane reconnect dial failed" != reconnectErr.Error() {
         t.Fatalf("expected the reconnect named after a connection was held, got %v", reconnectErr)
     }
@@ -1556,7 +1555,7 @@ func TestServerSentEventBackplane_APanickingDialerIsAnsweredAsADialFailure(t *te
         publishHalf: publishHalf{joinBound: closeJoinTimeout},
     }
 
-    _, dialErr := instance.liveConnection()
+    _, dialErr := instance.liveConnection(context.Background())
     if nil == dialErr || "amqp sse backplane first dial failed" != dialErr.Error() {
         t.Fatalf("expected the dial failure, got %v", dialErr)
     }
@@ -1955,7 +1954,6 @@ func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSu
             }
         }
 
-        /* a refused message is journaled by the decoding at most once a minute, never as a decode error per message */
         backplane.handle(thirdMajorMessage)
         backplane.handle(thirdMajorMessage)
         logger.mutex.Lock()
@@ -2026,4 +2024,58 @@ func TestServerSentEventBackplane_ABroadcastWaitingForItsTurnWhenTheCloseBeginsI
     if nil == publishErr || false == errorChainContains(publishErr, "amqp sse backplane is closing") || true == errorChainContains(publishErr, "within the call timeout") {
         t.Fatalf("expected the refusal to name the close rather than the call timeout, got: %v", publishErr)
     }
+}
+
+func TestServerSentEventBackplane_APublishWaitingOnADialInFlightKeepsItsCallTimeoutAndItsCallersContext(t *testing.T) {
+    dialInFlight := func(t *testing.T, callTimeout time.Duration) *ServerSentEventBackplane {
+        started := make(chan struct{}, 4)
+        observed := make(chan error, 4)
+
+        backplane := NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(cancellableDialer(started, observed)), ServerSentEventBackplaneConfig{
+            Exchange:    "melody.amqp.v4.sse.dial.wait",
+            CallTimeout: bound.Of(callTimeout),
+        })
+        t.Cleanup(func() { _ = backplane.CloseWithContext(context.Background()) })
+
+        select {
+        case <-started:
+        case <-time.After(5 * time.Second):
+            t.Fatal("the listener never dialed")
+        }
+
+        return backplane
+    }
+
+    t.Run("the call timeout ends the wait", func(t *testing.T) {
+        backplane := dialInFlight(t, 200*time.Millisecond)
+
+        started := time.Now()
+        publishOutcome := make(chan error, 1)
+        go func() {
+            publishOutcome <- backplane.Publish(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "waiting"})
+        }()
+
+        publishErr := awaitOutcome(t, "publish waiting on the dial in flight", publishOutcome, 3*time.Second)
+        if false == errors.Is(publishErr, errServerSentEventBackplanePublishTimedOut) || 150*time.Millisecond > time.Since(started) {
+            t.Fatalf("expected the call timeout to end the wait, got %v after %v", publishErr, time.Since(started))
+        }
+    })
+
+    t.Run("the caller's context ends the wait", func(t *testing.T) {
+        backplane := dialInFlight(t, time.Hour)
+
+        callerContext, cancelCaller := context.WithCancel(context.Background())
+        publishOutcome := make(chan error, 1)
+        go func() {
+            publishOutcome <- backplane.Publish(newReconnectRuntime(callerContext), "orders", melodyhttp.ServerSentEvent{Data: "waiting"})
+        }()
+
+        time.Sleep(100 * time.Millisecond)
+        cancelCaller()
+
+        publishErr := awaitOutcome(t, "publish waiting on the dial in flight", publishOutcome, 3*time.Second)
+        if false == errors.Is(publishErr, errServerSentEventBackplanePublishCallerDone) || false == errors.Is(publishErr, context.Canceled) {
+            t.Fatalf("expected the caller's context to end the wait, got %v", publishErr)
+        }
+    })
 }

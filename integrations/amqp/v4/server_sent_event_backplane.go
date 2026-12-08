@@ -22,7 +22,7 @@ import (
 
 const serverSentEventBackplaneExchangeSuffix = "sse"
 
-/* the call timeout is the budget the redis backplane gives one round trip: the caller's context typically carries no deadline, and the amqp client discards it anyway */
+/* the amqp client discards the publish context, so the call timeout bounds the round trip */
 var serverSentEventBackplaneCallTimeoutRule = bound.Rule[time.Duration]{
     Name:    "ServerSentEventBackplaneConfig.CallTimeout",
     Default: time.Second,
@@ -35,19 +35,19 @@ var serverSentEventBackplaneCloseTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* terminal for the listen loop; a plain sentinel, since a shared *exception.Error would carry its logged mark process-wide */
+/* a plain sentinel: a shared *exception.Error would carry its logged mark process-wide */
 var errServerSentEventBackplaneConnectionGone = errors.New("amqp sse backplane connection is closed and no dialer is configured")
 
 /* never retried: a retry after a timed-out write would first close the channel that write still holds */
 var errServerSentEventBackplanePublishTimedOut = errors.New("amqp sse backplane publish did not return within the call timeout")
 
-/* sentinel matched with exception.ChainIs when the caller's context ended while the publish waited for its turn: the socket was never touched, so the channel is kept and nothing is retried */
+/* the caller's context ended before the socket was touched: the channel is kept, nothing retried */
 var errServerSentEventBackplanePublishCallerDone = errors.New("amqp sse backplane publish was abandoned by the caller's context")
 
 type ServerSentEventBackplane struct {
     connection *amqp091.Connection
     dialer     Dialer
-    /* connectedOnce says a connection was ever held, so a dial refusal names itself the first dial or a reconnect */
+    /* names a dial refusal the first dial or a reconnect */
     connectedOnce bool
     hub           *melodyhttp.ServerSentEventHub
     exchange      string
@@ -59,21 +59,21 @@ type ServerSentEventBackplane struct {
 
     mutex          sync.Mutex
     publishChannel *amqp091.Channel
-    /* publishConnection is the connection publishChannel rides, set and cleared with it, so an abandon cuts the connection the wedged write is on rather than whichever the backplane holds by then */
+    /* the connection publishChannel rides, so an abandon cuts the one the wedged write is on */
     publishConnection *amqp091.Connection
     consumeChannel    *amqp091.Channel
     closing           bool
     reconnecting      bool
     dialDone          chan struct{}
     ownsConnection    bool
-    /* the publish side — the mutex, the writes in flight and the wedged flag — is the publishHalf every consumer of this package embeds; wedged is guarded by mutex above, beside closing and connection, as the type's doc says */
+    /* wedged is guarded by mutex, beside closing and connection */
     publishHalf
 
     ctx    context.Context
     cancel context.CancelFunc
     wait   sync.WaitGroup
 
-    /* the journal a dial judges its dsn through: the backplane's logger, since its listener dials before any runtime reaches it */
+    /* the listener dials before any runtime reaches it */
     plaintextDial dialJournalHolder
 }
 
@@ -206,7 +206,7 @@ func refuseServerSentEventPublishForDoneContext(callerContext context.Context, t
     return exception.NewError("sse backplane publish refused: the caller's context is done", map[string]any{"topic": topic}, context.Cause(callerContext))
 }
 
-/* a timed-out write still holds the channel, so closing it would join that write over the same socket */
+/* closing it would join the timed-out write still holding it */
 func (instance *ServerSentEventBackplane) refusalKeepsTheChannel(publishErr error) bool {
     if true == instance.isClosing() {
         return true
@@ -219,7 +219,7 @@ func (instance *ServerSentEventBackplane) refusalKeepsTheChannel(publishErr erro
 func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.Context) error {
     var closeErrs []error
 
-    /* the hub's clear waits for the broadcasts holding this backplane under the same deadline, so a broadcast the hub cannot end does not hold the close past it */
+    /* under the same deadline, so a broadcast the hub cannot end does not hold the close */
     if clearErr := instance.hub.ClearBackplaneIfCurrent(closeContext, instance); nil != clearErr {
         closeErrs = append(closeErrs, clearErr)
     }
@@ -242,7 +242,7 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
         defer instance.publishMutex.Unlock()
     }
 
-    /* the owned connection closes before the listen join and the channels: subscribe's RPCs observe no context, and after the connection shut down a channel close answers without touching the socket */
+    /* first: after the connection shut down a channel close answers without touching the socket */
     connectionCloseReturned := true
 
     if true == ownsConnection && nil != connection {
@@ -256,27 +256,27 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
 
     switch {
     case false == ownsConnection && true == join.wedgedWrite():
-        /* a caller-owned connection with a wedged write cannot be cut from here, and a channel close over it would join the write in blocking; the channels die with the connection, by the owner's hand */
+        /* a caller-owned wedged connection cannot be cut here; its channels die with it */
         closeErrs = append(closeErrs, exception.NewError(
             "amqp sse backplane close left a publish write blocked on a caller-owned connection; the channels were not closed and end with that connection",
             map[string]any{"exchange": instance.exchange},
             nil,
         ))
     case true == ownsConnection && nil == connection && true == join.wedgedWrite():
-        /* already cut and let go of with its channels; the pending write ends when the operating system fails it */
+        /* already cut; the pending write ends when the operating system fails it */
         closeErrs = append(closeErrs, exception.NewError(
             "amqp sse backplane close left a publish write blocked on the owned connection, already cut; it ends when that write returns",
             map[string]any{"exchange": instance.exchange},
             nil,
         ))
     case false == connectionCloseReturned:
-        /* the owned connection's close is still under way, and a channel close would queue behind the same send lock; the channels end with the connection */
+        /* a channel close would queue behind the same send lock */
     default:
-        /* bounded by the join timeout, not the call timeout: under a resource alarm the broker answers a channel close as late as a publish */
+        /* under a resource alarm the broker answers a channel close as late as a publish */
         closeErrs = append(closeErrs, closeChannelsWithin(teardownStretchWithin(closeContext, instance.joinBound), consumeChannel, publishChannel)...)
     }
 
-    /* the join is bounded like the transport's, by the close timeout: subscribe's AMQP RPCs do not observe the context, so a broker wedged mid-RPC on a caller-owned connection this CloseWithContext cannot cut would otherwise hold teardown */
+    /* subscribe's RPCs observe no context, so a wedged broker would otherwise hold teardown */
     joined := make(chan struct{})
     go func() {
         instance.wait.Wait()
@@ -290,15 +290,17 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
     select {
     case <-joined:
     case <-timer.C:
-        /* a caller-owned wedged connection cannot be unblocked from here; the listen goroutine is left to end when its RPC does */
+        /* the listen goroutine ends when its RPC does */
     }
 
     return errors.Join(closeErrs...)
 }
 
-/* a busy fan-out queues broadcasts as its ordinary state, so a queued broadcast must not be answered as a blocked write */
+/* a queued broadcast is the ordinary state of a busy fan-out, not a blocked write */
 func (instance *ServerSentEventBackplane) publishOnce(callerContext context.Context, payload []byte) (*amqp091.Channel, error) {
-    channel, channelConnection, channelErr := instance.ensurePublishChannel()
+    waitContext, cancelWait := context.WithTimeoutCause(callerContext, instance.callTimeout, errServerSentEventBackplanePublishTimedOut)
+    channel, channelConnection, channelErr := instance.ensurePublishChannel(waitContext)
+    cancelWait()
     if nil != channelErr {
         return nil, channelErr
     }
@@ -318,7 +320,7 @@ func (instance *ServerSentEventBackplane) publishOnce(callerContext context.Cont
         outcome <- publishErr
     })
 
-    /* the turn ends at the earlier of the call timeout, the caller's context and the backplane's close; the write once begun is waited for under the call timeout alone, since abandoning it on the caller's word would cut the connection it holds */
+    /* abandoning a begun write on the caller's word would cut the connection it holds */
     turnContext, cancelTurn := context.WithCancel(callerContext)
     defer cancelTurn()
 
@@ -338,7 +340,7 @@ func (instance *ServerSentEventBackplane) publishOnce(callerContext context.Cont
             return channel, exception.NewError("amqp sse backplane is closing", map[string]any{"exchange": instance.exchange}, nil)
         }
 
-        /* the socket was never touched by this broadcast, so nothing here may mark the backplane wedged or name a blocked write: what ran out was this broadcast's wait for its turn behind the ones ahead of it */
+        /* only the wait for a turn ran out: the backplane is not wedged */
         return channel, exception.NewError(
             "amqp sse backplane publish did not reach the socket within the call timeout while earlier broadcasts still held it",
             map[string]any{"exchange": instance.exchange, "callTimeout": budget.String()},
@@ -353,7 +355,7 @@ func (instance *ServerSentEventBackplane) publishOnce(callerContext context.Cont
     return channel, instance.resolveExpiredWrite(channelConnection, attempt.written, outcome)
 }
 
-/* resolveExpiredWrite is the branch the write budget expiring leads to; it first asks whether the write already returned, as writeReturned explains, and is a door so a test can hand it that same-instant state. */
+/* a door so a test can hand it the same-instant state */
 func (instance *ServerSentEventBackplane) resolveExpiredWrite(channelConnection *amqp091.Connection, written <-chan struct{}, outcome <-chan error) error {
     if true == writeReturned(written) {
         return <-outcome
@@ -367,7 +369,7 @@ func (instance *ServerSentEventBackplane) abandonWedgedPublish(channelConnection
     verdict := instance.abandonWedgedWrite(&instance.mutex, func() publishOwnerState {
         return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection, connection: instance.connection}
     }, func() {
-        /* let go of so the next publish and the listen loop dial afresh; closing the channels would park on the mutex the wedged write holds */
+        /* closing the channels would park on the mutex the wedged write holds */
         instance.connection = nil
         instance.publishChannel = nil
         instance.publishConnection = nil
@@ -416,7 +418,7 @@ func (instance *ServerSentEventBackplane) listen() {
 
         deliveries, subscribeErr := instance.subscribe()
         if nil != subscribeErr {
-            /* without a dialer re-subscribing can never recover, so the loop stops */
+            /* without a dialer re-subscribing never recovers */
             if true == exception.ChainIs(subscribeErr, errServerSentEventBackplaneConnectionGone) {
                 instance.logError("amqp sse backplane connection lost and no dialer is configured, stopping: this node permanently stops receiving remote server-sent events", subscribeErr)
 
@@ -460,7 +462,7 @@ func (instance *ServerSentEventBackplane) forward(deliveries <-chan amqp091.Deli
 func (instance *ServerSentEventBackplane) handle(body []byte) {
     wire, unmarshalErr := melodyhttp.DecodeServerSentEventBackplaneMessage(body, instance.supportedFormatVersions, instance.logger)
     if nil != unmarshalErr {
-        /* a refused version was journaled by the decoding, at most once a minute, so a peer of an unsupported major is not a line per event */
+        /* the decoding journals a refused version at most once a minute */
         if true == errors.Is(unmarshalErr, serializercontract.ErrFormatVersionRefused) {
             return
         }
@@ -478,7 +480,7 @@ func (instance *ServerSentEventBackplane) handle(body []byte) {
 }
 
 func (instance *ServerSentEventBackplane) subscribe() (<-chan amqp091.Delivery, error) {
-    connection, connectErr := instance.liveConnection()
+    connection, connectErr := instance.liveConnection(instance.ctx)
     if nil != connectErr {
         return nil, connectErr
     }
@@ -525,13 +527,13 @@ func (instance *ServerSentEventBackplane) subscribe() (<-chan amqp091.Delivery, 
     instance.consumeChannel = channel
     instance.mutex.Unlock()
 
-    /* the replaced channel is closed with the mutex released and under the join bound, as every close into the client is */
+    /* off the mutex and under the join bound, as every close into the client */
     _ = closeChannelsWithin(instance.joinBound, replaced)
 
     return deliveries, nil
 }
 
-func (instance *ServerSentEventBackplane) ensurePublishChannel() (*amqp091.Channel, *amqp091.Connection, error) {
+func (instance *ServerSentEventBackplane) ensurePublishChannel(waitContext context.Context) (*amqp091.Channel, *amqp091.Connection, error) {
     instance.mutex.Lock()
     closing := instance.closing
     wedged := instance.wedged
@@ -555,7 +557,7 @@ func (instance *ServerSentEventBackplane) ensurePublishChannel() (*amqp091.Chann
         return existing, existingConnection, nil
     }
 
-    connection, connectErr := instance.liveConnection()
+    connection, connectErr := instance.liveConnection(waitContext)
     if nil != connectErr {
         return nil, nil, connectErr
     }
@@ -615,14 +617,14 @@ func (instance *ServerSentEventBackplane) dialWithContext() (*amqp091.Connection
     case result := <-outcome:
         return result.connection, result.err
     case <-instance.ctx.Done():
-        /* a dial that lands after the cancellation is closed by the drain goroutine under one close timeout from its landing, so its close cannot outlive that budget on a broker that does not answer */
+        /* a late dial is closed by the drain goroutine under its own close timeout */
         drainAbandonedDial(outcome, instance.joinBound)
 
         return nil, exception.NewError("amqp sse backplane dial canceled", nil, instance.ctx.Err())
     }
 }
 
-func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection, error) {
+func (instance *ServerSentEventBackplane) liveConnection(waitContext context.Context) (*amqp091.Connection, error) {
     instance.mutex.Lock()
 
     if true == instance.closing {
@@ -648,16 +650,23 @@ func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection,
         )
     }
 
-    /* a caller arriving during the dial in flight waits for its outcome, the dial bounded by its own timeout */
+    /* the dial is bounded by its own timeout, the wait by waitContext */
     if true == instance.reconnecting {
         dialDone := instance.dialDone
         instance.mutex.Unlock()
 
         select {
         case <-dialDone:
-            return instance.liveConnection()
+            return instance.liveConnection(waitContext)
         case <-instance.ctx.Done():
             return nil, exception.NewError("amqp sse backplane dial canceled", nil, instance.ctx.Err())
+        case <-waitContext.Done():
+            cause := context.Cause(waitContext)
+            if false == errors.Is(cause, errServerSentEventBackplanePublishTimedOut) {
+                cause = errors.Join(errServerSentEventBackplanePublishCallerDone, cause)
+            }
+
+            return nil, exception.NewError("amqp sse backplane dial in progress left before its outcome", map[string]any{"exchange": instance.exchange}, cause)
         }
     }
 
@@ -683,7 +692,7 @@ func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection,
     if true == instance.closing {
         instance.mutex.Unlock()
 
-        /* a dial that landed after CloseWithContext began belongs to nobody: it is closed on a goroutine of its own under one close timeout, since run here the close would hold the caller that asked for a connection */
+        /* a dial landing after CloseWithContext began belongs to nobody */
         closeAbandonedConnection(connection, time.Now().Add(instance.joinBound))
 
         return nil, exception.NewError("amqp sse backplane is closing", nil, nil)
@@ -700,7 +709,7 @@ func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection,
     instance.consumeChannel = nil
     instance.mutex.Unlock()
 
-    /* closed off the mutex on their own goroutine: a wedged write holds the publish channel's mutex and this redial runs under a publish's call timeout */
+    /* a wedged write holds the publish channel's mutex */
     if nil != previousPublishChannel || nil != previousConsumeChannel {
         joinBound := instance.joinBound
 
@@ -727,7 +736,7 @@ func (instance *ServerSentEventBackplane) resetPublishChannel(failed *amqp091.Ch
     instance.publishConnection = nil
     instance.mutex.Unlock()
 
-    /* a socket RPC, run off the mutex under the join bound, so a peer that stopped reading cannot park the whole publish path */
+    /* off the mutex, so a peer that stopped reading cannot park the publish path */
     _ = closeChannelsWithin(instance.joinBound, detached)
 }
 
@@ -750,7 +759,6 @@ func (instance *ServerSentEventBackplane) sleep(backoff time.Duration) bool {
     }
 }
 
-/* logError writes on the logger resolved at construction, the emergency one without one, so a terminal stop of the receive half never goes unsignalled */
 func (instance *ServerSentEventBackplane) logError(message string, err error) {
     instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
@@ -767,7 +775,6 @@ func newServerSentEventBackplaneOrigin() string {
 
 var _ melodyhttp.ServerSentEventBackplane = (*ServerSentEventBackplane)(nil)
 
-/* dialAttempt names the dial a refusal belongs to, as the transport's does. */
 func (instance *ServerSentEventBackplane) dialAttempt() string {
     if true == instance.connectedOnce {
         return "reconnect"

@@ -30,7 +30,7 @@ func SetCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
         )
     }
 
-    /* written through SetHeaders, as SetRetryAfter writes, so a response whose Headers answers a copy keeps the cookie; nil headers are a state the contract permits */
+    /* a response of the application's own may answer a copy from Headers */
     headers := response.Headers().Clone()
     if nil == headers {
         headers = make(nethttp.Header)
@@ -40,7 +40,7 @@ func SetCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
     response.SetHeaders(headers)
 }
 
-/* DeleteCookie writes the expiring counterpart of the cookie, read by its Name, Path and Domain, as SetCookie writes the cookie itself: an empty Path reads as "/", and a cookie set with a Domain is matched by the browser on that domain alone, so the deletion must name it. The __Secure- and __Host- prefixes are honoured from the name, Secure for both and path "/" with no domain for __Host-, since the browser rejects a deletion without them, and a Partitioned cookie is deleted Partitioned and Secure, the browser keeping it in its partition otherwise; Secure is kept as set. A nil cookie and an empty name are refused. Every other field is ignored: the deletion carries no value, MaxAge -1 and HttpOnly. */
+/* DeleteCookie writes the expiring counterpart of the cookie, read by its Name, Path and Domain, as SetCookie writes the cookie itself: an empty Path reads as "/", and a cookie set with a Domain is matched by the browser on that domain alone, so the deletion must name it. The __Secure- and __Host- prefixes are honoured from the name, Secure for both and path "/" with no domain for __Host-, since the browser rejects a deletion without them, and a Partitioned cookie is deleted Partitioned, Secure and SameSite=None, the browser keeping it in its partition otherwise and ignoring a cross-site deletion that is not SameSite=None; Secure is kept as set. A nil cookie and an empty name are refused. The deletion carries no value, MaxAge -1 and HttpOnly, and reads no other field of the cookie. */
 func DeleteCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
     if nil == cookie {
         exception.Panic(
@@ -79,6 +79,10 @@ func DeleteCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
         HttpOnly:    true,
         Secure:      cookie.Secure || cookie.Partitioned || isSecurePrefixed || isHostPrefixed,
         Partitioned: cookie.Partitioned,
+    }
+
+    if true == cookie.Partitioned {
+        expiring.SameSite = nethttp.SameSiteNoneMode
     }
 
     SetCookie(response, expiring)

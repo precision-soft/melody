@@ -16,13 +16,13 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* opt-in, and only a file whose leading lines carry this application's exact ownership line is emptied, rendered with no entries so the next run still recognises it */
+/* only a file whose leading lines carry this application's exact ownership line is emptied */
 func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]string, error) {
     if false == options.prune {
         return nil, nil
     }
 
-    /* without a name no line separates this application's destinations from another's, so the sweep is refused before the directory is read */
+    /* without a name no line tells this application's destinations from another's */
     if "" == options.applicationName {
         return nil, exception.NewError(
             "cron: --prune needs the name the application runs under to tell its own destinations from another application's, and the cli configuration carries none",
@@ -45,7 +45,7 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
         )
     }
 
-    /* keyed on the cleaned path and the file itself, so a destination spelled another way, or reached through a link, is never taken for a stale one */
+    /* so another spelling, or a link, is never taken for a stale destination */
     written := make(map[string]bool, len(writes))
     writtenFiles := make([]os.FileInfo, 0, len(writes))
     for _, write := range writes {
@@ -59,7 +59,7 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
 
     directoryEntries, readDirErr := os.ReadDir(outputDirectory)
     if true == errors.Is(readDirErr, fs.ErrNotExist) {
-        /* every destination was absolute, or there was none: a directory that is not there holds nothing to prune */
+        /* a missing directory holds nothing to prune */
         return nil, nil
     }
 
@@ -83,7 +83,7 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
     pruned := make([]string, 0)
 
     for _, directoryEntry := range directoryEntries {
-        /* only a regular file is a candidate: opening a fifo with no writer blocks forever, and a device, socket or symlink is not something this generator wrote */
+        /* opening a fifo with no writer blocks forever */
         if false == directoryEntry.Type().IsRegular() {
             continue
         }
@@ -93,7 +93,7 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
             continue
         }
 
-        /* a temporary file a generator writes beside its destination carries the marker too; a young one may belong to a run still in flight, which would rename the emptied file over its live destination */
+        /* a young temporary file may belong to a run still in flight */
         temporary := isGeneratorTemporaryFile(directoryEntry.Name())
         if true == temporary {
             info, infoErr := directoryEntry.Info()
@@ -108,7 +108,7 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
         }
 
         if false == owned && true == temporary {
-            /* a run killed before its header was written leaves a temporary file naming no application, which no other sweep would claim either */
+            /* a killed run's temporary file names no application, so no other sweep claims it */
             unclaimed, unclaimedErr := temporaryFileNamesNoApplication(candidate)
             if nil != unclaimedErr {
                 return pruned, unclaimedErr
@@ -132,7 +132,7 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
             continue
         }
 
-        /* a destination an earlier prune emptied already is left alone, so a run reports only what it changed */
+        /* so a run reports only what it changed */
         alreadyEmpty, emptyErr := fileHoldsExactly(candidate, emptyContent)
         if nil != emptyErr {
             return pruned, emptyErr
@@ -172,31 +172,29 @@ func isWrittenFile(candidate string, writtenFiles []os.FileInfo) bool {
     return false
 }
 
-/* pruneTemporaryFileGrace is how old a generator's temporary file must be before a prune treats it as a leftover: a run writes and renames within seconds, so one younger than this may still be in flight */
+/* a run writes and renames within seconds */
 const pruneTemporaryFileGrace = 5 * time.Minute
 
-/* the temporary file atomicWriteFile leaves beside a destination is named by these, so --prune recognises its own leftovers */
+/* the names atomicWriteFile gives the temporary file beside a destination */
 const (
     generatorTemporaryPrefix = ".melody-cron-"
     generatorTemporarySuffix = ".tmp"
 )
 
-/* isGeneratorTemporaryFile answers whether a name is one atomicWriteFile creates beside a destination */
 func isGeneratorTemporaryFile(name string) bool {
     return true == strings.HasPrefix(name, generatorTemporaryPrefix) && true == strings.HasSuffix(name, generatorTemporarySuffix)
 }
 
-/* ownershipMarkerReadLimit bounds what is read to decide ownership: the marker rides in the header block every rendered destination opens with, and a file large enough to push it past this is not one this generator wrote. */
+/* a file pushing the marker past this is not one this generator wrote */
 const ownershipMarkerReadLimit = 8 * 1024
 
-/* ownershipMarkerLineLimit bounds where in that head the marker may stand: every builtin template renders it inside the leading comment block, so a file that merely quotes the marker further down is not emptied. */
+/* a file merely quoting the marker further down is not emptied */
 const ownershipMarkerLineLimit = 10
 
-/* openPruneCandidate is the door a candidate is opened through, so a pin drives a refused open without dropping root */
+/* a door so a pin drives a refused open without dropping root */
 var openPruneCandidate = os.Open
 
-/* exact lines keep apart a marker extending another, two applications' lines and the bare prefix naming no application */
-/* temporaryFileNamesNoApplication answers whether a temporary file's head lacks the ownership prefix every template writes first; a file it may not read is another's */
+/* a file it may not read is another's */
 func temporaryFileNamesNoApplication(path string) (bool, error) {
     fileInstance, openErr := openPruneCandidate(path)
     if true == errors.Is(openErr, fs.ErrPermission) || true == errors.Is(openErr, fs.ErrNotExist) {
@@ -218,9 +216,10 @@ func temporaryFileNamesNoApplication(path string) (bool, error) {
     return false == bytes.Contains(head[:read], []byte(CrontabOwnershipMarker)), nil
 }
 
+/* exact lines keep apart a marker extending another, two applications' lines and the bare prefix naming no application */
 func fileCarriesOwnershipMarker(path string, marker string) (bool, error) {
     fileInstance, openErr := openPruneCandidate(path)
-    /* this generator reads what it wrote, so a file it may not open, or one removed since the listing, is another's and the sweep goes on */
+    /* a file it may not open, or one removed since the listing, is another's */
     if true == errors.Is(openErr, fs.ErrPermission) || true == errors.Is(openErr, fs.ErrNotExist) {
         return false, nil
     }
@@ -262,7 +261,6 @@ func fileCarriesOwnershipMarker(path string, marker string) (bool, error) {
     return false, nil
 }
 
-/* fileHoldsExactly answers whether the file's content is the given one, reading it only when the sizes agree */
 func fileHoldsExactly(path string, content string) (bool, error) {
     information, statErr := os.Stat(path)
     if nil != statErr {

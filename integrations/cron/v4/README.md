@@ -128,7 +128,7 @@ Every door is Go-side; the generator's flags choose where it writes, never wheth
 | Door | Default |
 |---|---|
 | `EntryConfig.LogDisabled` | `false`: the entry's output is appended to its log file under the logs directory; `true` renders no redirection, leaving the output to cron's mail |
-| `EntryConfig.LogFileName` | `<command name>.log`, the `:` and `/` of the name written `-`; a relative path, a subdirectory created from the logs directory one component at a time, never following a link, and handed to the entry's user through its descriptor, a component that is a link refused with `ErrLogDirectoryReplaced`, and an entry of another user logging in a directory the run handed to the first refused with `ErrLogsDirectoryNotWritable` |
+| `EntryConfig.LogFileName` | `<command name>.log`, the `:` and `/` of the name written `-`; a relative path, a subdirectory created from the logs directory one component at a time, never following a link, and handed to the entry's user through its descriptor, a component that is a link refused with `ErrLogDirectoryReplaced`, and an entry of another user logging in a directory the run handed to the first, or, under root, in an existing directory another account owns that neither its group nor others may write, refused with `ErrLogsDirectoryNotWritable` |
 | `EntryConfig.LogFileNameRaw` | `false`; `true` keeps the `:` of the command name in the default file name |
 | `EntryConfig.Instances` | 1, at least 1, unlimited refused; more than 1 is expanded by the generated manifests and refused by the in-process runner |
 | `EntryConfig.User` | the generator's `--user`; the in-process runner refuses an entry naming one, since it runs every entry as the process user, unless `RunnerConfig.EntryUserIgnored` is `true` |

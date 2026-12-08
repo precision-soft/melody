@@ -507,9 +507,17 @@ func TestImpersonation_AnUncomparableHierarchyIsDifferentAndNeverPanics(t *testi
 
 type bindingTokenSource struct {
     fixedTokenSource
-    firewallName string
-    hierarchy    securitycontract.RoleHierarchy
-    failure      error
+    verified      []securitycontract.RoleHierarchyBinding
+    firewallName  string
+    hierarchy     securitycontract.RoleHierarchy
+    verifyFailure error
+    failure       error
+}
+
+func (instance *bindingTokenSource) VerifyRoleHierarchies(bindings []securitycontract.RoleHierarchyBinding) error {
+    instance.verified = bindings
+
+    return instance.verifyFailure
 }
 
 func (instance *bindingTokenSource) BindRoleHierarchy(firewallName string, hierarchy securitycontract.RoleHierarchy) error {
@@ -539,6 +547,73 @@ func TestImpersonation_TheBindReachesABinderInner(t *testing.T) {
 
     if bindErr := explicit.BindRoleHierarchy("api", hierarchy); false == errors.Is(bindErr, inner.failure) {
         t.Fatalf("expected the inner refusal answered, got %v", bindErr)
+    }
+}
+
+func TestImpersonation_VerifyRefusesDifferentHierarchiesAndBindsNothing(t *testing.T) {
+    hierarchy := hierarchyGrantingSwitch()
+
+    for _, testCase := range []struct {
+        name     string
+        bindings []securitycontract.RoleHierarchyBinding
+        refused  bool
+    }{
+        {name: "one hierarchy", bindings: []securitycontract.RoleHierarchyBinding{{FirewallName: "api", Hierarchy: hierarchy}, {FirewallName: "admin", Hierarchy: hierarchy}}},
+        {name: "no hierarchy", bindings: []securitycontract.RoleHierarchyBinding{{FirewallName: "api"}, {FirewallName: "admin", Hierarchy: (*RoleHierarchy)(nil)}}},
+        {name: "two hierarchies", bindings: []securitycontract.RoleHierarchyBinding{{FirewallName: "api", Hierarchy: hierarchy}, {FirewallName: "admin", Hierarchy: NewRoleHierarchy(nil)}}, refused: true},
+        {name: "one, then none", bindings: []securitycontract.RoleHierarchyBinding{{FirewallName: "api", Hierarchy: hierarchy}, {FirewallName: "admin"}}, refused: true},
+    } {
+        source := managerSource(nil)
+
+        verifyErr := source.VerifyRoleHierarchies(testCase.bindings)
+        if true == testCase.refused {
+            expectErrorNamingField(t, verifyErr, "ImpersonationTokenSourceConfig.RoleHierarchy")
+        }
+
+        if false == testCase.refused && nil != verifyErr {
+            t.Fatalf("%s: unexpected refusal %v", testCase.name, verifyErr)
+        }
+
+        if nil != source.boundHierarchy.Load() {
+            t.Fatalf("%s: expected nothing bound by the verify", testCase.name)
+        }
+    }
+}
+
+func TestImpersonation_VerifyJudgesTheHierarchyAlreadyBound(t *testing.T) {
+    source := managerSource(nil)
+    hierarchy := hierarchyGrantingSwitch()
+
+    if bindErr := source.BindRoleHierarchy("api", hierarchy); nil != bindErr {
+        t.Fatalf("bind: %v", bindErr)
+    }
+
+    if verifyErr := source.VerifyRoleHierarchies([]securitycontract.RoleHierarchyBinding{{FirewallName: "api", Hierarchy: hierarchy}}); nil != verifyErr {
+        t.Fatalf("expected the bound hierarchy admitted, got %v", verifyErr)
+    }
+
+    expectErrorNamingField(t, source.VerifyRoleHierarchies([]securitycontract.RoleHierarchyBinding{{FirewallName: "admin", Hierarchy: NewRoleHierarchy(nil)}}), "ImpersonationTokenSourceConfig.RoleHierarchy")
+}
+
+func TestImpersonation_VerifyAdmitsAnySetUnderADeclaredHierarchyAndReachesABinderInner(t *testing.T) {
+    inner := &bindingTokenSource{}
+    explicit := NewImpersonationTokenSource(inner, &mapUserResolver{}, ImpersonationTokenSourceConfig{
+        RoleHierarchy: NewRoleHierarchy(nil),
+    })
+    bindings := []securitycontract.RoleHierarchyBinding{{FirewallName: "api", Hierarchy: NewRoleHierarchy(nil)}, {FirewallName: "admin", Hierarchy: NewRoleHierarchy(nil)}}
+
+    if verifyErr := explicit.VerifyRoleHierarchies(bindings); nil != verifyErr {
+        t.Fatalf("expected a declared hierarchy to admit any set, got %v", verifyErr)
+    }
+
+    if 2 != len(inner.verified) {
+        t.Fatalf("expected the verify forwarded to the inner source, got %v", inner.verified)
+    }
+
+    inner.verifyFailure = errors.New("the inner source refuses")
+
+    if verifyErr := explicit.VerifyRoleHierarchies(bindings); false == errors.Is(verifyErr, inner.verifyFailure) {
+        t.Fatalf("expected the inner refusal answered, got %v", verifyErr)
     }
 }
 

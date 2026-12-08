@@ -154,6 +154,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Write the name as one word, `db:create add_invoice_index`.
 
+### Bunorm MySQL: every time is written in UTC
+
+**What changed.** The [MySQL provider](../../integrations/bunorm/mysql/v4/provider.go) opens its bun database with `mysqldialect.WithTimeLocation("UTC")`, so a `time.Time` bound into a query, the audit trail's `created_at` and the application's own columns alike, is written as its UTC wall clock, the zone the driver reads a `DATETIME` back in. Before, bun wrote the time's own wall clock, the local one for `time.Now()`, and the driver read it back as UTC.
+
+**Symptom.** None in a process running in UTC. In a process east or west of UTC, a time read back is the instant it was written, where it came back shifted by the offset, and ambiguous in the hour a daylight-saving change repeats.
+
+**Remedy.** Rows written by an earlier build in a process that was not on UTC hold local wall clocks and are shifted by the offset once; correct each such `DATETIME` column once, before the new build writes: `UPDATE melody_audit SET created_at = CONVERT_TZ(created_at, '<zone>', '+00:00')`, the same for every audit table `EntityOptions.Table` names, for the audit transaction table and for the application's own columns, `<zone>` the process's zone, `Europe/Bucharest` or `+02:00`, a named zone needing the server's time zone tables. A `TIMESTAMP` column is converted by the server and needs no correction.
+
 ### Bunorm audit: the MySQL audit table's `changes` column is a LONGTEXT
 
 **What changed.** On MySQL [`Registry.EnsureSchema`](../../integrations/bunorm/v4/audit/config.go) creates an audit table's `changes` column as `LONGTEXT`, where it was a `TEXT` of 65,535 bytes.
@@ -3625,7 +3633,7 @@ verified against, and refuses a `Totp` outside its ranges at construction.
 
 **Symptom.** An admin holding `ROLE_ALLOWED_TO_SWITCH` only through the firewall's hierarchy can now switch user, where the switch was refused. A boot panics with "the impersonation source is held by two firewalls with different role hierarchies" where one source sits behind two firewalls that disagree.
 
-**Remedy.** Drop a `RoleHierarchy` field that repeats the firewall's own hierarchy. Where the switch must stay on the raw roles, or one source serves firewalls that disagree, set the field to the hierarchy it should read, `security.NewRoleHierarchy(nil)` for none. A decorator around the source forwards `BindRoleHierarchy`.
+**Remedy.** Drop a `RoleHierarchy` field that repeats the firewall's own hierarchy. Where the switch must stay on the raw roles, or one source serves firewalls that disagree, set the field to the hierarchy it should read, `security.NewRoleHierarchy(nil)` for none. A decorator around the source forwards `VerifyRoleHierarchies` and `BindRoleHierarchy`; a source of your own carrying the capability implements both, answering from `VerifyRoleHierarchies` the refusal its binds would answer, binding nothing.
 
 ### Event: a required listener skipped by a stop carries the stopper's failure through one door
 

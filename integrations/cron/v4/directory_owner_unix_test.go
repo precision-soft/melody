@@ -34,7 +34,7 @@ func TestMakeDirectoriesBelow_CreatesTheMissingComponentsAndHandsOnlyThose(t *te
         handed = append(handed, directory)
 
         return nil
-    })
+    }, func(directory string, descriptor int) error { return nil })
     if nil != makeErr {
         t.Fatalf("make: %v", makeErr)
     }
@@ -57,6 +57,10 @@ func TestMakeDirectoriesBelow_TheRootItselfIsNothingToMake(t *testing.T) {
         t.Fatalf("expected nothing handed, got %s", directory)
 
         return nil
+    }, func(directory string, descriptor int) error {
+        t.Fatalf("expected nothing judged, got %s", directory)
+
+        return nil
     })
     if nil != makeErr {
         t.Fatalf("make: %v", makeErr)
@@ -70,7 +74,7 @@ func TestMakeDirectoriesBelow_ARegularFileInThePathIsRefusedAsReplaced(t *testin
         t.Fatalf("setup: %v", writeErr)
     }
 
-    makeErr := makeDirectoriesBelow(root, filepath.Join(root, "a", "b"), 0o750, func(directory string, descriptor int) error { return nil })
+    makeErr := makeDirectoriesBelow(root, filepath.Join(root, "a", "b"), 0o750, func(directory string, descriptor int) error { return nil }, func(directory string, descriptor int) error { return nil })
     if false == errors.Is(makeErr, ErrLogDirectoryReplaced) {
         t.Fatalf("expected ErrLogDirectoryReplaced, got %v", makeErr)
     }
@@ -80,7 +84,7 @@ func TestMakeDirectoriesBelow_AHandOverFailureStopsTheWalk(t *testing.T) {
     root := t.TempDir()
     refused := errors.New("refused")
 
-    makeErr := makeDirectoriesBelow(root, filepath.Join(root, "a", "b"), 0o750, func(directory string, descriptor int) error { return refused })
+    makeErr := makeDirectoriesBelow(root, filepath.Join(root, "a", "b"), 0o750, func(directory string, descriptor int) error { return refused }, func(directory string, descriptor int) error { return nil })
     if false == errors.Is(makeErr, refused) {
         t.Fatalf("expected the hand-over failure answered, got %v", makeErr)
     }
