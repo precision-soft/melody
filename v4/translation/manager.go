@@ -79,15 +79,23 @@ func NewManager(config ManagerConfig) *Manager {
         }
     }
 
+    longestCatalogLocale := 0
+    for canonical := range catalogsByLocale {
+        longestCatalogLocale = max(longestCatalogLocale, len(canonical))
+    }
+
     return &Manager{
-        fallbackLocales:  canonicalFallbacks,
-        catalogsByLocale: catalogsByLocale,
+        fallbackLocales:      canonicalFallbacks,
+        catalogsByLocale:     catalogsByLocale,
+        longestCatalogLocale: longestCatalogLocale,
     }
 }
 
 type Manager struct {
     fallbackLocales  []string
     catalogsByLocale map[string][]translationcontract.Catalog
+    /* a truncation longer than every catalog's locale can match none, so a client's long locale is cut down to it before anything is hashed */
+    longestCatalogLocale int
 }
 
 func (instance *Manager) Translate(messageId string, options translationcontract.TranslateOptions) (string, error) {
@@ -154,6 +162,10 @@ func (instance *Manager) localeChain(locale string) []string {
 
     /* every truncation is asked, longest first, so zh-Hant-TW reaches zh-Hant before zh */
     locale = canonicalLocale(locale)
+    for len(locale) > instance.longestCatalogLocale {
+        locale = parentLocale(locale)
+    }
+
     for "" != locale {
         appendLocale(locale)
         locale = parentLocale(locale)

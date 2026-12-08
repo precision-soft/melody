@@ -22,9 +22,10 @@ func Register[T any](
     }
 
     serviceType := reflect.TypeOf((*T)(nil)).Elem()
-    if false == options.TypeRegistrationDisabled && true == isAnyType(serviceType) {
+    /* the provider contract refuses any under every option, so the door refuses it before the registrar with the same words */
+    if true == isAnyType(serviceType) {
         return exception.NewError(
-            "type registration requires a concrete type",
+            "provider must not return any",
             map[string]any{
                 "serviceName": serviceName,
             },

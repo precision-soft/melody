@@ -680,6 +680,83 @@ func TestAccessControlListener_WhenDecisionDenied_EmitsAuthorizationDeniedAndRef
     }
 }
 
+func runDeniedByTheJsonAccessDeniedHandler(t *testing.T, deniedListenerErr error) (*httpPkg.KernelRequestEvent, error, int, bool) {
+    t.Helper()
+
+    kernel := newTestKernel()
+    runtimeInstance := newTestRuntime()
+
+    firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
+        Name:                        "main",
+        Matcher:                     NewPathPrefixMatcher("/"),
+        MatcherDescription:          "m",
+        AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
+        AccessDecisionManager:       NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}, AccessDecisionManagerConfig{}),
+        AccessDeniedHandler:         NewJsonAccessDeniedHandler(),
+        LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
+        LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
+        RoleHierarchySource:         SourceFirewall,
+        AccessDecisionManagerSource: SourceFirewall,
+        AccessControlSource:         SourceFirewall,
+        AccessDeniedHandlerSource:   SourceFirewall,
+    })
+
+    SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil)))
+
+    request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
+    requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+    deniedCount := 0
+    respondedBeforeTheDenial := false
+    kernel.EventDispatcher().AddListener(
+        securitycontract.EventSecurityAuthorizationDenied,
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            deniedCount++
+            respondedBeforeTheDenial = nil != requestEvent.Response()
+
+            return deniedListenerErr
+        },
+        eventcontract.ListenerConfig{},
+    )
+
+    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+
+    _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent)
+
+    return requestEvent, err, deniedCount, respondedBeforeTheDenial
+}
+
+func TestAccessControlListener_ARoleDenialTheAccessDeniedHandlerAnswersIsStillDispatched(t *testing.T) {
+    requestEvent, err, deniedCount, respondedBeforeTheDenial := runDeniedByTheJsonAccessDeniedHandler(t, nil)
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if 1 != deniedCount || true == respondedBeforeTheDenial {
+        t.Fatalf("expected one authorization denied event ahead of the handler's response, got %d, responded before: %v", deniedCount, respondedBeforeTheDenial)
+    }
+
+    if nil == requestEvent.Response() || nethttp.StatusForbidden != requestEvent.Response().StatusCode() {
+        t.Fatalf("expected the handler's 403 served, got %v", requestEvent.Response())
+    }
+}
+
+func TestAccessControlListener_AFailedDeniedDispatchDropsTheHandlersResponse(t *testing.T) {
+    listenerErr := errors.New("audit listener failed")
+
+    requestEvent, err, deniedCount, _ := runDeniedByTheJsonAccessDeniedHandler(t, listenerErr)
+    if false == errors.Is(err, listenerErr) || 1 != deniedCount {
+        t.Fatalf("expected the denied listener's error after one dispatch, got %v after %d", err, deniedCount)
+    }
+
+    if nil != requestEvent.Response() {
+        t.Fatalf("expected the handler's response not served, got %v", requestEvent.Response())
+    }
+}
+
 func TestAccessControlListener_WhenEntryPointReturnsNoResponse_FailsClosed(t *testing.T) {
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
@@ -1689,8 +1766,8 @@ func TestAccessControlListener_AnUnmarkedDecisionErrorIsRefusedAsBefore(t *testi
                 t.Fatalf("expected the access denied handler's 403, got %d %q handled=%v", recorder.Code, recorder.Body.String(), handled)
             }
 
-            if 1 != fixture.deniedHandler.calls || 0 != len(fixture.deniedReasons) {
-                t.Fatalf("expected the handler consulted once and no denial event before its response, got %d calls, %v", fixture.deniedHandler.calls, fixture.deniedReasons)
+            if 1 != fixture.deniedHandler.calls || 1 != len(fixture.deniedReasons) || false == errors.Is(fixture.deniedCauses[0], decisionErr) {
+                t.Fatalf("expected the handler consulted once and one denial event carrying the decision, got %d calls, %v", fixture.deniedHandler.calls, fixture.deniedCauses)
             }
         })
     }

@@ -1030,6 +1030,30 @@ func (instance *typedNilScopeExclusiveRuntime) Kind() containercontract.Kind {
     return containercontract.KindRun
 }
 
+type nilContextExclusiveRuntime struct {
+    containercontract.Runtime
+}
+
+func (instance *nilContextExclusiveRuntime) Context() context.Context { return nil }
+
+func TestRunExclusiveAndLeaderGate_RefuseARuntimeWithoutAContextBeforeAcquiring(t *testing.T) {
+    locker := NewInMemoryLocker(InMemoryLockerConfig{})
+    noContext := &nilContextExclusiveRuntime{Runtime: testRuntimeWithContext(context.Background())}
+
+    testhelper.AssertPanicsWithError(t, func() {
+        _, _ = RunExclusive(noContext, locker, "no-context", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(containercontract.Runtime) error { return nil })
+    }, "run exclusive runtime context is nil")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewLeaderGate(locker, "no-context", LeaderGateConfig{Ttl: bound.Of(time.Minute)}).Run(noContext)
+    }, "leader gate runtime context is nil")
+
+    acquired, acquireErr := mustCreateLock(locker.CreateLock("no-context", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeWithContext(context.Background()))
+    if nil != acquireErr || false == acquired {
+        t.Fatalf("expected no lock to be held by the refused runs, got acquired=%v err=%v", acquired, acquireErr)
+    }
+}
+
 func TestRunExclusive_RefusesATypedNilScopeBeforeAcquiring(t *testing.T) {
     locker := NewInMemoryLocker(InMemoryLockerConfig{})
 

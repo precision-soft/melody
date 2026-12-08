@@ -6,12 +6,12 @@ Records who changed what, when, as a per-field before/after diff, for [bun](http
 
 `ChangeSet(before, after)` diffs two struct values of one type by `bun` column name (an after of another type reads as absent; `Recorder.Record{Insert,Update,Delete}` refuses such a pair, naming both types), recording only changed fields (relations and `bun.BaseModel` are skipped; the exported fields of other embedded structs are flattened in, matching how bun promotes their columns). Sensitive fields are recorded as changed but masked to `<redacted>`:
 
-The `changes` column the schema helper creates is `text`, which MySQL caps at 65,535 bytes, and a change set stores the old and the new value of every changed field: an entity with a large text or JSON column either lists it in `IgnoredFields` or has its audit table declared by hand with `LONGTEXT`, since a strict server refuses the longer entry and a tracked write rolls back with it.
-
 - tag a field `audit:"redact"`, or
 - type it as any encrypted column type — `encrypt.EncryptedString`, `encrypt.EncryptedDeterministicString`, or the compartment-bound `encrypt.EncryptedStringFor[R]` / `EncryptedDeterministicStringFor[R]` forms — all recognised through the `encrypt.EncryptedColumn` marker interface (auto-redacted).
 
 The masking of the encrypted column types has one door, per registry: `RegistryConfig.EncryptedColumnsUnmasked` records a field typed as an encrypted column, behind a pointer or not, with its plaintext for every entity of the registry, for a trail that must show what a value was and is itself kept where the column's plaintext may be. The zero value masks, since the trail otherwise holds in clear what the column stores sealed. A field tagged `audit:"redact"`, and every field of an embed so tagged, stays masked under the door, and so does a field whose value holds an encrypted column inside it — a struct, a slice, a map or an `any` — which is masked whole: the column type renders only the placeholder through its own JSON, so the field is never half shown. The door is per registry rather than per entity, so the trail that holds the card numbers is not the one entity it was set on and forgotten; a registry per trail separates the entities that must stay masked.
+
+The `changes` column the schema helper creates is `text` on PostgreSQL and `LONGTEXT` on MySQL, whose `TEXT` caps at 65,535 bytes, since a change set stores the old and the new value of every changed field and a strict server refuses a longer entry, rolling the tracked write back with it. A MySQL audit table created before, or declared by hand with `TEXT`, keeps that cap: widen it with `ALTER TABLE melody_audit MODIFY changes LONGTEXT`, `EnsureSchema` leaving an existing table as it is.
 
 Additional fields can be dropped globally or per entity via the `Registry` (see below). Ignored fields are matched by **bun column name** (the first tag segment, or the Go field name where no tag names one: an untagged field, an empty first segment, or a tag starting with an option such as `bun:"type:jsonb"` or `bun:"default:0"`, which bun reads as no column name) — the same name the change-set records. A field recorded under its Go name is also ignored by the column bun reads it into: its `column:` option (`bun:"column:login_at"` → `login_at`), else the column bun derives from the Go name (`LastLogin` → `last_login`); a tagged column, `bun:"state"`, goes by that column alone, and an `embed:` field by its recorded name alone.
 
@@ -22,13 +22,15 @@ Additional fields can be dropped globally or per entity via the `Registry` (see 
 `Tracker` runs the bun write and records the matching entry in one call. Its doors, the recorder's, the storages' and `BeginTransaction` take the context of the operation, not a runtime: the audited write runs inside a bun transaction whose handle is that context (`audit.WithDatabase(ctx, tx)`), and a runtime captured outside the transaction would record outside it; code holding a runtime passes `runtimeInstance.Context()` where no transaction is open yet. An **update** loads the current row by primary key first (`SELECT ... FOR UPDATE`), so the recorded before-image is the row as the database held it, never the model the caller happened to pass:
 
 ```go
-recorder := audit.NewRecorder(audit.NewBunStorage(auditDb), audit.RecorderConfig{})
+recorder := audit.NewRecorder(audit.NewBunStorage(appDb), audit.RecorderConfig{})
 tracker := audit.NewTracker(appDb, recorder)
 
 ctx := audit.WithActor(ctx, "user-42")
 tracker.Update(ctx, "user", "42", &user)              /* SELECT old, UPDATE, record diff — all in one transaction */
 tracker.Delete(ctx, "user", "42", &User{Id: 42})      /* DELETE, record the identifier — no before-image unless the entity opted in */
 ```
+
+The entry rides the write's transaction only when the storage writes over the tracker's connection pool, the same `*bun.DB` or another over its `*sql.DB`; a `BunStorage` over another database writes the entry on its own database before the write commits, so a refused entry still rolls the write back, but an entry stays when the write's commit then fails.
 
 A **delete** does not load a before-image by default: it records the identifier, the actor and the time, and the trail asserts nothing about the deleted row's column values (see [Deletes](#deletes) for why, and for the per-entity `CaptureDeleteBeforeImage` opt-in that does load and lock the row). Two consequences follow from that default:
 
@@ -104,16 +106,16 @@ registry := audit.NewRegistry(audit.RegistryConfig{
 }).
     Register("user", audit.EntityOptions{Table: "user_audit", IgnoredFields: []string{"last_login"}})
 
-registry.EnsureSchema(runtimeInstance, auditDb) // create audit + transaction tables if absent, and index each audit table, from a service built at boot that what writes the trail resolves
+registry.EnsureSchema(runtimeInstance, auditDb) /* creates the audit and transaction tables if absent and indexes each audit table; call it at boot, from the service the trail's writer resolves */
 ```
 
 `EnsureSchema` indexes every audit table by the row a trail audits, `(entity, entity_id)`, and by the transaction that wrote it, `transaction_id`, on a table it creates and on one that already exists. An index is named after its table, `<table>_entity_idx` and `<table>_transaction_idx`, a name past 63 characters cut and told apart by a hash; `audit.IndexNames(table)` answers both. An index already present under its name is trusted, whatever it covers. On PostgreSQL every statement of the call runs in one transaction behind an advisory lock, so replicas booting together build each table and index once; on MySQL an index another replica built in between is read as done. A build on a large existing trail holds the table while it runs, a SHARE lock on PostgreSQL: set `RegistryConfig.IndexesUnmanaged` and build the indexes in a migration, `CREATE INDEX CONCURRENTLY IF NOT EXISTS` on PostgreSQL, or under a role `EnsureSchema` does not hold.
 
-Group one unit of work's entries under a shared transaction row; `TransactionOptions.Actor` is who the row is recorded for and `Extras` are encoded as JSON into it, an empty actor and no extras when left out. `audit.BeginTransaction` writes to `melody_audit_transaction`; `registry.BeginTransaction` writes to the registry's `RegistryConfig.TransactionTable`, `melody_audit_transaction` when left out and refused when it is not a plain SQL identifier, the table `EnsureSchema` creates:
+Group one unit of work's entries under a shared transaction row; `TransactionOptions.Actor` is who the row is recorded for and `Extras` are encoded as JSON into it, an empty actor and no extras when left out. `audit.BeginTransaction` writes to `melody_audit_transaction`; `registry.BeginTransaction` writes to the registry's `RegistryConfig.TransactionTable`, `melody_audit_transaction` when left out and refused when it is not a plain SQL identifier, named unquoted as the audit tables are, so PostgreSQL folds a mixed-case name to lower case for both, the table `EnsureSchema` creates:
 
 ```go
 ctx, txId, _ := audit.BeginTransaction(ctx, auditDb, audit.TransactionOptions{Actor: "user-42", Extras: map[string]any{"request": reqId}})
-// every entry recorded with ctx now carries transaction_id = txId
+/* every entry recorded with ctx now carries transaction_id = txId */
 ```
 
 ### Deletes

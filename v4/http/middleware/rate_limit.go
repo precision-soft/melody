@@ -296,6 +296,8 @@ func (instance *FixedWindowLimiter) Reset(runtimeInstance containercontract.Runt
     defer instance.mutex.Unlock()
 
     instance.deleteLocked(key)
+    /* the freed place may go to a key that is not spent, which the full table's remembered lapse does not know of */
+    instance.room.forgetSpent()
 
     return nil
 }
@@ -504,6 +506,8 @@ func (instance *SlidingWindowLimiter) Reset(runtimeInstance containercontract.Ru
     defer instance.mutex.Unlock()
 
     instance.deleteLocked(key)
+    /* the freed place may go to a key that is not spent, which the full table's remembered lapse does not know of */
+    instance.room.forgetSpent()
 
     return nil
 }

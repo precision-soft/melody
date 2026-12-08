@@ -217,9 +217,14 @@ func entryIdentityDigest(commandName string, schedule string, arguments []string
     return hex.EncodeToString(hash.Sum(nil))[:16]
 }
 
-/* tickDedupKey names the marker of one tick of one entry; the minute is the absolute unix minute, never the wall index, so replicas in one zone agree and the two instants of a repeated wall minute stay two ticks. */
-func tickDedupKey(prefix string, entry *scheduledRunEntry, at time.Time) string {
-    return prefix + entry.commandName + ":" + entry.identityDigest + ":" + strconv.FormatInt(at.Unix()/60, 10)
+/* tickDedupKey names the marker of one tick of one entry; the minute is the absolute unix minute, never the wall index, so replicas in one zone agree and the two instants of a repeated wall minute stay two ticks. A spring-forward gap minute keeps its utc form, whose unix minute is a later real minute of the zone, so it is keyed apart. */
+func tickDedupKey(prefix string, entry *scheduledRunEntry, at time.Time, location *time.Location) string {
+    minute := strconv.FormatInt(at.Unix()/60, 10)
+    if nil != location && time.UTC != location && time.UTC == at.Location() {
+        minute = "gap" + minute
+    }
+
+    return prefix + entry.commandName + ":" + entry.identityDigest + ":" + minute
 }
 
 /* tickDedupRun is what one Run of the runner deduplicates against: the locker, or the failure resolving the registered one, and the key prefix under the run's namespace. A nil run deduplicates nothing. */

@@ -1,9 +1,12 @@
 package validation
 
 import (
-    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
+    "encoding/json"
     "math"
+    "strings"
     "testing"
+
+    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
 func TestCompareFloat64ToIntBound_IsExactAtEveryMagnitude(t *testing.T) {
@@ -52,5 +55,31 @@ func TestLessThan_JudgesAFloatAgainstTheDeclaredBoundNotTheRoundedOne(t *testing
     validationError := constraint.Validate(validationcontract.ValidationContext{Field: "field"}, 9007199254740992.0)
     if nil != validationError {
         t.Fatalf("expected 9007199254740992.0 to pass lessThan 9007199254740993, got %s", validationError.Error())
+    }
+}
+
+func TestGreaterThanAndLessThan_ARefusedNonFiniteFloatStillEncodes(t *testing.T) {
+    cases := []struct {
+        constraint validationcontract.Constraint
+        value      float64
+        expected   string
+    }{
+        {constraint: NewGreaterThan(10), value: math.NaN(), expected: `"actual":"NaN"`},
+        {constraint: NewGreaterThan(10), value: math.Inf(-1), expected: `"actual":"-Inf"`},
+        {constraint: NewLessThan(10), value: math.Inf(1), expected: `"actual":"+Inf"`},
+        {constraint: NewLessThan(10), value: math.NaN(), expected: `"actual":"NaN"`},
+        {constraint: NewLessThan(10), value: 12.5, expected: `"actual":12.5`},
+    }
+
+    for _, currentCase := range cases {
+        validationError := currentCase.constraint.Validate(validationcontract.ValidationContext{Field: "field"}, currentCase.value)
+        if nil == validationError {
+            t.Fatalf("expected %v refused", currentCase.value)
+        }
+
+        encoded, marshalErr := json.Marshal(validationError)
+        if nil != marshalErr || false == strings.Contains(string(encoded), currentCase.expected) {
+            t.Fatalf("expected %v to encode carrying %s, got %s, %v", currentCase.value, currentCase.expected, encoded, marshalErr)
+        }
     }
 }

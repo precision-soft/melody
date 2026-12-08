@@ -265,3 +265,17 @@ func TestWriteResponse_HandsTheCallbackTheSaveTheBoundCutAsAnOutage(t *testing.T
         t.Fatalf("expected one callback with the cut save as an outage, got %v", probe.calls)
     }
 }
+
+func TestWriteResponse_ACallbackErrorRaisedAnswerCarryingTheSessionCookieIsPrivate(t *testing.T) {
+    probe := newSessionPersistedProbe(t, &stubSession{id: "session-1", isCleared: true})
+    probe.register(t, errors.New("audit unavailable"))
+
+    writer := httptest.NewRecorder()
+    probe.write(&stubSessionManager{}, writer, func(err error) httpcontract.Response {
+        return EmptyResponse(nethttp.StatusConflict)
+    })
+
+    if 1 != len(writer.Result().Cookies()) || "private" != writer.Header().Get("Cache-Control") {
+        t.Fatalf("expected the raised answer carrying the session cookie marked private, got %v", writer.Header())
+    }
+}

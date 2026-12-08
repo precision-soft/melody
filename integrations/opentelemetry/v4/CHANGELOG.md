@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `otlp`: the `opentelemetry.otlp.ignoredEnvironment` warning names `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` and `OTEL_BSP_SCHEDULE_DELAY`, which `Config.Sampling` and `Config.BatchTimeout` override, defaults included, where they were overridden unnamed.
+- `otlp`: a `Config` without a `ServiceVersion` exports no `service.version` resource attribute, where it exported an empty one.
+- the metrics and tracing middlewares record the committed status of a response a handler cut with `net/http`'s `ErrAbortHandler` after its header, the span marked `handler aborted the response`, as the handler decorator does, where they recorded a 500 and `handler panicked`.
 - `handler_decorator.go`: the decorator's response writer answers `FlushError`, so a `ResponseController` above it, a server-sent event writer's, reads the connection's flush error, where the writer's `Flush` answered nothing and a frame that never left was answered sent.
 - `handler_decorator.go`: a handler that panics with `net/http`'s `ErrAbortHandler` after its header was committed has the committed status recorded on its span and in the request histogram, the span marked `Error` as an aborted response, where the status was overwritten with 500.
 - `otlp/ignored_environment.go`: the boot warning `opentelemetry.otlp.ignoredEnvironment` names `OTEL_SERVICE_NAME`, and `OTEL_RESOURCE_ATTRIBUTES` when it sets `service.name` or `service.version`, which `Config.ServiceName` and `Config.ServiceVersion` override, where the environment's service name and version were replaced silently.

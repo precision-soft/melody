@@ -2274,3 +2274,63 @@ func TestContainer_Waves_AValueAnOverrideReplacedUnderANameRegisteredWithTeardow
         t.Fatalf("expected only the value the name files now kept, got %d", kept)
     }
 }
+
+type relaxedTwinService struct {
+    label string
+}
+
+type relaxedTwinHolder struct {
+    held *relaxedTwinService
+}
+
+func TestContainer_TeardownPlan_ATypeHeldUnderTwoNamesCollapsesOnlyOntoTheNameHoldingItsInstance(t *testing.T) {
+    for round := 0; round < 16; round = round + 1 {
+        serviceContainer := NewContainer(ContainerConfig{})
+
+        serviceContainer.MustRegister("app.a", func(_ containercontract.Resolver) (*relaxedTwinService, error) {
+            return &relaxedTwinService{label: "a"}, nil
+        }, RegisterOptions{TypeRegistrationRelaxed: true})
+        serviceContainer.MustRegister("app.b", func(_ containercontract.Resolver) (*relaxedTwinService, error) {
+            return &relaxedTwinService{label: "b"}, nil
+        }, RegisterOptions{TypeRegistrationRelaxed: true})
+        serviceContainer.MustRegister("app.holder", func(resolver containercontract.Resolver) (*relaxedTwinHolder, error) {
+            held, getErr := resolver.Get(resolver.Runtime().Context(), "app.b")
+            if nil != getErr {
+                return nil, getErr
+            }
+
+            return &relaxedTwinHolder{held: held.(*relaxedTwinService)}, nil
+        }, RegisterOptions{})
+
+        if _, getErr := serviceContainer.Get(t.Context(), "app.a"); nil != getErr {
+            t.Fatalf("unexpected get error: %v", getErr)
+        }
+
+        serviceContainer.MustOverrideInstance("app.b", &relaxedTwinService{label: "override"}, containercontract.OverrideOptions{})
+
+        if _, getErr := serviceContainer.Get(t.Context(), "app.holder"); nil != getErr {
+            t.Fatalf("unexpected get error: %v", getErr)
+        }
+
+        entries := serviceContainer.(interface {
+            TeardownPlan() []containercontract.TeardownPlanEntry
+        }).TeardownPlan()
+
+        typeNodeKey := containerTypeNodeKey(reflect.TypeOf((*relaxedTwinService)(nil)))
+        for _, entry := range entries {
+            if "service:app.holder" == entry.NodeKey && (1 != len(entry.Dependencies) || "service:app.b" != entry.Dependencies[0]) {
+                t.Fatalf("round %d: expected the holder closed before the override it holds, got %v", round, entry.Dependencies)
+            }
+
+            for _, alias := range entry.Aliases {
+                if typeNodeKey == alias && "service:app.b" != entry.NodeKey {
+                    t.Fatalf("round %d: expected the type filed under the name holding its instance, got it under %s", round, entry.NodeKey)
+                }
+            }
+        }
+
+        if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+            t.Fatalf("round %d: unexpected close error: %v", round, closeErr)
+        }
+    }
+}

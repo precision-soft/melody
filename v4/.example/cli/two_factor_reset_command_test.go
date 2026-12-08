@@ -8,11 +8,33 @@ import (
     "strings"
     "testing"
 
+    "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/twofactor"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     bun "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
+
+func TestTwoFactorResetCommand_RefusesWithoutTheCatalogueDatabase(t *testing.T) {
+    fixture := newCommandFixtureOver(t, nil, persistence.NewCatalogStorage(nil))
+    connector := &recordingResetConnector{}
+    store := twofactor.NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()), twofactor.StoreConfig{})
+
+    command := NewTwoFactorResetCommand(fixture.lazyUserService(), func(runtimeInstance melodycontainercontract.Runtime) (*twofactor.Store, error) {
+        return store, nil
+    }, discardedTwoFactorRemovalAudit)
+
+    runErr := command.Run(fixture.runtime, parsedContextValues{ArgumentValues: []string{"editor"}, WriterValue: &bytes.Buffer{}}.parse())
+    if nil == runErr || false == strings.Contains(runErr.Error(), "needs the catalogue database") {
+        t.Fatalf("expected the refusal naming the database, got %v", runErr)
+    }
+
+    for _, statement := range connector.recorded() {
+        if true == strings.HasPrefix(statement, "DELETE ") {
+            t.Fatalf("a refused reset deleted an enrollment: %q", connector.recorded())
+        }
+    }
+}
 
 func TestTwoFactorResetCommand_DeletesTheEnrollmentOfTheNamedAccount(t *testing.T) {
     fixture := newCommandFixture(t)

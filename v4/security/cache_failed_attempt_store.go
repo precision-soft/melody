@@ -67,6 +67,10 @@ func (instance *CacheFailedAttemptStore) Increment(
     key string,
     window bound.Duration,
 ) (securitycontract.FailedAttemptCount, error) {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "security.CacheFailedAttemptStore.Increment"); nil != refusal {
+        return securitycontract.FailedAttemptCount{}, refusal
+    }
+
     windowValue, windowErr := securitycontract.ResolveFailedAttemptWindow(window)
     if nil != windowErr {
         return securitycontract.FailedAttemptCount{}, windowErr
@@ -110,6 +114,10 @@ func (instance *CacheFailedAttemptStore) Increment(
 }
 
 func (instance *CacheFailedAttemptStore) Reset(runtimeInstance containercontract.Runtime, key string) error {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "security.CacheFailedAttemptStore.Reset"); nil != refusal {
+        return refusal
+    }
+
     counterKey := instance.counterKey(key)
 
     return instance.cacheOf(runtimeInstance).DeleteMultiple(

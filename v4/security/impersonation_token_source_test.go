@@ -288,6 +288,22 @@ func TestImpersonation_AMarkedResolverFailureIsUnavailable(t *testing.T) {
     }
 }
 
+func TestImpersonation_AResolverAnsweringTheUnavailableTokenIsUnavailable(t *testing.T) {
+    storeErr := exception.MarkInfrastructureFailure(errors.New("the directory is down"))
+    admin := NewAuthenticatedToken("admin-1", []string{securitycontract.RoleAllowedToSwitch}, nil)
+    source := NewImpersonationTokenSource(&fixedTokenSource{token: admin}, &mapUserResolver{usersById: map[string]securitycontract.Token{"user-7": NewUnavailableToken(storeErr)}}, ImpersonationTokenSourceConfig{})
+
+    token, resolveErr := source.Resolve(testRuntime(), switchRequest("user-7"))
+    if nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    cause := expectUnavailableToken(t, token)
+    if false == errors.Is(cause, storeErr) || "user-7" != exception.LogContext(cause, exception.LogContextOptions{})["target"] {
+        t.Fatalf("expected the resolver's outage naming the target, got %v", cause)
+    }
+}
+
 func TestImpersonation_AnUnavailableInnerTokenPassesThroughUntouched(t *testing.T) {
     inner := NewUnavailableToken(exception.MarkInfrastructureFailure(errors.New("redis is down")))
     source := NewImpersonationTokenSource(&fixedTokenSource{token: inner}, &failingUserResolver{}, ImpersonationTokenSourceConfig{})

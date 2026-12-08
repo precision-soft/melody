@@ -6,6 +6,7 @@ import (
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func TestRegisterScopedGeneric_RegistersAServiceEveryScopeBuildsOnItsOwn(t *testing.T) {
@@ -59,7 +60,7 @@ func TestRegisterScopedGeneric_NilRegistrarIsRefusedByName(t *testing.T) {
     }
 }
 
-func TestRegisterScopedGeneric_AnyServiceTypeIsRefusedForTheTypeRegistration(t *testing.T) {
+func TestRegisterScopedGeneric_AnyServiceTypeIsRefusedAtTheDoorUnderEveryOption(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
     registerScopedErr := RegisterScoped[any](
@@ -71,10 +72,10 @@ func TestRegisterScopedGeneric_AnyServiceTypeIsRefusedForTheTypeRegistration(t *
         RegisterOptions{},
     )
     if nil == registerScopedErr {
-        t.Fatalf("expected an any service type to be refused for the type registration")
+        t.Fatalf("expected an any service type to be refused")
     }
 
-    if "type registration requires a concrete type" != registerScopedErr.Error() {
+    if "provider must not return any" != registerScopedErr.Error() {
         t.Fatalf("unexpected refusal message: %q", registerScopedErr.Error())
     }
 
@@ -87,11 +88,15 @@ func TestRegisterScopedGeneric_AnyServiceTypeIsRefusedForTheTypeRegistration(t *
         RegisterOptions{TypeRegistrationDisabled: true},
     )
     if nil == withoutTypeErr {
-        t.Fatalf("expected the provider contract to refuse an any-returning provider even without the type registration")
+        t.Fatalf("expected an any-returning provider refused without the type registration too")
     }
 
     if "provider must not return any" != withoutTypeErr.Error() {
-        t.Fatalf("expected the second refusal to come from the provider contract, got %q", withoutTypeErr.Error())
+        t.Fatalf("expected the same refusal without the type registration, got %q", withoutTypeErr.Error())
+    }
+
+    if _, reachedRegistrar := exception.LogContext(withoutTypeErr, exception.LogContextOptions{})["serviceType"]; true == reachedRegistrar {
+        t.Fatalf("expected the door to refuse before the registrar, got %v", exception.LogContext(withoutTypeErr, exception.LogContextOptions{}))
     }
 }
 

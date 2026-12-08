@@ -6,6 +6,7 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodymiddleware "github.com/precision-soft/melody/v4/http/middleware"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -13,11 +14,18 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-func NewSecurityAuthenticationEventSubscriber() *SecurityAuthenticationEventSubscriber {
-    return &SecurityAuthenticationEventSubscriber{}
+/* NewSecurityAuthenticationEventSubscriber names a failure's client through clientAddress, the resolver the login door's limiter charges, nil reading melodymiddleware.KernelAttestedClientIp */
+func NewSecurityAuthenticationEventSubscriber(clientAddress func(request melodyhttpcontract.Request) string) *SecurityAuthenticationEventSubscriber {
+    if nil == clientAddress {
+        clientAddress = melodymiddleware.KernelAttestedClientIp
+    }
+
+    return &SecurityAuthenticationEventSubscriber{clientAddress: clientAddress}
 }
 
-type SecurityAuthenticationEventSubscriber struct{}
+type SecurityAuthenticationEventSubscriber struct {
+    clientAddress func(request melodyhttpcontract.Request) string
+}
 
 func (instance *SecurityAuthenticationEventSubscriber) SubscribedEvents() map[string][]melodyeventcontract.SubscribedEvent {
     return map[string][]melodyeventcontract.SubscribedEvent{
@@ -91,7 +99,7 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginFailure() melodyev
         if nil != requestInstance && nil != requestInstance.HttpRequest() && nil != requestInstance.HttpRequest().URL {
             path = requestInstance.HttpRequest().URL.Path
             method = requestInstance.HttpRequest().Method
-            clientAddress = melodymiddleware.KernelAttestedClientIp(requestInstance)
+            clientAddress = instance.clientAddress(requestInstance)
         }
 
         payloadErr := payloadInstance.Err()

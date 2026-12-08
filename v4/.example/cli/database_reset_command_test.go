@@ -574,7 +574,7 @@ func TestDatabaseResetCommandGroupsTheReseedUnderOneAuditTransaction(t *testing.
     firstSeededRow := -1
     groupedEntries := 0
     for index, statement := range recorder.recorded() {
-        if -1 == transactionOpened && true == strings.HasPrefix(statement, "INSERT INTO `"+melodyaudit.DefaultTransactionTable+"`") && true == strings.Contains(statement, "DEFAULT, '"+actor+`', '{"command":"example:db:reset"}'`) {
+        if -1 == transactionOpened && true == strings.HasPrefix(statement, "INSERT INTO "+melodyaudit.DefaultTransactionTable+" ") && true == strings.Contains(statement, "DEFAULT, '"+actor+`', '{"command":"example:db:reset"}'`) {
             transactionOpened = index
         }
 

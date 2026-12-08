@@ -930,6 +930,52 @@ func TestRunPruneLeavesAYoungTemporaryFileAloneAndRemovesAnAgedOne(t *testing.T)
     }
 }
 
+func TestRunPruneRemovesAnAgedTemporaryFileNamingNoApplicationAndKeepsAnotherApplications(t *testing.T) {
+    tempDir := t.TempDir()
+    outputPath := filepath.Join(tempDir, "crontab")
+
+    args := []string{
+        "--out", outputPath,
+        "--logs-directory", filepath.Join(tempDir, "logs"),
+        "--binary", "/usr/local/bin/fakeapp",
+        "--user", "deploy",
+    }
+
+    commands := []clicontract.Command{
+        newFakeCommandWithConfig("reports:daily", EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}}),
+    }
+
+    if _, firstErr := runGenerateCommand(t, commands, args); nil != firstErr {
+        t.Fatalf("the first generation failed: %v", firstErr)
+    }
+
+    emptyPath := filepath.Join(tempDir, ".melody-cron-empty.tmp")
+    foreignPath := filepath.Join(tempDir, ".melody-cron-foreign.tmp")
+    aged := time.Now().Add(-10 * time.Minute)
+
+    for path, content := range map[string]string{emptyPath: "", foreignPath: ownershipMarkerLine("billing") + "\n# partial"} {
+        if writeErr := os.WriteFile(path, []byte(content), 0o644); nil != writeErr {
+            t.Fatalf("write %s: %v", path, writeErr)
+        }
+
+        if chtimesErr := os.Chtimes(path, aged, aged); nil != chtimesErr {
+            t.Fatalf("chtimes: %v", chtimesErr)
+        }
+    }
+
+    if _, secondErr := runGenerateCommand(t, commands, append(append([]string{}, args...), "--prune")); nil != secondErr {
+        t.Fatalf("the pruning generation failed: %v", secondErr)
+    }
+
+    if _, statErr := os.Stat(emptyPath); false == errors.Is(statErr, os.ErrNotExist) {
+        t.Fatalf("expected an aged empty temporary file removed, got %v", statErr)
+    }
+
+    if _, statErr := os.Stat(foreignPath); nil != statErr {
+        t.Fatalf("expected another application's temporary file kept, got %v", statErr)
+    }
+}
+
 func TestRunPruneOverAnOutputDirectoryThatIsNotThereSucceeds(t *testing.T) {
     tempDir := t.TempDir()
 

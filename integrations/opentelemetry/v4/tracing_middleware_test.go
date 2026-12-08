@@ -432,3 +432,39 @@ func TestTracingMiddleware_BehindADecoratorTheDoorGoesOnBoth(t *testing.T) {
         }
     }
 }
+
+func TestTracingMiddleware_AnAbortAfterACommittedHeaderKeepsTheCommittedStatus(t *testing.T) {
+    spanRecorder := tracetest.NewSpanRecorder()
+    provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spanRecorder))
+    request, runtimeInstance := testRequestAndRuntime()
+
+    handler := mustTracingMiddleware(provider.Tracer("committed-abort"))(func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        writer.WriteHeader(nethttp.StatusOK)
+        panic(nethttp.ErrAbortHandler)
+    })
+
+    func() {
+        defer func() {
+            if nethttp.ErrAbortHandler != recover() {
+                t.Fatalf("expected the abort to travel on")
+            }
+        }()
+
+        _, _ = handler(runtimeInstance, httptest.NewRecorder(), request)
+    }()
+
+    spans := spanRecorder.Ended()
+    if 1 != len(spans) || "handler aborted the response" != spans[0].Status().Description {
+        t.Fatalf("expected one span marked as an aborted response, got %d %v", len(spans), spans)
+    }
+
+    recordedStatus := int64(0)
+    for _, attributeValue := range spans[0].Attributes() {
+        if "http.response.status_code" == string(attributeValue.Key) {
+            recordedStatus = attributeValue.Value.AsInt64()
+        }
+    }
+    if int64(nethttp.StatusOK) != recordedStatus {
+        t.Fatalf("expected the committed 200 recorded, got %d", recordedStatus)
+    }
+}

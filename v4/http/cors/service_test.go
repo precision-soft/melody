@@ -760,3 +760,22 @@ func TestNewService_AdmitsTheWildcardAloneAndTheFuncAlone(t *testing.T) {
         t.Fatalf("expected the origin func beside an empty list to decide")
     }
 }
+
+func TestNewService_AnAllowOriginsEntryNoBrowserOriginMatchesIsRefused(t *testing.T) {
+    for _, entry := range []string{"*://example.com", "https://example.com/app", "https://example.com:443", "http://example.com:80", "https://example.com:", "https://user@example.com", "https://*", "https://exa*mple.com", "https://example.com:http"} {
+        func() {
+            defer func() {
+                refusal, isRefusal := recover().(*exception.Error)
+                if false == isRefusal || entry != refusal.Context()["entry"] || "Config.AllowOrigins" != refusal.Context()["field"] {
+                    t.Fatalf("expected %q refused naming the field and the entry, got %v", entry, refusal)
+                }
+            }()
+
+            NewService(Config{AllowOrigins: []string{entry}})
+        }()
+    }
+
+    for _, entry := range []string{"https://example.com", "https://example.com/", "https://*.example.com", "http://localhost:8080", "https://[::1]:8443", "chrome-extension://abcdef"} {
+        NewService(Config{AllowOrigins: []string{entry}})
+    }
+}

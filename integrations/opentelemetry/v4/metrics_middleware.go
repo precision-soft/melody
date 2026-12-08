@@ -53,9 +53,14 @@ func NewMetricsMiddleware(meter metric.Meter, config MetricsMiddlewareConfig) (h
             completed := false
 
             defer func() {
+                recovered := recover()
+
                 statusCode := nethttp.StatusInternalServerError
                 if true == completed {
                     statusCode = completedStatusCode(handlerErr, response, recorder)
+                } else if nethttp.ErrAbortHandler == recovered && true == recorder.wroteHeader {
+                    /* an abort after the header was committed cut a response the client received under that status, as the decorator records it */
+                    statusCode = recorder.observedStatusCode()
                 }
 
                 attributes := metric.WithAttributes(
@@ -66,6 +71,10 @@ func NewMetricsMiddleware(meter metric.Meter, config MetricsMiddlewareConfig) (h
                 )
 
                 requestDuration.Record(runtimeInstance.Context(), time.Since(startedAt).Seconds(), attributes)
+
+                if nil != recovered {
+                    panic(recovered)
+                }
             }()
 
             handlerResponse, nextErr := next(runtimeInstance, recorder, request)

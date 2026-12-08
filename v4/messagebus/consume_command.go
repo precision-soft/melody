@@ -662,7 +662,19 @@ func (instance *consumeSession) messageRuntime(
                 "failed to open message scope",
                 exception.LogContext(childErr, exception.LogContextOptions{}),
             )
+
+            return runtimeInstance, noopClose
         }
+
+        /* any other refusal leaves the delivery on the run scope, shared with the deliveries in flight, so it is journaled */
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        if true == exception.IsNil(logger) {
+            logger = logging.EmergencyLogger()
+        }
+        logger.Error(
+            "failed to open message scope; the delivery runs on the run scope",
+            exception.LogContext(childErr, exception.LogContextOptions{}),
+        )
 
         return runtimeInstance, noopClose
     }

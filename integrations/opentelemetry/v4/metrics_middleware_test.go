@@ -572,3 +572,38 @@ func TestMetricsMiddleware_FormOverTheCap_CountedAs413(t *testing.T) {
         t.Fatalf("expected the form read's 413 counted as 413 with the max-bytes error in its chain, got %v", formErr)
     }
 }
+
+func TestMetricsMiddleware_AnAbortAfterACommittedHeaderRecordsTheCommittedStatus(t *testing.T) {
+    prometheusMetrics, meterErr := NewPrometheusMetrics(PrometheusConfig{MeterName: "melody-committed-abort-test"})
+    if nil != meterErr {
+        t.Fatalf("meter: %v", meterErr)
+    }
+    meter, registry := prometheusMetrics.Meter(), prometheusMetrics.registry
+
+    middleware, middlewareErr := NewMetricsMiddleware(meter, MetricsMiddlewareConfig{})
+    if nil != middlewareErr {
+        t.Fatalf("middleware: %v", middlewareErr)
+    }
+
+    aborting := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        writer.WriteHeader(nethttp.StatusOK)
+        panic(nethttp.ErrAbortHandler)
+    }
+
+    request, runtimeInstance := testRequestAndRuntime()
+
+    func() {
+        defer func() {
+            if nethttp.ErrAbortHandler != recover() {
+                t.Fatalf("expected the abort to travel on")
+            }
+        }()
+
+        _, _ = middleware(aborting)(runtimeInstance, httptest.NewRecorder(), request)
+    }()
+
+    labels := gatheredStatusLabels(t, registry)
+    if false == labels["200"] || true == labels["500"] {
+        t.Fatalf("expected the committed 200 recorded and no 500, got %v", labels)
+    }
+}

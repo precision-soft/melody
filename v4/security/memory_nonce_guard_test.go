@@ -2,6 +2,7 @@ package security
 
 import (
     "strconv"
+    "strings"
     "sync"
     "testing"
     "time"
@@ -14,12 +15,12 @@ import (
 func TestMemoryNonceGuard_DetectsReplayWithinWindow(t *testing.T) {
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
 
-    seen, _ := guard.Remember(nil, "n1", bound.Of(time.Minute))
+    seen, _ := guard.Remember(testRuntime(), "n1", bound.Of(time.Minute))
     if true == seen {
         t.Fatal("expected the first use of a nonce to be unseen")
     }
 
-    replayed, _ := guard.Remember(nil, "n1", bound.Of(time.Minute))
+    replayed, _ := guard.Remember(testRuntime(), "n1", bound.Of(time.Minute))
     if false == replayed {
         t.Fatal("expected the second use of the same nonce to be detected as a replay")
     }
@@ -28,8 +29,8 @@ func TestMemoryNonceGuard_DetectsReplayWithinWindow(t *testing.T) {
 func TestMemoryNonceGuard_DistinctNoncesBothAccepted(t *testing.T) {
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
 
-    firstSeen, _ := guard.Remember(nil, "a", bound.Of(time.Minute))
-    secondSeen, _ := guard.Remember(nil, "b", bound.Of(time.Minute))
+    firstSeen, _ := guard.Remember(testRuntime(), "a", bound.Of(time.Minute))
+    secondSeen, _ := guard.Remember(testRuntime(), "b", bound.Of(time.Minute))
 
     if true == firstSeen || true == secondSeen {
         t.Fatal("expected two distinct nonces to both be unseen")
@@ -40,7 +41,7 @@ func TestMemoryNonceGuard_RefusesAnAbsentSubMillisecondOrUnlimitedTtl(t *testing
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
 
     for _, ttl := range []bound.Duration{{}, bound.Of(time.Duration(0)), bound.Of(time.Microsecond), bound.Of(-time.Second), bound.UnlimitedDuration()} {
-        seen, err := guard.Remember(nil, "n", ttl)
+        seen, err := guard.Remember(testRuntime(), "n", ttl)
         if true == seen {
             t.Fatalf("expected a refused ttl %v to report unseen", ttl)
         }
@@ -57,13 +58,13 @@ func TestMemoryNonceGuard_GuardsANonceForASubSecondTtl(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen})
 
-    if seen, err := guard.Remember(nil, "n", bound.Of(500*time.Millisecond)); true == seen || nil != err {
+    if seen, err := guard.Remember(testRuntime(), "n", bound.Of(500*time.Millisecond)); true == seen || nil != err {
         t.Fatalf("expected the first presentation to be fresh, got seen=%t err=%v", seen, err)
     }
 
     frozen.Advance(400 * time.Millisecond)
 
-    if seen, _ := guard.Remember(nil, "n", bound.Of(500*time.Millisecond)); false == seen {
+    if seen, _ := guard.Remember(testRuntime(), "n", bound.Of(500*time.Millisecond)); false == seen {
         t.Fatal("expected the nonce to be a replay inside its sub-second window")
     }
 }
@@ -72,23 +73,23 @@ func TestMemoryNonceGuard_RefusesANewNonceAtTheCeilingUntilOneLapses(t *testing.
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{MaxEntries: bound.Of(2), PurgeInterval: bound.Of(time.Hour), Clock: frozen})
 
-    guard.Remember(nil, "a", bound.Of(time.Second))
-    guard.Remember(nil, "b", bound.Of(time.Minute))
+    guard.Remember(testRuntime(), "a", bound.Of(time.Second))
+    guard.Remember(testRuntime(), "b", bound.Of(time.Minute))
 
-    seen, err := guard.Remember(nil, "c", bound.Of(time.Minute))
+    seen, err := guard.Remember(testRuntime(), "c", bound.Of(time.Minute))
     if true == seen {
         t.Fatal("expected a refused nonce to report unseen")
     }
 
     expectErrorNamingField(t, err, "MemoryNonceGuardConfig.MaxEntries")
 
-    if replay, _ := guard.Remember(nil, "b", bound.Of(time.Minute)); false == replay {
+    if replay, _ := guard.Remember(testRuntime(), "b", bound.Of(time.Minute)); false == replay {
         t.Fatal("expected a live nonce to stay a replay at the ceiling")
     }
 
     frozen.Advance(2 * time.Second)
 
-    if seen, err := guard.Remember(nil, "c", bound.Of(time.Minute)); true == seen || nil != err {
+    if seen, err := guard.Remember(testRuntime(), "c", bound.Of(time.Minute)); true == seen || nil != err {
         t.Fatalf("expected the lapsed entry to free its place, got seen=%t err=%v", seen, err)
     }
 }
@@ -97,12 +98,12 @@ func TestMemoryNonceGuard_AtTheCeilingSweepsOnlyOnceAnEntryCanHaveLapsed(t *test
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{MaxEntries: bound.Of(1), PurgeInterval: bound.Of(time.Hour), Clock: frozen})
 
-    guard.Remember(nil, "a", bound.Of(time.Minute))
+    guard.Remember(testRuntime(), "a", bound.Of(time.Minute))
     firstPurge := guard.lastPurge
 
     frozen.Advance(time.Second)
 
-    if _, err := guard.Remember(nil, "b", bound.Of(time.Minute)); nil == err {
+    if _, err := guard.Remember(testRuntime(), "b", bound.Of(time.Minute)); nil == err {
         t.Fatal("expected the full guard to refuse a new nonce")
     }
 
@@ -112,14 +113,14 @@ func TestMemoryNonceGuard_AtTheCeilingSweepsOnlyOnceAnEntryCanHaveLapsed(t *test
 
     frozen.Advance(time.Minute)
 
-    if _, err := guard.Remember(nil, "b", bound.Of(time.Minute)); nil != err {
+    if _, err := guard.Remember(testRuntime(), "b", bound.Of(time.Minute)); nil != err {
         t.Fatalf("expected the lapsed nonce swept and the new one admitted, got %v", err)
     }
 
     secondPurge := guard.lastPurge
     frozen.Advance(time.Second)
 
-    if _, err := guard.Remember(nil, "c", bound.Of(time.Minute)); nil == err {
+    if _, err := guard.Remember(testRuntime(), "c", bound.Of(time.Minute)); nil == err {
         t.Fatal("expected the full guard to refuse a new nonce again")
     }
 
@@ -139,7 +140,7 @@ func TestMemoryNonceGuard_DefaultsToAHundredThousandEntriesAndAdmitsUnlimited(t 
     }
 
     for index := 0; index < 1000; index++ {
-        if _, err := guard.Remember(nil, strconv.Itoa(index), bound.Of(time.Minute)); nil != err {
+        if _, err := guard.Remember(testRuntime(), strconv.Itoa(index), bound.Of(time.Minute)); nil != err {
             t.Fatalf("expected an unlimited guard to admit every nonce, got %v", err)
         }
     }
@@ -162,14 +163,14 @@ func TestNewMemoryNonceGuard_RefusesAFieldBelowItsMinimum(t *testing.T) {
 func TestMemoryNonceGuard_PurgeIsAmortizedWithinInterval(t *testing.T) {
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
 
-    guard.Remember(nil, "a", bound.Of(time.Minute))
+    guard.Remember(testRuntime(), "a", bound.Of(time.Minute))
     firstPurge := guard.lastPurge
 
     if true == firstPurge.IsZero() {
         t.Fatal("expected the first Remember to run the initial sweep")
     }
 
-    guard.Remember(nil, "b", bound.Of(time.Minute))
+    guard.Remember(testRuntime(), "b", bound.Of(time.Minute))
     if guard.lastPurge != firstPurge {
         t.Fatal("expected no second purge within the amortization interval")
     }
@@ -180,13 +181,13 @@ func TestMemoryNonceGuard_SweepsAtTheConfiguredInterval(t *testing.T) {
     defaulted := NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen})
     hourly := NewMemoryNonceGuard(MemoryNonceGuardConfig{PurgeInterval: bound.Of(time.Hour), Clock: frozen})
 
-    defaulted.Remember(nil, "a", bound.Of(time.Minute))
-    hourly.Remember(nil, "a", bound.Of(time.Minute))
+    defaulted.Remember(testRuntime(), "a", bound.Of(time.Minute))
+    hourly.Remember(testRuntime(), "a", bound.Of(time.Minute))
     firstPurge := frozen.Now()
 
     frozen.Advance(1500 * time.Millisecond)
-    defaulted.Remember(nil, "b", bound.Of(time.Minute))
-    hourly.Remember(nil, "b", bound.Of(time.Minute))
+    defaulted.Remember(testRuntime(), "b", bound.Of(time.Minute))
+    hourly.Remember(testRuntime(), "b", bound.Of(time.Minute))
 
     if false == defaulted.lastPurge.After(firstPurge) {
         t.Fatal("expected the default one-second interval to sweep again after 1.5s")
@@ -202,17 +203,17 @@ func TestMemoryNonceGuard_ExpiryRunsOnTheInjectedClock(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen})
 
-    if seen, _ := guard.Remember(nil, "n1", bound.Of(30*time.Second)); true == seen {
+    if seen, _ := guard.Remember(testRuntime(), "n1", bound.Of(30*time.Second)); true == seen {
         t.Fatal("expected the first use of a nonce to be unseen")
     }
 
-    if seen, _ := guard.Remember(nil, "n1", bound.Of(30*time.Second)); false == seen {
+    if seen, _ := guard.Remember(testRuntime(), "n1", bound.Of(30*time.Second)); false == seen {
         t.Fatal("expected the nonce to read as a replay while its window is open on the injected clock")
     }
 
     frozen.Advance(31 * time.Second)
 
-    if seen, _ := guard.Remember(nil, "n1", bound.Of(30*time.Second)); true == seen {
+    if seen, _ := guard.Remember(testRuntime(), "n1", bound.Of(30*time.Second)); true == seen {
         t.Fatal("the injected clock passed the expiry and the nonce still read as a replay, so the guard read some other clock")
     }
 }
@@ -220,7 +221,7 @@ func TestMemoryNonceGuard_ExpiryRunsOnTheInjectedClock(t *testing.T) {
 func TestNewMemoryNonceGuard_ANilClockIsTheSystemClock(t *testing.T) {
     guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
 
-    guard.Remember(nil, "n", bound.Of(time.Minute))
+    guard.Remember(testRuntime(), "n", bound.Of(time.Minute))
 
     expiry := guard.expiryByNonce["n"]
     if true == expiry.Before(time.Now().Add(59*time.Second)) || true == expiry.After(time.Now().Add(61*time.Second)) {
@@ -249,7 +250,7 @@ func TestMemoryNonceGuard_AcceptsANonceOnceUnderConcurrentPresentation(t *testin
             ready.Done()
             <-release
 
-            seen, rememberErr := guard.Remember(nil, "shared-nonce", bound.Of(time.Minute))
+            seen, rememberErr := guard.Remember(testRuntime(), "shared-nonce", bound.Of(time.Minute))
             if nil != rememberErr {
                 t.Errorf("unexpected remember error: %v", rememberErr)
                 return
@@ -269,5 +270,17 @@ func TestMemoryNonceGuard_AcceptsANonceOnceUnderConcurrentPresentation(t *testin
 
     if 1 != accepted {
         t.Fatalf("expected exactly one presentation of the nonce to be accepted, got %d", accepted)
+    }
+}
+
+func TestMemoryNonceGuard_RefusesANilRuntimeAndRemembersNothing(t *testing.T) {
+    guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
+
+    if _, rememberErr := guard.Remember(nil, "n", bound.Of(time.Minute)); nil == rememberErr || false == strings.Contains(rememberErr.Error(), "the runtime is nil") {
+        t.Fatalf("expected the nil runtime refused, got %v", rememberErr)
+    }
+
+    if seen, _ := guard.Remember(testRuntime(), "n", bound.Of(time.Minute)); true == seen {
+        t.Fatal("expected the refused call to remember nothing")
     }
 }

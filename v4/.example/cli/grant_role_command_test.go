@@ -9,11 +9,26 @@ import (
     "testing"
 
     "github.com/precision-soft/melody/v4/.example/entity"
+    "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/repository"
     melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
 )
+
+func TestGrantRoleCommandRefusesWithoutTheCatalogueDatabase(t *testing.T) {
+    fixture := newCommandFixtureOver(t, nil, persistence.NewCatalogStorage(nil))
+    command := NewGrantRoleCommand(fixture.lazyUserService())
+
+    runErr := command.Run(fixture.runtime, newFlagContext(entity.RoleEditor, "user"))
+    if nil == runErr || false == strings.Contains(runErr.Error(), "needs the catalogue database") {
+        t.Fatalf("expected the refusal naming the database, got %v", runErr)
+    }
+
+    if true == slices.Contains(storedRoles(t, fixture, "user"), entity.RoleEditor) {
+        t.Fatalf("a refused grant wrote the role")
+    }
+}
 
 func TestGrantRoleCommandGrantsTheRole(t *testing.T) {
     fixture := newCommandFixture(t)

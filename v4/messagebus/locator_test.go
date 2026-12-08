@@ -37,6 +37,28 @@ func TestHandlerLocator_ConcurrentRegisterAndLookup(t *testing.T) {
     }
 
     waitGroup.Wait()
+
+    if 50 != len(locator.HandlersFor(taskCreated{})) {
+        t.Fatalf("expected every concurrent registration kept, got %d handlers", len(locator.HandlersFor(taskCreated{})))
+    }
+}
+
+type locatorInterfaceMessage interface {
+    Name() string
+}
+
+func TestRegisterHandler_RefusesAnInterfaceMessageTypeTheLookupNeverReads(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        RegisterHandler(NewHandlerLocator(), func(runtimeInstance containercontract.Runtime, message locatorInterfaceMessage, envelope messagebuscontract.Envelope) error {
+            return nil
+        })
+    }, "message handler type is an interface")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        RegisterHandler(NewHandlerLocator(), func(runtimeInstance containercontract.Runtime, message any, envelope messagebuscontract.Envelope) error {
+            return nil
+        })
+    }, "message handler type is an interface")
 }
 
 type locatorNilPinMessage struct{}

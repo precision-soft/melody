@@ -58,6 +58,10 @@ func (instance *TwoFactorResetCommand) Run(runtimeInstance melodycontainercontra
 
     username := strings.TrimSpace(arguments[0])
 
+    if refuseErr := refuseWithoutCatalogueDatabase(runtimeInstance, instance.Name(), "the removal"); nil != refuseErr {
+        return refuseErr
+    }
+
     userService, resolveErr := instance.userService.Resolve(runtimeInstance)
     if nil != resolveErr {
         return resolveErr

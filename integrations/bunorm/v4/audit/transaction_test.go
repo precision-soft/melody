@@ -134,7 +134,7 @@ func TestRegistry_BeginTransactionAndEnsureSchemaUseTheConfiguredTransactionTabl
         t.Fatalf("begin: %v", beginErr)
     }
 
-    if 1 != len(scripted.statements) || false == strings.Contains(scripted.statements[0], "INSERT INTO `billing_audit_transaction`") {
+    if 1 != len(scripted.statements) || false == strings.Contains(scripted.statements[0], "INSERT INTO billing_audit_transaction ") {
         t.Fatalf("expected the insert into the configured table, got %q", scripted.statements)
     }
 

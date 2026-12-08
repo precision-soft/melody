@@ -69,7 +69,6 @@ type sessionJournalReplay struct {
     tailCut   bool
     stale     bool
     discarded int
-    reset     bool
 }
 
 /* a basename past 200 bytes is digested, as in sessionTemporaryPrefix, so the suffix stays within one 255-byte component */
@@ -141,7 +140,7 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
 
     /* a header or a record without the format marker reads as the torn tail, no earlier major having kept a journal, and so does one whose operation, id or snapshot is spelled in another case; any other key in another case is left out like an unknown one */
     if -1 == headerEnd || nil != legacyv3.Decode(legacyv3.PayloadKindSessionJournalHeader, content[:headerEnd], &header, nil, nil) || sessionJournalOperationHeader != header.Operation {
-        return sessionJournalReplay{tailCut: 0 < len(content), reset: true}, nil
+        return sessionJournalReplay{tailCut: 0 < len(content)}, nil
     }
 
     if sessionJournalVersion != header.Version {
@@ -156,7 +155,7 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
     }
 
     if snapshotDigest != header.Snapshot {
-        return sessionJournalReplay{stale: true, discarded: bytes.Count(content[headerEnd+1:], []byte{'\n'}), reset: true}, nil
+        return sessionJournalReplay{stale: true, discarded: bytes.Count(content[headerEnd+1:], []byte{'\n'})}, nil
     }
 
     replay := sessionJournalReplay{}
@@ -325,9 +324,8 @@ func (instance *FileStorage) compactLocked() error {
         return encodeErr
     }
 
+    /* the journal and the snapshot it extends are untouched, so appends stay sound: the next write past the threshold retries, none is refused */
     if snapshotErr := writeSessionBytesAtomically(instance.path, encoded, instance.modes); nil != snapshotErr {
-        instance.journalNeedsCompaction = true
-
         return snapshotErr
     }
 

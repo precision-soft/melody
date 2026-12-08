@@ -2648,6 +2648,35 @@ func TestApplicationHttpHandler_ReturnsThePreServeRefusal_AndMemoizesIt(t *testi
     }
 }
 
+const bootAfterRefusedHttpHandlerProbeMarker = "MELODY_TEST_BOOT_AFTER_REFUSED_HTTP_HANDLER_PROBE"
+
+func TestApplicationRun_AfterARefusedHttpHandlerWritesItsExitRecordAndExits(t *testing.T) {
+    if "" != os.Getenv(bootAfterRefusedHttpHandlerProbeMarker) {
+        applicationInstance := newServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, config.ScopeTeardownTimeoutKey+"=10s\n"+config.HttpShutdownTimeoutKey+"=5s\n", ApplicationConfig{}, nil)
+        if _, handlerErr := applicationInstance.HttpHandler(); nil == handlerErr {
+            os.Exit(94)
+        }
+
+        applicationInstance.Run()
+
+        os.Exit(93)
+    }
+
+    child := exec.Command(os.Args[0], "-test.run=^TestApplicationRun_AfterARefusedHttpHandlerWritesItsExitRecordAndExits$")
+    child.Env = append(os.Environ(), bootAfterRefusedHttpHandlerProbeMarker+"=1")
+
+    output, runErr := child.CombinedOutput()
+
+    exitError, isExitError := runErr.(*exec.ExitError)
+    if false == isExitError || 1 != exitError.ExitCode() {
+        t.Fatalf("expected the refused boot to exit 1 through the exit record, got err %v with output: %s", runErr, string(output))
+    }
+
+    if false == strings.Contains(string(output), "melody: exiting with code 1 after unrecovered error: the application's boot was refused earlier") {
+        t.Fatalf("expected the exit line naming the earlier refusal, got: %s", string(output))
+    }
+}
+
 func TestApplicationHttpHandler_AppliesTheHttpKernelConfig(t *testing.T) {
     applicationInstance, _, _ := bootHandlerTestApplication(t, config.HttpUnavailableRetryAfterKey+"=7s\n", func(applicationInstance *Application) {
         applicationInstance.RegisterHttpRoute(

@@ -100,6 +100,27 @@ func NewService(config Config) *Service {
         }
     }
 
+    for index, origin := range config.AllowOrigins {
+        entry := normalizeOrigin(origin)
+        if false == strings.Contains(entry, "://") {
+            continue
+        }
+
+        if reason := unmatchableOriginReason(entry); "" != reason {
+            exception.Panic(
+                exception.NewError(
+                    "cors misconfiguration: an allowOrigins entry matches no origin a browser sends, "+reason+"; write scheme://host, scheme://*.host or scheme://host:port",
+                    exceptioncontract.Context{
+                        "field": "Config.AllowOrigins",
+                        "index": index,
+                        "entry": entry,
+                    },
+                    nil,
+                ),
+            )
+        }
+    }
+
     if false == config.SchemelessOriginsAdmitted && false == config.AllowCredentials {
         for index, origin := range config.AllowOrigins {
             entry := strings.TrimSpace(origin)
@@ -375,6 +396,74 @@ func copyStrings(values []string) []string {
     }
 
     return append([]string{}, values...)
+}
+
+/* unmatchableOriginReason answers why an entry naming its scheme never equals an Origin header, which is scheme://host with a port only when it is not the scheme's default; "" for an entry that can match */
+func unmatchableOriginReason(entry string) string {
+    index := strings.Index(entry, "://")
+    scheme := strings.ToLower(entry[:index])
+    rest := entry[index+len("://"):]
+
+    if "" == scheme || false == isSchemeToken(scheme) {
+        return "its scheme is not a scheme"
+    }
+
+    if true == strings.ContainsAny(rest, "/?#@") {
+        return "it carries a path, a query, a fragment or user information"
+    }
+
+    host := rest
+    port := ""
+    if true == strings.HasPrefix(rest, "[") {
+        closing := strings.Index(rest, "]")
+        if -1 == closing {
+            return "its host is not a host"
+        }
+
+        host = rest[:closing+1]
+        if afterHost := rest[closing+1:]; "" != afterHost {
+            if false == strings.HasPrefix(afterHost, ":") {
+                return "its host is not a host"
+            }
+
+            port = afterHost[1:]
+        }
+    } else if colon := strings.LastIndex(rest, ":"); -1 != colon {
+        host = rest[:colon]
+        port = rest[colon+1:]
+        if "" == port {
+            return "its port is empty"
+        }
+    }
+
+    if "" == strings.TrimPrefix(host, "*.") || true == strings.Contains(strings.TrimPrefix(host, "*."), "*") {
+        return "its host is not a host"
+    }
+
+    if "" != port {
+        if _, portErr := strconv.ParseUint(port, 10, 16); nil != portErr {
+            return "its port is not a port"
+        }
+
+        if ("https" == scheme && "443" == port) || ("http" == scheme && "80" == port) {
+            return "a browser leaves the scheme's default port out"
+        }
+    }
+
+    return ""
+}
+
+func isSchemeToken(scheme string) bool {
+    for index := 0; index < len(scheme); index++ {
+        character := scheme[index]
+        isLetter := 'a' <= character && character <= 'z'
+        isOther := ('0' <= character && character <= '9') || '+' == character || '-' == character || '.' == character
+        if false == isLetter && (0 == index || false == isOther) {
+            return false
+        }
+    }
+
+    return true
 }
 
 func normalizeOrigin(origin string) string {

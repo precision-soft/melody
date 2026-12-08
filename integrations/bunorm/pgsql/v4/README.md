@@ -43,7 +43,7 @@ Every limit is a [`bound`](../../../../v4/bound) limit: left out it takes the li
 | `RetryConfig`   | `Backoff.Max`           | `5s`    | `1ms`   | refused                                             |
 | `RetryConfig`   | `Backoff.Factor`        | `2`     | `1`     | a plain float; below `1` or `NaN` refused           |
 
-The pool caps (`50` / `25`) and the connect timeout (`5s`) are the earlier majors' pgsql defaults, kept so an upgrade does not shrink a pool tuned on them; they differ from the `mysql` provider's `25` / `5` and `10s`. Every PostgreSQL connection is a server process and `max_connections` is `100` by default, so size `MaxOpenConnections` against it across every process and replica that opens the database. `MaxIdleConnections: bound.Of(0)` keeps no idle connection, for a serverless or proxy-pooled database. The connect timeout cannot be lifted: it bounds the dial, the initial ping and the post-build hook, and a database that never answers must still fail the open. Only transient failures are retried; a non-transient error fails at once. Every terminal failure is journaled through the logger the open is handed and marked as logged, a single attempt's included.
+The pool caps (`50` / `25`) and the connect timeout (`5s`) are the earlier majors' pgsql defaults, kept so an upgrade does not shrink a pool tuned on them; they differ from the `mysql` provider's `25` / `5` and `10s`. Every PostgreSQL connection is a server process and `max_connections` is `100` by default, so size `MaxOpenConnections` against it across every process and replica that opens the database. `MaxIdleConnections: bound.Of(0)` keeps no idle connection, for a serverless or proxy-pooled database. The connect timeout cannot be lifted: it bounds the dial, the initial ping, the first connection's handshake within it, and the post-build hook, and a database that never answers must still fail the open. pgdriver bounds only the dial of a later connection by it: that connection's TLS and startup handshake runs under the query's context and `ReadTimeout` / `WriteTimeout`, so under `OpenForMigration`'s unlimited deadlines a server that accepts the dial and never answers holds it until the query's context ends. Only transient failures are retried; a non-transient error fails at once. Every terminal failure is journaled through the logger the open is handed and marked as logged, a single attempt's included.
 
 ## Opening under a runtime, and opening for migrations
 
@@ -61,7 +61,7 @@ Opening a connection through this provider routes bun's own diagnostic channel �
 The provider is **secure-by-default**: `pgdriver` negotiates a TLS handshake on every Postgres connection.
 
 - `Insecure` — default `false`. Set `true` to disable TLS entirely and connect over plain TCP (for local development or non-TLS endpoints).
-- `TlsConfig` — forwards a caller-built `*crypto/tls.Config` to `pgdriver.WithTLSConfig(...)`. Set beside `Insecure: true`, `NewProvider` refuses both.
+- `TlsConfig` — forwards a copy of a caller-built `*crypto/tls.Config` to `pgdriver.WithTLSConfig(...)`, one per open, so a post-build hook that changes the connector's session touches no other pool; a copy that verifies (`InsecureSkipVerify` unset) and names no `ServerName` is given the host's, which pgdriver does not fill and the handshake requires. Set beside `Insecure: true`, `NewProvider` refuses both.
 
 ```go
 /* connect against a local Postgres that does not expose TLS */

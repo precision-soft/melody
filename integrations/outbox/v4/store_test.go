@@ -1129,11 +1129,11 @@ func TestStore_AMalformedTableNameIsRefused(t *testing.T) {
         t.Fatalf("expected an empty table name to take the default")
     }
 
-    if strings.Repeat("a", 64) != NewStore(database, &stringCodec{}, StoreConfig{TableName: strings.Repeat("a", 64)}).TableName() {
-        t.Fatalf("expected a 64-character identifier admitted")
+    if strings.Repeat("a", 63) != NewStore(database, &stringCodec{}, StoreConfig{TableName: strings.Repeat("a", 63)}).TableName() {
+        t.Fatalf("expected a 63-character identifier admitted on postgresql")
     }
 
-    for _, tableName := range []string{"a.b", "a b", "a`", "1orders", "orders-outbox", strings.Repeat("a", 65)} {
+    for _, tableName := range []string{"a.b", "a b", "a`", "1orders", "orders-outbox", strings.Repeat("a", 64), strings.Repeat("a", 65)} {
         expectPanicNamingField(t, "StoreConfig.TableName", func() {
             NewStore(database, &stringCodec{}, StoreConfig{TableName: tableName})
         })

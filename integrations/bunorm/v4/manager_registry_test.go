@@ -3957,6 +3957,15 @@ func (instance *validatingProvider) ValidateConnectionParameters(parameters Conn
     return nil
 }
 
+func TestNewManagerRegistry_RefusesAHostCarryingAPortNamingTheField(t *testing.T) {
+    parameters := testConnectionParameters
+    parameters.Host = "db:3306"
+    _, registryErr := NewManagerRegistry([]ProviderDefinition{ProviderDefinition{Name: "replica", Provider: &fakeProvider{}, Parameters: parameters}}, ManagerRegistryConfig{Logger: &fakeLogger{}})
+    if false == errors.Is(registryErr, ErrConnectionHostIsInvalid) || "ProviderDefinition.Parameters.Host" != exception.LogContext(registryErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected the host refused naming the field, got %v", registryErr)
+    }
+}
+
 func TestNewManagerRegistry_RefusesAnInvalidPortAndParametersItsProviderRefuses(t *testing.T) {
     for _, port := range []string{"abc", "0", "65536", "+80", "08"} {
         parameters := testConnectionParameters

@@ -189,7 +189,7 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
                 "a security csrf token path is declared on a firewall that checks no request",
                 exceptioncontract.Context{
                     "firewallName": config.Name,
-                    "field":        "FirewallConfig.Csrf.TokenPath",
+                    "field":        "CompiledFirewallConfig.CsrfTokenPath",
                     "value":        config.CsrfTokenPath,
                     "cause":        cause,
                 },
@@ -444,6 +444,8 @@ func (instance *CompiledFirewall) runLoginHandler(
 
     /* refused as the nil result is, so security.login.success never carries a token its listeners cannot read */
     if true == exception.IsNil(result.Token) {
+        http.CloseDiscardedResponseBody(result.Response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
+
         return nil, exception.NewError(
             "firewall login handler returned nil token",
             exceptioncontract.Context{

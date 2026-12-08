@@ -4,6 +4,7 @@ import (
     "context"
     "database/sql"
     "errors"
+    "fmt"
     "os"
     "reflect"
     "strings"
@@ -212,6 +213,11 @@ func TestStore_SchemaStatements_BuildTheTableTheModelDescribes(t *testing.T) {
                         fromModel[index].dataType = "longblob"
                         fromModel[index].maxLength = 4294967295
                     }
+
+                    if "headers" == fromModel[index].name && "text" == strings.ToLower(fromModel[index].dataType) {
+                        fromModel[index].dataType = "longtext"
+                        fromModel[index].maxLength = 4294967295
+                    }
                 }
             }
 
@@ -364,4 +370,22 @@ func TestStore_EnsureSchema_ConcurrentCallsOnATableLackingTheClaimIndexAllSuccee
             }
         })
     }
+}
+
+func TestNewStore_RefusesASixtyFourCharacterTableNameOnPostgresqlOnly(t *testing.T) {
+    tableName := strings.Repeat("t", 64)
+
+    mysqlDatabase, _ := recordingDatabase(t, "mysql")
+    if NewStore(mysqlDatabase, &stringCodec{}, StoreConfig{TableName: tableName}).TableName() != tableName {
+        t.Fatalf("expected mysql to keep a 64-character table name")
+    }
+
+    pgsqlDatabase, _ := recordingDatabase(t, "pgsql")
+    defer func() {
+        if recovered := recover(); nil == recovered || false == strings.Contains(fmt.Sprint(recovered), "at most 63 characters on postgresql") {
+            t.Fatalf("expected the 64-character name refused on postgresql, got %v", recovered)
+        }
+    }()
+
+    NewStore(pgsqlDatabase, &stringCodec{}, StoreConfig{TableName: tableName})
 }

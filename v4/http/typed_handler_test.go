@@ -2,6 +2,7 @@ package http
 
 import (
     "context"
+    "errors"
     nethttp "net/http"
     "net/http/httptest"
     "reflect"
@@ -690,5 +691,47 @@ func TestHandleJson_AnswersTheClient415ForABodyThatIsNotJson(t *testing.T) {
 
     if nethttp.StatusUnsupportedMediaType != recorder.Code || false == strings.Contains(recorder.Body.String(), "unsupported media type") {
         t.Fatalf("expected the client to be answered 415, got %d %s", recorder.Code, recorder.Body.String())
+    }
+}
+
+func TestJsonHandler_HandsTheResponderTheStatusTheFrameworkWouldAnswerForAServerFailure(t *testing.T) {
+    for name, scenario := range map[string]struct {
+        refusal error
+        status  int
+        message string
+    }{
+        "a validator failure":   {exception.NewError("the request body could not be validated", nil, errors.New("no context")), nethttp.StatusInternalServerError, "internal server error"},
+        "an unavailable outage": {exception.MarkInfrastructureFailure(errors.New("store down")), nethttp.StatusServiceUnavailable, "service unavailable"},
+        "a client refusal":      {exception.BadRequest("validation failed"), nethttp.StatusBadRequest, "validation failed"},
+    } {
+        recordingLogger := &errorContextRecordingLogger{}
+        runtimeInstance := newJsonHandlerRuntimeWithLogger(recordingLogger)
+
+        var receivedRefusal JsonHandlerRefusal
+        config := JsonHandlerConfig{ErrorResponder: func(
+            currentRuntime containercontract.Runtime,
+            request httpcontract.Request,
+            refusal JsonHandlerRefusal,
+        ) (httpcontract.Response, error) {
+            receivedRefusal = refusal
+
+            return TextResponse(refusal.Status, refusal.Message), nil
+        }}
+
+        request := NewRequest(newJsonPostRequest("/x", strings.NewReader(`{}`)), runtimeInstance, RequestConfig{})
+
+        response, handleErr := jsonHandlerError(config, runtimeInstance, request, scenario.refusal)
+        if nil != handleErr || nil == response {
+            t.Fatalf("%s: expected the responder's response, got %v %v", name, response, handleErr)
+        }
+
+        if scenario.status != receivedRefusal.Status || scenario.message != receivedRefusal.Message {
+            t.Fatalf("%s: expected %d %q handed to the responder, got %+v", name, scenario.status, scenario.message, receivedRefusal)
+        }
+
+        _, filed := recordingLogger.errorContextFor("json handler error responder answered a server failure")
+        if (nethttp.StatusInternalServerError <= scenario.status) != filed {
+            t.Fatalf("%s: expected a server failure, and only one, filed when the responder answers it, filed %v", name, filed)
+        }
     }
 }

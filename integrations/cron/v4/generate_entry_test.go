@@ -837,3 +837,13 @@ func TestRunAnEntryCommandIsFollowedByTheEntrysArguments(t *testing.T) {
         t.Fatalf("expected the entry's arguments after its command, got: %s", content)
     }
 }
+
+func TestEntryLogPath_ANameResolvingToTheLogsDirectoryItselfIsRefused(t *testing.T) {
+    logsDirectory := t.TempDir()
+
+    for _, logFileName := range []string{".", "sub/.."} {
+        if _, pathErr := entryLogPath("reports:daily", &EntryConfig{LogFileName: logFileName}, logsDirectory, 1, 1, true); false == errors.Is(pathErr, ErrDestinationEscape) {
+            t.Fatalf("%q: expected the logs directory refused as a log file, got %v", logFileName, pathErr)
+        }
+    }
+}

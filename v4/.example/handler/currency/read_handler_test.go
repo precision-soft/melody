@@ -29,6 +29,9 @@ func TestApiReadAllHandler_ReadsTheCachedList(t *testing.T) {
     }
 
     first := countOf()
+    if 0 == first {
+        t.Fatalf("expected the seeded rows listed, got none")
+    }
 
     if createErr := fixture.currencyRepository.Create(fixture.runtimeFor(), entity.NewCurrency("cur-past", "PST", "Past the cache", 1.5, time.Now())); nil != createErr {
         t.Fatalf("create past the service: %v", createErr)

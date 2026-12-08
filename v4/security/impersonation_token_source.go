@@ -219,6 +219,17 @@ func (instance *ImpersonationTokenSource) Resolve(
         return NewAnonymousToken(), nil
     }
 
+    /* a resolver may answer its outage as the unavailable token rather than a marked error: the same 503, never the anonymous 401 */
+    if unavailableCause, unavailable := AuthenticationUnavailableCause(impersonatedToken); true == unavailable {
+        return NewUnavailableToken(
+            exception.NewError(
+                "could not resolve the impersonated user",
+                map[string]any{"target": internal.BoundDiagnosticText(target)},
+                unavailableCause,
+            ),
+        ), nil
+    }
+
     if true == exception.IsNil(impersonatedToken) || false == impersonatedToken.IsAuthenticated() {
         instance.logDenied(runtimeInstance, "impersonated user is unknown or not authenticated", target)
 

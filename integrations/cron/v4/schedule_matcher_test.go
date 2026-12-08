@@ -517,7 +517,7 @@ func TestScheduleMatcher_AcceptedFieldsAreAlwaysGeneratable(t *testing.T) {
             schedule := &Schedule{Minute: field}
 
             if _, matcherErr := newScheduleMatcher(schedule, ""); nil != matcherErr {
-                t.Skipf("the matcher rejects %q, so the generator is free to reject it too", field)
+                t.Fatalf("expected the matcher to accept %q, the premise of this row: %v", field, matcherErr)
             }
 
             generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, CrontabForbiddenCharacters, RunnerDialectCrontab)

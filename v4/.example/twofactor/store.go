@@ -207,7 +207,7 @@ func (instance *Store) Enroll(
         Secret:         melodyencrypt.EncryptedStringFor[PendingSecretColumn](secret),
         RecoveryCodes:  melodyencrypt.EncryptedStringFor[PendingRecoveryCodesColumn](encodedCodes),
         ReplacesFactor: replacesFactor,
-        CreatedAt:      instance.clock.Now(),
+        CreatedAt:      instance.clock.Now().UTC(),
     }
 
     if _, purgeErr := instance.database.NewDelete().Model((*PendingEnrollment)(nil)).Where("created_at <= ?", instance.pendingCutoff()).Exec(ctx); nil != purgeErr {
@@ -303,7 +303,7 @@ func (instance *Store) ConfirmEnrollment(runtimeInstance melodycontainercontract
             UserIdentifier: userIdentifier,
             Secret:         melodyencrypt.EncryptedStringFor[SecretColumn](string(pending.Secret)),
             RecoveryCodes:  melodyencrypt.EncryptedStringFor[RecoveryCodesColumn](string(pending.RecoveryCodes)),
-            CreatedAt:      instance.clock.Now(),
+            CreatedAt:      instance.clock.Now().UTC(),
         }
 
         if _, upsertErr := enrollmentUpsert(tx, enrollment).Exec(ctx); nil != upsertErr {

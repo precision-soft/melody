@@ -1167,3 +1167,63 @@ func TestRenderMessage_ABlankCallerMessageIdIsReplacedByAMintedOne(t *testing.T)
         t.Fatalf("expected one Message-ID header carrying the minted id, got\n%s", payload)
     }
 }
+
+func TestRenderMessage_RejectsANonAsciiRuneOrAnInvalidByteInAnInlineContentId(t *testing.T) {
+    for _, contentId := range []string{"logö", "<lo\xffgo>"} {
+        payload, renderErr := RenderMessage(mailercontract.Message{
+            From: mailercontract.Address{Email: "shop@example.com"},
+            To:   []mailercontract.Address{{Email: "ada@example.com"}},
+            Html: "<img src=\"cid:logo\">",
+            Attachments: []mailercontract.Attachment{
+                {Filename: "logo.png", ContentType: "image/png", Content: []byte("png"), ContentId: contentId},
+            },
+        })
+        if nil == renderErr || false == strings.Contains(renderErr.Error(), "outside printable ascii") {
+            t.Fatalf("expected the Content-ID %q refused naming printable ascii, got %v:\n%s", contentId, renderErr, payload)
+        }
+    }
+}
+
+func TestRenderMessage_RejectsANonAsciiAddressAndAcceptsAPunycodeDomain(t *testing.T) {
+    for _, email := range []string{"jörg@example.com", "jorg@müller.de", "jo\xffrg@example.com"} {
+        for name, message := range map[string]mailercontract.Message{
+            "from":     {From: mailercontract.Address{Email: email}, To: []mailercontract.Address{{Email: "ada@example.com"}}},
+            "to":       {From: mailercontract.Address{Email: "shop@example.com"}, To: []mailercontract.Address{{Email: email}}},
+            "cc":       {From: mailercontract.Address{Email: "shop@example.com"}, Cc: []mailercontract.Address{{Email: email}}},
+            "reply-to": {From: mailercontract.Address{Email: "shop@example.com"}, To: []mailercontract.Address{{Email: "ada@example.com"}}, ReplyTo: mailercontract.Address{Email: email}},
+        } {
+            payload, renderErr := RenderMessage(message)
+            if nil == renderErr || false == strings.Contains(renderErr.Error(), "outside printable ascii") {
+                t.Fatalf("%s %q: expected the address refused naming printable ascii, got %v:\n%s", name, email, renderErr, payload)
+            }
+        }
+    }
+
+    payload, renderErr := RenderMessage(mailercontract.Message{
+        From: mailercontract.Address{Email: "shop@example.com"},
+        To:   []mailercontract.Address{{Name: "Jörg", Email: "jorg@xn--mller-kva.de"}},
+        Text: "body",
+    })
+    if nil != renderErr || false == strings.Contains(string(payload), "<jorg@xn--mller-kva.de>") {
+        t.Fatalf("expected the punycode domain and a non-ascii display name accepted, got %v:\n%s", renderErr, payload)
+    }
+}
+
+func TestRenderMessage_AListOfOnlyEmptyAddressesWritesNoHeaderLine(t *testing.T) {
+    payload, renderErr := RenderMessage(mailercontract.Message{
+        From: mailercontract.Address{Email: "shop@example.com"},
+        To:   []mailercontract.Address{{Name: "Nobody"}},
+        Cc:   []mailercontract.Address{{}},
+        Bcc:  []mailercontract.Address{{Email: "ada@example.com"}},
+        Text: "body",
+    })
+    if nil != renderErr {
+        t.Fatalf("render: %v", renderErr)
+    }
+
+    for _, line := range strings.Split(string(payload), "\r\n") {
+        if true == strings.HasPrefix(line, "To:") || true == strings.HasPrefix(line, "Cc:") {
+            t.Fatalf("expected no To or Cc header line, got %q:\n%s", line, payload)
+        }
+    }
+}

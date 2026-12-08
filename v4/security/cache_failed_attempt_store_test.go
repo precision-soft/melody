@@ -229,3 +229,15 @@ func TestNewCacheFailedAttemptStore_TypedNilFields_PanicNamingField(t *testing.T
         NewCacheFailedAttemptStore(CacheFailedAttemptStoreConfig{Clock: typedNilClock})
     })
 }
+
+func TestCacheFailedAttemptStore_RefusesANilRuntimeOnEveryDoor(t *testing.T) {
+    store := NewCacheFailedAttemptStore(CacheFailedAttemptStoreConfig{})
+
+    if _, incrementErr := store.Increment(nil, "user", bound.Of(time.Minute)); nil == incrementErr || false == strings.Contains(incrementErr.Error(), "the runtime is nil") {
+        t.Fatalf("expected Increment to refuse the nil runtime, got %v", incrementErr)
+    }
+
+    if resetErr := store.Reset(nil, "user"); nil == resetErr || false == strings.Contains(resetErr.Error(), "the runtime is nil") {
+        t.Fatalf("expected Reset to refuse the nil runtime, got %v", resetErr)
+    }
+}

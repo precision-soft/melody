@@ -1519,7 +1519,12 @@ func TestWriteResponse_ASaveOutageAnswersServiceUnavailableWithoutACookie(t *tes
 func TestCloseDiscardedResponseBody_ReadsATypedNilResponseAsAbsent(t *testing.T) {
     var unassignedResponse *Response
 
-    closeDiscardedResponseBody(unassignedResponse, nil)
+    logger := &errorContextRecordingLogger{}
+    closeDiscardedResponseBody(unassignedResponse, logger)
+
+    if 0 != len(logger.errorMessages) {
+        t.Fatalf("expected a typed nil response read as absent and nothing logged, got %v", logger.errorMessages)
+    }
 }
 
 func TestCloseDiscardedResponseBody_LogsAFailedCloseOnItsLogger(t *testing.T) {

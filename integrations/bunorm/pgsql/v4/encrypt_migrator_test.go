@@ -391,6 +391,67 @@ func TestMigrator_OnPostgreSql_EncryptsRotatesAndDecryptsATableRoundTrip(t *test
     })
 }
 
+type encryptedTextColumnProbeRecord struct {
+    bun.BaseModel `bun:"table:melody_encrypt_probe_hex_text"`
+
+    Id     int64                                `bun:"id,pk"`
+    Secret encrypt.EncryptedDeterministicString `bun:"secret,type:text"`
+}
+
+func TestMigrator_OnPostgreSql_ATextColumnsByteaHexSealConvertedToByteaIsReadAsTheSealNotSealedAgain(t *testing.T) {
+    cipherInstance := encryptProbeCipher("v1", "v1")
+    encrypt.NewModule(encrypt.ModuleConfig{Cipher: cipherInstance}).RegisterServices(&spyServiceRegistrar{})
+
+    forEachEncryptProbeDriver(t, func(t *testing.T, database *bun.DB) {
+        ctx := context.Background()
+        table := "melody_encrypt_probe_hex_text"
+        createEncryptProbeTable(t, database, table, "CREATE TABLE "+table+" (id bigint PRIMARY KEY, secret text)")
+
+        for index, plaintext := range []string{"alice@example.com", "o'neil"} {
+            if _, insertErr := database.NewInsert().Model(&encryptedTextColumnProbeRecord{Id: int64(index + 1), Secret: encrypt.EncryptedDeterministicString(plaintext)}).Exec(ctx); nil != insertErr {
+                t.Fatalf("insert %q: %v", plaintext, insertErr)
+            }
+        }
+        if _, insertErr := database.ExecContext(ctx, "INSERT INTO "+table+" (id, secret) VALUES (3, 'plain')"); nil != insertErr {
+            t.Fatalf("insert the plaintext row: %v", insertErr)
+        }
+
+        if _, alterErr := database.ExecContext(ctx, "ALTER TABLE "+table+" ALTER COLUMN secret TYPE bytea USING convert_to(secret, 'UTF8')"); nil != alterErr {
+            t.Fatalf("convert the column: %v", alterErr)
+        }
+
+        specification := encryptProbeSpecification(table)
+        specification.Deterministic = true
+
+        migrator := encrypt.NewMigrator(database, cipherInstance)
+        if _, encryptErr := migrator.MigrateEncrypt(newLockRuntime(), specification); nil != encryptErr {
+            t.Fatalf("encrypt: %v", encryptErr)
+        }
+
+        stored := storedEncryptProbeValues(t, database, table)
+        for index, plaintext := range []string{"alice@example.com", "o'neil", "plain"} {
+            if false == isSealed(stored[index]) {
+                t.Fatalf("expected row %d stored as the seal itself, got %q", index+1, stored[index].String)
+            }
+
+            opened, decryptErr := cipherInstance.Decrypt(stored[index].String)
+            if nil != decryptErr || plaintext != opened {
+                t.Fatalf("expected row %d sealed once and opening to %q, got %q %v", index+1, plaintext, opened, decryptErr)
+            }
+        }
+
+        candidates, candidatesErr := cipherInstance.CiphertextCandidates("alice@example.com")
+        if nil != candidatesErr {
+            t.Fatalf("candidates: %v", candidatesErr)
+        }
+
+        var matches []encryptedTextColumnProbeRecord
+        if lookupErr := database.NewSelect().Model(&matches).Where("secret IN (?)", bun.In(candidates)).Scan(ctx); nil != lookupErr || 1 != len(matches) || 1 != matches[0].Id {
+            t.Fatalf("expected the deterministic lookup to find row 1 after the run, got %d rows %v", len(matches), lookupErr)
+        }
+    })
+}
+
 func TestMigrator_OnPostgreSql_ADeterministicRunSealsEqualPlaintextsAlike(t *testing.T) {
     forEachEncryptProbeDriver(t, func(t *testing.T, database *bun.DB) {
         table := "melody_encrypt_probe_deterministic"

@@ -204,9 +204,9 @@ func typeString(value any) string {
 
 /* failureNamesAnotherType reports whether a failure already names the type that failed, so the door asking for requestedType must not write its own over it or beside it: its own key already set, or the other type-keyed door's key — `type` written by the resolver's own doors, `serviceType` by FromResolverByType — naming a type other than the one requested, a nested failure; the other key naming the requested type itself is this door's own direct failure, and the door still writes its key */
 func failureNamesAnotherType(melodyErr *exception.Error, ownKey string, requestedType string) bool {
-    context := melodyErr.Context()
+    failureContext := melodyErr.Context()
 
-    if _, named := context[ownKey]; true == named {
+    if _, named := failureContext[ownKey]; true == named {
         return true
     }
 
@@ -215,7 +215,7 @@ func failureNamesAnotherType(melodyErr *exception.Error, ownKey string, requeste
         otherKey = "serviceType"
     }
 
-    otherType, named := context[otherKey]
+    otherType, named := failureContext[otherKey]
 
     return true == named && requestedType != otherType
 }

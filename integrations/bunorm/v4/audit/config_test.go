@@ -5,6 +5,7 @@ import (
     "database/sql"
     "errors"
     "fmt"
+    "reflect"
     "slices"
     "strings"
     "sync"
@@ -90,6 +91,13 @@ func TestRegistry_RegisterConcurrentWithReadsIsSafe(t *testing.T) {
     }
 
     wait.Wait()
+
+    for index := 0; index < 8; index++ {
+        entity := fmt.Sprintf("entity_%d", index)
+        if "audit_"+entity != registry.tableFor(entity) {
+            t.Fatalf("expected every concurrent registration kept, %s reads %q", entity, registry.tableFor(entity))
+        }
+    }
 }
 
 func auditTestRuntime(ctx context.Context) containercontract.Runtime {
@@ -169,6 +177,23 @@ func TestRegistry_RegisterCopiesTheIgnoredFields(t *testing.T) {
     }
 }
 
+func TestRegistry_EnsureSchemaNamesTheTransactionTableUnquotedAsTheAuditTables(t *testing.T) {
+    registry := NewRegistry(RegistryConfig{DefaultTable: "Audit_Trail", TransactionTable: "Audit_Tx"})
+
+    scripted := &scriptedDatabase{}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+
+    if schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), database); nil != schemaErr {
+        t.Fatalf("ensure schema: %v", schemaErr)
+    }
+
+    for _, prefix := range []string{"CREATE TABLE IF NOT EXISTS Audit_Tx ", "CREATE TABLE IF NOT EXISTS Audit_Trail "} {
+        if false == slices.ContainsFunc(scripted.statements, func(statement string) bool { return true == strings.HasPrefix(statement, prefix) }) {
+            t.Fatalf("expected a statement starting %q, got %q", prefix, scripted.statements)
+        }
+    }
+}
+
 func TestRegistry_EnsureSchemaIndexesEveryAuditTableByRowAndByTransaction(t *testing.T) {
     registry := NewRegistry(RegistryConfig{})
     registry.Register("billing_invoice", EntityOptions{Table: "billing_audit"})
@@ -178,6 +203,12 @@ func TestRegistry_EnsureSchemaIndexesEveryAuditTableByRowAndByTransaction(t *tes
 
     if schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), database); nil != schemaErr {
         t.Fatalf("ensure schema: %v", schemaErr)
+    }
+
+    if false == slices.ContainsFunc(scripted.statements, func(statement string) bool {
+        return true == strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS billing_audit") && true == strings.Contains(statement, "`changes` longtext")
+    }) {
+        t.Fatalf("expected the audit table's changes column a longtext on mysql, got %q", scripted.statements)
     }
 
     for _, expected := range []string{
@@ -212,6 +243,34 @@ func TestRegistry_EnsureSchemaIndexesEveryAuditTableByRowAndByTransaction(t *tes
     schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), bun.NewDB(sql.OpenDB(&scriptedConnector{database: refused}), mysqldialect.New()))
     if nil == schemaErr || "melody_audit_entity_idx" != exception.LogContext(schemaErr, exception.LogContextOptions{})["index"] {
         t.Fatalf("expected any other refusal to fail naming the index, got %v", schemaErr)
+    }
+}
+
+func TestMysqlEntrySchema_CarriesEveryColumnOfEntry(t *testing.T) {
+    entryType := reflect.TypeOf(Entry{})
+    schemaType := reflect.TypeOf(mysqlEntrySchema{})
+
+    var schemaTags []string
+    for index := 0; index < schemaType.NumField(); index++ {
+        schemaTags = append(schemaTags, schemaType.Field(index).Name+" "+schemaType.Field(index).Tag.Get("bun"))
+    }
+
+    var entryTags []string
+    for index := 0; index < entryType.NumField(); index++ {
+        field := entryType.Field(index)
+        if false == field.IsExported() {
+            continue
+        }
+
+        tag := field.Tag.Get("bun")
+        if "Changes" == field.Name {
+            tag = strings.Replace(tag, "type:text", "type:longtext", 1)
+        }
+        entryTags = append(entryTags, field.Name+" "+tag)
+    }
+
+    if false == slices.Equal(entryTags, schemaTags) {
+        t.Fatalf("expected the mysql schema to carry Entry's columns with changes a longtext:\n%q\n%q", entryTags, schemaTags)
     }
 }
 

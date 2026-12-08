@@ -303,7 +303,7 @@ func (instance *container) serviceWithCreationGuardLocked(
                 recoveredErr = nil
             }
 
-            context := exceptioncontract.Context{
+            failureContext := exceptioncontract.Context{
                 "requestedKey":   requestedKey,
                 "creatingKey":    creatingKey,
                 "recoveredType":  recoveredTypeString,
@@ -318,13 +318,13 @@ func (instance *container) serviceWithCreationGuardLocked(
                         _ = recover()
                     }()
 
-                    context["recoveredContext"] = exception.LogContext(recoveredErr, exception.LogContextOptions{})
+                    failureContext["recoveredContext"] = exception.LogContext(recoveredErr, exception.LogContextOptions{})
                 }()
             }
 
             err = exception.NewError(
                 "service provider panicked",
-                context,
+                failureContext,
                 recoveredErr,
             )
         }()

@@ -178,10 +178,9 @@ func TestReplaySessionJournal_AHeaderOrARecordWithoutTheMarkerReadsAsTheTornTail
     for name, testCase := range map[string]struct {
         content  string
         replayed int
-        reset    bool
     }{
-        "an unmarked header": {content: unmarkedHeader, replayed: 0, reset: true},
-        "an unmarked record": {content: unmarkedRecord, replayed: 1, reset: false},
+        "an unmarked header": {content: unmarkedHeader, replayed: 0},
+        "an unmarked record": {content: unmarkedRecord, replayed: 1},
     } {
         journalPath := filepath.Join(t.TempDir(), "session.json.journal")
         if writeErr := os.WriteFile(journalPath, []byte(testCase.content), 0o600); nil != writeErr {
@@ -197,8 +196,8 @@ func TestReplaySessionJournal_AHeaderOrARecordWithoutTheMarkerReadsAsTheTornTail
         replay, replayErr := replaySessionJournal(journal, "", sessionById)
         _ = journal.Close()
 
-        if nil != replayErr || testCase.replayed != replay.replayed || testCase.reset != replay.reset || false == replay.tailCut {
-            t.Fatalf("%s: expected %d replayed, reset %t and the tail cut, got %+v %v", name, testCase.replayed, testCase.reset, replay, replayErr)
+        if nil != replayErr || testCase.replayed != replay.replayed || false == replay.tailCut {
+            t.Fatalf("%s: expected %d replayed and the tail cut, got %+v %v", name, testCase.replayed, replay, replayErr)
         }
 
         if _, unmarked := sessionById["unmarked"]; true == unmarked {

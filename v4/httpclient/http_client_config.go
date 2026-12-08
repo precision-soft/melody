@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+    "errors"
     nethttp "net/http"
     "net/url"
     "strings"
@@ -11,6 +12,9 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
 )
+
+/* ErrCrossOriginBodyRedirect is in the chain of the refusal of a 307 or 308 to another origin that would send the request body again. */
+var ErrCrossOriginBodyRedirect = errors.New("cross-origin redirect would send the request body again")
 
 /* HttpClientConfig is the configuration of one client. A field left out takes its default: no base url, a 30s timeout, no header, the default transport, a 10 MiB response body cap, no decorator, and redirects followed up to net/http's cap of ten requests. */
 type HttpClientConfig struct {
@@ -27,6 +31,9 @@ type HttpClientConfig struct {
 
     /* RedirectsDisabled makes the client answer a redirect as the response it is: the 3xx status and its Location reach the caller. A following client keeps net/http's rules, one of which turns a POST answered 301, 302 or 303 into a GET without its body. */
     RedirectsDisabled bool
+
+    /* CrossOriginBodyRedirectAdmitted follows a 307 or 308 to another origin that sends the request body again, which is refused with ErrCrossOriginBodyRedirect by default; Go only. A hop turned into a GET, and a hop on the request's own origin, are followed either way. */
+    CrossOriginBodyRedirectAdmitted bool
 
     /* MaxRedirects bounds the requests one exchange makes while it follows redirects, the first included, as net/http counts its own cap: 10 by default, at least 1, so a cap of n follows n-1 redirects and refuses the next. It is refused beside RedirectsDisabled. */
     MaxRedirects bound.Count

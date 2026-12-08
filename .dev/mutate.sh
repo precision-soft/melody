@@ -105,9 +105,9 @@ while IFS='~' read -r file line occurrence anchor replacement package runpattern
     # the eighth field is optional: a source behind a build tag is invisible to the default build,
     # so both its guard and its test only exist under that tag
     if [ -n "${tags}" ]; then
-        TAGFLAG="-tags ${tags}"
+        TAGFLAG=(-tags "${tags}")
     else
-        TAGFLAG=""
+        TAGFLAG=()
     fi
 
     if [ -z "${anchor}" ] || [ -z "${line}" ] || [ -z "${occurrence}" ] || [ -z "${package}" ] || [ -z "${runpattern}" ]; then
@@ -152,7 +152,7 @@ while IFS='~' read -r file line occurrence anchor replacement package runpattern
         continue
     fi
 
-    listed=$(go test ${TAGFLAG} "${package}" -run "${runpattern}" -list "${runpattern}" 2>&1)
+    listed=$(go test "${TAGFLAG[@]}" "${package}" -run "${runpattern}" -list "${runpattern}" 2>&1)
     if grep -qE "build failed|cannot use|undefined:|syntax error|declared and not used|too many|not enough" <<<"${listed}"; then
         echo "[${total}] BROKEN: the mutant does not compile"
         broken=$((broken + 1))
@@ -168,7 +168,7 @@ while IFS='~' read -r file line occurrence anchor replacement package runpattern
         continue
     fi
 
-    if go test ${TAGFLAG} "${package}" -run "${runpattern}" >/dev/null 2>&1; then
+    if go test "${TAGFLAG[@]}" "${package}" -run "${runpattern}" >/dev/null 2>&1; then
         echo "[${total}] SURVIVED: ${file}:${line} '${anchor}' -> '${replacement}' (${matched} test(s))"
         survived=$((survived + 1))
     else

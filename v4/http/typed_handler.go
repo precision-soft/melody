@@ -24,7 +24,7 @@ type JsonHandlerRefusal struct {
     Cause error
 }
 
-/* JsonHandlerErrorResponder renders the refusals JsonHandler makes before the handler runs, handed the refusal. A responder that answers no response leaves the refusal to the framework. */
+/* JsonHandlerErrorResponder renders the refusals JsonHandler makes before the handler runs, handed the refusal. A responder that answers no response leaves the refusal to the framework; a server failure (500, or 503 for one the framework answers unavailable) it answers is still logged at Error. */
 type JsonHandlerErrorResponder func(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
@@ -108,9 +108,13 @@ func jsonHandlerError(
         return nil, refusalErr
     }
 
-    status := nethttp.StatusBadRequest
-    message := "bad request"
-    if httpException := exception.AsHttpException(refusalErr); nil != httpException {
+    /* the status RenderExceptionResponse would answer, so a server failure is never handed over as the client's 400 */
+    status := nethttp.StatusInternalServerError
+    message := "internal server error"
+    if true == exception.AnswersUnavailable(refusalErr) {
+        status = nethttp.StatusServiceUnavailable
+        message = "service unavailable"
+    } else if httpException := exception.AsHttpException(refusalErr); nil != httpException {
         status = httpException.StatusCode()
         message = httpException.Message()
     }
@@ -127,6 +131,16 @@ func jsonHandlerError(
 
     if true == exception.IsNil(response) {
         return nil, refusalErr
+    }
+
+    /* the responder's answer keeps the failure from the kernel's journal, so a server failure is filed here */
+    if nethttp.StatusInternalServerError <= status {
+        if loggerInstance := logging.LoggerFromRuntime(runtimeInstance); nil != loggerInstance {
+            loggerInstance.Error(
+                "json handler error responder answered a server failure",
+                exception.LogContext(refusalErr, exception.LogContextOptions{}),
+            )
+        }
     }
 
     return response, nil

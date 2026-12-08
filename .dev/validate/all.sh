@@ -1456,15 +1456,17 @@ main() {
     # only under a major is precisely the case this lane exists to catch, so gating on go.mod alone would
     # be the guard asking a different question than the one it was built for. Example applications and the
     # dev harness are left out: neither is a published module, and the harness already builds GOWORK=off.
-    # The api surface lane shares the trigger, because its answer moves from the same three sides.
+    # The api surface lane shares the trigger, because its answer moves from the same three sides, and both
+    # lanes' own scripts and baselines, CONTRACT.md and the type checker fire it, as the other lanes name theirs.
     local PUBLISHED_STAGED_NAME_LIST_STRING
     PUBLISHED_STAGED_NAME_LIST_STRING="$(grep -vE '(^|/)\.example/' <<<"${STAGED_NAME_LIST_STRING}" | grep -vE '^\.dev/' || true)"
 
-    if grep -qE '\.go$|(^|/)go\.(mod|sum)$' <<<"${PUBLISHED_STAGED_NAME_LIST_STRING}"; then
+    if grep -qE '\.go$|(^|/)go\.(mod|sum)$' <<<"${PUBLISHED_STAGED_NAME_LIST_STRING}" ||
+        grep -qE '^(v4/\.documentation/CONTRACT\.md|\.dev/validate/(compatibility|apidiff)\.(sh|baseline)|\.dev/validate/typecheck/.*)$' <<<"${STAGED_NAME_LIST_STRING}"; then
         run_compatibility_checks
         run_apidiff_checks
     else
-        info "skip compatibility and api surface checks (no staged go source, go.mod or go.sum outside the example applications and the dev harness)"
+        info "skip compatibility and api surface checks (no staged go source, go.mod or go.sum outside the example applications and the dev harness, nor CONTRACT.md, either lane or the type checker)"
     fi
 
     # gated like the api surface check, on the paths its answer moves with: a v4-line go source outside the

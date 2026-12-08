@@ -4433,7 +4433,10 @@ func TestKernel_AdmitsEitherHalfOfTheRefusedSessionCookiePair(t *testing.T) {
         {SameSite: nethttp.SameSiteNoneMode, Secure: httpcontract.SessionCookieSecureAlways},
         {SameSite: nethttp.SameSiteNoneMode, Secure: httpcontract.SessionCookieSecureFromScheme},
     } {
-        NewKernel(NewRouter(), KernelConfig{SessionCookiePolicy: policy})
+        kernel := NewKernel(NewRouter(), KernelConfig{SessionCookiePolicy: policy})
+        if policy.SameSite != kernel.policies.sessionCookiePolicy.SameSite || policy.Secure != kernel.policies.sessionCookiePolicy.Secure {
+            t.Fatalf("expected the admitted policy kept as declared, got %+v for %+v", kernel.policies.sessionCookiePolicy, policy)
+        }
     }
 }
 

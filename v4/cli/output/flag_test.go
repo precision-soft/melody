@@ -34,6 +34,17 @@ func TestMergeFlags_PanicsOnADuplicateInsideTheCommandSpecificFlags(t *testing.T
     }, "cli flag name declared twice")
 }
 
+func TestMergeFlags_PanicsOnAnAliasMeetingAnotherFlagsName(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        MergeFlags(
+            StandardFlags(),
+            []clicontract.Flag{
+                &clicontract.StringFlag{Name: "manager", Aliases: []string{FlagNameFormat}},
+            },
+        )
+    }, "cli flag name declared twice")
+}
+
 /* the nil is the only entry on purpose: behind the standard set the first standard flag would answer instead */
 func TestMergeFlags_PanicsOnANilFlag(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {

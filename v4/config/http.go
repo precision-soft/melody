@@ -344,12 +344,13 @@ func (instance *httpConfiguration) validateAddress() error {
         )
     }
 
+    /* the port is named as its text, which the secret redaction reads, as the parse refusal names it */
     if 1 > port || 65535 < port {
         return exception.NewError(
             "http port is out of range",
             exceptioncontract.Context{
                 "address": address,
-                "port":    port,
+                "port":    portString,
             },
             nil,
         )

@@ -51,6 +51,11 @@ func (instance *Manager) Dispatch(
         return nil, exception.NewError("cannot dispatch a nil message", nil, nil)
     }
 
+    /* a typed-nil envelope would be taken as the envelope and its stamps read through a nil pointer */
+    if envelopeValue, isEnvelope := message.(messagebuscontract.Envelope); true == isEnvelope && true == exception.IsNil(envelopeValue) {
+        return nil, exception.NewError("cannot dispatch a nil message", map[string]any{"messageType": reflect.TypeOf(message).String()}, nil)
+    }
+
     envelopeInstance := EnsureEnvelope(message).WithStamps(options.Stamps)
     envelopeInstance = envelopeInstance.WithStamps([]messagebuscontract.Stamp{BusNameStamp{BusName: instance.name}})
 

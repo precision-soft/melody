@@ -111,7 +111,7 @@ func AllImplementing[T any](ctx context.Context, resolver containercontract.Reso
 
         service, isMatch := value.(T)
         if false == isMatch {
-            context := map[string]any{
+            failureContext := map[string]any{
                 "interface":   interfaceType.String(),
                 "serviceName": reference.ServiceName,
                 "serviceType": reference.ServiceType.String(),
@@ -119,12 +119,12 @@ func AllImplementing[T any](ctx context.Context, resolver containercontract.Reso
 
             /* the canonical pointer type carries the matched method set while the stored instance is a value, so the cause is named */
             if nil != reference.ServiceType && reflect.Pointer == reference.ServiceType.Kind() && reflect.Pointer != reflect.ValueOf(value).Kind() {
-                context["hint"] = "the service was registered from a value provider, so the stored instance does not carry the pointer method set that satisfies the interface"
+                failureContext["hint"] = "the service was registered from a value provider, so the stored instance does not carry the pointer method set that satisfies the interface"
             }
 
             return nil, exception.NewError(
                 "a collected service does not satisfy the interface",
-                context,
+                failureContext,
                 nil,
             )
         }

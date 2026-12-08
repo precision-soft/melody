@@ -56,20 +56,26 @@ func NewTracingMiddleware(tracer trace.Tracer, config TracingMiddlewareConfig) (
             )
             defer span.End()
 
+            /* the writer is recorded, so a status the handler commits directly — the streaming, proxy and upgrade shapes return no response — is the one the span carries */
+            recorder := &statusRecordingResponseWriter{ResponseWriter: writer, statusCode: nethttp.StatusOK}
+
             defer func() {
                 recovered := recover()
                 if nil == recovered {
                     return
                 }
 
-                span.SetStatus(codes.Error, "handler panicked")
+                /* an abort after the header was committed cut a response the client received under that status, as the decorator records it */
+                if nethttp.ErrAbortHandler == recovered && true == recorder.wroteHeader {
+                    span.SetAttributes(attribute.Int("http.response.status_code", recorder.observedStatusCode()))
+                    span.SetStatus(codes.Error, "handler aborted the response")
+                } else {
+                    span.SetStatus(codes.Error, "handler panicked")
+                }
                 panic(recovered)
             }()
 
             tracedRuntime := runtime.WithContext(runtimeInstance, spanContext)
-
-            /* the writer is recorded, so a status the handler commits directly — the streaming, proxy and upgrade shapes return no response — is the one the span carries */
-            recorder := &statusRecordingResponseWriter{ResponseWriter: writer, statusCode: nethttp.StatusOK}
 
             response, handlerErr := next(tracedRuntime, recorder, request)
 

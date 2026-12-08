@@ -447,7 +447,7 @@ func TestAddFirewall_Csrf_InvalidHeaderName_Refused(t *testing.T) {
 }
 
 func TestAddFirewall_Csrf_TokenPathNotLiteral_Refused(t *testing.T) {
-    for _, path := range []string{"csrf", "/csrf/:id", "/csrf?x", "/a/../csrf"} {
+    for _, path := range []string{"csrf", "/csrf/:id", "/csrf/{id}", "/csrf?x", "/a/../csrf"} {
         expectRefusalField(t, "FirewallConfig.Csrf.TokenPath", "main", func() {
             NewBuilder().AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Csrf: FirewallCsrfConfig{TokenPath: path, TokenUnmetered: true}})
         })

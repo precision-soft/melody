@@ -441,7 +441,7 @@ func (instance *InMemoryStorage) Clear(runtimeInstance containercontract.Runtime
     return nil
 }
 
-/* CloseWithContext refuses every later call and waits for the cleanup loop up to the deadline, answering the deadline's error past it. */
+/* CloseWithContext refuses every later call and waits for the cleanup loop up to the deadline, answering the deadline's error past it; a nil context waits without one. */
 func (instance *InMemoryStorage) CloseWithContext(closeContext context.Context) error {
     instance.mutex.Lock()
     instance.closed = true
@@ -456,6 +456,13 @@ func (instance *InMemoryStorage) CloseWithContext(closeContext context.Context) 
 
 /* a loop that left in the same instant as the deadline answers nil, since a select between two ready channels picks at random */
 func awaitCleanupLoop(closeContext context.Context, cleanupDone <-chan struct{}) error {
+    /* a nil context is no deadline, as FileStorage reads it; the loop was cancelled, so the wait is short */
+    if nil == closeContext {
+        <-cleanupDone
+
+        return nil
+    }
+
     select {
     case <-cleanupDone:
         return nil

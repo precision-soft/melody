@@ -899,15 +899,17 @@ func markResponsePrivateForSessionCookie(response httpcontract.Response) {
         return
     }
 
-    headers := response.Headers()
+    /* written through SetHeaders, as SetRetryAfter writes, so a response whose Headers answers a copy keeps the mark */
+    headers := response.Headers().Clone()
     if nil == headers {
-        return
+        headers = make(nethttp.Header)
     }
 
     /* Cache-Control may span several field lines and the Set below replaces them all */
     existingLines := headers.Values("Cache-Control")
     if 0 == len(existingLines) {
         headers.Set("Cache-Control", "private")
+        response.SetHeaders(headers)
 
         return
     }
@@ -916,6 +918,7 @@ func markResponsePrivateForSessionCookie(response httpcontract.Response) {
     for _, existing := range existingLines {
         if true == endsInsideQuotes(existing) {
             headers.Set("Cache-Control", "no-store, private")
+            response.SetHeaders(headers)
 
             return
         }
@@ -954,6 +957,7 @@ func markResponsePrivateForSessionCookie(response httpcontract.Response) {
     }
 
     headers.Set("Cache-Control", strings.Join(rebuilt, ", "))
+    response.SetHeaders(headers)
 }
 
 func endsInsideQuotes(value string) bool {

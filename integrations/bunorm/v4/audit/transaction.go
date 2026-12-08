@@ -62,7 +62,7 @@ func beginTransaction(ctx context.Context, database *bun.DB, table string, optio
         CreatedAt: time.Now(),
     }
 
-    if _, insertErr := databaseFromContext(ctx, database).NewInsert().Model(&transaction).ModelTableExpr("?", bun.Ident(table)).Exec(ctx); nil != insertErr {
+    if _, insertErr := databaseFromContext(ctx, database).NewInsert().Model(&transaction).ModelTableExpr(table).Exec(ctx); nil != insertErr {
         return ctx, 0, exception.NewError("could not open the audit transaction", map[string]any{"table": table}, insertErr)
     }
 

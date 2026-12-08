@@ -14,6 +14,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
+    httpPkg "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -94,6 +95,7 @@ func TestCompiledFirewall_Login_NilResultWithoutErrorFailsClosed(t *testing.T) {
 
 type compiledFirewallTokenlessLoginHandler struct {
     token securitycontract.Token
+    body  *closeCountingBody
 }
 
 func (instance *compiledFirewallTokenlessLoginHandler) Login(
@@ -101,13 +103,18 @@ func (instance *compiledFirewallTokenlessLoginHandler) Login(
     request httpcontract.Request,
     input securitycontract.LoginInput,
 ) (*securitycontract.LoginResult, error) {
-    return &securitycontract.LoginResult{Token: instance.token}, nil
+    response := httpPkg.EmptyResponse(200)
+    response.SetBodyReader(instance.body)
+
+    return &securitycontract.LoginResult{Token: instance.token, Response: response}, nil
 }
 
 func TestCompiledFirewall_Login_AResultWithoutATokenFailsClosed(t *testing.T) {
     var typedNilToken *AuthenticatedToken
 
     for name, token := range map[string]securitycontract.Token{"nil": nil, "typed nil": typedNilToken} {
+        loginHandler := &compiledFirewallTokenlessLoginHandler{token: token, body: &closeCountingBody{}}
+
         firewall := NewCompiledFirewall(CompiledFirewallConfig{
             TokenSource:        &doorTokenSource{},
             Name:               "main",
@@ -116,7 +123,7 @@ func TestCompiledFirewall_Login_AResultWithoutATokenFailsClosed(t *testing.T) {
             LoginPath:          "/admin/login",
             LogoutPath:         "/admin/logout",
             LogoutHandler:      &doorLogoutHandler{},
-            LoginHandler:       &compiledFirewallTokenlessLoginHandler{token: token},
+            LoginHandler:       loginHandler,
         })
 
         serviceContainer := container.NewContainer(container.ContainerConfig{})
@@ -127,8 +134,8 @@ func TestCompiledFirewall_Login_AResultWithoutATokenFailsClosed(t *testing.T) {
             t.Fatalf("%s: expected the tokenless result refused, got %v", name, loginErr)
         }
 
-        if nil != result {
-            t.Fatalf("%s: expected no result, got %v", name, result)
+        if nil != result || 1 != loginHandler.body.closed {
+            t.Fatalf("%s: expected no result and the discarded response's body closed, got %v, %d closes", name, result, loginHandler.body.closed)
         }
     }
 }
@@ -503,4 +510,17 @@ func TestNewCompiledFirewall_RefusesAChallengeHoldingALineBreak(t *testing.T) {
             _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/"), Challenge: challenge})
         })
     }
+}
+
+func TestNewCompiledFirewall_ACsrfTokenPathOnAFirewallCheckingNoRequestNamesItsOwnField(t *testing.T) {
+    expectPanicNamingField(t, "CompiledFirewallConfig.CsrfTokenPath", func() {
+        NewCompiledFirewall(CompiledFirewallConfig{
+            TokenSource:        &doorTokenSource{},
+            Name:               "main",
+            Matcher:            NewPathPrefixMatcher("/"),
+            MatcherDescription: "matcher",
+            Csrf:               CsrfConfig{Mode: CsrfModeDisabled},
+            CsrfTokenPath:      "/csrf-token",
+        })
+    })
 }

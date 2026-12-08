@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change**: `Open` refuses a host carrying a colon that is not an IPv6 literal, `db:3306`, under `bunorm.ErrConnectionHostIsInvalid` as a configuration error, where it was bracketed as an IPv6 literal, its failed lookup filed under `ErrDatabaseUnreachable`.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - the typed-nil checks read `exception.IsNil` of the framework in place of the module's own copy; the behaviour is unchanged.
 - **Breaking** — `post_build_hook.go`, `provider.go`, `README.md`: `PostBuildHook` takes the runtime first, `func(runtimeInstance, driverConfig) error`, handed the opener's runtime over a context ending at the connect timeout and done once the open returns, where it took a bare `context.Context`; with a hook set, `Open` and `OpenForMigration` refuse a runtime whose scope is nil as an error naming `runtimeInstance` and `ProviderConfig.PostBuildHook`.
@@ -42,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `OpenForMigration` refuses a typed-nil logger naming `mysql.Provider.OpenForMigration.logger`, where the refusal named the `Open` it delegates to.
+- `ProviderConfig.TlsConfig` reaches the driver as a copy per open, where a post-build hook changing the session, or the driver filling its server name, changed the caller's shared configuration under every pool.
 - `database_source.go`: the acquires waiting on a lock database factory that panicked receive the panic value in their refusal's context and, an error value, as its cause, where they received `mysql lock database factory panicked` alone; a factory that leaves its goroutine through Go's Goexit refuses them with `mysql lock database factory left its goroutine without returning` and lets the goroutine leave, where it told them it panicked with `<nil>` and raised a nil-panic error.
 - `provider.go`: an open whose connection the server or a proxy dropped during the authentication exchange, `ErrInvalidConn` from the driver, is transient, retried and on the last attempt filed under `bunorm.ErrDatabaseUnreachable`, so a read/write splitter serves the primary in place of the replica, where it was a refusal; a certificate verdict (`tls.CertificateVerificationError`, `x509.HostnameError`, `x509.UnknownAuthorityError`, `x509.CertificateInvalidError`) is classified before the message markers, so a certificate naming a host such as `timeout.internal` is refused at once, not retried and filed unreachable.
 - `README.md`: titled after the provider and opening with it, the locker under its own `Distributed lock` section, as the pgsql twin; the diagnostics paragraph names `CloseWithContext` and `bunorm.RouteDiagnostics`, where it named a registry `SetLogger` the fourth major does not have; the rueidis link points at its fourth major; the samples follow the project style.

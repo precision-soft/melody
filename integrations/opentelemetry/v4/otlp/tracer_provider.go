@@ -36,7 +36,7 @@ var batchTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* Config describes how to export spans to an OTLP collector; the collector's endpoint is NewTracerProvider's argument. Protocol is grpc when empty; ServiceName is melody when empty; Sampling samples every trace when left out; Headers are the only headers the exporter sends and Insecure alone chooses plain text over tls, the exporter's OTEL_EXPORTER_OTLP_* endpoint, insecure and headers keys ignored under IgnoredEnvironmentBootWarningName. BatchTimeout is the batch span processor's flush interval: 5s by default, at least 1ms, unlimited refused, since an unflushed batch is never exported. */
+/* Config describes how to export spans to an OTLP collector; the collector's endpoint is NewTracerProvider's argument. Protocol is grpc when empty; ServiceName is melody when empty; Sampling samples every trace when left out; Headers are the only headers the exporter sends and Insecure alone chooses plain text over tls, the exporter's OTEL_EXPORTER_OTLP_* endpoint, insecure and headers keys, OTEL_TRACES_SAMPLER(_ARG) and OTEL_BSP_SCHEDULE_DELAY ignored under IgnoredEnvironmentBootWarningName. BatchTimeout is the batch span processor's flush interval: 5s by default, at least 1ms, unlimited refused, since an unflushed batch is never exported. */
 type Config struct {
     Protocol       string
     ServiceName    string
@@ -120,10 +120,7 @@ func newTracerProvider(runtimeInstance containercontract.Runtime, endpoint strin
 
     resourceInstance, resourceErr := resource.New(
         ctx,
-        resource.WithAttributes(
-            attribute.String("service.name", serviceNameOrDefault(config.ServiceName)),
-            attribute.String("service.version", config.ServiceVersion),
-        ),
+        resource.WithAttributes(resourceAttributes(config)...),
     )
     if nil != resourceErr {
         return nil, exception.NewError("failed to build otlp resource", nil, resourceErr)
@@ -136,6 +133,16 @@ func newTracerProvider(runtimeInstance containercontract.Runtime, endpoint strin
     )
 
     return tracerProvider, nil
+}
+
+/* resourceAttributes names the service, and its version only when one is set, so a trace carries no empty service.version */
+func resourceAttributes(config Config) []attribute.KeyValue {
+    attributes := []attribute.KeyValue{attribute.String("service.name", serviceNameOrDefault(config.ServiceName))}
+    if "" != config.ServiceVersion {
+        attributes = append(attributes, attribute.String("service.version", config.ServiceVersion))
+    }
+
+    return attributes
 }
 
 /* newExporter sets the transport and the headers from Config alone, so an OTEL_EXPORTER_OTLP_* insecure flag, scheme or header the exporter reads first never decides them */

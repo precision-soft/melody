@@ -6,6 +6,7 @@ import (
     "fmt"
     "reflect"
     "runtime"
+    "slices"
     "sort"
     "strings"
     "sync"
@@ -5345,12 +5346,15 @@ func TestContainerResolve_AProviderLeavingThroughGoexitAnswersTheWaiterAndRunsAg
         waiterDone <- getErr
     }()
 
-    time.Sleep(20 * time.Millisecond)
+    awaitCreationWaiterOnAnyKey(t, serviceContainer.(*container), 1)
     close(release)
     <-creatorDone
 
     select {
-    case <-waiterDone:
+    case waiterErr := <-waiterDone:
+        if nil == waiterErr || false == slices.Contains(exception.BuildCauseChain(waiterErr, 8), "service provider left through runtime.Goexit") {
+            t.Fatalf("expected the parked waiter answered the provider's Goexit, got %v", waiterErr)
+        }
     case <-time.After(5 * time.Second):
         t.Fatal("the waiter must not stay parked on a provider that left through Goexit")
     }

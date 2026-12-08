@@ -8,6 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
@@ -54,11 +55,11 @@ func TestSessionServiceResolvers_ResolveTheDeclaredServiceNames(t *testing.T) {
     }
 
     if storage != SessionStorageMustFromResolver(t.Context(), serviceContainer) {
-        t.Fatalf("expected the storage container door to resolve the declared service")
+        t.Fatalf("expected the storage resolver door to resolve the declared service")
     }
 
-    if storage != SessionStorageMustFromResolver(t.Context(), serviceContainer) {
-        t.Fatalf("expected the storage resolver door to resolve the declared service")
+    if managerInstance != SessionMustFromRuntime(runtime.NewRequest(t.Context(), serviceContainer.NewScope())) {
+        t.Fatalf("expected the manager runtime door to resolve the declared service")
     }
 }
 

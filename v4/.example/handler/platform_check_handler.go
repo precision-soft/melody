@@ -15,7 +15,7 @@ import (
     melodystoragecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
-/* PlatformCheckHandler is a readiness probe: under the distributed lock it writes, reads back and removes one object in storage, answering whether the two backends a request needs are reachable and behaving. */
+/* PlatformCheckHandler is a signed-in demonstration of the lock and the storage, not a readiness probe (that is /health): under the distributed lock it writes, reads back and removes one object in storage, answering whether the two backends are reachable and behaving, each call spending the write budget. */
 func PlatformCheckHandler() melodyhttpcontract.Handler {
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
         locker := melodylock.LockerMustFromRuntime(runtimeInstance)

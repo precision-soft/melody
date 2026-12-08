@@ -78,10 +78,14 @@ type MemoryNonceGuard struct {
 }
 
 func (instance *MemoryNonceGuard) Remember(
-    _ containercontract.Runtime,
+    runtimeInstance containercontract.Runtime,
     nonce string,
     ttl bound.Duration,
 ) (bool, error) {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "security.MemoryNonceGuard.Remember"); nil != refusal {
+        return false, refusal
+    }
+
     resolvedTtl, err := securitycontract.ResolveNonceTtl(ttl)
     if nil != err {
         return false, err

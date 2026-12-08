@@ -3246,7 +3246,7 @@ fi
 # holds at least the two readings the refreshes above recorded, so a limit that did nothing would answer more than one
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     for QUERY in 'limit=1' 'limit=1&limit=5' ''; do
-        COUNT=\$(wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/reports/api/history/?\${QUERY}\" 2>/dev/null | grep -o '\"product_count\"' | wc -l | tr -d ' ')
+        COUNT=\$(wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/reports/api/history/?\${QUERY}\" 2>/dev/null | grep -o '\"productCount\"' | wc -l | tr -d ' ')
         echo \"readings_\$(printf '%s' \"\${QUERY:-none}\" | tr '=&' '__')=\${COUNT}\"
     done
     wget -q -S -O /dev/null --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/reports/api/history/?limit=x\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/status_limit_x=\1/p' | head -1

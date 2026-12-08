@@ -40,10 +40,10 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewExactRule(route.RoutesPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
-        melodyaccesscontrol.NewRegexRule("^/assets", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewSegmentPrefixRule("/assets", melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
-        melodyaccesscontrol.NewRegexRule("^/favicon", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewExactRule("/favicon.ico", melodyaccesscontrol.RuleConfig{
             Attributes: []string{melodysecuritycontract.AttributePublicAccess},
         }),
 
@@ -58,13 +58,13 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
             Attributes: []string{entity.RoleAdmin},
         }),
         /* not public: each call holds the distributed lock and spends the bucket's request budget */
-        melodyaccesscontrol.NewRegexRule("^/platform/check", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewSegmentPrefixRule(route.PlatformCheckPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        melodyaccesscontrol.NewRegexRule("^/twofactor", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewSegmentPrefixRule("/twofactor", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        melodyaccesscontrol.NewRegexRule("^/outbox", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewSegmentPrefixRule("/outbox", melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
 
@@ -75,7 +75,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
             Attributes: []string{entity.RoleUser},
         }),
 
-        melodyaccesscontrol.NewRegexRule("^/ws", melodyaccesscontrol.RuleConfig{
+        melodyaccesscontrol.NewSegmentPrefixRule(route.WebsocketPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
 

@@ -1193,3 +1193,71 @@ func TestGenerate_ADescriptionOfAnUnknownOrEmptyRouteNameIsRefused(t *testing.T)
         }
     }
 }
+
+func TestGenerate_TwoRoutesOfOnePathUnderDifferentParameterNamesAreRefused(t *testing.T) {
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "items.byId", pattern: "/items/:id", methods: []string{"GET"}},
+        fakeRoute{name: "items.bySlug", pattern: "/items/:slug", methods: []string{"GET"}},
+    }
+
+    refusal := generateRefusal(routes, nil)
+    if nil == refusal {
+        t.Fatalf("expected /items/{id} beside /items/{slug} to be refused")
+    }
+
+    logContext := exception.LogContext(refusal, exception.LogContextOptions{})
+    if "items.bySlug" != logContext["routeName"] || "items.byId" != logContext["otherRouteName"] {
+        t.Fatalf("expected the refusal to name both routes, got %v", logContext)
+    }
+
+    if verifyErr := VerifyDescriptors(routes, NewRegistry()); nil == verifyErr || false == strings.Contains(verifyErr.Error(), "under different parameter names") {
+        t.Fatalf("expected the boot check to refuse the same routes, got %v", verifyErr)
+    }
+
+    sameName := []httpcontract.RouteDefinition{
+        fakeRoute{name: "items.byId", pattern: "/items/:id", methods: []string{"GET"}},
+        fakeRoute{name: "items.byIdDelete", pattern: "/items/:id?", methods: []string{"DELETE"}},
+    }
+    if nil != generateRefusal(sameName, nil) {
+        t.Fatalf("expected routes naming their parameter alike to be described")
+    }
+}
+
+type displacedRouteResponse struct {
+    Displaced string `json:"displaced"`
+}
+
+func TestGenerate_ADisplacedRouteLeavesNoSchemaInTheComponents(t *testing.T) {
+    registry := NewRegistry()
+    registry.Describe("items.lower", Descriptor{Responses: []ResponseDescription{{Status: 200, Type: TypeOf[displacedRouteResponse]()}}})
+    registry.Describe("items.higher", Descriptor{Responses: []ResponseDescription{{Status: 200, Type: TypeOf[productResponse]()}}})
+
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "items.lower", pattern: "/items/:id", methods: []string{"GET"}},
+        fakeRoute{name: "items.higher", pattern: "/items/:id", methods: []string{"GET"}, priority: 10},
+    }
+
+    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+
+    if operation := document.Paths["/items/{id}"].Get; nil == operation || "items.higher" != operation.OperationId {
+        t.Fatalf("expected the higher priority route to own the operation, got %+v", operation)
+    }
+
+    if nil == document.Components {
+        t.Fatalf("expected the owner's schema in the components")
+    }
+
+    for name := range document.Components.Schemas {
+        if true == strings.Contains(name, "displacedRouteResponse") {
+            t.Fatalf("expected no schema of the displaced route, got %v", keysOfSchemas(document.Components.Schemas))
+        }
+    }
+}
+
+func keysOfSchemas(schemas map[string]*Schema) []string {
+    keys := make([]string, 0, len(schemas))
+    for key := range schemas {
+        keys = append(keys, key)
+    }
+    return keys
+}

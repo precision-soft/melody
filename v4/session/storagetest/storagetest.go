@@ -799,16 +799,19 @@ func rowALapsedEntryNoWriteRemovedHoldsNoPlace(t *testing.T, table *suite) {
 }
 
 func rowAdmitKeepsTheOrderOfAdmissions(t *testing.T, table *suite) {
-    storage := table.fresh(t, FactoryOptions{}).Storage
+    /* both orders over the same ids: a tie broken by id, or by a digest of it, evicts the same id in both and fails one */
+    for _, admissionOrder := range [][]string{{"first", "second"}, {"second", "first"}} {
+        storage := table.fresh(t, FactoryOptions{}).Storage
 
-    for _, sessionId := range []string{"c-oldest", "b-middle", "a-newest"} {
-        store(t, storage, sessionId, bound.Of(time.Hour))
+        for _, sessionId := range []string{"first", "second", "newest"} {
+            store(t, storage, sessionId, bound.Of(time.Hour))
+        }
+
+        table.admit(t, storage, admissionOrder[0], "account", bound.Of(2))
+        table.admit(t, storage, admissionOrder[1], "account", bound.Of(2))
+
+        table.requireEvicted(t, storage, table.admit(t, storage, "newest", "account", bound.Of(2)), admissionOrder[0])
     }
-
-    table.admit(t, storage, "c-oldest", "account", bound.Of(2))
-    table.admit(t, storage, "b-middle", "account", bound.Of(2))
-
-    table.requireEvicted(t, storage, table.admit(t, storage, "a-newest", "account", bound.Of(2)), "c-oldest")
 }
 
 func rowAdmitNeverEvictsTheIdBeingAdmitted(t *testing.T, table *suite) {

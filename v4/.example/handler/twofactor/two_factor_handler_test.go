@@ -981,3 +981,36 @@ func TestStore_EveryConfirmedEnrollmentAndRedeemedRecoveryCodeIsRecordedInItsTra
         }
     })
 }
+
+func TestEnrollAndConfirmStampCreatedAtInUtcUnderAClockEastOfUtc(t *testing.T) {
+    eastInstant := storeClockInstant.In(time.FixedZone("UTC+3", 3*60*60))
+    store, connector := enrolledStoreWith(t, "", "", store2fa.StoreConfig{Clock: melodyclock.NewFrozenClock(eastInstant)})
+    if _, _, _, enrollErr := store.Enroll(context.Background(), "alice", "melody", false); nil != enrollErr {
+        t.Fatalf("enroll: %v", enrollErr)
+    }
+
+    secret, secretErr := totp.GenerateSecret()
+    if nil != secretErr {
+        t.Fatalf("generating the fixture secret failed: %v", secretErr)
+    }
+    withPending(t, connector, "alice", secret)
+    if outcome, confirmErr := store.ConfirmEnrollment(exampleTestRuntime(), "alice", secret); nil != confirmErr || store2fa.ConfirmMoved != outcome {
+        t.Fatalf("confirm: %v, %v", outcome, confirmErr)
+    }
+
+    utcWallClock := "'" + storeClockInstant.Format("2006-01-02 15:04:05")
+    localWallClock := "'" + eastInstant.Format("2006-01-02 15:04:05")
+    inserts := 0
+    for _, statement := range connector.recorded() {
+        if false == strings.HasPrefix(statement, "INSERT") {
+            continue
+        }
+        inserts++
+        if false == strings.Contains(statement, utcWallClock) || true == strings.Contains(statement, localWallClock) {
+            t.Fatalf("expected created_at stamped at the utc wall clock %s, got %q", utcWallClock, statement)
+        }
+    }
+    if 2 != inserts {
+        t.Fatalf("expected the pending and the active enrollment inserted, got %d in %q", inserts, connector.recorded())
+    }
+}

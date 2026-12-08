@@ -815,6 +815,20 @@ func TestRouterRegistration_RefusesLocalesWithoutALocaleParameter(t *testing.T) 
     }, "route declares locales but neither its pattern nor its defaults supply _locale")
 }
 
+func TestRouterRegistration_RefusesADefaultLocaleOutsideItsLocales(t *testing.T) {
+    for _, pattern := range []string{"/articles", "/articles/:_locale?"} {
+        router := NewRouter()
+
+        testhelper.AssertPanicsWithError(t, func() {
+            router.Handle(
+                pattern,
+                routeRegistryTestHandler(),
+                RouteOptions{Name: "article.list", Methods: []string{nethttp.MethodGet}, Defaults: map[string]string{RouteAttributeLocale: "fr"}, Locales: []string{"en", "de"}},
+            )
+        }, "route default _locale is not one of its locales, so it never matches")
+    }
+}
+
 func TestRouterRegistration_AcceptsLocalesSuppliedByADefault(t *testing.T) {
     router := NewRouter()
 
@@ -1341,5 +1355,41 @@ func TestRouter_RequestType_Undeclared_Nil(t *testing.T) {
     definition, _ := router.RouteDefinition("items")
     if nil != definition.RequestType() {
         t.Fatalf("expected no request type, got %v", definition.RequestType())
+    }
+}
+
+func TestRouter_ABoundCatchAllWhoseEncodedSeparatorsSurroundADotDotGeneratesItsPath(t *testing.T) {
+    router := NewRouter()
+
+    var captured string
+    router.Handle(
+        "/files/*path",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            captured, _ = request.Parameter("path")
+
+            return TextResponse(200, "ok"), nil
+        },
+        RouteOptions{
+            Name:    "files.serve",
+            Methods: []string{nethttp.MethodGet},
+        },
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
+
+    recorder := httptest.NewRecorder()
+    handler.ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/files/a%2F..%2Fb", nil))
+    if 200 != recorder.Code {
+        t.Fatalf("expected the kernel to serve an encoded separator around a dot-dot inside one segment, got %d", recorder.Code)
+    }
+
+    generator := NewUrlGenerator(router.RouteRegistry(), UrlGeneratorConfig{})
+    generated, generateErr := generator.GeneratePath("files.serve", httpcontract.PathOptions{Parameters: map[string]string{"path": captured}})
+    if nil != generateErr || "/files/a%2F..%2Fb" != generated {
+        t.Fatalf("expected the bound %q to generate the path it was served on, got %q (%v)", captured, generated, generateErr)
+    }
+
+    if _, refusedErr := generator.GeneratePath("files.serve", httpcontract.PathOptions{Parameters: map[string]string{"path": "a/../b"}}); nil == refusedErr {
+        t.Fatalf("expected a dot-dot segment of its own still refused")
     }
 }

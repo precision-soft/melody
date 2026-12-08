@@ -505,6 +505,37 @@ func TestCompressedCache_ASourceChangedUnderTheSameSizeAndTimeIsNotServedTheOldE
     }
 }
 
+func TestCompressedCache_ASourceRewrittenUnderTheSameSizeAndTimeIsNotServedTheOldEntryWhileRunning(t *testing.T) {
+    server, publicDirectory, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+
+    sourcePath := filepath.Join(publicDirectory, "app.js")
+    normalised := time.Unix(1_600_000_000, 0)
+    _ = os.Chtimes(sourcePath, normalised, normalised)
+
+    sourceInfo, statErr := os.Stat(sourcePath)
+    if nil != statErr {
+        t.Fatalf("stat: %v", statErr)
+    }
+    if _, reported := sourceChangeTime(sourceInfo); false == reported {
+        t.Skip("the platform reports no inode change time")
+    }
+
+    serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
+
+    deployed := bytes.ToUpper(compressedCacheTestContent)
+    if writeErr := os.WriteFile(sourcePath, deployed, 0o644); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+    _ = os.Chtimes(sourcePath, normalised, normalised)
+
+    _, headers, body := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
+    decoded, _ := gunzipTestBytes(t, body)
+
+    if "gzip" != headers.Get("Content-Encoding") || false == bytes.Equal(deployed, decoded) {
+        t.Fatalf("expected the rewritten bytes compressed, got the entry of the previous source")
+    }
+}
+
 func TestCompressedCache_AnEntryIsServedUnderTheSourcesModificationTime(t *testing.T) {
     server, publicDirectory, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
 
@@ -578,7 +609,7 @@ func TestCompressedCache_AnEntryAnotherProcessWroteIsAdoptedWithinTheTotal(t *te
     serveReaderTest(t, server, http.MethodGet, "/first.js", "Accept-Encoding", "gzip")
 
     secondInfo, _ := os.Stat(filepath.Join(publicDirectory, "second.js"))
-    secondName, _ := cache.entryName("second.js", secondInfo, func() (io.ReadCloser, error) {
+    secondName, _ := cache.entryName(context.Background(), "second.js", secondInfo, func() (io.ReadCloser, error) {
         return io.NopCloser(bytes.NewReader(large)), nil
     })
     compressed := bytes.Buffer{}
@@ -655,7 +686,7 @@ func TestCompressedCache_ASourceRewrittenAfterItsDigestIsNotStoredUnderIt(t *tes
     cache := server.compressedCache
 
     sourceInfo, _ := os.Stat(filepath.Join(publicDirectory, "app.js"))
-    name, named := cache.entryName("app.js", sourceInfo, func() (io.ReadCloser, error) {
+    name, named := cache.entryName(context.Background(), "app.js", sourceInfo, func() (io.ReadCloser, error) {
         return io.NopCloser(bytes.NewReader(compressedCacheTestContent)), nil
     })
     if false == named {
@@ -785,5 +816,55 @@ func TestCompressedCache_AProbeAnotherSweepRemovedStillFindsTheDirectoryWritable
 
     if nil != probeErr {
         t.Fatalf("expected the directory found writable, got %v", probeErr)
+    }
+}
+
+func TestCompressedCache_SimultaneousColdRequestsDigestTheSourceOnce(t *testing.T) {
+    server, publicDirectory, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+    cache := server.compressedCache
+
+    sourceInfo, _ := os.Stat(filepath.Join(publicDirectory, "app.js"))
+
+    reads := atomic.Int64{}
+    firstOpened := make(chan struct{})
+    release := make(chan struct{})
+    openSource := func() (io.ReadCloser, error) {
+        if 1 == reads.Add(1) {
+            close(firstOpened)
+        }
+        <-release
+
+        return io.NopCloser(bytes.NewReader(compressedCacheTestContent)), nil
+    }
+
+    names := make([]string, 8)
+    group := sync.WaitGroup{}
+    group.Add(1)
+    go func() {
+        defer group.Done()
+        names[0], _ = cache.entryName(context.Background(), "app.js", sourceInfo, openSource)
+    }()
+    <-firstOpened
+
+    for index := 1; index < len(names); index++ {
+        group.Add(1)
+        go func() {
+            defer group.Done()
+            names[index], _ = cache.entryName(context.Background(), "app.js", sourceInfo, openSource)
+        }()
+    }
+
+    time.Sleep(50 * time.Millisecond)
+    close(release)
+    group.Wait()
+
+    if 1 != reads.Load() {
+        t.Fatalf("expected one read of the source for simultaneous cold requests, got %d", reads.Load())
+    }
+
+    for _, name := range names {
+        if "" == name || names[0] != name {
+            t.Fatalf("expected every request named the one entry, got %v", names)
+        }
     }
 }

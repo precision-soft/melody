@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `storage.go`: an upload body's read error whose `Unwrap` chain reaches itself no longer holds the goroutine that checks the body's end.
 - `provider.go`: `EnsureBucket` refuses a nil client and an empty bucket naming the argument, where it panicked inside the client or asked the store about an unnamed bucket.
 - a size mismatch found on the multipart path is answered bare under `storagecontract.ErrDeclaredSizeMismatch`, as the single-shot path answers it, where it came wrapped in `object storage put failed`; every size mismatch carries the sentinel.
+- `storage.go`: a single-request `Put`, a known size up to 16 MiB, of a body shorter than its declared size answers `storagecontract.ErrDeclaredSizeMismatch` in the chain, before any request when the body is seekable or spooled, where minio's short read answered `object storage put failed`, as the local storage and the multipart path already answer it.
 - a multipart put, an unknown size or a body past 16 MiB, stops reading its body at the runtime context's end while a part is read, where it filled the whole part first.
 - the plaintext endpoint warning is judged per module, shared by its boot record and the storages it registers, so a second application in one process names the endpoint too; storages built with `NewStorage` keep one judgement per process.
 - `Config` redacts `AccessKey` and `SecretKey` when marshalled as json.

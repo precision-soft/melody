@@ -273,3 +273,21 @@ func TestOpenApiRegistry_DescribesTheMetricsAndWebsocketDoorsUnderTheirSecurity(
         })
     }
 }
+
+func TestRegisterHttpRoutes_TheOpenApiDocumentIsZonedInternalAsItsAdminRuleSays(t *testing.T) {
+    _, router, _ := openApiDocumentOverTheRegisteredRoutes(t)
+
+    for _, definition := range router.RouteDefinitions() {
+        if route.OpenApiName != definition.Name() {
+            continue
+        }
+
+        if melodyhttp.RouteZoneInternal != definition.Attributes()[melodyhttp.RouteAttributeZone] {
+            t.Fatalf("expected %s zoned %s, got %v", route.OpenApiName, melodyhttp.RouteZoneInternal, definition.Attributes())
+        }
+
+        return
+    }
+
+    t.Fatalf("expected the %s route registered", route.OpenApiName)
+}

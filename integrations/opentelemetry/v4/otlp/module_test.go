@@ -114,6 +114,26 @@ func TestModule_RegisterBootWarningsNamesTheIgnoredEnvironmentKeysWithoutTheirVa
     }
 }
 
+func TestModule_RegisterBootWarningsNamesTheSamplerAndBatchDelayKeysConfigOverrides(t *testing.T) {
+    t.Setenv("OTEL_TRACES_SAMPLER", "traceidratio")
+    t.Setenv("OTEL_TRACES_SAMPLER_ARG", "0.1")
+    t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "10000")
+
+    registrar := &spyBootWarningRegistrar{}
+    NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
+
+    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+        t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
+    }
+
+    rendered := fmt.Sprint(registrar.warnings[0].Context)
+    for _, key := range []string{"OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG", "OTEL_BSP_SCHEDULE_DELAY"} {
+        if false == strings.Contains(rendered, key) {
+            t.Fatalf("expected %s named, got %s", key, rendered)
+        }
+    }
+}
+
 func TestModule_RegisterBootWarningsNamesTheServiceKeysConfigOverrides(t *testing.T) {
     t.Setenv("OTEL_SERVICE_NAME", "billing")
     t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment=prod, service.version=1.2.3")

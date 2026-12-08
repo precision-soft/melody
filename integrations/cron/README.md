@@ -45,7 +45,7 @@ Each binding depends on its respective melody module — `github.com/precision-s
 
 ## Configuration parameters
 
-On the fourth major the parameters below are fed by the `MELODY_CRON_*` keys the module declares, each always present with the module's default, and `RegisterDefaultParameters` does not exist: the defaults, the opt-in and the hand registrations this section and the heartbeat, template and footgun sections describe are the first three majors'. See the [v4 README](./v4/README.md#keys).
+On the fourth major the parameters below are fed by the `MELODY_CRON_*` keys the module declares, each always present with the module's default, and `RegisterDefaultParameters` does not exist: the defaults, the opt-in and the hand registrations this section and the heartbeat, template and footgun sections describe are the first three majors', and so are the parameter names `melody.cron.logs_dir` and `melody.cron.heartbeat_path`, the `--logs-dir` flag, the constant `ParameterHeartbeatAutoEnabled` and `%kernel.project_dir%`, which the fourth major spells `melody.cron.logs_directory`, `melody.cron.heartbeat.path`, `--logs-directory`, `ParameterHeartbeatEnabled` and `%kernel.project_directory%`. See the [v4 README](./v4/README.md#keys).
 
 The cascade for every flag is **CLI flag (explicitly set) → container parameter**. Two flags carry a final fallback inside the command itself: `--template` falls back to the crontab dialect and `--binary` falls back to the running executable's own path (see the table below). Every other flag has no hardcoded fallback; those defaults live entirely in the parameter system.
 

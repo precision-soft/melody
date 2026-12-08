@@ -84,13 +84,20 @@ func runSessionPersistedCallbacks(
 
         raised := raiseCallbackError(callbackErr)
 
+        /* the session cookie already written travels with the raised answer, private as the session cookie makes every response; written through SetHeaders, so a response whose Headers answers a copy keeps them */
         cookieValues := response.Headers().Values("Set-Cookie")
-        if 0 < len(cookieValues) && nil == raised.Headers() {
-            raised.SetHeaders(make(nethttp.Header))
-        }
+        if raised != response && 0 < len(cookieValues) {
+            raisedHeaders := raised.Headers().Clone()
+            if nil == raisedHeaders {
+                raisedHeaders = make(nethttp.Header)
+            }
 
-        for _, cookieValue := range cookieValues {
-            raised.Headers().Add("Set-Cookie", cookieValue)
+            for _, cookieValue := range cookieValues {
+                raisedHeaders.Add("Set-Cookie", cookieValue)
+            }
+
+            raised.SetHeaders(raisedHeaders)
+            markResponsePrivateForSessionCookie(raised)
         }
 
         if raised != response {

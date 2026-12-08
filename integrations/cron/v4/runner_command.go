@@ -707,7 +707,7 @@ func (instance *RunnerCommand) dispatchDue(
         /* one claim per key, taken without i/o on the tick loop, so two entries of one identity share one verdict */
         var claim *tickClaim
         if nil != dedupRun && false == entry.tickDedup.disabled {
-            key := tickDedupKey(dedupRun.keyPrefix, entry, at)
+            key := tickDedupKey(dedupRun.keyPrefix, entry, at, instance.location)
 
             claim = claims[key]
             if nil == claim {

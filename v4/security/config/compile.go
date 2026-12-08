@@ -36,6 +36,8 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
     }
 
     compiledFirewalls := make([]*security.CompiledFirewall, 0)
+    /* a bind is permanent, so it waits for every other refusal: a refused compile must leave a source bindable by the next one */
+    pendingBinds := make([]pendingRoleHierarchyBind, 0)
     declaredFirewallNames := make(map[string]struct{}, len(configuration.firewalls))
 
     for _, firewall := range configuration.firewalls {
@@ -84,9 +86,7 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
                 boundRoleHierarchy = effectiveRoleHierarchy
             }
 
-            if bindErr := binder.BindRoleHierarchy(firewall.name, boundRoleHierarchy); nil != bindErr {
-                return nil, bindErr
-            }
+            pendingBinds = append(pendingBinds, pendingRoleHierarchyBind{binder: binder, firewallName: firewall.name, hierarchy: boundRoleHierarchy})
         }
 
         effectiveDecisionManager := firewall.config.Override.AccessDecisionManager
@@ -192,6 +192,10 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
             return nil, fallbackErr
         }
 
+        if tokenPathErr := refuseCsrfTokenPathWithoutCheck(firewall, effectiveCsrf(configuration.global, firewall)); nil != tokenPathErr {
+            return nil, tokenPathErr
+        }
+
         matcherDescription := ""
         if describer, ok := firewall.matcher.(interface{ String() string }); true == ok {
             matcherDescription = describer.String()
@@ -255,10 +259,22 @@ func Compile(configuration Configuration) (*security.CompiledConfiguration, erro
         return nil, fallbackErr
     }
 
+    for _, pendingBind := range pendingBinds {
+        if bindErr := pendingBind.binder.BindRoleHierarchy(pendingBind.firewallName, pendingBind.hierarchy); nil != bindErr {
+            return nil, bindErr
+        }
+    }
+
     return security.NewCompiledConfiguration(
         compiledFirewalls,
         configuration.global.AccessControl,
     ), nil
+}
+
+type pendingRoleHierarchyBind struct {
+    binder       securitycontract.RoleHierarchyBinder
+    firewallName string
+    hierarchy    securitycontract.RoleHierarchy
 }
 
 func refuseUndeclaredAccessControl(firewall firewallDeclaration) error {
@@ -607,4 +623,33 @@ func anyVoterSupports(voters []securitycontract.Voter, attribute string) bool {
     }
 
     return false
+}
+
+/* refused here under the declared field, ahead of NewCompiledFirewall, which names its own CompiledFirewallConfig field */
+func refuseCsrfTokenPathWithoutCheck(firewall firewallDeclaration, csrf security.CsrfConfig) error {
+    if "" == firewall.config.Csrf.TokenPath {
+        return nil
+    }
+
+    cause := ""
+    if security.CsrfModeDisabled == csrf.Mode {
+        cause = "mode"
+    } else if true == firewall.tokenSource.Stateless() {
+        cause = "stateless"
+    }
+
+    if "" == cause {
+        return nil
+    }
+
+    return exception.NewError(
+        "a security csrf token path is declared on a firewall that checks no request",
+        exceptioncontract.Context{
+            "firewallName": firewall.name,
+            "field":        "FirewallConfig.Csrf.TokenPath",
+            "value":        firewall.config.Csrf.TokenPath,
+            "cause":        cause,
+        },
+        nil,
+    )
 }

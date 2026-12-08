@@ -76,6 +76,17 @@ func validateAddresses(message mailercontract.Message) error {
             continue
         }
 
+        /* the mailer negotiates no SMTPUTF8 and writes an address unencoded, so a non-ascii local part or an internationalized domain would travel as raw 8-bit bytes */
+        for index := 0; index < len(address.Email); index++ {
+            if 0x7E < address.Email[index] {
+                return exception.NewError(
+                    "mailer message address contains a character outside printable ascii; write an internationalized domain in its punycode form",
+                    map[string]any{"email": internal.BoundDiagnosticText(address.Email)},
+                    nil,
+                )
+            }
+        }
+
         parsed, parseErr := mail.ParseAddress(address.Email)
         if nil != parseErr {
             return exception.NewError(

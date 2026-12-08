@@ -53,10 +53,11 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
         melodyhttp.RouteOptions{Name: route.HealthName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
     )
 
+    /* zoned internal, not public: the document lists every path and is ROLE_ADMIN's alone */
     router.Handle(
         route.OpenApiPattern,
         melodyopenapi.SpecificationHandler(),
-        melodyhttp.RouteOptions{Name: route.OpenApiName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
+        melodyhttp.RouteOptions{Name: route.OpenApiName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZoneInternal)},
     )
 
     /* the write budget is built before the first door it guards */

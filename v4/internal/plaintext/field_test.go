@@ -53,6 +53,11 @@ type fieldTestRight struct {
     Right int
 }
 
+type fieldTestInvalidTag struct {
+    Label string `json:"bad'key"`
+    Other int    `json:"other"`
+}
+
 type fieldTestUntaggedTie struct {
     fieldTestLeft
     fieldTestRight
@@ -121,6 +126,7 @@ func TestJsonFields_AnswersTheKeysEncodingJsonWrites(t *testing.T) {
         "shadowing with an embedded pointer":    fieldTestShadowing{fieldTestOther: &fieldTestOther{Name: "other", Score: 3}, Empty: "set", Zero: time.Unix(1, 0)},
         "a tagged field wins a tie":             fieldTestAmbiguous{},
         "an untagged tie drops both":            fieldTestUntaggedTie{},
+        "an invalid tag name keeps the Go name": fieldTestInvalidTag{},
     } {
         expected := jsonKeys(t, value)
         actual := renderedKeys(value)

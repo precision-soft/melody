@@ -47,6 +47,17 @@ func TestDispatch_NilMessageReturnsErrorInsteadOfPanicking(t *testing.T) {
     }
 }
 
+func TestDispatch_ATypedNilEnvelopeIsRefusedAsANilMessage(t *testing.T) {
+    var typedNil *envelope
+
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})})
+
+    _, dispatchErr := bus.Dispatch(newTestRuntime(), typedNil, messagebuscontract.DispatchOptions{})
+    if nil == dispatchErr || "cannot dispatch a nil message" != dispatchErr.Error() {
+        t.Fatalf("expected the typed-nil envelope refused as a nil message, got %v", dispatchErr)
+    }
+}
+
 func TestDispatch_WarnsWhenNothingSentOrHandledTheMessage(t *testing.T) {
     routing := NewRouting()
     bus := NewManager("send-only", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)})

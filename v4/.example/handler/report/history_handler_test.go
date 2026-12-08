@@ -217,7 +217,7 @@ func TestApiHistoryHandler_ServesTheCachedReadingAsTheCurrentOne(t *testing.T) {
     }
 
     current := historyDoorOver(t, cacheInstance)
-    if true != current["from_cache"] || "2026-10-06T10:00:00Z" != current["taken_at"] || false == strings.Contains(current["payload"].(string), "products=7") {
+    if true != current["fromCache"] || "2026-10-06T10:00:00Z" != current["takenAt"] || false == strings.Contains(current["payload"].(string), "products=7") {
         t.Fatalf("expected the schedule's cached reading served, got %v", current)
     }
 }
@@ -227,7 +227,7 @@ func TestApiHistoryHandler_TakesTheCurrentReadingOnAColdCache(t *testing.T) {
     t.Cleanup(func() { _ = cacheInstance.CloseWithContext(context.Background()) })
 
     current := historyDoorOver(t, cacheInstance)
-    if false != current["from_cache"] || "2026-10-06T10:30:00Z" != current["taken_at"] {
+    if false != current["fromCache"] || "2026-10-06T10:30:00Z" != current["takenAt"] {
         t.Fatalf("expected a reading taken now on the cold cache, got %v", current)
     }
 

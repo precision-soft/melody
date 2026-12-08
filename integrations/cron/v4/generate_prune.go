@@ -107,6 +107,16 @@ func pruneStaleDestinations(options *runOptions, writes []destinationWrite) ([]s
             return pruned, ownershipErr
         }
 
+        if false == owned && true == temporary {
+            /* a run killed before its header was written leaves a temporary file naming no application, which no other sweep would claim either */
+            unclaimed, unclaimedErr := temporaryFileNamesNoApplication(candidate)
+            if nil != unclaimedErr {
+                return pruned, unclaimedErr
+            }
+
+            owned = unclaimed
+        }
+
         if false == owned {
             continue
         }
@@ -186,6 +196,28 @@ const ownershipMarkerLineLimit = 10
 var openPruneCandidate = os.Open
 
 /* exact lines keep apart a marker extending another, two applications' lines and the bare prefix naming no application */
+/* temporaryFileNamesNoApplication answers whether a temporary file's head lacks the ownership prefix every template writes first; a file it may not read is another's */
+func temporaryFileNamesNoApplication(path string) (bool, error) {
+    fileInstance, openErr := openPruneCandidate(path)
+    if true == errors.Is(openErr, fs.ErrPermission) || true == errors.Is(openErr, fs.ErrNotExist) {
+        return false, nil
+    }
+
+    if nil != openErr {
+        return false, exception.NewError("cron: could not read a candidate destination while pruning", exceptioncontract.Context{"destination": path}, openErr)
+    }
+    defer fileInstance.Close()
+
+    head := make([]byte, ownershipMarkerReadLimit)
+
+    read, readErr := io.ReadFull(fileInstance, head)
+    if nil != readErr && io.ErrUnexpectedEOF != readErr && io.EOF != readErr {
+        return false, exception.NewError("cron: could not read a candidate destination while pruning", exceptioncontract.Context{"destination": path}, readErr)
+    }
+
+    return false == bytes.Contains(head[:read], []byte(CrontabOwnershipMarker)), nil
+}
+
 func fileCarriesOwnershipMarker(path string, marker string) (bool, error) {
     fileInstance, openErr := openPruneCandidate(path)
     /* this generator reads what it wrote, so a file it may not open, or one removed since the listing, is another's and the sweep goes on */

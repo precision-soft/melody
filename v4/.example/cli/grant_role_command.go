@@ -61,6 +61,10 @@ func (instance *GrantRoleCommand) Run(runtimeInstance melodycontainercontract.Ru
         return fmt.Errorf("role %q is not one this application knows (%s)", role, strings.Join(entity.KnownRoleList(), ", "))
     }
 
+    if refuseErr := refuseWithoutCatalogueDatabase(runtimeInstance, instance.Name(), "the grant"); nil != refuseErr {
+        return refuseErr
+    }
+
     userService, resolveErr := instance.userService.Resolve(runtimeInstance)
     if nil != resolveErr {
         return resolveErr

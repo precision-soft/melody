@@ -56,14 +56,9 @@ func (instance *UserCreateCommand) Flags() []melodyclicontract.Flag {
 func (instance *UserCreateCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
     writer := commandContext.Writer
 
-    storage, storageErr := melodyruntime.FromRuntime[*persistence.CatalogStorage](runtimeInstance, persistence.ServiceCatalogStorage)
-    if nil != storageErr {
-        return storageErr
-    }
-
-    /* without the catalogue database the directory is the memory of each process: an account written here would live in this console process alone and end with it, and the server would never see it, so the command refuses before it reads a password */
-    if false == storage.IsPersistent() {
-        return errors.New("example:user:create needs the catalogue database (MYSQL_*): without one the directory is each process's own memory, and the account would end with this command instead of reaching the server")
+    /* refused before it reads a password */
+    if refuseErr := refuseWithoutCatalogueDatabase(runtimeInstance, instance.Name(), "the account"); nil != refuseErr {
+        return refuseErr
     }
 
     arguments := commandContext.Args().Slice()
@@ -162,3 +157,17 @@ func (instance *UserCreateCommand) readPassword(ctx context.Context) (string, er
 }
 
 var _ melodyclicontract.Command = (*UserCreateCommand)(nil)
+
+/* without the catalogue database the directory and the catalogue are the memory of each process: a write from a console process would live in it alone and end with it, the server never seeing it, so a command that writes refuses rather than report a success nobody keeps */
+func refuseWithoutCatalogueDatabase(runtimeInstance melodycontainercontract.Runtime, commandName string, written string) error {
+    storage, storageErr := melodyruntime.FromRuntime[*persistence.CatalogStorage](runtimeInstance, persistence.ServiceCatalogStorage)
+    if nil != storageErr {
+        return storageErr
+    }
+
+    if false == storage.IsPersistent() {
+        return fmt.Errorf("%s needs the catalogue database (MYSQL_*): without one the directory and the catalogue are each process's own memory, and %s would end with this command instead of reaching the server", commandName, written)
+    }
+
+    return nil
+}

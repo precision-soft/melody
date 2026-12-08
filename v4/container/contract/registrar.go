@@ -27,7 +27,7 @@ type RegisterOptions struct {
     OptionalTeardownDependencyNames []string
     /* OptionalTeardownDependencyTypes are OptionalTeardownDependencyNames keyed by type; every other rule of TeardownDependencyTypes holds. */
     OptionalTeardownDependencyTypes []reflect.Type
-    /* TeardownReflectionDisabled keeps the teardown's walk out of this service's memory, for a service whose own goroutines rewrite its pointer fields: its value is not walked where it is filed, and a walk that reaches it records the edge and does not enter it — from the registration on for a value of the concrete pointer type its provider declares, from its filing for a provider declaring an interface — so what it holds is declared with TeardownDependencyNames instead. It also covers a value installed over the name; the scoped registration paths do not read it. */
+    /* TeardownReflectionDisabled keeps the teardown's walk out of this service's memory, for a service whose own goroutines rewrite its pointer fields: its value is not walked where it is filed, and a walk that reaches it records the edge and does not enter it — from the registration on for every value of the concrete pointer type its provider declares, another registration's of that type included, from its filing for a provider declaring an interface — so what it holds is declared with TeardownDependencyNames instead. It also covers a value installed over the name; the scoped registration paths do not read it. */
     TeardownReflectionDisabled bool
     /* Closer closes the service in place of the CloseWithContext door its value carries, and admits a value whose type carries Close alone; the zero Closer is none. A scoped registration refuses one. */
     Closer Closer

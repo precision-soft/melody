@@ -1058,11 +1058,26 @@ func TestProviderOpen_TheInsecureOptOutReachesTheDriverAsPlaintext(t *testing.T)
     }
 }
 
-func TestProviderOpen_AnExplicitTlsConfigReachesTheDriverUntouched(t *testing.T) {
+func TestProviderOpen_AnExplicitTlsConfigReachesTheDriverAsACopyPerOpen(t *testing.T) {
     pinnedTlsConfig := &tls.Config{ServerName: "pinned.example.com", MinVersion: tls.VersionTLS13}
 
-    if pinnedTlsConfig != openObservingTheTlsPosture(t, ProviderConfig{TlsConfig: pinnedTlsConfig}) {
-        t.Fatal("an explicit TLS configuration must reach the driver exactly as it was given")
+    observed := openObservingTheTlsPosture(t, ProviderConfig{TlsConfig: pinnedTlsConfig})
+    if nil == observed || pinnedTlsConfig == observed || "pinned.example.com" != observed.ServerName || tls.VersionTLS13 != observed.MinVersion {
+        t.Fatalf("expected a copy of the explicit TLS configuration with its fields, got %+v", observed)
+    }
+}
+
+func TestProviderOpen_AVerifyingTlsConfigWithoutAServerNameIsGivenTheHostOnItsCopy(t *testing.T) {
+    rootsOnly := &tls.Config{MinVersion: tls.VersionTLS12}
+
+    observed := openObservingTheTlsPosture(t, ProviderConfig{TlsConfig: rootsOnly})
+    if nil == observed || "db.internal" != observed.ServerName || "" != rootsOnly.ServerName {
+        t.Fatalf("expected the host as the copy's server name and the given configuration untouched, got %+v / %q", observed, rootsOnly.ServerName)
+    }
+
+    skipping := &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(tls.ConnectionState) error { return nil }}
+    if observed := openObservingTheTlsPosture(t, ProviderConfig{TlsConfig: skipping}); nil == observed || "" != observed.ServerName {
+        t.Fatalf("expected a session verifying on its own left without a server name, got %+v", observed)
     }
 }
 
@@ -1746,6 +1761,16 @@ func TestOptionalDependencies_NilIsTheDefaultAndATypedNilIsRefused(t *testing.T)
     if false == errors.As(openErr, &refusal) || "pgsql provider logger is a typed nil" != refusal.Message() || "pgsql.Provider.Open.logger" != refusal.Context()["field"] {
         t.Fatalf("expected the typed-nil refusal naming pgsql.Provider.Open.logger, got %v", openErr)
     }
+
+    migrationDatabase, migrationErr := provider.OpenForMigration(testRuntime(), parameters, (*capturingProviderLogger)(nil))
+    if nil != migrationDatabase {
+        _ = migrationDatabase.Close()
+        t.Fatalf("expected no migration database for a typed-nil logger")
+    }
+
+    if false == errors.As(migrationErr, &refusal) || "pgsql.Provider.OpenForMigration.logger" != refusal.Context()["field"] {
+        t.Fatalf("expected the typed-nil refusal naming pgsql.Provider.OpenForMigration.logger, got %v", migrationErr)
+    }
 }
 
 func captureStandardErrorOf(t *testing.T, action func()) {
@@ -1812,6 +1837,13 @@ func TestProvider_ValidateConnectionParametersRefusesAnEmptyUserAndAnInvalidPort
 
     if _, registryErr := bunorm.NewManagerRegistry([]bunorm.ProviderDefinition{bunorm.ProviderDefinition{Name: "primary", Provider: provider, Parameters: bunorm.ConnectionParameters{Host: "postgres", Database: "melody"}}}, bunorm.ManagerRegistryConfig{Logger: logging.NewNopLogger()}); false == errors.Is(registryErr, bunorm.ErrConnectionParametersRefused) {
         t.Fatalf("expected the registry to refuse the empty user at construction, got %v", registryErr)
+    }
+}
+
+func TestProviderOpen_RefusesAHostCarryingAPortWithoutFilingItUnreachable(t *testing.T) {
+    _, openErr := NewProvider(ProviderConfig{Insecure: true, Retry: singleAttemptRetry}).Open(testRuntime(), newTestParameters("postgres:5432", "", "melody", "melody", ""), nil)
+    if false == errors.Is(openErr, bunorm.ErrConnectionHostIsInvalid) || true == errors.Is(openErr, bunorm.ErrDatabaseUnreachable) {
+        t.Fatalf("expected the host refused as a configuration error, got %v", openErr)
     }
 }
 

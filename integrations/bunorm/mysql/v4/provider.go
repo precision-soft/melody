@@ -95,6 +95,11 @@ func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Run
         return nil, scopeErr
     }
 
+    /* judged here, so a typed nil is refused under this door's name rather than the Open it delegates to */
+    if _, loggerErr := logging.ResolveOptionalLogger(logger, "mysql provider", "mysql.Provider.OpenForMigration.logger"); nil != loggerErr {
+        return nil, loggerErr
+    }
+
     return instance.migrationProvider().Open(runtimeInstance, parameters, logger)
 }
 
@@ -228,8 +233,9 @@ func (instance *Provider) openWithRetry(runtimeInstance containercontract.Runtim
 
 /* the default verifies the certificate against the system roots: the driver's skip-verify and plaintext fallback would downgrade silently */
 func (instance *Provider) connectionTlsConfig(host string) *tls.Config {
+    /* a copy per open, so a post-build hook changing it, or the driver filling its server name, touches no other pool */
     if nil != instance.tlsConfig {
-        return instance.tlsConfig
+        return instance.tlsConfig.Clone()
     }
 
     if true == instance.insecure {
@@ -257,6 +263,10 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     /* the address ":port" dials the local system, so an unset host would connect to whatever listens there with the configured credentials */
     if "" == parameters.Host {
         return nil, exception.NewError("mysql database open refused: the host is empty", parameters.SafeContext(), nil)
+    }
+
+    if hostErr := bunorm.ValidateHost(parameters.Host); nil != hostErr {
+        return nil, exception.NewError("mysql database open refused: the host carries a colon and is not an IPv6 literal", parameters.SafeContext(), hostErr)
     }
 
     if portErr := bunorm.ValidatePort(parameters.Port); nil != portErr {

@@ -183,7 +183,7 @@ func (instance *ProductService) Create(
     currencyId string,
     stock int64,
 ) (*entity.Product, error) {
-    now := instance.clock.Now()
+    now := instance.clock.Now().UTC()
     product := entity.NewProduct(
         productId,
         name,
@@ -244,7 +244,7 @@ func (instance *ProductService) Update(
     modified.Price = price
     modified.CurrencyId = currencyId
     modified.Stock = stock
-    modified.UpdatedAt = instance.clock.Now()
+    modified.UpdatedAt = instance.clock.Now().UTC()
 
     updated := false
 

@@ -17,6 +17,7 @@ import (
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodyhttpcors "github.com/precision-soft/melody/v4/http/cors"
     melodyhttpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
     melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
@@ -59,7 +60,9 @@ func (instance *Module) registerSubscribers(eventDispatcher melodyeventcontract.
     )
 
     eventDispatcher.AddSubscriber(
-        subscriber.NewSecurityAuthenticationEventSubscriber(),
+        subscriber.NewSecurityAuthenticationEventSubscriber(func(request melodyhttpcontract.Request) string {
+            return instance.trustedProxyResolver.Resolve(request)
+        }),
     )
 
     /* the tokens go with the account, from the store the token firewalls read: redis when wired, the process's own otherwise */
@@ -133,7 +136,7 @@ var requestBudgetPerHourRule = melodybound.Rule[int]{Minimum: 1}
 /* requestBudgetWindow is the window the request budget is counted over: the switch names a budget per hour */
 const requestBudgetWindow = time.Hour
 
-/* requestBudgetLimiter is the hourly budget, held in this process and tracking at most 10,000 addresses, the ceiling of the example's other in-process tables */
+/* requestBudgetLimiter is the hourly budget, held in this process with redis wired too, so each replica counts its own, and tracking at most 10,000 addresses, the ceiling of the example's other in-process tables */
 func requestBudgetLimiter(budget int) *melodyhttpmiddleware.FixedWindowLimiter {
     return melodyhttpmiddleware.NewFixedWindowLimiter("request_budget", budget, requestBudgetWindow, melodyhttpmiddleware.LimiterConfig{
         MaxKeys: melodybound.Of(inProcessWriteThrottleMaxAddresses),

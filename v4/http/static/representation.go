@@ -135,7 +135,7 @@ func (instance *FileServer) openCompressedCacheEntry(
         return source, nil
     }
 
-    name, named := cache.entryName(relativePath, fileInfo, openSource)
+    name, named := cache.entryName(requestContext, relativePath, fileInfo, openSource)
     if false == named {
         return representation{}, false
     }

@@ -20,6 +20,8 @@ var ErrConnectionDatabaseIsRequired = errors.New("connection database is require
 
 var ErrConnectionPortIsInvalid = errors.New("connection port is not a decimal port from 1 to 65535")
 
+var ErrConnectionHostIsInvalid = errors.New("connection host carries a colon and is not an IPv6 literal; set the port in Port")
+
 var ErrUnitOfWorkEnded = errors.New("the unit of work that bound this runtime has ended")
 
 var ErrConnectionParametersRefused = errors.New("connection parameters refused by the provider")

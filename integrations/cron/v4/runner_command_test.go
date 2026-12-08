@@ -4104,6 +4104,10 @@ func TestDispatchDue_ALoggerRegisteredUnderItsConcreteTypeFailsTheRunNotTheProce
         t.Fatal("expected the refused override to be filed as a failure")
     }
 
+    if 0 == len(report.Ran) {
+        t.Fatal("expected the refused override's runs filed in the report")
+    }
+
     for _, run := range report.Ran {
         if false == run.Failed {
             t.Fatalf("expected every run to be filed as failed under the refused override, got %v", report.Ran)

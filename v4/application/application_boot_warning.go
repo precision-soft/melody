@@ -56,7 +56,7 @@ func (instance *moduleBootWarningRegistrar) refuseSealed(door string) {
     }
 }
 
-func (instance *moduleBootWarningRegistrar) DeclareBootWarning(name string, config applicationcontract.BootWarningConfig) {
+func (instance *moduleBootWarningRegistrar) DeclareBootWarning(name string, warningConfig applicationcontract.BootWarningConfig) {
     instance.refuseSealed("DeclareBootWarning")
 
     if "" == name {

@@ -60,7 +60,7 @@ type managerOpen struct {
     endedByOpenerContext bool
 }
 
-/* NewManagerRegistry builds a container-level registry over lazily-dialed pools; it captures no context, each open running under the runtime of the caller that asked for it. Container-level deliberately: a *bun.DB is a connection pool — the process-lifetime shape of database/sql — and per-unit work takes a transaction or a Conn from the pool, not a pool per scope. The configuration's logger is the one the registry and its providers report through for its whole life, so the registry is built where the application's logger resolves, inside its provider; absent, the emergency logger, and a typed nil is refused naming ManagerRegistryConfig.Logger. The definitions are read in order and refused by position: an empty name, a nil provider, an empty Parameters.Host or Parameters.Database, a Parameters.Port that is not a decimal port from 1 to 65535, parameters a provider implementing ConnectionParametersValidator refuses, a duplicate name, more than one default. */
+/* NewManagerRegistry builds a container-level registry over lazily-dialed pools; it captures no context, each open running under the runtime of the caller that asked for it. Container-level deliberately: a *bun.DB is a connection pool — the process-lifetime shape of database/sql — and per-unit work takes a transaction or a Conn from the pool, not a pool per scope. The configuration's logger is the one the registry and its providers report through for its whole life, so the registry is built where the application's logger resolves, inside its provider; absent, the emergency logger, and a typed nil is refused naming ManagerRegistryConfig.Logger. The definitions are read in order and refused by position: an empty name, a nil provider, an empty Parameters.Host or Parameters.Database, a Parameters.Host carrying a colon that is not an IPv6 literal, a Parameters.Port that is not a decimal port from 1 to 65535, parameters a provider implementing ConnectionParametersValidator refuses, a duplicate name, more than one default. */
 func NewManagerRegistry(providerDefinitions []ProviderDefinition, config ManagerRegistryConfig) (*ManagerRegistry, error) {
     logger, loggerErr := logging.ResolveOptionalLogger(config.Logger, "manager registry", "ManagerRegistryConfig.Logger")
     if nil != loggerErr {
@@ -90,6 +90,10 @@ func NewManagerRegistry(providerDefinitions []ProviderDefinition, config Manager
 
         if "" == providerDefinition.Parameters.Database {
             return nil, providerDefinitionFieldRefusal(ErrConnectionDatabaseIsRequired, position, providerDefinition.Name, "ProviderDefinition.Parameters.Database")
+        }
+
+        if hostErr := ValidateHost(providerDefinition.Parameters.Host); nil != hostErr {
+            return nil, providerDefinitionFieldRefusal(ErrConnectionHostIsInvalid, position, providerDefinition.Name, "ProviderDefinition.Parameters.Host")
         }
 
         if portErr := ValidatePort(providerDefinition.Parameters.Port); nil != portErr {

@@ -1,7 +1,9 @@
 package bunorm
 
 import (
+    "net"
     "strconv"
+    "strings"
 
     "github.com/uptrace/bun"
 
@@ -29,6 +31,27 @@ type ConnectionParametersValidator interface {
 /* ConnectionFailureClassifier is implemented by a provider that can tell, from a failed query, that its connection or its server is gone, in the shapes its driver answers that the framework does not read; a read/write splitter verifies a replica that answered one, and the provider's answer is added to the framework's own reading. */
 type ConnectionFailureClassifier interface {
     IsConnectionFailure(err error) bool
+}
+
+/* ValidateHost answers a refusal under ErrConnectionHostIsInvalid for a host carrying a colon that is not an IPv6 literal, bracketed or not, a zone admitted, since the dialer reads every such host as one and a host:port written there fails its lookup and reads as an outage. */
+func ValidateHost(host string) error {
+    if false == strings.Contains(host, ":") {
+        return nil
+    }
+
+    literal := host
+    if true == strings.HasPrefix(literal, "[") && true == strings.HasSuffix(literal, "]") {
+        literal = literal[1 : len(literal)-1]
+    }
+    if zone := strings.IndexByte(literal, '%'); -1 != zone {
+        literal = literal[:zone]
+    }
+
+    if nil != net.ParseIP(literal) {
+        return nil
+    }
+
+    return exception.NewError(ErrConnectionHostIsInvalid.Error(), map[string]any{"host": host, "field": "ConnectionParameters.Host"}, ErrConnectionHostIsInvalid)
 }
 
 /* ValidatePort answers nil for a port left out, which takes the provider's default, and for a decimal port from 1 to 65535, and a refusal under ErrConnectionPortIsInvalid otherwise, since a port the dialer cannot read reaches it as a host name lookup and reads as an outage. */

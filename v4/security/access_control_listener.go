@@ -374,7 +374,23 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 response, handlerErr := accessDeniedHandler.Handle(runtimeInstance, requestEvent.Request(), decisionErr)
                 /* IsNil: SetResponse would normalize a typed nil response to nil and serve the denial as a grant; the nil-response branch below catches the same typed nil */
                 if nil == handlerErr && false == exception.IsNil(response) {
+                    _, eventSecurityAuthorizationDeniedErr := eventDispatcher.DispatchName(
+                        runtimeInstance,
+                        securitycontract.EventSecurityAuthorizationDenied,
+                        NewAuthorizationDeniedEvent(
+                            requestEvent.Request(),
+                            attributes,
+                            decisionErr,
+                        ),
+                    )
+                    if nil != eventSecurityAuthorizationDeniedErr {
+                        http.CloseDiscardedResponseBody(response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
+
+                        return eventSecurityAuthorizationDeniedErr
+                    }
+
                     requestEvent.SetResponse(response)
+
                     return nil
                 }
 

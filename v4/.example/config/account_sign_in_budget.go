@@ -31,6 +31,12 @@ func (instance *Module) withAccountSignInBudget(
     clockInstance melodyclockcontract.Clock,
     config security.AccountSignInBudgetConfig,
 ) melodysecuritycontract.Authenticator {
+    if nil == config.ClientAddress {
+        config.ClientAddress = func(request melodyhttpcontract.Request) string {
+            return instance.trustedProxyResolver.Resolve(request)
+        }
+    }
+
     return security.NewAccountSignInBudget(password, instance.buildAccountSignInBudgetLimiter(clockInstance), repository.NormalizedUsername, config)
 }
 

@@ -1976,3 +1976,16 @@ func TestInMemoryBackend_ClearByPrefix_DeletesThePrefixedKeysAndNoOther(t *testi
         t.Fatalf("expected the recency list to drop the deleted keys, got %d", backend.lruList.Len())
     }
 }
+
+func TestInMemoryBackend_CloseWithANilContextSetsNoDeadline(t *testing.T) {
+    backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
+
+    //nolint:staticcheck // the nil context is the input under test
+    if closeErr := backend.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil close context to wait without a deadline, got %v", closeErr)
+    }
+
+    if false == backend.Closed() {
+        t.Fatalf("expected the backend closed")
+    }
+}

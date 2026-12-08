@@ -3,6 +3,8 @@ package subscriber
 import (
     "context"
     "errors"
+    nethttp "net/http"
+    "net/http/httptest"
     "testing"
     "time"
 
@@ -10,6 +12,8 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyevent "github.com/precision-soft/melody/v4/event"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodysecurity "github.com/precision-soft/melody/v4/security"
@@ -47,7 +51,7 @@ func TestSecurityAuthenticationEventSubscriber_JournalsAFailureAsAWarningAtTheEv
     runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
 
     instant := time.Date(2026, time.September, 6, 10, 0, 0, 0, time.UTC)
-    listener := NewSecurityAuthenticationEventSubscriber().onLoginFailure()
+    listener := NewSecurityAuthenticationEventSubscriber(nil).onLoginFailure()
     if listenErr := listener(runtimeInstance, melodyevent.NewEvent(melodysecuritycontract.EventSecurityLoginFailure, melodysecurity.NewLoginFailureEvent(nil, errors.New("invalid credentials")), instant)); nil != listenErr {
         t.Fatalf("listener: %v", listenErr)
     }
@@ -72,7 +76,7 @@ func TestSecurityAuthenticationEventSubscriber_JournalsASuccessAtInfoAtTheEvents
     runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
 
     instant := time.Date(2026, time.September, 6, 10, 0, 0, 0, time.UTC)
-    listener := NewSecurityAuthenticationEventSubscriber().onLoginSuccess()
+    listener := NewSecurityAuthenticationEventSubscriber(nil).onLoginSuccess()
     successEvent := melodysecurity.NewLoginSuccessEvent(nil, melodysecurity.NewAuthenticatedToken("user-2", []string{"ROLE_EDITOR"}, nil))
     if listenErr := listener(runtimeInstance, melodyevent.NewEvent(melodysecuritycontract.EventSecurityLoginSuccess, successEvent, instant)); nil != listenErr {
         t.Fatalf("listener: %v", listenErr)
@@ -80,5 +84,34 @@ func TestSecurityAuthenticationEventSubscriber_JournalsASuccessAtInfoAtTheEvents
 
     if 1 != len(logger.levels) || "info" != logger.levels[0] || "2026-09-06T10:00:00Z" != logger.contexts[0]["occurredAt"] || "user-2" != logger.contexts[0]["userIdentifier"] {
         t.Fatalf("expected one info record at the event's instant, got %v %v", logger.levels, logger.contexts)
+    }
+}
+
+func TestSecurityAuthenticationEventSubscriber_AFailureNamesTheAddressTheLoginDoorCharges(t *testing.T) {
+    logger := &levelRecordingLogger{Logger: melodylogging.NewNopLogger()}
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodylogging.ServiceLogger,
+        func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+            return logger, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/login", nil)
+    httpRequest.RemoteAddr = "127.0.0.1:41000"
+    httpRequest.Header.Set("X-Forwarded-For", "198.51.100.9")
+    request := melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{})
+
+    listener := NewSecurityAuthenticationEventSubscriber(func(melodyhttpcontract.Request) string { return "203.0.113.7" }).onLoginFailure()
+    if listenErr := listener(runtimeInstance, melodyevent.NewEvent(melodysecuritycontract.EventSecurityLoginFailure, melodysecurity.NewLoginFailureEvent(request, errors.New("invalid credentials")), time.Now())); nil != listenErr {
+        t.Fatalf("listener: %v", listenErr)
+    }
+
+    if 1 != len(logger.contexts) || "203.0.113.7" != logger.contexts[0]["clientAddress"] {
+        t.Fatalf("expected the charged address named, got %v", logger.contexts)
     }
 }

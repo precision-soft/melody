@@ -98,6 +98,19 @@ func TestInMemoryStorage_Close_DoesNotError(t *testing.T) {
     }
 }
 
+func TestInMemoryStorage_ANilCloseContextWaitsWithoutADeadline(t *testing.T) {
+    storage := NewInMemoryStorage(InMemoryStorageConfig{})
+
+    //nolint:staticcheck // the nil context is the input under test
+    if closeErr := storage.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil context to close without a deadline, got %v", closeErr)
+    }
+
+    if _, _, loadErr := storage.Load(sessionRuntime(), "session"); nil == loadErr {
+        t.Fatal("expected the storage closed")
+    }
+}
+
 func TestNewInMemoryStorage_DefaultCleanupIntervalIsOneMinute(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
     defer func() {

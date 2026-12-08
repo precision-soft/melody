@@ -1,6 +1,7 @@
 package logging
 
 import (
+    "bytes"
     "context"
     "encoding"
     "encoding/json"
@@ -500,7 +501,7 @@ func plainJsonContextContainer(value any) jsonContextContainer {
     return jsonContextContainer{kind: jsonContextContainerNone}
 }
 
-/* normalizeJsonValue renders every error in the context as its message at any depth, since the encoder marshals an error as an empty object; a typed nil renders as null. It descends only the map and slice shapes this package produces. */
+/* normalizeJsonValue renders every error in the context as its message at any depth, since the encoder marshals an error as an empty object; a typed nil renders as null. It descends the map and slice shapes and walks every other container as the encoder writes it, so every text is redacted. */
 func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisitKey]struct{}) any {
     if nil == value {
         return nil
@@ -512,6 +513,10 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
 
     case []string:
         return redactedTextList(textValue)
+
+    /* a number the encoder writes as is, which the defined-string redaction below would quote */
+    case json.Number:
+        return textValue
     }
 
     if 0 >= remainingDepth {
@@ -563,7 +568,7 @@ func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisit
     return normalizeStringShapedValue(value, remainingDepth, seen)
 }
 
-/* the plain shapes do not reach these and the encoder writes them as is */
+/* the plain shapes do not reach these: a defined string is redacted, every other container walked */
 func normalizeStringShapedValue(value any, remainingDepth int, seen map[jsonContextVisitKey]struct{}) any {
     if true == rendersItsOwnJson(value) {
         return value
@@ -575,12 +580,16 @@ func normalizeStringShapedValue(value any, remainingDepth int, seen map[jsonCont
         return internal.RedactUrlUserInfoInText(reflectedValue.String())
 
     case reflect.Map:
-        if reflect.String != reflectedValue.Type().Key().Kind() || true == reflectedValue.IsNil() {
+        if true == reflectedValue.IsNil() {
             return value
         }
 
+        if reflect.String != reflectedValue.Type().Key().Kind() {
+            return normalizeEncodedValue(value, remainingDepth, seen)
+        }
+
         if _, keyRendersItself := reflect.New(reflectedValue.Type().Key()).Elem().Interface().(encoding.TextMarshaler); true == keyRendersItself {
-            return value
+            return normalizeEncodedValue(value, remainingDepth, seen)
         }
 
         copied := make(map[string]any, reflectedValue.Len())
@@ -602,9 +611,37 @@ func normalizeStringShapedValue(value any, remainingDepth int, seen map[jsonCont
         }
 
         return normalizeJsonContextSlice(copied, remainingDepth, seen)
+
+    case reflect.Struct:
+        return normalizeEncodedValue(value, remainingDepth, seen)
+
+    case reflect.Pointer:
+        if true == reflectedValue.IsNil() {
+            return value
+        }
+
+        return normalizeEncodedValue(value, remainingDepth, seen)
     }
 
     return value
+}
+
+/* normalizeEncodedValue walks a struct, a pointer or a map of another key as the encoder writes it, its field tags and marshalers included: encoded, decoded into the plain shapes and walked under the same depth; a value the encoder refuses is handed on, so the record falls back key by key and never writes it */
+func normalizeEncodedValue(value any, remainingDepth int, seen map[jsonContextVisitKey]struct{}) any {
+    encoded, marshalErr := marshalJsonContextContained(value)
+    if nil != marshalErr {
+        return value
+    }
+
+    decoder := json.NewDecoder(bytes.NewReader(encoded))
+    decoder.UseNumber()
+
+    var decoded any
+    if decodeErr := decoder.Decode(&decoded); nil != decodeErr {
+        return value
+    }
+
+    return normalizeJsonValue(decoded, remainingDepth, seen)
 }
 
 /* stringShapedValueAtTheFloor redacts a defined string type at the depth floor and writes the marker for a container no walk reached */
@@ -624,6 +661,15 @@ func stringShapedValueAtTheFloor(value any) any {
     case reflect.Slice, reflect.Array:
         if reflect.Uint8 != reflectedValue.Type().Elem().Kind() {
             return normalizeJsonContextDepthMarker
+        }
+
+    /* a struct or a pointer at the floor is written as the floor writes what it encodes to: a text redacted, a container the marker */
+    case reflect.Struct:
+        return normalizeEncodedValue(value, 0, nil)
+
+    case reflect.Pointer:
+        if false == reflectedValue.IsNil() {
+            return normalizeEncodedValue(value, 0, nil)
         }
     }
 

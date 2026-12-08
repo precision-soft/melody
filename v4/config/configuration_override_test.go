@@ -501,6 +501,7 @@ func TestParameterOverride_APortOrAnExcludedPathCutFromASecretIsNeverQuoted(t *t
         secret   string
     }{
         {map[string]string{KernelHttpAddress: "%env(APP_TOKEN)%"}, "10.0.0.1:9x9Zq7", "9x9Zq7"},
+        {map[string]string{KernelHttpAddress: "%env(APP_TOKEN)%"}, "10.0.0.1:98765432", "98765432"},
         {map[string]string{KernelStaticExcludedPaths: "/assets,%env(APP_TOKEN)%"}, "S3cr3tPath", "S3cr3tPath"},
     } {
         _, overrideErr := newOverriddenConfiguration(

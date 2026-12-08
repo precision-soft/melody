@@ -2349,6 +2349,24 @@ func TestContainerCommand_AProviderErrorQuotingADsnPasswordIsRedacted(t *testing
     }
 }
 
+func TestContainerCommand_AProviderErrorContextKeyHoldingPasswordIsWithheld(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "sweep.password.service",
+        func(resolver containercontract.Resolver) (*sweepBrokenService, error) {
+            return nil, exception.NewError("dial failed", exceptioncontract.Context{"dbPassword": "s3cret", "nested": map[string]any{"DB_PASSWORD": []any{"s3cret"}}, "host": "db"}, nil)
+        },
+        container.RegisterOptions{},
+    )
+
+    for _, arguments := range [][]string{{"--format=json", "--build"}, {"--build", "-vvv"}, {"--format=json", "sweep.password.service"}} {
+        rendered, _ := runContainerCommand(newTestRuntime(serviceContainer), arguments)
+        if true == strings.Contains(rendered, "s3cret") || false == strings.Contains(rendered, "xxxxx") || false == strings.Contains(rendered, "db") {
+            t.Fatalf("%v: expected the password keys withheld and the rest kept, got %q", arguments, rendered)
+        }
+    }
+}
+
 type sweepSelfReachingError struct{}
 
 func (instance *sweepSelfReachingError) Error() string {

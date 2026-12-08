@@ -43,10 +43,21 @@ func expandEntriesForCommand(
 
     entries := make([]Entry, 0, instances)
     for index := 1; index <= instances; index++ {
-        logPath, unownedDirectory, logPathErr := resolveEntryLogPath(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
+        plannedPath, plannedErr := entryLogPath(commandName, config, logsDirectory, instances, index, requiresLogPath)
+        if nil != plannedErr {
+            return nil, plannedErr
+        }
+
+        if refusalErr := ownership.refuseAnotherUsersDirectory(commandName, logDirectoryOwner, plannedPath); nil != refusalErr {
+            return nil, refusalErr
+        }
+
+        logPath, unownedDirectory, handed, logPathErr := resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
         if nil != logPathErr {
             return nil, logPathErr
         }
+
+        ownership.recordHanded(commandName, logDirectoryOwner, handed)
 
         if "" != unownedDirectory && nil != ownership {
             ownership.unowned = append(ownership.unowned, unownedLogDirectory{command: commandName, directory: unownedDirectory, user: logDirectoryOwner})
@@ -105,9 +116,25 @@ func resolveEntryLogPath(
     logDirectoryOwner string,
     directoryMode os.FileMode,
 ) (logPath string, unownedDirectory string, err error) {
+    logPath, unownedDirectory, _, err = resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
+
+    return logPath, unownedDirectory, err
+}
+
+/* resolveEntryLogPathHandingOver also answers the directories it created and handed to the entry's user */
+func resolveEntryLogPathHandingOver(
+    commandName string,
+    config *EntryConfig,
+    logsDirectory string,
+    instances int,
+    index int,
+    requiresLogPath bool,
+    logDirectoryOwner string,
+    directoryMode os.FileMode,
+) (logPath string, unownedDirectory string, handed []string, err error) {
     joined, joinErr := entryLogPath(commandName, config, logsDirectory, instances, index, requiresLogPath)
     if nil != joinErr || "" == joined {
-        return "", "", joinErr
+        return "", "", nil, joinErr
     }
 
     cleanedLogsDirectory := filepath.Clean(logsDirectory)
@@ -119,10 +146,10 @@ func resolveEntryLogPath(
         /* a refusal of the hand-off names the entry's user already */
         var handOffErr *exception.Error
         if true == errors.As(mkdirErr, &handOffErr) {
-            return "", "", mkdirErr
+            return "", "", nil, mkdirErr
         }
 
-        return "", "", exception.NewError(
+        return "", "", nil, exception.NewError(
             "cron: could not create the log file directory",
             exceptioncontract.Context{
                 "command":   commandName,
@@ -132,7 +159,7 @@ func resolveEntryLogPath(
         )
     }
 
-    return joined, handOff.unownedDirectory, nil
+    return joined, handOff.unownedDirectory, handOff.handed, nil
 }
 
 /* entryLogPath answers the log file an entry instance writes, creating nothing; "" for an entry that writes none */
@@ -183,9 +210,10 @@ func entryLogPath(
     joined := filepath.Join(logsDirectory, logFileName)
     cleanedLogsDirectory := filepath.Clean(logsDirectory)
 
-    if false == isWithinDirectory(joined, cleanedLogsDirectory) {
+    /* the logs directory itself is no file the entry can append to */
+    if false == isWithinDirectory(joined, cleanedLogsDirectory) || joined == cleanedLogsDirectory {
         return "", exception.NewError(
-            "cron: EntryConfig.LogFileName resolves to a path that escapes the logs directory; use a file name that stays within the logs directory",
+            "cron: EntryConfig.LogFileName resolves to a path that escapes the logs directory or is the logs directory itself; use a file name that stays within the logs directory",
             exceptioncontract.Context{
                 "command":       commandName,
                 "logFileName":   config.LogFileName,

@@ -5,6 +5,7 @@ import (
     "fmt"
     "os"
     "os/user"
+    "path/filepath"
     "strconv"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -15,6 +16,51 @@ import (
 type logDirectoryOwnership struct {
     rendersUserColumn bool
     unowned           []unownedLogDirectory
+    /* handedTo names the user each directory this run handed over belongs to, so a later entry of another user is refused before its >> fails every tick */
+    handedTo map[string]handedLogDirectory
+}
+
+type handedLogDirectory struct {
+    user    string
+    command string
+}
+
+/* refuseAnotherUsersDirectory answers an entry whose log file sits in a directory this run handed to another user's entry, which the entry's user cannot write */
+func (instance *logDirectoryOwnership) refuseAnotherUsersDirectory(commandName string, owner string, logPath string) error {
+    if nil == instance || "" == logPath {
+        return nil
+    }
+
+    directory := filepath.Dir(logPath)
+    handed, known := instance.handedTo[directory]
+    if false == known || owner == handed.user {
+        return nil
+    }
+
+    return exception.NewError(
+        "cron: the log directory "+directory+" was created for "+handed.command+" and handed to its user "+handed.user+", who alone can write it, where "+commandName+" writes its log file as "+owner+"; give the entries of different users log file names in directories of their own",
+        exceptioncontract.Context{
+            "command":   commandName,
+            "directory": directory,
+            "user":      owner,
+            "owner":     handed.user,
+        },
+        ErrLogsDirectoryNotWritable,
+    )
+}
+
+func (instance *logDirectoryOwnership) recordHanded(commandName string, owner string, directories []string) {
+    if nil == instance || 0 == len(directories) {
+        return
+    }
+
+    if nil == instance.handedTo {
+        instance.handedTo = map[string]handedLogDirectory{}
+    }
+
+    for _, directory := range directories {
+        instance.handedTo[directory] = handedLogDirectory{user: owner, command: commandName}
+    }
 }
 
 type unownedLogDirectory struct {
@@ -42,6 +88,7 @@ type logDirectoryHandOff struct {
     userId           int
     groupId          int
     unownedDirectory string
+    handed           []string
 }
 
 func (instance *logDirectoryHandOff) hand(directory string, descriptor int) error {
@@ -91,6 +138,8 @@ func (instance *logDirectoryHandOff) hand(directory string, descriptor int) erro
             chownErr,
         )
     }
+
+    instance.handed = append(instance.handed, directory)
 
     return nil
 }

@@ -569,6 +569,11 @@ func (instance *Application) Run() {
         exception.Panic(exception.NewError("application run called twice", nil, nil))
     }
 
+    /* Run owns the process, so a boot HttpHandler saw refused exits through the record a refused boot writes, where a later Boot panics for its host */
+    if nil != instance.bootRefusal {
+        defer instance.logOnRecoverAndExit()
+    }
+
     _ = instance.Boot()
 
     /* from here the wiring is done and a late Resolve is an error instead of a silent rewrite under readers that already read their values */

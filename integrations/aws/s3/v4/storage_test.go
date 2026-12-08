@@ -530,16 +530,43 @@ func TestPut_UploadsTheWholeBodyWhenTheDeclaredSizeMatches(t *testing.T) {
     }
 }
 
+func TestPut_ASingleRequestBodyShorterThanItsDeclaredSizeIsAnsweredUnderTheSentinel(t *testing.T) {
+    for _, testCase := range []struct {
+        name          string
+        reader        io.Reader
+        declared      int64
+        spoolLimit    int64
+        beforeRequest bool
+    }{
+        {name: "spooled, one byte short", reader: &sequentialReader{reader: strings.NewReader("short")}, declared: 6, spoolLimit: 1024, beforeRequest: true},
+        {name: "seekable", reader: strings.NewReader("short"), declared: 4096, spoolLimit: 1024, beforeRequest: true},
+        {name: "streamed", reader: &sequentialReader{reader: strings.NewReader("short")}, declared: 4096, spoolLimit: 2},
+        {name: "streamed, one byte short", reader: &sequentialReader{reader: strings.NewReader("short")}, declared: 6, spoolLimit: 2},
+    } {
+        recorder := newRecordingObjectServer(t)
+        store := recorder.newStorage(t)
+        store.config.putSpoolLimit = testCase.spoolLimit
+
+        putErr := store.Put(newRuntime(), "invoices/2026-07.pdf", testCase.reader, testCase.declared, storagecontract.PutOptions{})
+        if false == errors.Is(putErr, storagecontract.ErrDeclaredSizeMismatch) || true == strings.Contains(putErr.Error(), "object storage put failed") {
+            t.Fatalf("%s: expected the bare declared size mismatch, got %v", testCase.name, putErr)
+        }
+        if true == testCase.beforeRequest && 0 != len(recorder.recorded()) {
+            t.Fatalf("%s: expected the refusal before any request, got %v", testCase.name, recorder.recorded())
+        }
+    }
+}
+
 func TestPut_HandlesABodyShorterThanItsDeclaredSizeAndAnEmptyBody(t *testing.T) {
     shortRecorder := newRecordingObjectServer(t)
     shortStore := shortRecorder.newStorage(t)
 
     shortErr := shortStore.Put(newRuntime(), "invoices/2026-07.pdf", &sequentialReader{reader: strings.NewReader("short")}, 4096, storagecontract.PutOptions{ContentType: "application/pdf"})
-    if nil == shortErr {
-        t.Fatalf("expected a body shorter than the declared size to be refused")
+    if false == errors.Is(shortErr, storagecontract.ErrDeclaredSizeMismatch) || true == strings.Contains(shortErr.Error(), "object storage put failed") {
+        t.Fatalf("expected a body shorter than the declared size to be refused under the sentinel, got %v", shortErr)
     }
-    if "object storage put failed" != shortErr.Error() {
-        t.Fatalf("expected minio to refuse the short body, got %q", shortErr.Error())
+    if 0 != len(shortRecorder.recorded()) {
+        t.Fatalf("expected the spooled short body to be refused before any request, got %v", shortRecorder.recorded())
     }
 
     for _, testCase := range []struct {
@@ -576,7 +603,7 @@ func TestValidatedPutBody_StreamsASeekableBodyAndSpoolsOnlyWhatASmallNonSeekable
         t.Fatalf("a seekable body must be streamed straight to minio, not buffered")
     }
 
-    spooled, _, spooledErr := validatedPutBody(context.Background(), "invoices/2026-07.pdf", &sequentialReader{reader: strings.NewReader("tiny")}, int64(putSpoolLimitRule.Default), int64(putSpoolLimitRule.Default))
+    spooled, _, spooledErr := validatedPutBody(context.Background(), "invoices/2026-07.pdf", &sequentialReader{reader: strings.NewReader("tiny")}, 4, int64(putSpoolLimitRule.Default))
     if nil != spooledErr {
         t.Fatalf("unexpected error: %s", spooledErr.Error())
     }

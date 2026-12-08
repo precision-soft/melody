@@ -25,7 +25,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* CompressedCacheConfig is the on-disk gzip cache of a file with no precompressed sibling, each entry named by the digest of the source's bytes, so an entry is never served for a source whose bytes changed under the same size and time; a sibling keeps priority. */
+/* CompressedCacheConfig is the on-disk gzip cache of a file with no precompressed sibling, each entry named by the digest of the source's bytes, read again once the source's size, modification time or, where the platform reports one, inode change time moves, so an entry is never served for a source rewritten under the same size and time; a sibling keeps priority. */
 type CompressedCacheConfig struct {
     /* Enabled keeps the cache; off by default. */
     Enabled bool
@@ -106,6 +106,14 @@ type compressedCacheCall struct {
     done chan struct{}
 }
 
+/* compressedCacheDigestCall is one read of a source's digest the requests for the same path, size and times wait on */
+type compressedCacheDigestCall struct {
+    done   chan struct{}
+    source compressedCacheSourceDigest
+    digest string
+    read   bool
+}
+
 type compressedCache struct {
     directory     string
     level         int
@@ -122,8 +130,9 @@ type compressedCache struct {
     useCounter uint64
     inFlight   map[string]*compressedCacheCall
 
-    /* the source digest last read for each path, read again once its size or modification time moves */
-    sourceDigests map[string]compressedCacheSourceDigest
+    /* the source digest last read for each path, read again once its size, modification time or inode change time moves */
+    sourceDigests   map[string]compressedCacheSourceDigest
+    digestsInFlight map[string]*compressedCacheDigestCall
 
     createTemporary func(directory string, pattern string) (*os.File, error)
 
@@ -137,6 +146,7 @@ type compressedCache struct {
 type compressedCacheSourceDigest struct {
     size     int64
     modified int64
+    changed  int64
     digest   string
 }
 
@@ -233,10 +243,11 @@ func newCompressedCache(config Config, publicDirectory string) *compressedCache 
             CredentialsAdmitted:  true,
             MinimumSize:          resolved[3].Value,
         },
-        slots:         make(chan struct{}, resolved[2].Value),
-        entries:       map[string]*compressedCacheEntry{},
-        inFlight:      map[string]*compressedCacheCall{},
-        sourceDigests: map[string]compressedCacheSourceDigest{},
+        slots:           make(chan struct{}, resolved[2].Value),
+        entries:         map[string]*compressedCacheEntry{},
+        inFlight:        map[string]*compressedCacheCall{},
+        digestsInFlight: map[string]*compressedCacheDigestCall{},
+        sourceDigests:   map[string]compressedCacheSourceDigest{},
 
         createTemporary: os.CreateTemp,
 
@@ -436,31 +447,69 @@ func (instance *compressedCache) evictLocked(keptName string) {
     }
 }
 
-/* entryName keys an entry on the path and level, then the source's size and the digest of its bytes, streamed through openSource once per path, size and modification time */
-func (instance *compressedCache) entryName(relativePath string, fileInfo fs.FileInfo, openSource func() (io.ReadCloser, error)) (string, bool) {
-    modified := fileInfo.ModTime().UnixNano()
+/* entryName keys an entry on the path and level, then the source's size and the digest of its bytes, streamed through openSource once per path, size, modification time and inode change time, the requests arriving meanwhile waiting on that one read */
+func (instance *compressedCache) entryName(requestContext context.Context, relativePath string, fileInfo fs.FileInfo, openSource func() (io.ReadCloser, error)) (string, bool) {
+    changed, _ := sourceChangeTime(fileInfo)
+    source := compressedCacheSourceDigest{size: fileInfo.Size(), modified: fileInfo.ModTime().UnixNano(), changed: changed}
 
     instance.mutex.Lock()
     known, found := instance.sourceDigests[relativePath]
-    instance.mutex.Unlock()
+    if true == found && known.size == source.size && known.modified == source.modified && known.changed == source.changed {
+        instance.mutex.Unlock()
 
-    digest := known.digest
-    if false == found || known.size != fileInfo.Size() || known.modified != modified {
-        sourceDigest, digestErr := compressedCacheSourceDigestOf(openSource)
-        if nil != digestErr {
+        return instance.entryNameOf(relativePath, source.size, known.digest), true
+    }
+
+    call, running := instance.digestsInFlight[relativePath]
+    if true == running && call.source.size == source.size && call.source.modified == source.modified && call.source.changed == source.changed {
+        instance.mutex.Unlock()
+
+        select {
+        case <-call.done:
+        case <-requestContext.Done():
             return "", false
         }
 
-        digest = sourceDigest
+        if false == call.read {
+            return "", false
+        }
 
-        instance.mutex.Lock()
-        instance.sourceDigests[relativePath] = compressedCacheSourceDigest{size: fileInfo.Size(), modified: modified, digest: digest}
-        instance.mutex.Unlock()
+        return instance.entryNameOf(relativePath, source.size, call.digest), true
     }
 
+    call = &compressedCacheDigestCall{done: make(chan struct{}), source: source}
+    instance.digestsInFlight[relativePath] = call
+    instance.mutex.Unlock()
+
+    defer func() {
+        instance.mutex.Lock()
+        if call == instance.digestsInFlight[relativePath] {
+            delete(instance.digestsInFlight, relativePath)
+        }
+        if true == call.read {
+            source.digest = call.digest
+            instance.sourceDigests[relativePath] = source
+        }
+        instance.mutex.Unlock()
+
+        close(call.done)
+    }()
+
+    sourceDigest, digestErr := compressedCacheSourceDigestOf(openSource)
+    if nil != digestErr {
+        return "", false
+    }
+
+    call.digest = sourceDigest
+    call.read = true
+
+    return instance.entryNameOf(relativePath, source.size, sourceDigest), true
+}
+
+func (instance *compressedCache) entryNameOf(relativePath string, size int64, digest string) string {
     pathDigest := sha256.Sum256([]byte(relativePath + "\x00" + strconv.Itoa(instance.level)))
 
-    return hex.EncodeToString(pathDigest[:]) + "-" + strconv.FormatInt(fileInfo.Size(), 10) + "-" + digest + ".gz", true
+    return hex.EncodeToString(pathDigest[:]) + "-" + strconv.FormatInt(size, 10) + "-" + digest + ".gz"
 }
 
 func (instance *compressedCache) admits(fileInfo fs.FileInfo, contentType string, acceptEncoding string) compression.Refusal {

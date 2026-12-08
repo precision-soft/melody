@@ -77,12 +77,13 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
 
     writeHeader(&builder, "From", formatAddress(message.From))
 
-    if 0 < len(message.To) {
-        writeHeader(&builder, "To", formatAddressList(message.To))
+    /* an entry with an empty Email is skipped, so a list of only those writes no header line */
+    if toList := formatAddressList(message.To); "" != toList {
+        writeHeader(&builder, "To", toList)
     }
 
-    if 0 < len(message.Cc) {
-        writeHeader(&builder, "Cc", formatAddressList(message.Cc))
+    if ccList := formatAddressList(message.Cc); "" != ccList {
+        writeHeader(&builder, "Cc", ccList)
     }
 
     if "" != message.ReplyTo.Email {
@@ -615,11 +616,16 @@ func validateCustomHeaderTokens(name string, value string) error {
     return nil
 }
 
-/* validateInlineContentId refuses a Content-ID, a single msg-id token, that carries whitespace or a control character, or that is too long for one 998-octet continuation line with its leading space, since folding would corrupt it. */
+/* validateInlineContentId refuses a Content-ID, a single msg-id token, that carries whitespace, a control character or a character outside printable ascii, or that is too long for one 998-octet continuation line with its leading space, since folding would corrupt it. */
 func validateInlineContentId(contentId string) error {
     for _, runeValue := range contentId {
         if ' ' == runeValue || '\t' == runeValue || '\r' == runeValue || '\n' == runeValue || runeValue < 0x20 || 0x7F == runeValue {
             return exception.NewError("mailer inline attachment Content-ID contains whitespace or a control character; a Content-ID must be a single msg-id token", nil, nil)
+        }
+
+        /* the msg-id grammar is printable ascii, and Content-ID is written unencoded */
+        if 0x7E < runeValue {
+            return exception.NewError("mailer inline attachment Content-ID contains a character outside printable ascii; a Content-ID is written unencoded", nil, nil)
         }
     }
 

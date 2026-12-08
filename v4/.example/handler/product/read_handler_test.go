@@ -370,3 +370,12 @@ func TestMapProduct_AnswersWhetherTheProductHoldsAPictureWithoutItsKey(t *testin
         t.Fatalf("expected a picture answered without its key, got %s", encoded)
     }
 }
+
+func TestMapProduct_WritesItsInstantsInRfc3339UtcAsTheOtherDoorsDo(t *testing.T) {
+    created := time.Date(2026, 9, 8, 12, 30, 0, 0, time.FixedZone("UTC+3", 3*60*60))
+
+    mapped := mapProduct(entity.NewProduct("prod-1", "probe", "probe", "cat-1", 1, "cur-eur", 1, created, created.Add(time.Hour)))
+    if "2026-09-08T09:30:00Z" != mapped.CreatedAt || "2026-09-08T10:30:00Z" != mapped.UpdatedAt {
+        t.Fatalf("expected rfc 3339 instants in utc, got %q and %q", mapped.CreatedAt, mapped.UpdatedAt)
+    }
+}

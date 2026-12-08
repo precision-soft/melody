@@ -624,6 +624,34 @@ func TestExecutor_WrapsAHandBoundPointerTransactionForAnotherDatabaseOfItsPool(t
     expectJournal(t, journal, []string{"begin", "exec INSERT 7", "commit"})
 }
 
+func TestRunInTransaction_AJoinOfATransactionBoundByHandIsNotJudgedOnOptionsItsBindingCannotState(t *testing.T) {
+    database, journal := newRecordingTransactionDatabase()
+
+    transaction, beginErr := database.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelSerializable})
+    if nil != beginErr {
+        t.Fatalf("begin: %v", beginErr)
+    }
+
+    ctx := transactioncontext.With(context.Background(), &transactioncontext.Binding{Handle: transaction, Pool: transactioncontext.PoolOf(transaction)})
+
+    for _, asked := range []TransactionOptions{{Isolation: sql.LevelSerializable}, {ReadOnly: true}} {
+        unitRan := false
+        if joinErr := RunInTransaction(testRuntimeUnder(ctx), database, asked, func(containercontract.Runtime) error {
+            unitRan = true
+
+            return nil
+        }); nil != joinErr || false == unitRan {
+            t.Fatalf("%+v: expected the hand-bound transaction joined, got %v (ran %v)", asked, joinErr, unitRan)
+        }
+    }
+
+    if commitErr := transaction.Commit(); nil != commitErr {
+        t.Fatalf("commit: %v", commitErr)
+    }
+
+    expectJournal(t, journal, []string{"begin", "commit"})
+}
+
 func TestRunInTransaction_JoinsATransactionBoundByHandAndAlreadyCommittedWhoseStatementsFailClosed(t *testing.T) {
     database, journal := newRecordingTransactionDatabase()
 

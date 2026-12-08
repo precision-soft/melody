@@ -1447,6 +1447,31 @@ func TestConsume_MessageRuntimeOpensAChildScopeAndKeepsTheRunsWhenItsScopeClosed
     }
 }
 
+type consumeNonSpawningScope struct {
+    containercontract.Scope
+}
+
+func TestConsume_AMessageScopeRefusedForAnotherReasonThanItsCloseIsJournaled(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    baseScope := serviceContainer.NewScope()
+    logger := &messageRecordingLogger{}
+    baseScope.MustOverrideProtectedInstance(logging.ServiceLogger, logger, container.OverrideOptions{})
+    runtimeInstance := runtime.NewRun(context.Background(), &consumeNonSpawningScope{Scope: baseScope})
+
+    session := mustConsumeSession(newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{}), ConsumeCommandConfig{}), runtimeInstance)
+
+    messageRuntime, closeScope := session.messageRuntime(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 1}, nil))
+    defer closeScope()
+
+    if runtimeInstance != messageRuntime {
+        t.Fatalf("expected the run's runtime kept when no child scope opens")
+    }
+
+    if false == logger.hasMessageContaining("failed to open message scope; the delivery runs on the run scope") {
+        t.Fatalf("expected the refused child scope journaled, got %v", logger.messages)
+    }
+}
+
 func TestConsume_AFailureTransportNameNoTransportCarriesRefusesTheRun(t *testing.T) {
     command := newConsumeCommandOverTransports(
         NewManager("default", nil),

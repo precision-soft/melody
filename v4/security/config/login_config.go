@@ -221,7 +221,8 @@ func firewallDoorPathIsLiteral(path string) bool {
     }
 
     for _, segment := range strings.Split(declaredPath, "/") {
-        if true == strings.HasPrefix(segment, ":") || true == strings.HasPrefix(segment, "*") {
+        /* {name} too: the router refuses that foreign parameter syntax, so the door would never be served */
+        if true == strings.HasPrefix(segment, ":") || true == strings.HasPrefix(segment, "*") || (true == strings.HasPrefix(segment, "{") && true == strings.HasSuffix(segment, "}")) {
             return false
         }
     }

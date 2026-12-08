@@ -339,7 +339,7 @@ func rejectForeignParameterSyntax(parts []string, normalizedPattern string) {
     }
 }
 
-/* rejectIncoherentLocaleDeclaration refuses a route that declares Locales while neither its pattern nor its defaults carry "_locale", which could never match, and a pattern carrying ":_locale" with no Locales list, which would publish a client-chosen locale unvalidated. */
+/* rejectIncoherentLocaleDeclaration refuses a route that declares Locales while neither its pattern nor its defaults carry "_locale", or whose default "_locale" is not one of them, which could never match, and a pattern carrying ":_locale" with no Locales list, which would publish a client-chosen locale unvalidated. */
 func rejectIncoherentLocaleDeclaration(
     parts []string,
     normalizedPattern string,
@@ -355,6 +355,21 @@ func rejectIncoherentLocaleDeclaration(
                 "route declares locales but neither its pattern nor its defaults supply "+RouteAttributeLocale,
                 map[string]any{
                     "pattern": normalizedPattern,
+                    "locales": append([]string{}, locales...),
+                },
+                nil,
+            ),
+        )
+    }
+
+    /* the default stands in for an omitted locale and is matched against the list as a client's would be */
+    if 0 < len(locales) && true == defaultCarriesLocale && false == slices.Contains(locales, defaults[RouteAttributeLocale]) {
+        exception.Panic(
+            exception.NewError(
+                "route default "+RouteAttributeLocale+" is not one of its locales, so it never matches",
+                map[string]any{
+                    "pattern": normalizedPattern,
+                    "default": defaults[RouteAttributeLocale],
                     "locales": append([]string{}, locales...),
                 },
                 nil,

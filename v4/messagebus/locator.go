@@ -21,10 +21,15 @@ type HandlerLocator struct {
     handlersByType map[reflect.Type][]messagebuscontract.MessageHandler
 }
 
-/* Register files the handler under the message type; a nil type or a nil or typed-nil handler is refused with a panic, since it would fail only at the first delivery. */
+/* Register files the handler under the message type; a nil or interface type or a nil or typed-nil handler is refused with a panic, since it would fail only at the first delivery or never run. */
 func (instance *HandlerLocator) Register(messageType reflect.Type, handler messagebuscontract.MessageHandler) {
     if nil == messageType {
         exception.Panic(exception.NewError("message handler type is nil", nil, nil))
+    }
+
+    /* a lookup reads the dispatched message's concrete type, which is never an interface, so the handler would never run */
+    if reflect.Interface == messageType.Kind() {
+        exception.Panic(exception.NewError("message handler type is an interface; register the handler under a concrete message type", map[string]any{"messageType": messageType.String()}, nil))
     }
 
     if true == exception.IsNil(handler) {

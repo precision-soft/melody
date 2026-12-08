@@ -538,7 +538,7 @@ func structFields(structType reflect.Type) map[string]structField {
                 }
 
                 name, _, _ := strings.Cut(tag, ",")
-                if false == isValidTagName(name) {
+                if false == IsValidTagName(name) {
                     name = ""
                 }
 
@@ -608,8 +608,8 @@ func structFields(structType reflect.Type) map[string]structField {
     return fields
 }
 
-/* isValidTagName is encoding/json's rule for a tag name; a name it refuses leaves the field under its Go name */
-func isValidTagName(name string) bool {
+/* IsValidTagName is encoding/json's rule for a tag name; a name it refuses leaves the field under its Go name */
+func IsValidTagName(name string) bool {
     if "" == name {
         return false
     }

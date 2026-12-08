@@ -42,6 +42,8 @@ Translation is opt-in. Like the message bus, it is not wired by the application 
 3. the configured fallback locales, in order;
 4. the default locale.
 
+The requested locale is asked through every truncation at a subtag separator, longest first, so `zh-Hant-TW` reaches `zh-Hant` before `zh`; a truncation longer than every catalog's locale matches none and is not asked, so a locale the client writes, a route segment or an `Accept-Language` tag of any length, costs one pass over its text.
+
 Both take the message id and a [`TranslateOptions`](../../translation/contract/translator.go)`{Parameters, Domain, Locale}`; its zero value is no parameter, the default domain and the default locale chain, and `HasMessage` reads its domain and locale, never its parameters. An empty domain resolves to [`DefaultDomain`](../../translation/catalog.go) (`messages`).
 
 `Translate` tells three outcomes apart: the rendered message and nil; for a message no catalog provides, the message id unchanged and an error matching [`ErrMessageNotFound`](../../translation/manager.go) through `errors.Is`, so a template can still print the id; for a pattern that cannot be rendered whole, the empty string and an error naming the message id, the domain, the resolved locale, the rune `offset` and the `reason`. `HasMessage` is the cheap probe that renders nothing.

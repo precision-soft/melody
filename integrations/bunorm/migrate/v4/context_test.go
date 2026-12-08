@@ -21,7 +21,7 @@ func assertPanics(t *testing.T, callback func()) {
     callback()
 }
 
-func TestEffectiveOptions_DerivesPrefixAndManagerFromTheContextName(t *testing.T) {
+func TestEffectiveConfig_DerivesPrefixAndManagerFromTheContextName(t *testing.T) {
     resolved := effectiveConfig(ContextConfig{Name: "payment"}, CommandConfig{})
 
     if "db:payment" != resolved.CommandPrefix {
@@ -42,7 +42,7 @@ func TestEffectiveOptions_DerivesPrefixAndManagerFromTheContextName(t *testing.T
     }
 }
 
-func TestEffectiveOptions_InheritsFromBaseOptions(t *testing.T) {
+func TestEffectiveConfig_InheritsFromBaseOptions(t *testing.T) {
     base := CommandConfig{
         ManagerRegistryServiceId: "service.database.registry.custom",
         ManagerFlagName:          "database",
@@ -64,7 +64,7 @@ func TestEffectiveOptions_InheritsFromBaseOptions(t *testing.T) {
     }
 }
 
-func TestEffectiveOptions_ExplicitContextOptionsWin(t *testing.T) {
+func TestEffectiveConfig_ExplicitContextOptionsWin(t *testing.T) {
     contextConfig := ContextConfig{
         Name: "platform",
         Command: CommandConfig{
@@ -117,7 +117,7 @@ func TestValidateContexts_AcceptsDistinctContexts(t *testing.T) {
     })
 }
 
-func TestEffectiveOptions_ManagerNameDoesNotInheritTheBasePin(t *testing.T) {
+func TestEffectiveConfig_ManagerNameDoesNotInheritTheBasePin(t *testing.T) {
     resolved := effectiveConfig(
         ContextConfig{Name: "analytics"},
         CommandConfig{ManagerName: "main"},
@@ -128,7 +128,7 @@ func TestEffectiveOptions_ManagerNameDoesNotInheritTheBasePin(t *testing.T) {
     }
 }
 
-func TestEffectiveOptions_ManagerNameFallsBackToTheContextName(t *testing.T) {
+func TestEffectiveConfig_ManagerNameFallsBackToTheContextName(t *testing.T) {
     resolved := effectiveConfig(ContextConfig{Name: "reporting"}, CommandConfig{})
 
     if "reporting" != resolved.ManagerName {
@@ -136,7 +136,7 @@ func TestEffectiveOptions_ManagerNameFallsBackToTheContextName(t *testing.T) {
     }
 }
 
-func TestEffectiveOptions_ContextManagerNameBeatsTheBasePin(t *testing.T) {
+func TestEffectiveConfig_ContextManagerNameBeatsTheBasePin(t *testing.T) {
     resolved := effectiveConfig(
         ContextConfig{Name: "erp", Command: CommandConfig{ManagerName: "erp_database"}},
         CommandConfig{ManagerName: "primary"},
@@ -147,7 +147,7 @@ func TestEffectiveOptions_ContextManagerNameBeatsTheBasePin(t *testing.T) {
     }
 }
 
-func TestEffectiveOptions_TheUnlockTimeoutInheritsFromTheBaseUnlessTheContextSetsIt(t *testing.T) {
+func TestEffectiveConfig_TheUnlockTimeoutInheritsFromTheBaseUnlessTheContextSetsIt(t *testing.T) {
     baseConfig := CommandConfig{UnlockTimeout: bound.Of(2 * time.Second)}
 
     inherited := effectiveConfig(ContextConfig{Name: "billing", Migrations: migrate.NewMigrations()}, baseConfig)
@@ -161,7 +161,7 @@ func TestEffectiveOptions_TheUnlockTimeoutInheritsFromTheBaseUnlessTheContextSet
     }
 }
 
-func TestEffectiveOptions_TheCreateTemplatePathInheritsFromTheBaseUnlessTheContextSetsIt(t *testing.T) {
+func TestEffectiveConfig_TheCreateTemplatePathInheritsFromTheBaseUnlessTheContextSetsIt(t *testing.T) {
     baseConfig := CommandConfig{CreateTemplatePath: "migrations/base.tmpl"}
 
     if inherited := effectiveConfig(ContextConfig{Name: "billing", Migrations: migrate.NewMigrations()}, baseConfig); "migrations/base.tmpl" != inherited.CreateTemplatePath {

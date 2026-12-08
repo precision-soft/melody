@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change**: `TransportConfig.DelayBuckets` refuses a bucket that is not a whole number of milliseconds, panicking at construction, where `1200µs` and `1700µs` collapsed onto one `1ms` queue.
 - `transport.go`: **Behavioural change**: under `DeadLetterDisabled`, a `Nack` with `Requeue` whose republished message fails to build, a failure every redelivery meets again, rejects the delivery without requeue and journals the cause, where it returned it to the queue at once with the counts it arrived with and redelivered it without end; a `Nack` with `Requeue` whose republish failed and whose delivery was dead-lettered or discarded answers an error saying the requeue was not performed, its cause the republish failure, where it answered nil.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `README.md`: the provider sample reads the dsn through `MustString`, the framework's `Parameter.String` being removed.
@@ -72,6 +73,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `Ack` and `Nack` of a delivery from an older consume channel answer nil also while no channel is open, the broker already owning it again, where they answered `amqp consume channel is not open`.
+- a send, a consume or a backplane publish arriving while another goroutine's dial is in flight waits for that dial's outcome under its own context, where it was refused at once as `dial already in progress` and the outbox relay charged the message an attempt; a caller whose context ends first is answered with the in-progress cause beside its context's.
 - `transport.go`: the dial cancels the unbounded context it replaces with the one bounded by `TransportConfig.DialTimeout`, where it discarded that context's cancel.
 - `transport.go`: a send whose context ends during the dial is answered at once and the dial goes on, under `DialTimeout`, to install the connection the next send finds, where each short caller cancelled the dial it started and a publish-only process whose callers carried short deadlines never connected; a send refused because the close began carries `messagebus.ErrTransportClosing`.
 - `publish_half.go`: the close of a connection the transport or the backplane dialed itself, which cuts a publish write still in flight, always reports the cut: the client's reader, expired by the same past deadline, could shut the connection before the close frame's send and turn the client's answer into `amqp091.ErrClosed`, which was ignored, so `CloseWithContext` answered nil over an abandoned publish; the cut now answers `amqp connection close cut a publish write in flight; the publish was abandoned`, wrapping the client's answer, and an `ErrClosed` from a close that cut nothing stays ignored.

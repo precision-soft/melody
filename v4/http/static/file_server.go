@@ -536,7 +536,8 @@ func (instance *FileServer) resolveAndOpen(
             headers.Set("Cache-Control", cacheControl)
         }
 
-        if false == preconditionsHold(request.Header("If-Match"), request.Header("If-Unmodified-Since"), etag, fileInfo.ModTime()) {
+        /* a list header may arrive over several lines, each a part of one comma-separated list */
+        if false == preconditionsHold(strings.Join(request.HttpRequest().Header.Values("If-Match"), ","), request.Header("If-Unmodified-Since"), etag, fileInfo.ModTime()) {
             logger.Debug(
                 "static serve 412 by precondition",
                 loggingcontract.Context{
@@ -557,7 +558,7 @@ func (instance *FileServer) resolveAndOpen(
             }, true
         }
 
-        ifNoneMatch := request.Header("If-None-Match")
+        ifNoneMatch := strings.Join(request.HttpRequest().Header.Values("If-None-Match"), ",")
         if true == EtagMatchesIfNoneMatch(ifNoneMatch, etag) {
             logger.Debug(
                 "static serve 304 by etag",

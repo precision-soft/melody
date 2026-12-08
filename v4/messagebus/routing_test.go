@@ -53,6 +53,16 @@ func TestRouteType_RefusesANilTransportAtRegistration(t *testing.T) {
     }, "messagebus route transport is nil")
 }
 
+func TestRouteType_RefusesAnInterfaceTypeTheRouteLookupNeverReads(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        RouteType[locatorInterfaceMessage](NewRouting(), "async", NewInMemoryTransport(InMemoryTransportConfig{}))
+    }, "messagebus route type is an interface")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        RouteType[any](NewRouting(), "async", NewInMemoryTransport(InMemoryTransportConfig{}))
+    }, "messagebus route type is an interface")
+}
+
 func TestRouteType_RefusesATypedNilTransportAtRegistration(t *testing.T) {
     var typedNil *InMemoryTransport
 

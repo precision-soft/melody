@@ -196,3 +196,21 @@ func TestManager_AnAddressRefusalAndAHeaderRefusalNameTheirValueCut(t *testing.T
         }
     }
 }
+
+func TestManager_RejectsANonAsciiAddressBeforeTheTransport(t *testing.T) {
+    transport := NewInMemoryTransport()
+    manager := NewManager(transport, ManagerConfig{})
+
+    _, sendErr := manager.Send(testRuntime(), mailercontract.Message{
+        From: mailercontract.Address{Email: "shop@example.com"},
+        To:   []mailercontract.Address{{Email: "jörg@müller.de"}},
+        Text: "body",
+    })
+    if nil == sendErr || false == strings.Contains(sendErr.Error(), "outside printable ascii") {
+        t.Fatalf("expected the non-ascii address refused naming printable ascii, got %v", sendErr)
+    }
+
+    if 0 != len(transport.Sent()) {
+        t.Fatalf("expected nothing delivered, got %d", len(transport.Sent()))
+    }
+}

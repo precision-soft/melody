@@ -388,6 +388,23 @@ func TestScan_BuildTaggedConstructorIsExcludedUntilTagIsPassed(t *testing.T) {
     }
 }
 
+func TestScan_AFileTheGoToolIgnoresIsNotReportedAsExcluded(t *testing.T) {
+    projectDirectory := t.TempDir()
+
+    writeFixtureFile(t, projectDirectory, "app/service.go", "package app\n\ntype Thing struct{}\n\nfunc NewThing() *Thing {\n    return &Thing{}\n}\n")
+    writeFixtureFile(t, projectDirectory, "app/_draft.go", "package app\n\ntype Draft struct{}\n\nfunc NewDraft() *Draft {\n    return &Draft{}\n}\n")
+    writeFixtureFile(t, projectDirectory, "app/.hidden.go", "package app\n\ntype Hidden struct{}\n\nfunc NewHidden() *Hidden {\n    return &Hidden{}\n}\n")
+
+    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("example.com/proj/app", "app"), BuildTags: []string{"draft"}})
+    if nil != scanErr {
+        t.Fatalf("scan: %v", scanErr)
+    }
+
+    if 0 != len(scanResult.ExcludedFiles) || nil != constructorByName(scanResult, "NewDraft") || nil != constructorByName(scanResult, "NewHidden") {
+        t.Fatalf("expected the files the go tool ignores neither scanned nor reported, got %v", scanResult.ExcludedFiles)
+    }
+}
+
 const scopedScanFixtureDirectory = "wiring/internal/fixture/scoped"
 
 func scanScopedFixture(t *testing.T) *ScanResult {
@@ -826,6 +843,20 @@ func TestScan_RefusesADirectiveOnAFunctionTheScanDoesNotTakeAsAConstructor(t *te
         if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "does not take as a constructor") {
             t.Fatalf("expected %s refused, got %v", name, scanErr)
         }
+    }
+}
+
+func TestScan_RefusesADirectiveOnANonConstructorOfAMainPackage(t *testing.T) {
+    projectDirectory := t.TempDir()
+
+    writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\ntype Named struct {\n}\n")
+    writeFixtureFile(t, projectDirectory, "domain/cmd/main.go", "package main\n\ntype Program struct {\n}\n\n//melody:scoped\nfunc buildProgram() *Program {\n    return &Program{}\n}\n\nfunc main() {\n}\n")
+
+    _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+
+    var directiveErr *exception.Error
+    if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "does not take as a constructor") {
+        t.Fatalf("expected the directive on a main package's non-constructor refused, got %v", scanErr)
     }
 }
 

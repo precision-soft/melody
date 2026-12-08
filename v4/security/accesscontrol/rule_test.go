@@ -85,23 +85,15 @@ func TestNewRuleAnswersTheSameAsTheModeSpecificConstructor(t *testing.T) {
 }
 
 func TestNewRuleRefusesAnUnspecifiedMatching(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected the unspecified matching mode to be refused")
-        }
-    }()
-
-    _ = NewRule("/admin", MatchingUnspecified, RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewRule("/admin", MatchingUnspecified, RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+    }, "access control rule requires a matching mode")
 }
 
 func TestNewRawPrefixRuleRefusesPublicAccess(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected PUBLIC_ACCESS to be refused on a raw prefix rule")
-        }
-    }()
-
-    _ = NewRawPrefixRule("/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewRawPrefixRule("/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+    }, "access control PUBLIC_ACCESS may not be declared on a raw prefix rule")
 }
 
 func TestPublicAccessIsAllowedOnTheBoundedReaches(t *testing.T) {
@@ -116,13 +108,9 @@ func TestPublicAccessIsAllowedOnTheBoundedReaches(t *testing.T) {
 }
 
 func TestNewSegmentPrefixRuleRefusesAnEmptyPath(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected an empty segment prefix to be refused")
-        }
-    }()
-
-    _ = NewSegmentPrefixRule("", RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewSegmentPrefixRule("", RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+    }, "access control segment prefix may not be empty")
 }
 
 func TestNewRawPrefixRuleKeepsTheEmptyPathAsTheFallback(t *testing.T) {
@@ -143,23 +131,15 @@ func TestNewRawPrefixRuleKeepsTheEmptyPathAsTheFallback(t *testing.T) {
 }
 
 func TestARuleRequiresAtLeastOneAttribute(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected a rule with no attribute to be refused")
-        }
-    }()
-
-    _ = NewSegmentPrefixRule("/admin", RuleConfig{Attributes: []string{"  "}})
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewSegmentPrefixRule("/admin", RuleConfig{Attributes: []string{"  "}})
+    }, "access control rule requires at least one attribute")
 }
 
 func TestPublicAccessMayNotBeCombinedWithAnotherAttribute(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected PUBLIC_ACCESS beside a role to be refused")
-        }
-    }()
-
-    _ = NewSegmentPrefixRule("/admin", RuleConfig{Attributes: []string{"PUBLIC_ACCESS", "ROLE_ADMIN"}})
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewSegmentPrefixRule("/admin", RuleConfig{Attributes: []string{"PUBLIC_ACCESS", "ROLE_ADMIN"}})
+    }, "access control PUBLIC_ACCESS may not be combined with other attributes or repeated")
 }
 
 func TestAttributesAnswersACopy(t *testing.T) {

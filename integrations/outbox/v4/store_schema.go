@@ -35,7 +35,7 @@ func (instance *Store) SchemaStatements() ([]string, error) {
                     "`sent_at` DATETIME(6), "+
                     "`last_error` VARCHAR(255), "+
                     "`claim_token` VARCHAR(255), "+
-                    "`headers` TEXT, "+
+                    "`headers` LONGTEXT, "+
                     "`transport` VARCHAR(64), "+
                     "PRIMARY KEY (`id`), "+
                     "INDEX `%s` (`transport`, `status`, `id`, `available_at`))",

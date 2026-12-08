@@ -112,7 +112,7 @@ func (instance *LessThan) Validate(validationContext validationcontract.Validati
                 ConstraintLessThanErrorGreaterThan,
                 map[string]any{
                     "max":    instance.max,
-                    "actual": actual,
+                    "actual": contextFloat(actual),
                 },
             )
         }

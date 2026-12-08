@@ -4231,3 +4231,20 @@ func TestFileServer_AFailedIfMatchOrIfUnmodifiedSinceIsAnswered412(t *testing.T)
         }
     }
 }
+
+func TestFileServer_AnIfMatchOrIfNoneMatchListSentOverSeveralLinesIsReadWhole(t *testing.T) {
+    server := newTenByteTestServer(t, nil)
+
+    for _, serve := range []func(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, http.Header, []byte){serveReaderTest, serveTest} {
+        _, current, _ := serve(t, server, http.MethodGet, "/data.txt")
+        etag := current.Get("ETag")
+
+        if statusCode, _, _ := serve(t, server, http.MethodGet, "/data.txt", "If-Match", `"other"`, "If-Match", etag); http.StatusOK != statusCode {
+            t.Fatalf("expected the tag on the second If-Match line met, got %d", statusCode)
+        }
+
+        if statusCode, _, _ := serve(t, server, http.MethodGet, "/data.txt", "If-None-Match", `"other"`, "If-None-Match", etag); http.StatusNotModified != statusCode {
+            t.Fatalf("expected the tag on the second If-None-Match line answered 304, got %d", statusCode)
+        }
+    }
+}

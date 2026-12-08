@@ -350,8 +350,8 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
 
     generatedPath := "/" + strings.Join(resultParts, "/")
 
-    /* a "." or ".." segment, or a space at the path's end, is a path the kernel refuses as non-canonical */
-    if decodedPath, decodeErr := url.PathUnescape(generatedPath); nil != decodeErr || false == requestPathIsCanonical(decodedPath) {
+    /* a "." or ".." segment, or a space at the path's end, is a path the kernel refuses as non-canonical; judged as the kernel judges it, an encoded separator kept inside its segment */
+    if _, decodeErr := url.PathUnescape(generatedPath); nil != decodeErr || false == requestPathIsCanonical(RequestPathAsRouted(generatedPath)) {
         return "", exception.NewError(
             "generated path is not one the router serves",
             exceptioncontract.Context{

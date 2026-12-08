@@ -42,7 +42,7 @@ type Message struct {
 
 /* StoreConfig configures a store beside its database and its codec; the zero value is the framework's. */
 type StoreConfig struct {
-    /* TableName is the store's table: DefaultTableName when left out, a plain identifier of at most 64 characters. */
+    /* TableName is the store's table: DefaultTableName when left out, a plain identifier of at most 64 characters, 63 on postgresql. */
     TableName string
 
     Headers melodymessagebus.HeaderLimitsConfig
@@ -86,6 +86,11 @@ func NewStore(database *bun.DB, codec MessageCodec, config StoreConfig) *Store {
 
     if false == tableNamePattern.MatchString(tableName) {
         exception.Panic(exception.NewError("outbox store table name must be a plain identifier", exceptioncontract.Context{"field": "StoreConfig.TableName", "value": tableName}, nil))
+    }
+
+    /* postgresql cuts an identifier past 63 bytes, so the claim index lookup by the written name would find nothing */
+    if dialect.PG == database.Dialect().Name() && maximumIndexNameLength < len(tableName) {
+        exception.Panic(exception.NewError("outbox store table name must be at most 63 characters on postgresql", exceptioncontract.Context{"field": "StoreConfig.TableName", "value": tableName}, nil))
     }
 
     headerLimits, headerLimitsErr := melodymessagebus.ResolveHeaderLimits(config.Headers, "StoreConfig.Headers")
@@ -238,7 +243,7 @@ func (instance *Store) Enqueue(ctx context.Context, executor bun.IDB, message an
         return exception.NewError("could not encode outbox message", nil, encodeErr)
     }
 
-    now := time.Now()
+    now := time.Now().UTC()
 
     row := &Message{
         TypeName:         typeName,
@@ -317,7 +322,8 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
     rows := make([]Message, 0, min(limit, 1024))
 
     claimErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-        now := time.Now()
+        /* every time the store writes or compares is in UTC: bun's mysql dialect writes a time's wall clock as it is and the driver reads a DATETIME back as UTC, so a local wall clock would shift the re-judge below by the process's offset */
+        now := time.Now().UTC()
 
         /* a candidate another claim holds is skipped, so one more read past the candidates finds the rows behind them, and a second relay does not answer none while rows wait */
         afterId := int64(0)
@@ -491,7 +497,7 @@ func (instance *Store) MarkSent(runtimeInstance containercontract.Runtime, id in
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusSent).
-        Set("sent_at = ?", time.Now()).
+        Set("sent_at = ?", time.Now().UTC()).
         Where("id = ?", id).
         Where("status = ?", StatusInFlight).
         Where("claim_token = ?", claimToken).
@@ -523,7 +529,7 @@ func (instance *Store) Reschedule(
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusPending).
         Set("attempts = ?", attempts).
-        Set("available_at = ?", availableAt).
+        Set("available_at = ?", availableAt.UTC()).
         Set("last_error = ?", lastError).
         Where("id = ?", id).
         Where("status = ?", StatusInFlight).
@@ -548,7 +554,7 @@ func (instance *Store) RescheduleUncharged(runtimeInstance containercontract.Run
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusPending).
         Set("delivery_attempts = CASE WHEN delivery_attempts > 0 THEN delivery_attempts - 1 ELSE 0 END").
-        Set("available_at = ?", availableAt).
+        Set("available_at = ?", availableAt.UTC()).
         Set("last_error = ?", lastError).
         Where("id = ?", id).
         Where("status = ?", StatusInFlight).
@@ -606,7 +612,7 @@ func (instance *Store) ReleaseClaims(runtimeInstance containercontract.Runtime, 
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusPending).
-        Set("available_at = ?", time.Now()).
+        Set("available_at = ?", time.Now().UTC()).
         Where("id IN (?)", bun.In(ids)).
         Where("status = ?", StatusInFlight).
         Where("claim_token = ?", claimToken).
@@ -679,7 +685,7 @@ func (instance *Store) requeueDeadIds(ctx context.Context, ids []int64) (int, er
         Set("status = ?", StatusPending).
         Set("attempts = 0").
         Set("delivery_attempts = 0").
-        Set("available_at = ?", time.Now()).
+        Set("available_at = ?", time.Now().UTC()).
         Where("id IN (?)", bun.In(ids)).
         Where("status = ?", StatusDead).
         Exec(ctx)
@@ -708,7 +714,7 @@ func (instance *Store) PruneSent(runtimeInstance containercontract.Runtime, opti
         runtimeInstance.Context(),
         batchSize,
         func(query *bun.SelectQuery) *bun.SelectQuery {
-            return query.Where("status = ?", StatusSent).Where("sent_at < ?", options.SentBefore)
+            return query.Where("status = ?", StatusSent).Where("sent_at < ?", options.SentBefore.UTC())
         },
         instance.pruneSentIds,
         "could not select sent outbox messages",

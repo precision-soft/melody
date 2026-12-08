@@ -39,24 +39,27 @@ func MergeFlags(
             )
         }
 
-        flagName := ""
-        if flagNames := flag.Names(); 0 < len(flagNames) {
-            flagName = flagNames[0]
+        /* every alias is a name the parser resolves, so an alias meeting another flag's name or alias is a duplicate too */
+        flagNames := flag.Names()
+        if 0 == len(flagNames) {
+            flagNames = []string{""}
         }
 
-        if true == seenFlagNames[flagName] {
-            exception.Panic(
-                exception.NewError(
-                    "cli flag name declared twice",
-                    map[string]any{
-                        "flagName": flagName,
-                    },
-                    nil,
-                ),
-            )
-        }
+        for _, flagName := range flagNames {
+            if true == seenFlagNames[flagName] {
+                exception.Panic(
+                    exception.NewError(
+                        "cli flag name declared twice",
+                        map[string]any{
+                            "flagName": flagName,
+                        },
+                        nil,
+                    ),
+                )
+            }
 
-        seenFlagNames[flagName] = true
+            seenFlagNames[flagName] = true
+        }
     }
 
     return merged

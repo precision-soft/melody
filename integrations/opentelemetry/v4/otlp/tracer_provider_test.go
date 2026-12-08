@@ -361,3 +361,16 @@ func TestNewTracerProvider_AnInsecureGrpcExportStaysPlainTextBesideAnEnvironment
         t.Fatal("expected the insecure export to reach the plain-text collector though the environment names a certificate")
     }
 }
+
+func TestResourceAttributes_NamesTheVersionOnlyWhenOneIsSet(t *testing.T) {
+    for _, attributeValue := range resourceAttributes(Config{ServiceName: "shop"}) {
+        if "service.version" == string(attributeValue.Key) {
+            t.Fatalf("expected no service.version without a version, got %v", attributeValue)
+        }
+    }
+
+    versioned := resourceAttributes(Config{ServiceName: "shop", ServiceVersion: "1.2.3"})
+    if 2 != len(versioned) || "service.version" != string(versioned[1].Key) || "1.2.3" != versioned[1].Value.AsString() {
+        t.Fatalf("expected the version named when set, got %v", versioned)
+    }
+}

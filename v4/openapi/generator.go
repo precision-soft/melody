@@ -11,7 +11,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* pathItemMethods is every verb a path item can carry, in document order; a route with no method list answers all of them, so each is spelled out. */
+/* pathItemMethods is every verb a path item can carry, in document order. */
 var pathItemMethods = []string{
     nethttp.MethodGet,
     nethttp.MethodPost,
@@ -37,14 +37,39 @@ func Generate(
     components := make(map[string]*Schema)
     componentNames := make(map[reflect.Type]string)
 
-    /* who holds each slot: the route the router would serve on that path, a mirror of an optional tail competing as the route it mirrors */
+    /* who holds each slot: the route the router would serve on that path, a mirror of an optional tail competing as the route it mirrors; decided before any operation is built, so a displaced route leaves no schema in the components */
     slotOwners := make(map[string]slotOwner)
 
     if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
         exception.Panic(refusal)
     }
 
-    for _, routeDefinition := range routeDefinitions {
+    if refusal := refuseDivergingParameterNames(routeDefinitions); nil != refusal {
+        exception.Panic(refusal)
+    }
+
+    for routeIndex, routeDefinition := range routeDefinitions {
+        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern()) {
+            path, _ := convertPattern(expansion.pattern)
+
+            for _, method := range routeMethods(routeDefinition) {
+                if false == pathItemCarriesMethod(method) {
+                    continue
+                }
+
+                /* two patterns converging on one path: the route the router would serve wins */
+                slotKey := path + " " + strings.ToUpper(method)
+                candidate := slotOwner{priority: routeDefinition.Priority(), routeIndex: routeIndex, expansionIndex: expansionIndex}
+                if holder, held := slotOwners[slotKey]; true == held && false == routeOutranks(candidate, holder) {
+                    continue
+                }
+
+                slotOwners[slotKey] = candidate
+            }
+        }
+    }
+
+    for routeIndex, routeDefinition := range routeDefinitions {
         descriptor, hasDescriptor := describedRoute(routeDefinition, registry)
 
         requestType, refusal := resolveRequestType(routeDefinition, descriptor)
@@ -52,12 +77,9 @@ func Generate(
             exception.Panic(refusal)
         }
 
-        methods := routeDefinition.Methods()
-        if 0 == len(methods) {
-            methods = pathItemMethods
-        }
+        methods := routeMethods(routeDefinition)
 
-        for _, expansion := range expandOptionalTailSegment(routeDefinition.Pattern()) {
+        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern()) {
             path, pathParameters := convertPattern(expansion.pattern)
 
             pathItem := document.Paths[path]
@@ -75,10 +97,8 @@ func Generate(
                     continue
                 }
 
-                /* two patterns converging on one path: the route the router would serve wins */
-                slotKey := path + " " + strings.ToUpper(method)
-                candidate := slotOwner{priority: routeDefinition.Priority()}
-                if nil != operationFor(&pathItem, method) && false == routeOutranks(candidate, slotOwners[slotKey]) {
+                owner := slotOwners[path+" "+strings.ToUpper(method)]
+                if routeIndex != owner.routeIndex || expansionIndex != owner.expansionIndex {
                     continue
                 }
 
@@ -92,7 +112,6 @@ func Generate(
 
                 operation := buildOperation(operationId, method, pathParameters, descriptor, hasDescriptor, requestType, components, componentNames)
                 assignOperation(&pathItem, method, operation)
-                slotOwners[slotKey] = candidate
             }
 
             document.Paths[path] = pathItem
@@ -116,6 +135,10 @@ func Generate(
 /* VerifyDescriptors answers the refusal Generate would panic with, so the application refuses a descriptor at boot instead of at the first read of the document. */
 func VerifyDescriptors(routeDefinitions []httpcontract.RouteDefinition, registry *Registry) error {
     if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
+        return refusal
+    }
+
+    if refusal := refuseDivergingParameterNames(routeDefinitions); nil != refusal {
         return refusal
     }
 
@@ -205,6 +228,58 @@ func refuseDescriptionsOfNoRoute(routeDefinitions []httpcontract.RouteDefinition
     return nil
 }
 
+/* OpenAPI forbids two templated paths of one hierarchy under different parameter names (/items/{id} beside /items/{slug}), which the router serves apart by their requirements */
+func refuseDivergingParameterNames(routeDefinitions []httpcontract.RouteDefinition) *exception.Error {
+    type pathHolder struct {
+        path      string
+        routeName string
+    }
+
+    holders := make(map[string]pathHolder)
+
+    for _, routeDefinition := range routeDefinitions {
+        for _, expansion := range expandOptionalTailSegment(routeDefinition.Pattern()) {
+            path, _ := convertPattern(expansion.pattern)
+            hierarchy := templateHierarchyOf(path)
+
+            holder, held := holders[hierarchy]
+            if false == held {
+                holders[hierarchy] = pathHolder{path: path, routeName: routeDefinition.Name()}
+
+                continue
+            }
+
+            if holder.path == path {
+                continue
+            }
+
+            return exception.NewError(
+                "two routes describe one openapi path under different parameter names; name the parameters alike",
+                map[string]any{
+                    "routeName":      routeDefinition.Name(),
+                    "path":           path,
+                    "otherRouteName": holder.routeName,
+                    "otherPath":      holder.path,
+                },
+                nil,
+            )
+        }
+    }
+
+    return nil
+}
+
+func templateHierarchyOf(path string) string {
+    segments := strings.Split(path, "/")
+    for index, segment := range segments {
+        if true == strings.HasPrefix(segment, "{") && true == strings.HasSuffix(segment, "}") {
+            segments[index] = "{}"
+        }
+    }
+
+    return strings.Join(segments, "/")
+}
+
 func sortedRequirementSchemeNames(requirement SecurityRequirement) []string {
     schemeNames := make([]string, 0, len(requirement))
     for schemeName := range requirement {
@@ -251,7 +326,19 @@ func resolveRequestType(routeDefinition httpcontract.RouteDefinition, descriptor
 
 /* slotOwner is what the generator remembers of the operation holding a slot */
 type slotOwner struct {
-    priority int
+    priority       int
+    routeIndex     int
+    expansionIndex int
+}
+
+/* routeMethods spells out a route with no method list as every verb a path item carries, since it answers all of them */
+func routeMethods(routeDefinition httpcontract.RouteDefinition) []string {
+    methods := routeDefinition.Methods()
+    if 0 == len(methods) {
+        return pathItemMethods
+    }
+
+    return methods
 }
 
 /* routeOutranks reports whether the router serves the candidate over the holder; registration order is the loop's order, so a later candidate of equal priority never does */

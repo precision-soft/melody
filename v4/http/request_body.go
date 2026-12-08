@@ -160,7 +160,6 @@ func boundBodyValidationAnswer(validationError error) error {
     return httpException
 }
 
-/* overCapAllowance answers the bytes a body read under the cap is allowed: one byte past the cap tells an at-cap body from an oversized one, saturating at the top of the int64 range */
 /* bodyReadPastCap answers whether a body read failed on the cap: net/http's MaxBytesError, or the 413 an earlier framework read left in place of a body it found past the cap */
 func bodyReadPastCap(readErr error) bool {
     var maxBytesError *nethttp.MaxBytesError
@@ -168,6 +167,7 @@ func bodyReadPastCap(readErr error) bool {
     return true == exception.ChainAs(readErr, &maxBytesError) || true == exception.ChainIs(readErr, ErrRequestBodyTooLarge)
 }
 
+/* overCapAllowance answers the bytes a body read under the cap is allowed: one byte past the cap tells an at-cap body from an oversized one, saturating at the top of the int64 range */
 func overCapAllowance(maxBodyBytes int) int64 {
     allowance := int64(maxBodyBytes)
     if allowance < math.MaxInt64 {

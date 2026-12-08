@@ -613,8 +613,12 @@ func (instance *InMemoryBackend) Closed() bool {
     return instance.closed
 }
 
-/* CloseWithContext refuses later calls and waits for the cleanup loop up to the deadline. */
+/* CloseWithContext refuses later calls and waits for the cleanup loop up to the deadline; a nil context sets no deadline. */
 func (instance *InMemoryBackend) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     instance.mutex.Lock()
     instance.closed = true
     instance.mutex.Unlock()

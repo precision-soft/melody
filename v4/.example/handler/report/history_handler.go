@@ -80,18 +80,18 @@ type HistoryResponse struct {
 }
 
 type CurrentReadingResponse struct {
-    TakenAt   string `json:"taken_at"`
+    TakenAt   string `json:"takenAt"`
     Headline  string `json:"headline"`
     Payload   string `json:"payload"`
-    FromCache bool   `json:"from_cache"`
+    FromCache bool   `json:"fromCache"`
 }
 
 type ReadingResponse struct {
-    TakenAt      string `json:"taken_at"`
+    TakenAt      string `json:"takenAt"`
     Headline     string `json:"headline"`
     Payload      string `json:"payload"`
-    ProductCount int    `json:"product_count"`
-    JournalCount int    `json:"journal_count"`
+    ProductCount int    `json:"productCount"`
+    JournalCount int    `json:"journalCount"`
 }
 
 /* historyLimitOf reads the caller's limit, capped by the report's page size and the door's own cap, and answers that cap when they gave none. It reads the first value with StringAt, so a repeated key at this door answers like a single one. */

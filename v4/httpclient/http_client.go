@@ -41,6 +41,8 @@ type HttpClient struct {
     signer       httpclientcontract.RequestSigner
 
     maxResponseBodyBytes int
+
+    crossOriginBodyRedirectAdmitted bool
 }
 
 /* NewHttpClient builds a client over its own transport and idle pool, to hold and close rather than build per call; a configuration it cannot honour is refused naming the field. */
@@ -131,6 +133,8 @@ func NewHttpClient(config HttpClientConfig) (*HttpClient, error) {
         signer:       config.Signer,
 
         maxResponseBodyBytes: maxResponseBodyBytes.Value,
+
+        crossOriginBodyRedirectAdmitted: config.CrossOriginBodyRedirectAdmitted,
     }
 
     instance.client.CheckRedirect = instance.credentialStrippingRedirectPolicy
@@ -201,6 +205,18 @@ func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.R
 
     if true == chainStayedOnOrigin(request, via) {
         return instance.signRedirectHop(request)
+    }
+
+    /* a 307 or 308 sends the body again, and the credential headers stripped below say nothing of what the body carries */
+    if false == instance.crossOriginBodyRedirectAdmitted && nil != request.Body && nethttp.NoBody != request.Body {
+        return exception.NewError(
+            "a redirect to another origin would send the request body again",
+            exceptioncontract.Context{
+                "url":  sanitizeUrlForDiagnostics(request.URL.String()),
+                "door": "HttpClientConfig.CrossOriginBodyRedirectAdmitted",
+            },
+            ErrCrossOriginBodyRedirect,
+        )
     }
 
     instance.mutex.RLock()

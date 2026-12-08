@@ -255,6 +255,15 @@ func buildCrontabLine(entry Entry, includeUserColumn bool) (string, error) {
             )
         }
 
+        /* a later empty token is an empty argument the shell passes on, the first is the program the shell cannot find */
+        if "" == strings.TrimSpace(entry.Command[0]) {
+            return "", exception.NewError(
+                fmt.Sprintf("cron: entry %q has Command whose first token, the program, is empty; supply the program first", entry.Name),
+                exceptioncontract.Context{"entry": entry.Name},
+                ErrEntryEmptyCommand,
+            )
+        }
+
         if validationErr := ValidateNoForbiddenCharacters(entry.Command, CrontabForbiddenCharacters, fmt.Sprintf("entry %q", entry.Name)); nil != validationErr {
             return "", validationErr
         }

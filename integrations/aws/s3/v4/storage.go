@@ -376,7 +376,7 @@ func (instance *Storage) abortMultipartUpload(ctx context.Context, normalizedKey
     _ = minio.Core{Client: instance.client}.AbortMultipartUpload(abortContext, instance.bucket, normalizedKey, uploadId)
 }
 
-/* validatedPutBody keeps a declared size shorter than the body from leaving a truncated object at the key */
+/* validatedPutBody keeps a declared size that differs from the body from leaving a truncated object at the key, and answers a short body under the sentinel rather than as a transport failure */
 func validatedPutBody(ctx context.Context, key string, reader io.Reader, size int64, putSpoolLimit int64) (io.Reader, *sizeCheckedReader, error) {
     if 0 > size {
         return reader, nil, nil
@@ -389,7 +389,7 @@ func validatedPutBody(ctx context.Context, key string, reader io.Reader, size in
         }
 
         if true == measured {
-            if size < remaining {
+            if size != remaining {
                 return nil, nil, declaredSizeMismatchError(key, size)
             }
 
@@ -431,7 +431,7 @@ func newSizeCheckedReader(ctx context.Context, key string, source io.Reader, siz
     }
 }
 
-/* sizeCheckedReader stops one byte short once the body holds more than declared, so the bucket commits nothing at the key */
+/* sizeCheckedReader stops one byte short once the body holds more than declared, and refuses a body ending before it, so the bucket commits nothing at the key */
 type sizeCheckedReader struct {
     key        string
     size       int64
@@ -468,6 +468,10 @@ func (instance *sizeCheckedReader) Read(buffer []byte) (int, error) {
     read, readErr := instance.source.Read(buffer[:limit])
     instance.remaining -= int64(read)
 
+    if 0 < instance.remaining && true == errors.Is(readErr, io.EOF) {
+        return read, instance.reject()
+    }
+
     if 0 < read || nil != readErr {
         instance.emptyReads = 0
 
@@ -490,6 +494,10 @@ func (instance *sizeCheckedReader) guardLastByte() error {
     }
 
     if 0 == len(peeked) {
+        if true == exception.ChainIs(peekErr, io.EOF) {
+            return instance.reject()
+        }
+
         return peekErr
     }
 

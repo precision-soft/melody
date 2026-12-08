@@ -119,7 +119,7 @@ func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testi
         }
     }
 
-    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "^/assets", "^/favicon", "/health", "/metrics"}
+    expected := []string{"/", "/index.html", "/login", "/login/check", "/logout", "/routes", "/assets", "/favicon.ico", "/health", "/metrics"}
 
     if len(expected) != len(public) {
         t.Fatalf("expected %d public rules, got %d: %s", len(expected), len(public), strings.Join(public, ", "))
@@ -149,15 +149,25 @@ func TestRegisterSecurity_TheOnePathDoorsArePublicForTheirOwnSpellingOnly(t *tes
     control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
 
     expectations := map[string]string{
-        "/health":       melodysecuritycontract.AttributePublicAccess,
-        "/health/":      melodysecuritycontract.AttributePublicAccess,
-        "/openapi.json": entity.RoleAdmin,
-        "/login/":       melodysecuritycontract.AttributePublicAccess,
-        "/healthz":      entity.RoleUser,
-        "/health/extra": entity.RoleUser,
-        "/openapiXjson": entity.RoleUser,
-        "/login-admin":  entity.RoleUser,
-        "/metrics2":     entity.RoleUser,
+        "/health":           melodysecuritycontract.AttributePublicAccess,
+        "/health/":          melodysecuritycontract.AttributePublicAccess,
+        "/openapi.json":     entity.RoleAdmin,
+        "/login/":           melodysecuritycontract.AttributePublicAccess,
+        "/healthz":          entity.RoleUser,
+        "/health/extra":     entity.RoleUser,
+        "/openapiXjson":     entity.RoleUser,
+        "/login-admin":      entity.RoleUser,
+        "/metrics2":         entity.RoleUser,
+        "/assets/app.js":    melodysecuritycontract.AttributePublicAccess,
+        "/favicon.ico":      melodysecuritycontract.AttributePublicAccess,
+        "/assets-admin":     entity.RoleUser,
+        "/favicon-admin":    entity.RoleUser,
+        "/twofactor/status": entity.RoleUser,
+        "/outbox/status":    entity.RoleEditor,
+        "/outboxes":         entity.RoleUser,
+        "/ws":               entity.RoleEditor,
+        "/wsx":              entity.RoleUser,
+        "/platform/check":   entity.RoleUser,
     }
 
     for path, attribute := range expectations {

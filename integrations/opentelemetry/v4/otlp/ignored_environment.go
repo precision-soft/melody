@@ -8,12 +8,12 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* IgnoredEnvironmentBootWarningName is the code of the warning naming the OTEL_EXPORTER_OTLP_* and service keys of the environment that Config overrides. */
+/* IgnoredEnvironmentBootWarningName is the code of the warning naming the OTEL_EXPORTER_OTLP_*, sampler, batch delay and service keys of the environment that Config overrides. */
 const IgnoredEnvironmentBootWarningName = "opentelemetry.otlp.ignoredEnvironment"
 
-const ignoredEnvironmentWarningMessage = "otlp exporter environment keys are ignored: the endpoint is the module's Endpoint, the transport Config.Insecure, the headers Config.Headers and the service name and version Config.ServiceName and Config.ServiceVersion"
+const ignoredEnvironmentWarningMessage = "otlp exporter environment keys are ignored: the endpoint is the module's Endpoint, the transport Config.Insecure, the headers Config.Headers, the sampler Config.Sampling, the batch delay Config.BatchTimeout and the service name and version Config.ServiceName and Config.ServiceVersion"
 
-/* ignoredEnvironmentKeys are the OTEL_EXPORTER_OTLP_* keys the provider overrides from Config */
+/* ignoredEnvironmentKeys are the OTEL_EXPORTER_OTLP_*, sampler and batch delay keys the provider overrides from Config */
 var ignoredEnvironmentKeys = []string{
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
@@ -21,6 +21,9 @@ var ignoredEnvironmentKeys = []string{
     "OTEL_EXPORTER_OTLP_TRACES_INSECURE",
     "OTEL_EXPORTER_OTLP_HEADERS",
     "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+    "OTEL_TRACES_SAMPLER",
+    "OTEL_TRACES_SAMPLER_ARG",
+    "OTEL_BSP_SCHEDULE_DELAY",
 }
 
 /* ignoredEnvironmentWarningOf names the ignored keys the process environment sets, never their values, which may carry a token; false when it sets none */

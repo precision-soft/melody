@@ -274,26 +274,17 @@ func TestNewRegexRule_EmptyPatternPanics(t *testing.T) {
     }, "access control regex pattern may not be empty")
 }
 
+/* a non-public attribute, so the compile failure is what panics rather than the unanchored-public refusal that would fire first for PUBLIC_ACCESS */
 func TestNewRegexRule_InvalidPatternPanics(t *testing.T) {
-    defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            t.Fatalf("expected panic")
-        }
-    }()
-
-    /* a non-public attribute, so the compile failure is what panics rather than the unanchored-public refusal that would fire first for PUBLIC_ACCESS */
-    _ = accesscontrol.NewRegexRule("(", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = accesscontrol.NewRegexRule("(", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+    }, "access control regex pattern is invalid")
 }
 
 func TestNewRegexRule_UnanchoredPublicPatternPanics(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected an unanchored public regex rule to be refused at construction")
-        }
-    }()
-
-    _ = accesscontrol.NewRegexRule("/status", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = accesscontrol.NewRegexRule("/status", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
+    }, "access control PUBLIC_ACCESS may not be declared on a regex rule that can match inside a path")
 }
 
 func TestNewRegexRule_AnchoredPublicPatternIsAllowed(t *testing.T) {

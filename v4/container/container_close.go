@@ -464,7 +464,8 @@ func (instance *container) teardownPlanLocked() teardownPlan {
         canonicalNodeKeys = append(canonicalNodeKeys, nodeKey)
     }
 
-    typeAliasRepresentative := func(typeNodeKey string) (string, bool) {
+    /* the type collapses only onto a name holding its instance: under several names it holds the last override, not the first name's value */
+    typeAliasRepresentative := func(typeNodeKey string, typeValue any) (string, bool) {
         typeKey := strings.TrimPrefix(typeNodeKey, containerTypeNodeKeyPrefix)
         targetType, typeExists := typeStringToType[typeKey]
         if false == typeExists {
@@ -472,7 +473,8 @@ func (instance *container) teardownPlanLocked() teardownPlan {
         }
 
         for _, serviceName := range instance.typeRegistrationNamesByType[targetType] {
-            if existingRepresentative, hasRepresentative := representativeOf[containerNameNodeKey(serviceName)]; true == hasRepresentative {
+            nameNodeKey := containerNameNodeKey(serviceName)
+            if existingRepresentative, hasRepresentative := representativeOf[nameNodeKey]; true == hasRepresentative && true == sameServiceValue(valueOfNodeKey[nameNodeKey], typeValue) {
                 return existingRepresentative, true
             }
         }
@@ -506,7 +508,7 @@ func (instance *container) teardownPlanLocked() teardownPlan {
 
         valueOfNodeKey[nodeKey] = value
 
-        if aliasRepresentative, aliased := typeAliasRepresentative(nodeKey); true == aliased {
+        if aliasRepresentative, aliased := typeAliasRepresentative(nodeKey, value); true == aliased {
             representativeOf[nodeKey] = aliasRepresentative
 
             continue
@@ -1319,12 +1321,12 @@ func containedCloseFailureDetails(closeErr error) (details exceptioncontract.Con
 }
 
 /* withCloseFailureDetails adds the details under "failureDetails" only when there is something beyond the failure line. */
-func withCloseFailureDetails(context exceptioncontract.Context, failureDetails map[string]exceptioncontract.Context) exceptioncontract.Context {
+func withCloseFailureDetails(failureContext exceptioncontract.Context, failureDetails map[string]exceptioncontract.Context) exceptioncontract.Context {
     if 0 < len(failureDetails) {
-        context["failureDetails"] = failureDetails
+        failureContext["failureDetails"] = failureDetails
     }
 
-    return context
+    return failureContext
 }
 
 /* errorText produces a failure's text under a recover, so an Error that panics cannot abort the teardown. */

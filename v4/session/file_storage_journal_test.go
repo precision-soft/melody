@@ -875,6 +875,45 @@ func TestFileStorage_Journal_AThresholdCompactionThatFailsIsLoggedAndTheWriteSta
     _ = os.RemoveAll(path)
 }
 
+func TestFileStorage_Journal_AFailedThresholdCompactionRefusesNoLaterWriteAndIsRetried(t *testing.T) {
+    directory := t.TempDir()
+    path := filepath.Join(directory, "sessions.json")
+    logger := &recordingJournalLogger{}
+
+    storage := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
+    defer storage.CloseWithContext(context.Background())
+
+    blocker := filepath.Join(path, "blocks-the-rename")
+    if mkdirErr := os.MkdirAll(blocker, 0755); nil != mkdirErr {
+        t.Fatalf("could not block the rename: %v", mkdirErr)
+    }
+
+    storage.journalMaxBytes.Value = 1
+
+    mustSave(t, storage, "first", map[string]any{"k": "v"})
+    mustSave(t, storage, "second", map[string]any{"k": "v"})
+
+    if 2 != len(logger.records) || 2 != journalRecordCount(t, path) {
+        t.Fatalf("expected both writes to stand and the compaction retried and logged at the second, got %+v", logger.records)
+    }
+
+    if removeErr := os.RemoveAll(path); nil != removeErr {
+        t.Fatalf("could not unblock the rename: %v", removeErr)
+    }
+
+    mustSave(t, storage, "third", map[string]any{"k": "v"})
+
+    if 0 != journalRecordCount(t, path) {
+        t.Fatalf("expected the third write past the threshold to compact")
+    }
+
+    for _, sessionId := range []string{"first", "second", "third"} {
+        if _, held := readSnapshot(t, path)[sessionId]; false == held {
+            t.Fatalf("expected %q in the compacted snapshot", sessionId)
+        }
+    }
+}
+
 func TestFileStorage_Journal_ANewJournalIsPrivateAndAQuietOpenLogsNothing(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
     logger := &recordingJournalLogger{}

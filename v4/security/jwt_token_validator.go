@@ -145,6 +145,7 @@ type JwtConfig struct {
 
     /* SubjectClaim is the claim the subject is read from: sub when left out; a blank name, one with surrounding whitespace and iss, aud, exp, nbf, iat or jti are refused. */
     SubjectClaim string
+    /* RolesClaim is the claim the roles are read from: roles when left out, an array whose string entries are kept or a space-separated string, any other value read as no role. */
     RolesClaim   string
     ScopeClaim   string
     DeviceClaim  string

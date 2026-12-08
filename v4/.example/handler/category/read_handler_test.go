@@ -28,6 +28,9 @@ func TestApiReadAllHandler_ReadsTheCachedList(t *testing.T) {
     }
 
     first := countOf()
+    if 0 == first {
+        t.Fatalf("expected the seeded rows listed, got none")
+    }
 
     if createErr := fixture.categoryRepository.Create(fixture.runtimeFor(), entity.NewCategory("cat-past", "Past the cache")); nil != createErr {
         t.Fatalf("create past the service: %v", createErr)

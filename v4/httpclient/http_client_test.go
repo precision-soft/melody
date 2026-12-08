@@ -3266,7 +3266,7 @@ func TestHttpClient_AHopComingBackToTheOriginAfterTheChainLeftItCarriesNoCredent
     foreignUrl = foreign.URL
 
     signer := &recordingRequestSigner{headerName: "X-Signature"}
-    client := newTestHttpClient(t, HttpClientConfig{Signer: signer, Headers: map[string]string{"X-Api-Key": "client-secret"}})
+    client := newTestHttpClient(t, HttpClientConfig{Signer: signer, Headers: map[string]string{"X-Api-Key": "client-secret"}, CrossOriginBodyRedirectAdmitted: true})
 
     _, postErr := client.Post(
         testRuntime(),
@@ -3630,5 +3630,57 @@ func TestHttpClient_TheSignerCannotChangeTheBodySent(t *testing.T) {
 
     if body := <-bodies; `{"sku":"X-1"}` != body {
         t.Fatalf("expected the body as encoded, got %q", body)
+    }
+}
+
+func TestHttpClient_ACrossOriginRedirectThatWouldSendTheBodyAgainIsRefusedUnlessAdmitted(t *testing.T) {
+    received := make(chan string, 2)
+    target := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        body, _ := io.ReadAll(request.Body)
+        received <- request.Method + " " + string(body)
+        writer.WriteHeader(http.StatusOK)
+    }))
+    defer target.Close()
+
+    for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+        origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+            http.Redirect(writer, request, target.URL+"/elsewhere", status)
+        }))
+
+        refusing := newTestHttpClient(t, HttpClientConfig{})
+        _, refusedErr := refusing.Post(testRuntime(), origin.URL+"/start", map[string]any{"secret": "s-1"}, RequestOptions{})
+        if false == errors.Is(refusedErr, ErrCrossOriginBodyRedirect) {
+            t.Fatalf("%d: expected the hop refused with ErrCrossOriginBodyRedirect, got %v", status, refusedErr)
+        }
+
+        select {
+        case reached := <-received:
+            t.Fatalf("%d: expected the other origin never reached, got %q", status, reached)
+        default:
+        }
+
+        admitting := newTestHttpClient(t, HttpClientConfig{CrossOriginBodyRedirectAdmitted: true})
+        if _, admittedErr := admitting.Post(testRuntime(), origin.URL+"/start", map[string]any{"secret": "s-1"}, RequestOptions{}); nil != admittedErr {
+            t.Fatalf("%d: expected the door to follow the hop, got %v", status, admittedErr)
+        }
+
+        if reached := <-received; false == strings.Contains(reached, "s-1") {
+            t.Fatalf("%d: expected the body sent again through the door, got %q", status, reached)
+        }
+
+        origin.Close()
+    }
+
+    foundOrigin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        http.Redirect(writer, request, target.URL+"/elsewhere", http.StatusFound)
+    }))
+    defer foundOrigin.Close()
+
+    if _, foundErr := newTestHttpClient(t, HttpClientConfig{}).Post(testRuntime(), foundOrigin.URL+"/start", map[string]any{"secret": "s-1"}, RequestOptions{}); nil != foundErr {
+        t.Fatalf("expected a hop turned into a GET followed, got %v", foundErr)
+    }
+
+    if reached := <-received; "GET " != reached {
+        t.Fatalf("expected the 302 hop sent as a bodiless GET, got %q", reached)
     }
 }

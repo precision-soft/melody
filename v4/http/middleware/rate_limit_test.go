@@ -2338,3 +2338,33 @@ func TestLimiters_ARefundUnspendsAKeyAFullTableHadFoundSpent(t *testing.T) {
         }
     }
 }
+
+func TestLimiters_AResetFreesAFullTableItHadFoundSpent(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(2, time.Minute, LimiterConfig{Clock: frozenClock, MaxKeys: bound.Of(2), FullTable: LimiterFullTableKeepSpent}) {
+        for _, key := range []string{"a", "a", "b", "b"} {
+            allowedBy(subject.limiter, key)
+        }
+
+        if true == allowedBy(subject.limiter, "c") {
+            t.Fatalf("%s: expected the newcomer refused while both keys are spent", subject.name)
+        }
+
+        if resetErr := subject.limiter.Reset(rateLimitTestRuntime(), "b"); nil != resetErr {
+            t.Fatalf("%s: reset: %v", subject.name, resetErr)
+        }
+
+        if false == allowedBy(subject.limiter, "c") {
+            t.Fatalf("%s: expected the newcomer admitted in the place the reset freed", subject.name)
+        }
+
+        if false == allowedBy(subject.limiter, "d") {
+            t.Fatalf("%s: expected the next newcomer to walk the table and find the unspent key, not the lapse remembered before the reset", subject.name)
+        }
+
+        if false == subject.held("a") || true == subject.held("c") {
+            t.Fatalf("%s: expected the spent key kept and the unspent one given up, got a=%t c=%t", subject.name, subject.held("a"), subject.held("c"))
+        }
+    }
+}

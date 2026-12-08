@@ -645,7 +645,7 @@ func (instance *container) ReservePhaseServiceType(serviceName string, serviceTy
         )
     }
 
-    if boundName, bound := instance.phaseTypeReservations[canonicalType]; true == bound && boundName != serviceName {
+    if boundName, reserved := instance.phaseTypeReservations[canonicalType]; true == reserved && boundName != serviceName {
         return exception.NewError(
             "the phase service type is already bound to another name",
             exceptioncontract.Context{"serviceName": serviceName, "boundName": boundName, "type": canonicalType.String()},
@@ -666,9 +666,9 @@ func (instance *container) phaseTypeReservation(canonicalType reflect.Type) (str
     instance.phaseReservationMutex.RLock()
     defer instance.phaseReservationMutex.RUnlock()
 
-    serviceName, bound := instance.phaseTypeReservations[canonicalType]
+    serviceName, reserved := instance.phaseTypeReservations[canonicalType]
 
-    return serviceName, bound
+    return serviceName, reserved
 }
 
 func (instance *container) phaseReservation(serviceName string) ([]containercontract.Kind, bool) {
@@ -700,8 +700,8 @@ func (instance *container) phaseTypeReservedForAnotherName(canonicalType reflect
     instance.phaseReservationMutex.RLock()
     defer instance.phaseReservationMutex.RUnlock()
 
-    boundName, bound := instance.phaseTypeReservations[canonicalType]
-    if false == bound || boundName == serviceName {
+    boundName, reserved := instance.phaseTypeReservations[canonicalType]
+    if false == reserved || boundName == serviceName {
         return "", false
     }
 

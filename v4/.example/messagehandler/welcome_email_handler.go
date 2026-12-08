@@ -29,7 +29,7 @@ const (
 
     welcomeEmailClaimKeyPrefix = "example:welcome_email:claim:"
 
-    /* outlives the relay's retries and an operator's replay of the dead letters by days */
+    /* outlives the relay's retries and an operator's replay of the dead letters by days, unless cache:clear or db:reset empties the cache first, after which a replay sends again */
     welcomeEmailSentTtl = 7 * 24 * time.Hour
 
     /* outlives one send's exchange with the mail server; a consumer that died holding the claim frees it when it lapses */

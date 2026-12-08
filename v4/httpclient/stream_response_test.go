@@ -73,6 +73,10 @@ func TestStreamResponse_ConcurrentCloseAndBodyDoesNotRace(t *testing.T) {
         }()
 
         waiter.Wait()
+
+        if _, readErr := streamResponse.Body().Read(make([]byte, 1)); nil == readErr {
+            t.Fatalf("expected the body closed by either goroutine to refuse a read")
+        }
     }
 }
 

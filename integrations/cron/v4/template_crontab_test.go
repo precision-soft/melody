@@ -672,6 +672,20 @@ func TestRenderRejectsScheduleCommandWithOnlyEmptyTokens(t *testing.T) {
     }
 }
 
+func TestRenderRejectsScheduleCommandWhoseProgramTokenIsEmptyAndKeepsALaterEmptyArgument(t *testing.T) {
+    schedule := &Schedule{Minute: "0"}
+
+    _, err := Render([]Entry{{Name: "stamper", User: "www-data", Schedule: schedule, Command: []string{"", "x"}}}, RenderOptions{})
+    if false == errors.Is(err, ErrEntryEmptyCommand) || false == strings.Contains(err.Error(), "first token, the program, is empty") {
+        t.Fatalf("expected the empty program refused, got %v", err)
+    }
+
+    rendered, renderErr := Render([]Entry{{Name: "stamper", User: "www-data", Schedule: schedule, Command: []string{"/bin/echo", ""}}}, RenderOptions{})
+    if nil != renderErr || false == strings.Contains(rendered, "/bin/echo ''") {
+        t.Fatalf("expected a later empty argument kept, got %q %v", rendered, renderErr)
+    }
+}
+
 func TestRenderRejectsScheduleCommandContainingCarriageReturn(t *testing.T) {
     entries := []Entry{
         {

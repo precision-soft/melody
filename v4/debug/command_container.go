@@ -1092,6 +1092,13 @@ func sanitizeErrorContextMap(value map[string]any, seen map[errorContextVisitKey
             continue
         }
 
+        /* the rule of a free-text password pair, applied to a context key: its whole value is withheld */
+        if nil != itemValue && true == strings.Contains(strings.ToLower(key), "password") {
+            result[key] = internal.RedactedQueryValue
+
+            continue
+        }
+
         result[key] = sanitizeErrorContextValueTracked(itemValue, seen, depth+1, keepNoiseKeys)
     }
 
@@ -1108,7 +1115,7 @@ func sanitizeErrorContextSlice(value []any, seen map[errorContextVisitKey]struct
     return result
 }
 
-/* shouldDropErrorContextKey names diagnostic noise, not secrets: stack and trace entries are dropped below full verbosity. Nothing else is redacted. */
+/* shouldDropErrorContextKey names diagnostic noise, not secrets: stack and trace entries are dropped below full verbosity; a key holding password is withheld by the walk. */
 func shouldDropErrorContextKey(key string) bool {
     lowerKey := strings.ToLower(key)
 

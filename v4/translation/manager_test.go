@@ -560,3 +560,26 @@ func TestTranslate_AScriptAndRegionLocaleAsksItsScriptLocaleBeforeItsLanguage(t 
         t.Fatalf("expected the zh-Hant catalog asked for zh-Hant-TW, got %q", result)
     }
 }
+
+func TestManager_ALocaleLongerThanEveryCatalogsIsCutBeforeItsTruncationsAreAsked(t *testing.T) {
+    romanian := NewMapCatalog("ro-RO")
+    romanian.Add("messages", "greeting", "Salut!")
+    manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{romanian}, FallbackLocales: []string{"ro-RO"}})
+
+    clientLocale := "ro-RO-" + strings.Repeat("a-", 200000) + "a"
+
+    chain := manager.localeChain(clientLocale)
+    if 3 < len(chain) {
+        t.Fatalf("expected only the truncations a catalog's locale can match asked, got %d", len(chain))
+    }
+
+    for _, candidate := range chain {
+        if len("ro-RO") < len(candidate) {
+            t.Fatalf("expected no truncation longer than every catalog's locale, got one of %d bytes", len(candidate))
+        }
+    }
+
+    if "Salut!" != mustTranslate(t, manager, "greeting", translationcontract.TranslateOptions{Locale: clientLocale}) {
+        t.Fatalf("expected the long locale to reach its catalog")
+    }
+}

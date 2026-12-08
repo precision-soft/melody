@@ -577,17 +577,15 @@ func refuseARuntimeThatCannotBeRewrapped(runtimeInstance containercontract.Runti
     if true == exception.IsNil(runtimeInstance.Scope()) {
         exception.Panic(exception.NewError(door+" runtime scope is nil", nil, nil))
     }
+
+    if true == exception.IsNil(runtimeInstance.Context()) {
+        exception.Panic(exception.NewError(door+" runtime context is nil", nil, nil))
+    }
 }
 
 /* a release that fails anyway is logged, since the lock stays held up to a ttl and every peer's next tick skips */
 func releaseDetached(runtimeInstance containercontract.Runtime, lock lockcontract.Lock, name string) {
-    releaseContext := runtimeInstance.Context()
-    /* a runtime that answers no context still releases, under one that never ends */
-    if true == exception.IsNil(releaseContext) {
-        releaseContext = context.Background()
-    }
-
-    releaseRuntime := runtime.WithContext(runtimeInstance, context.WithoutCancel(releaseContext))
+    releaseRuntime := runtime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context()))
 
     releaseErr := lock.Release(releaseRuntime)
     if nil == releaseErr {

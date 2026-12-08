@@ -954,8 +954,8 @@ func TestConnectionTlsConfig(t *testing.T) {
 
     explicitConfig := &tls.Config{ServerName: "pinned.example.com"}
     explicitProvider := NewProvider(ProviderConfig{TlsConfig: explicitConfig, Retry: singleAttemptRetry})
-    if explicitConfig != explicitProvider.connectionTlsConfig("db.example.com") {
-        t.Fatalf("expected WithTlsConfig to win outright")
+    if explicitCopy := explicitProvider.connectionTlsConfig("db.example.com"); explicitConfig == explicitCopy || "pinned.example.com" != explicitCopy.ServerName {
+        t.Fatalf("expected WithTlsConfig to win outright, as a copy per open")
     }
 }
 
@@ -1037,11 +1037,12 @@ func TestProviderOpen_TheInsecureOptOutReachesTheDriverAsPlaintext(t *testing.T)
     }
 }
 
-func TestProviderOpen_AnExplicitTlsConfigReachesTheDriverUntouched(t *testing.T) {
+func TestProviderOpen_AnExplicitTlsConfigReachesTheDriverAsACopyPerOpen(t *testing.T) {
     pinnedTlsConfig := &tls.Config{ServerName: "pinned.example.com", MinVersion: tls.VersionTLS13}
 
-    if pinnedTlsConfig != openObservingTheTlsPosture(t, ProviderConfig{TlsConfig: pinnedTlsConfig}) {
-        t.Fatal("an explicit TLS configuration must reach the driver exactly as it was given")
+    observed := openObservingTheTlsPosture(t, ProviderConfig{TlsConfig: pinnedTlsConfig})
+    if nil == observed || pinnedTlsConfig == observed || "pinned.example.com" != observed.ServerName || tls.VersionTLS13 != observed.MinVersion {
+        t.Fatalf("expected a copy of the explicit TLS configuration with its fields, got %+v", observed)
     }
 }
 
@@ -1851,6 +1852,16 @@ func TestOptionalDependencies_NilIsTheDefaultAndATypedNilIsRefused(t *testing.T)
     if false == errors.As(openErr, &refusal) || "mysql provider logger is a typed nil" != refusal.Message() || "mysql.Provider.Open.logger" != refusal.Context()["field"] {
         t.Fatalf("expected the typed-nil refusal naming mysql.Provider.Open.logger, got %v", openErr)
     }
+
+    migrationDatabase, migrationErr := provider.OpenForMigration(testRuntime(), parameters, (*capturingProviderLogger)(nil))
+    if nil != migrationDatabase {
+        _ = migrationDatabase.Close()
+        t.Fatalf("expected no migration database for a typed-nil logger")
+    }
+
+    if false == errors.As(migrationErr, &refusal) || "mysql.Provider.OpenForMigration.logger" != refusal.Context()["field"] {
+        t.Fatalf("expected the typed-nil refusal naming mysql.Provider.OpenForMigration.logger, got %v", migrationErr)
+    }
 }
 
 func captureStandardErrorOf(t *testing.T, action func()) {
@@ -1873,6 +1884,13 @@ func captureStandardErrorOf(t *testing.T, action func()) {
     _ = writeEnd.Close()
     _, _ = io.ReadAll(readEnd)
     _ = readEnd.Close()
+}
+
+func TestProviderOpen_RefusesAHostCarryingAPortWithoutFilingItUnreachable(t *testing.T) {
+    _, openErr := NewProvider(ProviderConfig{Retry: singleAttemptRetry}).Open(testRuntime(), newTestParameters("mysql:3306", "", "melody", "melody", ""), nil)
+    if false == errors.Is(openErr, bunorm.ErrConnectionHostIsInvalid) || true == errors.Is(openErr, bunorm.ErrDatabaseUnreachable) {
+        t.Fatalf("expected the host refused as a configuration error, got %v", openErr)
+    }
 }
 
 func TestProviderOpen_RefusesANonNumericPortWithoutFilingItUnreachable(t *testing.T) {

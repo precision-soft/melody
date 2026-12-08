@@ -5,6 +5,8 @@ import (
     "sort"
     "strings"
     "sync"
+
+    "github.com/precision-soft/melody/v4/internal/exactjson"
 )
 
 /* jsonField is one field of a struct as encoding/json writes it: the name a json client reads and the path to the field, through embedded structs */
@@ -74,6 +76,11 @@ func collectJsonFields(structType reflect.Type) []jsonField {
                 }
 
                 name, options, _ := strings.Cut(tag, ",")
+
+                /* a name encoding/json refuses leaves the field under its Go name, untagged, as the encoder writes it */
+                if "" != name && false == exactjson.IsValidTagName(name) {
+                    name = ""
+                }
 
                 index := make([]int, len(entry.index)+1)
                 copy(index, entry.index)

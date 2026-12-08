@@ -65,6 +65,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `tick_dedup.go`: a spring-forward gap minute, run in its utc form, is keyed apart from the later real minute whose unix minute it shares, where a replica that ran the gap minute made every replica skip that later real tick.
+- `template_crontab.go`: a `Command` whose first token, the program, is empty is refused with `ErrEntryEmptyCommand`, where it rendered `'' x`; a later empty token stays an empty argument.
+- `generate_entry.go`: a `LogFileName` resolving to the logs directory itself, `.` or `sub/..`, is refused with `ErrDestinationEscape`, where the directory was handed on as the log file.
+- `template_k8s.go`: a line terminator inside a `Command` or argument token is rendered escaped in its double-quoted scalar, where it was refused with a reason that held only for unquoted values.
+- `generate_prune.go`: `--prune` removes an aged temporary file that names no application, the leftover of a run killed before its header was written, where only a file carrying this application's marker was removed.
+- a generator running as root refuses, with `ErrLogsDirectoryNotWritable`, an entry whose log file sits in a directory the run created and handed to another user's entry, where that entry's `>>` failed every tick while the generation reported success.
 - `parameter.go`: the retired `melody.cron.heartbeat_path` is refused at registration naming `melody.cron.heartbeat.path`, where it was ignored and the heartbeat entry left the crontab silently.
 - `entry_shell_script.go`: the `-c` scan reads a shell's flags only before its first operand, so `bash /opt/job.sh -force` is a script file and not refused, and it follows `env`, `nice`, `flock`, `timeout`, `nohup`, `ionice`, `stdbuf`, `chrt` and `setsid` to the shell they run.
 - `argument_redaction.go`: a flag name is read as the last words of a key, so `--dsn` and `--key` are redacted, and the argument after a bare secret flag is redacted whatever it begins with.

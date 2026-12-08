@@ -34,6 +34,14 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Security: every role denial raises `security.authorization.denied`
+
+**What changed.** Access control dispatches `security.authorization.denied` for a role denial whose firewall's access denied handler answers a response, ahead of that response, as it did for every other denial; a listener's error ends the request and the handler's response is not served.
+
+**Symptom.** An audit listener on a firewall with [`JsonAccessDeniedHandler`](../security/json_access_denied_handler.go), or any handler answering a response, records role denials it never saw on the third major; a listener answering an error turns the handler's `403` into that error.
+
+**Remedy.** None for an audit that meant to count every denial; a listener that must not fail the request returns nil.
+
 ### Container: a scope override refuses a type bound to another phase name
 
 **What changed.** A scope's `OverrideInstance` and `OverrideProtectedInstance` refuse a value whose type [`ReservePhaseServiceType`](../container/container.go) binds to another reserved name, with `container.ErrPhaseServiceTypeReserved` naming the override, the type and the reserved name, as `Register` and the scoped registrations refuse it.
@@ -42,13 +50,13 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Install the value under the reserved name, or wrap it in a type of the application's own.
 
-### Application, wiring and event: refusals of what was silently dropped
+### Application, wiring, event and cli: refusals of what was silently dropped
 
-**What changed.** A [`HttpMiddlewareRegistrar`](../application/contract/http_middleware_module.go) a module keeps past `RegisterHttpMiddlewares` panics at `Use`, naming the module; [`wiring.Scan`](../wiring/scanner.go) refuses a `//melody:` directive in the doc comment of a function it does not take as a constructor, a second `//melody:service` on one constructor and a second bind of one argument, each naming its line; the event dispatcher re-raises a listener's panic with `net/http`'s `ErrAbortHandler`, matched by identity, so the http kernel aborts the connection silently.
+**What changed.** A [`HttpMiddlewareRegistrar`](../application/contract/http_middleware_module.go) a module keeps past `RegisterHttpMiddlewares` panics at `Use`, naming the module; [`wiring.Scan`](../wiring/scanner.go) refuses a `//melody:` directive in the doc comment of a function it does not take as a constructor, in a main package too, a second `//melody:service` on one constructor and a second bind of one argument, each naming its line; the event dispatcher re-raises a listener's panic with `net/http`'s `ErrAbortHandler`, matched by identity, so the http kernel aborts the connection silently; [`output.MergeFlags`](../cli/output/flag.go) refuses a flag alias meeting another flag's name or alias.
 
-**Symptom.** A module that registers a middleware from a goroutine or a later hook panics at boot; a scan stops on a directive above a method, `newFoo` or `BuildFoo`, or on a repeated directive; a `kernel.request` or `kernel.response` listener panicking with the sentinel closes the connection where it was answered `500` with a listener failure in the journal.
+**Symptom.** A module that registers a middleware from a goroutine or a later hook panics at boot; a command whose flag alias repeats a standard flag's name (`format`, `verbose`, …) panics as `cli flag name declared twice` when its flags are merged; a scan stops on a directive above a method, `newFoo` or `BuildFoo`, or on a repeated directive; a `kernel.request` or `kernel.response` listener panicking with the sentinel closes the connection where it was answered `500` with a listener failure in the journal.
 
-**Remedy.** Register middlewares inside the hook; move the directive to a constructor named `New…`, or remove it, and keep one service directive and one bind per argument; a listener that means a `500` returns an error.
+**Remedy.** Register middlewares inside the hook; move the directive to a constructor named `New…`, or remove it, and keep one service directive and one bind per argument; a listener that means a `500` returns an error; rename the alias, which the parser resolved to the first declaration anyway.
 
 ### Http: a catch-all writes a percent sign as `%25`
 
@@ -73,6 +81,30 @@ The fourth major takes the forms the third major kept compatible: a section that
 **Symptom.** A client configured with `ftp://host/` fails to build where it failed at every request.
 
 **Remedy.** Name an `http` or `https` base.
+
+### Httpclient: a cross-origin redirect that would send the body again is refused
+
+**What changed.** A [`HttpClient`](../httpclient/http_client.go) following redirects refuses a `307` or `308` to another origin that would send the request body again, with `httpclient.ErrCrossOriginBodyRedirect` in the chain; a hop turned into a bodiless `GET` and a same-origin hop are followed as before.
+
+**Symptom.** A `POST` whose server answers `307` to another host fails where the body reached that host.
+
+**Remedy.** Set `HttpClientConfig.CrossOriginBodyRedirectAdmitted` on a client that means its bodies to follow, or build it with `RedirectsDisabled` and judge the `Location` before sending.
+
+### Openapi: paths differing only in a parameter's name are refused
+
+**What changed.** [`Generate`](../openapi/generator.go) and, at boot, `VerifyDescriptors` refuse two routes whose paths differ only in a parameter's name, `/items/:id` beside `/items/:slug`, naming both routes and both paths.
+
+**Symptom.** An application with the openapi registry fails its boot with `two routes describe one openapi path under different parameter names`.
+
+**Remedy.** Name the parameter alike in both patterns; the requirements keep the routes apart.
+
+### Http: a default locale outside its locales, and an origin no browser sends, are refused
+
+**What changed.** A route whose `Defaults` `_locale` is not one of its `Locales` is refused at registration; [`cors.NewService`](../http/cors/service.go) refuses an `AllowOrigins` entry that writes its scheme and can match no `Origin` header: a `*` scheme, a path, query, fragment or user information, an empty, non-numeric or default port, or a host empty or carrying an inner `*`.
+
+**Symptom.** A boot panics with `route default _locale is not one of its locales, so it never matches`, or with `an allowOrigins entry matches no origin a browser sends`, naming the entry.
+
+**Remedy.** Add the default to `Locales`, or drop it; write the origin as `scheme://host`, `scheme://*.host` or `scheme://host:port`, `https://example.com` for `https://example.com:443/`.
 
 ### Http and session: the conformance kits pin more of their contracts
 
@@ -106,6 +138,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Write the identifier in ascii, a message id minted by the mailer already is.
 
+### Mailer: an inline attachment's ContentId and every address are printable ascii
+
+**What changed.** [`RenderMessage`](../mailer/message.go) refuses an inline [`Attachment.ContentId`](../mailer/contract/mailer.go) holding a character outside printable ascii or an invalid byte, and `RenderMessage`, [`Manager.Send`](../mailer/manager.go) and the smtp transport refuse an `Email` of `From`, `ReplyTo`, `To`, `Cc` or `Bcc` holding one, a non-ascii local part or an internationalized domain.
+
+**Symptom.** A send with `ContentId: "logö"` or to `jörg@müller.de` fails (`outside printable ascii`), where it was written as raw 8-bit bytes into the headers and the smtp envelope, which the mailer opens without `SMTPUTF8`.
+
+**Remedy.** Write the content id in ascii; write an internationalized domain in its punycode form, `jorg@xn--mller-kva.de`. A non-ascii local part has no ascii form: such a mailbox cannot be reached through this mailer. A display name in `Name` stays free, it is encoded.
+
 ### Bunorm migrate: `db:create` takes the migration name as one argument
 
 **What changed.** [`db:create`](../../integrations/bunorm/migrate/v4/command_create.go) refuses a migration name given in several arguments, naming its usage.
@@ -113,6 +153,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 **Symptom.** `db:create add invoice index` fails with `migration name is one argument`, where it created a migration named `add`.
 
 **Remedy.** Write the name as one word, `db:create add_invoice_index`.
+
+### Bunorm audit: the MySQL audit table's `changes` column is a LONGTEXT
+
+**What changed.** On MySQL [`Registry.EnsureSchema`](../../integrations/bunorm/v4/audit/config.go) creates an audit table's `changes` column as `LONGTEXT`, where it was a `TEXT` of 65,535 bytes.
+
+**Symptom.** None for a table it creates; a table that already exists is left as it is and keeps refusing, under a strict server, an entry past 65,535 bytes together with the audited write.
+
+**Remedy.** Widen an existing MySQL audit table once: `ALTER TABLE melody_audit MODIFY changes LONGTEXT`, and the same for every table `EntityOptions.Table` names.
 
 ### Bunorm audit: a before and an after of different types are refused
 
@@ -576,11 +624,11 @@ envelope, a session snapshot or a backplane event, is translated in one place, t
 
 ### Bunorm: a port the dialer cannot read and parameters the provider refuses fail the registry's construction
 
-**What changed.** [`NewManagerRegistry`](../../integrations/bunorm/v4/manager_registry.go) refuses a `Parameters.Port` that is not a decimal port from 1 to 65535 under `ErrConnectionPortIsInvalid`, naming `ProviderDefinition.Parameters.Port`, and the parameters a provider implementing `ConnectionParametersValidator` refuses under `ErrConnectionParametersRefused`: the `pgsql` provider refuses an empty `User` there, and both providers refuse an invalid port. The `mysql` and `pgsql` providers' `Open` refuse such a port as a configuration error too, where it reached the dialer as a host name, was retried through the budget and was filed under `ErrDatabaseUnreachable`.
+**What changed.** [`NewManagerRegistry`](../../integrations/bunorm/v4/manager_registry.go) refuses a `Parameters.Port` that is not a decimal port from 1 to 65535 under `ErrConnectionPortIsInvalid`, naming `ProviderDefinition.Parameters.Port`, and the parameters a provider implementing `ConnectionParametersValidator` refuses under `ErrConnectionParametersRefused`: the `pgsql` provider refuses an empty `User` there, and both providers refuse an invalid port. The `mysql` and `pgsql` providers' `Open` refuse such a port as a configuration error too, where it reached the dialer as a host name, was retried through the budget and was filed under `ErrDatabaseUnreachable`. A `Parameters.Host` carrying a colon that is not an IPv6 literal, `db:3306`, is refused the same way under `ErrConnectionHostIsInvalid`, naming `ProviderDefinition.Parameters.Host`, at construction and by both providers' `Open`, where it was bracketed as an IPv6 literal, its lookup failed and a replica so written was served by the primary.
 
 **Symptom.** The registry's construction fails naming the definition's position and the field, where the first open failed.
 
-**Remedy.** Correct the port or the user in the configuration the parameters are read from.
+**Remedy.** Correct the port or the user in the configuration the parameters are read from, and write a port carried in the host in `Port`.
 
 ### Bunorm audit: a quoted column name is recorded without its quotes
 
@@ -4580,11 +4628,11 @@ debug.NewMiddlewareCommand(
 
 ### Example: the history door answers the current reading beside the archive
 
-**What changed.** The history door answers, beside `readings` and `limit`, a `current` object — `taken_at`, `headline`, `payload`, `from_cache` — holding the reading the scheduled refresh cached, or one taken on a cold cache. A reading is cached for the refresh interval, at least the schedule's hour and five minutes, where it lapsed unread after five minutes.
+**What changed.** The history door answers, beside `readings` and `limit`, a `current` object — `takenAt`, `headline`, `payload`, `fromCache` — holding the reading the scheduled refresh cached, or one taken on a cold cache. A reading is cached for the refresh interval, at least the schedule's hour and five minutes, where it lapsed unread after five minutes.
 
 **Symptom.** The payload carries one more key, and a request on a cold cache takes a reading.
 
-**Remedy.** A client reads the archive under `readings` and the latest reading under `current`; `from_cache` says whether it was taken for this request.
+**Remedy.** A client reads the archive under `readings` and the latest reading under `current`; `fromCache` says whether it was taken for this request.
 
 ### Example: the catalogue database is opened at its first use
 

@@ -395,6 +395,29 @@ func TestCompile_AdmitsOneHierarchyOnTwoFirewallsAndAnExplicitSource(t *testing.
     }
 }
 
+func TestCompile_ARefusedCompileLeavesTheImpersonationSourceUnbound(t *testing.T) {
+    source := impersonationSourceForCompile(nil)
+
+    _, refusedErr := Compile(Configuration{
+        firewalls: []firewallDeclaration{
+            {name: "earlier", matcher: security.NewPathPrefixMatcher("/"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
+            {name: "later", matcher: security.NewPathPrefixMatcher("/api"), tokenSource: &anonymousTokenSource{}, config: openFirewallConfig()},
+        },
+    })
+    if nil == refusedErr {
+        t.Fatal("expected the shadowed firewall refused")
+    }
+
+    _, compileErr := Compile(Configuration{
+        firewalls: []firewallDeclaration{
+            {name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
+        },
+    })
+    if nil != compileErr {
+        t.Fatalf("expected the second compile to bind the source, got %v", compileErr)
+    }
+}
+
 func TestCompile_AnswersTheBinderRefusal(t *testing.T) {
     source := &recordingBinderSource{failure: errors.New("the source refuses")}
 

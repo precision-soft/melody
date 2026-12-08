@@ -188,3 +188,26 @@ func knownAccount(name string) (*user.User, error) {
 
     return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
 }
+
+func TestExpandEntriesForCommand_AnotherUsersEntryInADirectoryHandedToTheFirstIsRefused(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+    })
+
+    logsDirectory := t.TempDir()
+    ownership := &logDirectoryOwnership{rendersUserColumn: true}
+    schedule := &Schedule{Minute: "0", Hour: "3"}
+
+    if _, firstErr := expandEntriesForCommand("reports:daily", &EntryConfig{Schedule: schedule, User: "deploy", LogFileName: "shared/daily.log"}, "/usr/local/bin/app", "root", logsDirectory, true, ownership, DefaultGeneratorDirectoryMode); nil != firstErr {
+        t.Fatalf("first entry: %v", firstErr)
+    }
+
+    if _, sameUserErr := expandEntriesForCommand("reports:weekly", &EntryConfig{Schedule: schedule, User: "deploy", LogFileName: "shared/weekly.log"}, "/usr/local/bin/app", "root", logsDirectory, true, ownership, DefaultGeneratorDirectoryMode); nil != sameUserErr {
+        t.Fatalf("expected the same user's entry admitted, got %v", sameUserErr)
+    }
+
+    _, otherUserErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: schedule, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, ownership, DefaultGeneratorDirectoryMode)
+    if false == errors.Is(otherUserErr, ErrLogsDirectoryNotWritable) || false == strings.Contains(otherUserErr.Error(), "handed to its user deploy") {
+        t.Fatalf("expected another user's entry in the handed directory refused, got %v", otherUserErr)
+    }
+}

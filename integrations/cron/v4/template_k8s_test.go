@@ -455,3 +455,23 @@ func TestK8sRenderRefusesACommandNameWithNoUsableCharacter(t *testing.T) {
         t.Fatalf("expected the refusal to name the command, got %v", err)
     }
 }
+
+func TestK8sRenderCarriesALineTerminatorInsideACommandTokenEscaped(t *testing.T) {
+    entries := []Entry{
+        {
+            Name:     "wrapped",
+            User:     "www-data",
+            Schedule: &Schedule{Minute: "0"},
+            Command:  []string{"/bin/sh", "-c", "echo one\necho two\r"},
+        },
+    }
+
+    content, err := defaultK8sTemplate.Render(entries, RenderOptions{Image: "img"})
+    if nil != err {
+        t.Fatalf("expected a line terminator inside an argv token rendered, got %v", err)
+    }
+
+    if false == strings.Contains(content, "- \"echo one\\necho two\\r\"") {
+        t.Fatalf("expected the token escaped in its double-quoted scalar, got:\n%s", content)
+    }
+}

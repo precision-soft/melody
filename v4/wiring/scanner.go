@@ -223,6 +223,11 @@ func scanFile(
     buildTags []string,
     result *ScanResult,
 ) error {
+    /* the go tool ignores a file named with a leading _ or ., which no build tag brings back, so it is neither scanned nor reported as excluded */
+    if baseName := filepath.Base(currentPath); true == strings.HasPrefix(baseName, "_") || true == strings.HasPrefix(baseName, ".") {
+        return nil
+    }
+
     /* a file the build excludes adds no constructors, so the scan takes the binary's tags */
     buildContext := build.Default
     buildContext.BuildTags = buildTags
@@ -265,7 +270,15 @@ func scanFile(
     if "main" == fileNode.Name.Name {
         for _, declaration := range fileNode.Decls {
             functionDeclaration, isFunction := declaration.(*ast.FuncDecl)
-            if false == isFunction || false == isConstructorCandidate(functionDeclaration) {
+            if false == isFunction {
+                continue
+            }
+
+            if false == isConstructorCandidate(functionDeclaration) {
+                if refusal := refuseDirectiveOnNonConstructor(fileSet, currentPath, functionDeclaration); nil != refusal {
+                    return refusal
+                }
+
                 continue
             }
 

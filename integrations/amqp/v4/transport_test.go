@@ -764,15 +764,18 @@ func TestConsumeLoop_ZeroBackoffDoesNotBusyLoop(t *testing.T) {
     }
 }
 
-func TestConnect_SingleFlight(t *testing.T) {
+func TestConnect_SingleFlightACallerArrivingDuringTheDialWaitsForItsOutcome(t *testing.T) {
     entered := make(chan struct{})
     release := make(chan struct{})
+    var calls atomic.Int32
 
     instance := &Transport{
         queue: "orders",
         dialer: func(dialContext context.Context) (*Connection, error) {
-            close(entered)
-            <-release
+            if 1 == calls.Add(1) {
+                close(entered)
+                <-release
+            }
             return nil, exception.NewError("dial refused", nil, nil)
         },
     }
@@ -781,12 +784,36 @@ func TestConnect_SingleFlight(t *testing.T) {
 
     <-entered
 
-    _, secondErr := instance.connect(context.Background())
-    if false == errors.Is(secondErr, errReconnectInProgress) {
-        t.Fatalf("expected a concurrent connect to report reconnect-in-progress, got %v", secondErr)
+    shortContext, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+    defer cancelShort()
+
+    _, shortErr := instance.connect(shortContext)
+    if false == errors.Is(shortErr, errReconnectInProgress) || false == errors.Is(shortErr, context.DeadlineExceeded) || 1 != calls.Load() {
+        t.Fatalf("expected a caller whose context ends during the dial answered in progress without a dial of its own, got %v after %d dials", shortErr, calls.Load())
+    }
+
+    waiterDone := make(chan error, 1)
+    go func() {
+        _, waiterErr := instance.connect(context.Background())
+        waiterDone <- waiterErr
+    }()
+
+    select {
+    case waiterErr := <-waiterDone:
+        t.Fatalf("expected the waiter to wait for the dial in flight, got %v", waiterErr)
+    case <-time.After(20 * time.Millisecond):
     }
 
     close(release)
+
+    select {
+    case waiterErr := <-waiterDone:
+        if nil == waiterErr || true == errors.Is(waiterErr, errReconnectInProgress) {
+            t.Fatalf("expected the waiter to dial once the dial in flight ended, got %v", waiterErr)
+        }
+    case <-time.After(2 * time.Second):
+        t.Fatalf("expected the waiter woken by the end of the dial in flight")
+    }
 }
 
 func TestForwardDeliveries_ChannelLost(t *testing.T) {
@@ -1198,6 +1225,25 @@ func TestAckNack_StaleGenerationIsNoOp(t *testing.T) {
 
     if nackErr := newInstance().Nack(runtimeInstance, staleEnvelope, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
         t.Fatalf("expected a stale-generation requeue nack to be a no-op, got %v", nackErr)
+    }
+}
+
+func TestAckNack_AStaleGenerationIsANoOpAlsoWhileNoChannelIsOpen(t *testing.T) {
+    runtimeInstance := newReconnectRuntime(context.Background())
+    instance := &Transport{queue: "orders", consumeGeneration: 2}
+    staleEnvelope := melodymessagebus.NewEnvelope(reconnectMessage{Id: 1}, []messagebuscontract.Stamp{DeliveryStamp{Tag: 5, Generation: 1}})
+
+    if ackErr := instance.Ack(runtimeInstance, staleEnvelope); nil != ackErr {
+        t.Fatalf("expected a stale-generation ack without a channel to be a no-op, got %v", ackErr)
+    }
+
+    if nackErr := instance.Nack(runtimeInstance, staleEnvelope, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+        t.Fatalf("expected a stale-generation nack without a channel to be a no-op, got %v", nackErr)
+    }
+
+    currentEnvelope := melodymessagebus.NewEnvelope(reconnectMessage{Id: 1}, []messagebuscontract.Stamp{DeliveryStamp{Tag: 5, Generation: 2}})
+    if ackErr := instance.Ack(runtimeInstance, currentEnvelope); nil == ackErr {
+        t.Fatalf("expected the current generation's ack without a channel refused")
     }
 }
 
@@ -2193,6 +2239,17 @@ func TestResolveDelayBuckets_RefusesASubMillisecondBucket(t *testing.T) {
     }()
 
     resolveDelayBuckets([]time.Duration{500 * time.Microsecond, time.Second})
+}
+
+func TestResolveDelayBuckets_RefusesABucketThatIsNotWholeMilliseconds(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || false == strings.Contains(recoveredErr.Error(), "amqp transport delay buckets must be whole milliseconds") {
+            t.Fatalf("expected 1.2ms and 1.7ms refused before they share one queue, got %v", recoveredErr)
+        }
+    }()
+
+    resolveDelayBuckets([]time.Duration{1200 * time.Microsecond, 1700 * time.Microsecond})
 }
 
 func TestPublishRecoverable_ACancelledCallerContextDoesNotRetryOrResetTheSharedChannel(t *testing.T) {
@@ -3838,8 +3895,11 @@ func TestConnect_TheAttemptWordIsReadUnderTheMutex(t *testing.T) {
             time.Sleep(time.Millisecond)
         }
 
-        if _, secondErr := instance.connect(context.Background()); false == errors.Is(secondErr, errReconnectInProgress) {
-            t.Fatalf("expected the second connect refused as in progress, got %v", secondErr)
+        secondContext, cancelSecond := context.WithTimeout(context.Background(), 5*time.Millisecond)
+        _, secondErr := instance.connect(secondContext)
+        cancelSecond()
+        if false == errors.Is(secondErr, errReconnectInProgress) {
+            t.Fatalf("expected the second connect left in progress by its context, got %v", secondErr)
         }
 
         close(release)

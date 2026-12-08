@@ -104,7 +104,7 @@ func (instance *GreaterThan) Validate(validationContext validationcontract.Valid
                 ConstraintGreaterThanErrorSmallerThan,
                 map[string]any{
                     "min":    instance.min,
-                    "actual": actual,
+                    "actual": contextFloat(actual),
                 },
             )
         }

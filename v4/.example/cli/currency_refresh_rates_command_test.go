@@ -3,6 +3,7 @@ package cli
 import (
     "bytes"
     "context"
+    "database/sql"
     "errors"
     nethttp "net/http"
     "net/http/httptest"
@@ -27,9 +28,17 @@ import (
     "github.com/precision-soft/melody/v4/httpclient"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    bun "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
 func rateRefreshCommandRuntime(t *testing.T, document string, dispatcherOf func(melodyeventcontract.EventDispatcher) melodyeventcontract.EventDispatcher, cacheOf func(melodycachecontract.Cache) melodycachecontract.Cache) melodycontainercontract.Runtime {
+    t.Helper()
+
+    return rateRefreshCommandRuntimeOver(t, persistence.NewCatalogStorage(bun.NewDB(sql.OpenDB(&undialledConnector{}), mysqldialect.New())), document, dispatcherOf, cacheOf)
+}
+
+func rateRefreshCommandRuntimeOver(t *testing.T, catalogue *persistence.CatalogStorage, document string, dispatcherOf func(melodyeventcontract.EventDispatcher) melodyeventcontract.EventDispatcher, cacheOf func(melodycachecontract.Cache) melodycachecontract.Cache) melodycontainercontract.Runtime {
     t.Helper()
 
     provider := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
@@ -75,6 +84,9 @@ func rateRefreshCommandRuntime(t *testing.T, document string, dispatcherOf func(
     melodycontainer.MustRegister(containerInstance, service.ServiceRatesHttpClient, func(resolver melodycontainercontract.Resolver) (*httpclient.HttpClient, error) {
         return client, nil
     }, melodycontainer.RegisterOptions{})
+    melodycontainer.MustRegister(containerInstance, persistence.ServiceCatalogStorage, func(resolver melodycontainercontract.Resolver) (*persistence.CatalogStorage, error) {
+        return catalogue, nil
+    }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(containerInstance, service.ServiceRateRefreshService, func(resolver melodycontainercontract.Resolver) (*service.RateRefreshService, error) {
         return refreshService, nil
     }, melodycontainer.RegisterOptions{})
@@ -101,6 +113,16 @@ func tableCellsOf(t *testing.T, rendered string) []string {
     t.Fatalf("no data row in %q", rendered)
 
     return nil
+}
+
+func TestCurrencyRefreshRatesCommandRefusesWithoutTheCatalogueDatabase(t *testing.T) {
+    runtimeInstance := rateRefreshCommandRuntimeOver(t, persistence.NewCatalogStorage(nil), `{"base":"EUR","asOf":"2026-09-08T09:00:00Z","rates":{"EUR":1,"USD":1.0842}}`, nil, nil)
+
+    buffer := &bytes.Buffer{}
+    runErr := NewCurrencyRefreshRatesCommand().Run(runtimeInstance, newBoolFlagContext("unused", false, buffer))
+    if nil == runErr || false == strings.Contains(runErr.Error(), "needs the catalogue database") || "" != buffer.String() {
+        t.Fatalf("expected the refusal naming the database and nothing printed, got %v, %q", runErr, buffer.String())
+    }
 }
 
 func TestCurrencyRefreshRatesCommandPrintsTheTableBeforeHandingBackARefusedQuote(t *testing.T) {

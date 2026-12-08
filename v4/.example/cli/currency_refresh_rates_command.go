@@ -35,6 +35,10 @@ func (instance *CurrencyRefreshRatesCommand) Flags() []melodyclicontract.Flag {
    silent zero as success would report a working refresh over an application whose rates have not moved for
    days, which is the one failure of this command that nobody would otherwise see. */
 func (instance *CurrencyRefreshRatesCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
+    if refuseErr := refuseWithoutCatalogueDatabase(runtimeInstance, instance.Name(), "the rates"); nil != refuseErr {
+        return refuseErr
+    }
+
     refreshService := service.MustGetRateRefreshService(runtimeInstance.Context(), runtimeInstance.Scope())
 
     outcome, refreshErr := refreshService.Refresh(runtimeInstance)

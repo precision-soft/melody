@@ -400,6 +400,8 @@ type Transport struct {
     consumerSequence  atomic.Uint64
     closing           bool
     reconnecting      bool
+    /* closed when the dial in flight ends, so a caller arriving during it waits for its outcome */
+    dialDone          chan struct{}
     ownsConnection    bool
     publishHalf
     closeSignal chan struct{}
@@ -506,13 +508,14 @@ func (instance *Transport) Ack(
     }
 
     channel, generation := instance.consumeChannelForAck()
-    if nil == channel {
-        return exception.NewError("amqp consume channel is not open", map[string]any{"queue": instance.queue}, nil)
-    }
 
-    /* an older generation answers success: the broker already re-owns the delivery and redelivers it */
+    /* an older generation answers success: the broker already re-owns the delivery and redelivers it, whether or not a channel is open now */
     if stamp.Generation != generation {
         return nil
+    }
+
+    if nil == channel {
+        return exception.NewError("amqp consume channel is not open", map[string]any{"queue": instance.queue}, nil)
     }
 
     return instance.ackChannel(channel, stamp.Tag)
@@ -533,13 +536,14 @@ func (instance *Transport) Nack(
     }
 
     channel, generation := instance.consumeChannelForAck()
-    if nil == channel {
-        return exception.NewError("amqp consume channel is not open", map[string]any{"queue": instance.queue}, nil)
-    }
 
     /* an older generation's delivery is already the broker's again */
     if stamp.Generation != generation {
         return nil
+    }
+
+    if nil == channel {
+        return exception.NewError("amqp consume channel is not open", map[string]any{"queue": instance.queue}, nil)
     }
 
     if false == options.Requeue {
@@ -743,38 +747,59 @@ func (instance *Transport) awaitConsumeLoopWithin(limit time.Duration) {
 
 /* connect dials under the caller's context, so a caller whose context ends is answered at once, the dial abandoned and drained */
 func (instance *Transport) connect(ctx context.Context) (*amqp091.Connection, error) {
+    for {
+        connection, dialDone, err := instance.connectOrJoin(ctx)
+        if nil == dialDone {
+            return connection, err
+        }
+
+        select {
+        case <-dialDone:
+        case <-instance.closeSignal:
+            return nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
+        case <-ctx.Done():
+            return nil, exception.NewError("amqp dial in progress left by the caller's context", map[string]any{"queue": instance.queue}, errors.Join(errReconnectInProgress, ctx.Err()))
+        }
+    }
+}
+
+/* connectOrJoin answers the open connection, the outcome of a dial it ran, or the signal of the dial already in flight */
+func (instance *Transport) connectOrJoin(ctx context.Context) (*amqp091.Connection, <-chan struct{}, error) {
     instance.mutex.Lock()
 
     if true == instance.closing {
         instance.mutex.Unlock()
 
-        return nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
+        return nil, nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
     existing := instance.connection
     if nil != existing && false == existing.IsClosed() {
         instance.mutex.Unlock()
 
-        return existing, nil
+        return existing, nil, nil
     }
 
     if nil == instance.dialer {
         instance.mutex.Unlock()
 
-        return nil, exception.NewError("amqp connection is closed and no dialer is configured", map[string]any{"queue": instance.queue}, nil)
+        return nil, nil, exception.NewError("amqp connection is closed and no dialer is configured", map[string]any{"queue": instance.queue}, nil)
     }
 
     if true == instance.reconnecting {
-        attempt := instance.dialAttempt()
+        dialDone := instance.dialDone
         instance.mutex.Unlock()
 
-        return nil, exception.NewError("amqp "+attempt+" dial already in progress", map[string]any{"queue": instance.queue, "attempt": attempt}, errReconnectInProgress)
+        return nil, dialDone, nil
     }
 
     instance.reconnecting = true
+    instance.dialDone = make(chan struct{})
     instance.mutex.Unlock()
 
-    return instance.dialInterruptibly(ctx)
+    connection, err := instance.dialInterruptibly(ctx)
+
+    return connection, nil, err
 }
 
 /* under the caller's context values but not its cancellation, so the dial a caller stopped waiting for still installs the connection */
@@ -782,7 +807,7 @@ func (instance *Transport) dialInterruptibly(ctx context.Context) (*amqp091.Conn
     /* a caller whose context already ended is answered before any dial, so no connection is opened only to be drained */
     if nil != ctx.Err() {
         instance.mutex.Lock()
-        instance.reconnecting = false
+        instance.endDialLocked()
         instance.mutex.Unlock()
 
         return nil, exception.NewError("amqp dial left by the caller's context", map[string]any{"queue": instance.queue}, ctx.Err())
@@ -820,12 +845,21 @@ func (instance *Transport) dialInterruptibly(ctx context.Context) (*amqp091.Conn
     }
 }
 
+/* endDialLocked ends the dial in flight and wakes the callers waiting on it */
+func (instance *Transport) endDialLocked() {
+    instance.reconnecting = false
+    if nil != instance.dialDone {
+        close(instance.dialDone)
+        instance.dialDone = nil
+    }
+}
+
 /* installDialed takes the dial's outcome under the transport's lock: the connection becomes the transport's unless the close began, when it is closed on its own goroutine */
 func (instance *Transport) installDialed(result dialOutcome) dialOutcome {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
-    instance.reconnecting = false
+    instance.endDialLocked()
 
     if nil != result.err {
         return dialOutcome{err: exception.NewError("amqp "+instance.dialAttempt()+" dial failed", map[string]any{"queue": instance.queue, "attempt": instance.dialAttempt()}, result.err)}
@@ -1585,6 +1619,17 @@ func resolveDelayBuckets(buckets []time.Duration) []time.Duration {
                         "bucket":              bucket.String(),
                         "maximumMilliseconds": maxDelayExpirationMilliseconds,
                     },
+                    nil,
+                ),
+            )
+        }
+
+        /* a queue is named and its ttl written in whole milliseconds, so 1.2ms and 1.7ms would share one queue */
+        if 0 != bucket%time.Millisecond {
+            exception.Panic(
+                exception.NewError(
+                    "amqp transport delay buckets must be whole milliseconds",
+                    map[string]any{"bucket": bucket.String()},
                     nil,
                 ),
             )

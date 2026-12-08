@@ -42,11 +42,14 @@ func RegisterSecurityHeadersResponseListener(eventDispatcher eventcontract.Event
                 return nil
             }
 
-            if nil == response.Headers() {
-                response.SetHeaders(make(nethttp.Header))
+            /* written through SetHeaders, as http.SetRetryAfter writes, so a response whose Headers answers a copy keeps them */
+            headers := response.Headers().Clone()
+            if nil == headers {
+                headers = make(nethttp.Header)
             }
 
-            securityHeaders.Apply(response.Headers(), responseEvent.Request())
+            securityHeaders.Apply(headers, responseEvent.Request())
+            response.SetHeaders(headers)
 
             return nil
         },

@@ -11,6 +11,7 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
+    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodyhttpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -203,5 +204,22 @@ func TestAccountSignInBudget_AFailedCheckRefundsItsUnitAloneBesideAConcurrentRef
 
     if _, spentErr := budget.Authenticate(withItsRuntime(passwordRequest(t, "editor", "wrong"))); false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
         t.Fatalf("expected the concurrent refused password still counted, so the third refused one spends the budget, got %v", spentErr)
+    }
+}
+
+func TestAccountSignInBudget_ASpentBudgetJournalsTheAddressItsClientAddressResolverCharges(t *testing.T) {
+    journal := &spentBudgetJournalLogger{Logger: melodylogging.NewNopLogger()}
+    request := passwordRequest(t, "editor", "secret")
+    request.HttpRequest().Header.Set("X-Forwarded-For", "198.51.100.9")
+    request.RuntimeInstance().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
+
+    config := AccountSignInBudgetConfig{ClientAddress: func(melodyhttpcontract.Request) string { return "203.0.113.7" }}
+    limiter := &scriptedRuntimeLimiter{t: t, allowed: false}
+    if _, spentErr := accountBudgetOverPassword(limiter, config).Authenticate(request.RuntimeInstance(), request); false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
+        t.Fatalf("expected the spent budget refused, got %v", spentErr)
+    }
+
+    if 1 != len(journal.contexts) || "203.0.113.7" != journal.contexts[0]["clientAddress"] {
+        t.Fatalf("expected the charged address named, got %v", journal.contexts)
     }
 }

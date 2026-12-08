@@ -210,9 +210,7 @@ func buildCronJobManifest(entry Entry, image string, namespace string, restartPo
         return "", "", invocationErr
     }
 
-    if validationErr := ValidateNoForbiddenCharacters(invocationTokens, k8sForbiddenCharacters, fmt.Sprintf("entry %q command", entry.Name)); nil != validationErr {
-        return "", "", validationErr
-    }
+    /* the argv tokens are not judged for line terminators: yamlQuote escapes them, and each token is one argv element the pod receives as written */
 
     var builder strings.Builder
 

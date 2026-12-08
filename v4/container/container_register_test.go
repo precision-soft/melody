@@ -8,6 +8,7 @@ import (
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     alpha "github.com/precision-soft/melody/v4/container/internal/collisionalpha/contract"
     beta "github.com/precision-soft/melody/v4/container/internal/collisionbeta/contract"
 )
@@ -188,7 +189,7 @@ func (instance *typedNodeProbeService) CloseWithContext(closeContext context.Con
     return nil
 }
 
-func TestRegisterGeneric_AnyServiceTypeIsRefusedForTheTypeRegistration(t *testing.T) {
+func TestRegisterGeneric_AnyServiceTypeIsRefusedAtTheDoorUnderEveryOption(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
     registerErr := Register[any](
@@ -199,8 +200,8 @@ func TestRegisterGeneric_AnyServiceTypeIsRefusedForTheTypeRegistration(t *testin
         },
         RegisterOptions{},
     )
-    if nil == registerErr || "type registration requires a concrete type" != registerErr.Error() {
-        t.Fatalf("expected an any service type refused for the type registration, got %v", registerErr)
+    if nil == registerErr || "provider must not return any" != registerErr.Error() {
+        t.Fatalf("expected an any service type refused, got %v", registerErr)
     }
 
     withoutTypeErr := Register[any](
@@ -212,7 +213,11 @@ func TestRegisterGeneric_AnyServiceTypeIsRefusedForTheTypeRegistration(t *testin
         RegisterOptions{TypeRegistrationDisabled: true},
     )
     if nil == withoutTypeErr || "provider must not return any" != withoutTypeErr.Error() {
-        t.Fatalf("expected the second refusal to come from the provider contract, got %v", withoutTypeErr)
+        t.Fatalf("expected the same refusal without the type registration, got %v", withoutTypeErr)
+    }
+
+    if _, reachedRegistrar := exception.LogContext(withoutTypeErr, exception.LogContextOptions{})["serviceType"]; true == reachedRegistrar {
+        t.Fatalf("expected the door to refuse before the registrar, got %v", exception.LogContext(withoutTypeErr, exception.LogContextOptions{}))
     }
 }
 

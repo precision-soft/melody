@@ -74,7 +74,7 @@ The provider negotiates a **verified TLS handshake by default**: it builds a `tl
 Two `ProviderConfig` fields shape it:
 
 - `Insecure: true` disables TLS entirely, leaving a plaintext connection. It is the deliberate opt-out for a database reached over a trusted network or one that speaks no TLS — the same field, spelled the same way, as the pgsql provider.
-- `TlsConfig` hands the connector an explicit `*tls.Config` — a pinned server certificate, a client certificate — replacing the default; set beside `Insecure: true`, `NewProvider` refuses both.
+- `TlsConfig` hands the connector a copy of an explicit `*tls.Config` — a pinned server certificate, a client certificate — replacing the default, one per open, so a post-build hook or the driver filling the server name touches no other pool; set beside `Insecure: true`, `NewProvider` refuses both.
 
 ```go
 /* plaintext, for a trusted network or a server without TLS */

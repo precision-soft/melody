@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change**: `Open` refuses a host carrying a colon that is not an IPv6 literal, `db:3306`, under `bunorm.ErrConnectionHostIsInvalid` as a configuration error, where it was bracketed as an IPv6 literal, its failed lookup filed under `ErrDatabaseUnreachable`.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `go.mod`: requires `github.com/jackc/pgx/v5` v5.9.2, the first release no Go vulnerability advisory names, for the live tests that run the encrypt `Migrator` on pgx beside bun's `pgdriver`; no package of the module imports it. `golang.org/x/text` is v0.41.0 and `golang.org/x/sync` v0.22.0, the first `x/text` release no Go vulnerability advisory names, since pgx reaches it.
 - the typed-nil checks read `exception.IsNil` of the framework in place of the module's own copy; the behaviour is unchanged.
@@ -43,6 +44,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `OpenForMigration` refuses a typed-nil logger naming `pgsql.Provider.OpenForMigration.logger`, where the refusal named the `Open` it delegates to.
+- `ProviderConfig.TlsConfig` reaches the connector as a copy per open, the host filled in as its `ServerName` when it verifies and names none, where a configuration carrying only roots or a client certificate failed every open (`either ServerName or InsecureSkipVerify must be specified`) and a post-build hook changing the session changed the caller's shared configuration under every pool.
 - `database_source.go`: the acquires waiting on a lock database factory that panicked receive the panic value in their refusal's context and, an error value, as its cause, where they received `pgsql lock database factory panicked` alone; a factory that leaves its goroutine through Go's Goexit refuses them with `pgsql lock database factory left its goroutine without returning` and lets the goroutine leave, where it told them it panicked with `<nil>` and raised a nil-panic error.
 - `provider.go`: a certificate verdict (`tls.CertificateVerificationError`, `x509.HostnameError`, `x509.UnknownAuthorityError`, `x509.CertificateInvalidError`) is classified before the message markers, so a certificate naming a host such as `timeout.internal` is refused at once, not retried and filed under `bunorm.ErrDatabaseUnreachable`.
 - `README.md`: the rueidis link points at its fourth major; `Refresh` is said to fail on any failed ping, a timed-out one included, discarding the session; the samples follow the project style.

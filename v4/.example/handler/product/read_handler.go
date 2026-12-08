@@ -250,8 +250,7 @@ func mapProduct(product *entity.Product) ProductResponse {
         Stock:       product.Stock,
         HasPicture:  "" != product.PictureKey,
         Version:     product.Version,
-        /* http.TimeFormat spells a literal GMT suffix, so the instant is converted to UTC first */
-        CreatedAt: product.CreatedAt.UTC().Format(nethttp.TimeFormat),
-        UpdatedAt: product.UpdatedAt.UTC().Format(nethttp.TimeFormat),
+        CreatedAt:   product.CreatedAt.UTC().Format(time.RFC3339),
+        UpdatedAt:   product.UpdatedAt.UTC().Format(time.RFC3339),
     }
 }

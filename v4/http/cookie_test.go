@@ -1,6 +1,7 @@
 package http
 
 import (
+    "io"
     nethttp "net/http"
     "strings"
     "testing"
@@ -219,5 +220,49 @@ func TestDeleteCookie_WritesNoDomain(t *testing.T) {
 
     if true == strings.Contains(response.Headers().Get("Set-Cookie"), "Domain=") {
         t.Fatalf("expected a host-only deletion, got %q", response.Headers().Get("Set-Cookie"))
+    }
+}
+
+/* copyingHeadersResponse answers a copy from Headers, as a response of the application's own may */
+type copyingHeadersResponse struct {
+    headers nethttp.Header
+}
+
+func (instance *copyingHeadersResponse) StatusCode() int { return nethttp.StatusOK }
+
+func (instance *copyingHeadersResponse) SetStatusCode(statusCode int) {}
+
+func (instance *copyingHeadersResponse) Headers() nethttp.Header { return instance.headers.Clone() }
+
+func (instance *copyingHeadersResponse) SetHeaders(headers nethttp.Header) { instance.headers = headers }
+
+func (instance *copyingHeadersResponse) BodyReader() io.Reader { return nil }
+
+func (instance *copyingHeadersResponse) SetBodyReader(reader io.Reader) {}
+
+func TestCookieAndPrivateMark_AResponseWhoseHeadersAnswersACopyKeepsWhatIsWritten(t *testing.T) {
+    response := &copyingHeadersResponse{}
+
+    SetCookie(response, &nethttp.Cookie{Name: "kept", Value: "1"})
+    DeleteCookie(response, &nethttp.Cookie{Name: "gone"})
+    setSessionCookie(response, &nethttp.Cookie{Name: "session", Value: "s-1"})
+
+    if 3 != len(response.headers.Values("Set-Cookie")) {
+        t.Fatalf("expected the three cookies written through SetHeaders, got %v", response.headers)
+    }
+
+    if "private" != response.headers.Get("Cache-Control") {
+        t.Fatalf("expected the session cookie's private mark written through SetHeaders, got %v", response.headers)
+    }
+}
+
+func TestDeleteCookie_APartitionedCookieIsDeletedPartitionedAndSecure(t *testing.T) {
+    response := EmptyResponse(200)
+
+    DeleteCookie(response, &nethttp.Cookie{Name: "embedded", Partitioned: true})
+
+    deletion := response.Headers().Get("Set-Cookie")
+    if false == strings.Contains(deletion, "Partitioned") || false == strings.Contains(deletion, "Secure") || false == strings.Contains(deletion, "Max-Age=0") {
+        t.Fatalf("expected the deletion of a partitioned cookie partitioned and secure, got %q", deletion)
     }
 }

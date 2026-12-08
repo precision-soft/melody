@@ -94,6 +94,11 @@ func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Run
         return nil, scopeErr
     }
 
+    /* judged here, so a typed nil is refused under this door's name rather than the Open it delegates to */
+    if _, loggerErr := logging.ResolveOptionalLogger(logger, "pgsql provider", "pgsql.Provider.OpenForMigration.logger"); nil != loggerErr {
+        return nil, loggerErr
+    }
+
     return instance.migrationProvider().Open(runtimeInstance, parameters, logger)
 }
 
@@ -250,6 +255,10 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
         return nil, exception.NewError("pgsql database open refused: the host is empty", parameters.SafeContext(), nil)
     }
 
+    if hostErr := bunorm.ValidateHost(parameters.Host); nil != hostErr {
+        return nil, exception.NewError("pgsql database open refused: the host carries a colon and is not an IPv6 literal", parameters.SafeContext(), hostErr)
+    }
+
     if portErr := bunorm.ValidatePort(parameters.Port); nil != portErr {
         return nil, exception.NewError("pgsql database open refused: the port is not a decimal port from 1 to 65535", parameters.SafeContext(), portErr)
     }
@@ -268,7 +277,13 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     }
 
     if nil != instance.tlsConfig {
-        connectorOptions = append(connectorOptions, pgdriver.WithTLSConfig(instance.tlsConfig))
+        /* a copy per open, so a post-build hook changing it touches no other pool; a verifying session gets the host as its name, which pgdriver does not fill and crypto/tls requires */
+        session := instance.tlsConfig.Clone()
+        if "" == session.ServerName && false == session.InsecureSkipVerify {
+            session.ServerName = tlsServerNameOf(parameters.Host)
+        }
+
+        connectorOptions = append(connectorOptions, pgdriver.WithTLSConfig(session))
     } else if true == instance.insecure {
         /* pgdriver.WithInsecure(true) disables TLS entirely */
         connectorOptions = append(connectorOptions, pgdriver.WithInsecure(true))

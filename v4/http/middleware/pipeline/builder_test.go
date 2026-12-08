@@ -640,6 +640,22 @@ func TestBuilder_AReplacementTakesTheSlotOfTheEarlierDefinition(t *testing.T) {
     }
 }
 
+func TestBuilder_AReplacedDefinitionIsReportedInactive(t *testing.T) {
+    replaced := definitionNamed("audit", "replaced")
+    replacement := definitionNamed("audit", "replacement")
+    replacement.ReplaceExisting = true
+
+    _, report, describeErr := NewBuilder([]HttpMiddlewareDefinition{replaced, replacement}).Describe("dev", "http")
+    if nil != describeErr {
+        t.Fatalf("unexpected error: %v", describeErr)
+    }
+
+    inactive := report.Inactive()
+    if 1 != len(inactive) || "audit" != inactive[0].Name() || "replaced: by a later definition" != inactive[0].Reason() {
+        t.Fatalf("expected the replaced definition reported with its reason, got %v", inactive)
+    }
+}
+
 func TestBuilder_AReplacementOfADuplicatedDefinitionAdmittedOnceIsAccepted(t *testing.T) {
     replaced := definitionNamed("audit", "replaced")
     replaced.AllowDuplicates = true

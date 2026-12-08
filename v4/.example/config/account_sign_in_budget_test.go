@@ -25,7 +25,7 @@ import (
 func signInDoorWithAccountBudget(t *testing.T, budgetConfig security.AccountSignInBudgetConfig) func(peer string, username string, password string) (int, time.Duration) {
     t.Helper()
 
-    moduleInstance := &Module{}
+    moduleInstance := &Module{trustedProxyResolver: newTrustedProxyResolver("", time.Now)}
     password := security.NewPasswordAuthenticator(func(runtimeInstance melodycontainercontract.Runtime, username string, password string) (*entity.User, bool, error) {
         if "secret" != password {
             return nil, false, nil

@@ -42,6 +42,8 @@ type UsernameFold func(username string) string
 /* AccountSignInBudgetConfig declares the per-account budget; Disabled leaves the password unmetered per account, the per-address budget of the door still in front of it. */
 type AccountSignInBudgetConfig struct {
     Disabled bool
+    /* ClientAddress names the client in the spent budget's journal line, the resolver the door's per-address limiter charges, so the record never names an address only the kernel's wider proxy list believes; nil reads melodymiddleware.KernelAttestedClientIp */
+    ClientAddress func(request melodyhttpcontract.Request) string
 }
 
 /* NewAccountSignInBudget spends one unit per attempt before the password is checked, keyed on a digest of the folded username; an accepted password restores the budget and a failed check refunds its unit, so only refused passwords count. */
@@ -51,19 +53,26 @@ func NewAccountSignInBudget(
     fold UsernameFold,
     config AccountSignInBudgetConfig,
 ) *AccountSignInBudget {
+    clientAddress := config.ClientAddress
+    if nil == clientAddress {
+        clientAddress = melodymiddleware.KernelAttestedClientIp
+    }
+
     return &AccountSignInBudget{
-        primary:  primary,
-        limiter:  limiter,
-        fold:     fold,
-        disabled: config.Disabled,
+        primary:       primary,
+        limiter:       limiter,
+        fold:          fold,
+        disabled:      config.Disabled,
+        clientAddress: clientAddress,
     }
 }
 
 type AccountSignInBudget struct {
-    primary  melodysecuritycontract.Authenticator
-    limiter  melodyhttpcontract.RateLimiter
-    fold     UsernameFold
-    disabled bool
+    primary       melodysecuritycontract.Authenticator
+    limiter       melodyhttpcontract.RateLimiter
+    fold          UsernameFold
+    disabled      bool
+    clientAddress func(request melodyhttpcontract.Request) string
 }
 
 func (instance *AccountSignInBudget) Supports(request melodyhttpcontract.Request) bool {
@@ -82,7 +91,7 @@ func (instance *AccountSignInBudget) Authenticate(runtimeInstance melodycontaine
     if nil != spendErr {
         var spentErr *AccountSignInBudgetSpentError
         if true == errors.As(spendErr, &spentErr) {
-            journalAccountSignInBudgetSpent(runtimeInstance, request, key)
+            journalAccountSignInBudgetSpent(runtimeInstance, instance.clientAddress(request), key)
         }
 
         return nil, spendErr
@@ -139,8 +148,8 @@ func (instance *AccountSignInBudget) spend(runtimeInstance melodycontainercontra
     return decision, nil
 }
 
-/* a spent budget refuses before the password is read, so no login failure names it: this line is its record, naming the account by its digest and the client the trusted proxy attests */
-func journalAccountSignInBudgetSpent(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, key string) {
+/* a spent budget refuses before the password is read, so no login failure names it: this line is its record, naming the account by its digest and the client the door charges */
+func journalAccountSignInBudgetSpent(runtimeInstance melodycontainercontract.Runtime, clientAddress string, key string) {
     logger := melodylogging.LoggerFromRuntime(runtimeInstance)
     if nil == logger {
         return
@@ -148,7 +157,7 @@ func journalAccountSignInBudgetSpent(runtimeInstance melodycontainercontract.Run
 
     logger.Warning(
         AccountSignInBudgetSpentMessage,
-        loggingcontract.Context{"account": strings.TrimPrefix(key, "account:"), "clientAddress": melodymiddleware.KernelAttestedClientIp(request)},
+        loggingcontract.Context{"account": strings.TrimPrefix(key, "account:"), "clientAddress": clientAddress},
     )
 }
 

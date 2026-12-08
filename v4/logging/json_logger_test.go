@@ -2017,3 +2017,58 @@ func TestJsonLogger_RedactsADefinedStringTypeAndTheStringsOfAMapOrSliceOfAnother
         }
     }
 }
+
+type jsonLoggerProbeConfig struct {
+    Dsn      string
+    Fallback *string
+    Nested   *jsonLoggerProbeConfig `json:"nested,omitempty"`
+    Port     int64
+}
+
+type jsonLoggerProbeKey struct {
+    name string
+}
+
+func (instance jsonLoggerProbeKey) MarshalText() ([]byte, error) {
+    return []byte(instance.name), nil
+}
+
+func TestJsonLogger_RedactsTheStringsOfAStructAPointerAndAMapOfAnotherKey(t *testing.T) {
+    fallback := "mysql://app:s3cret@db/app"
+
+    for name, value := range map[string]any{
+        "a struct field":            jsonLoggerProbeConfig{Dsn: "postgres://app:s3cret@db/app", Port: 9007199254740993},
+        "a pointer to a string":     &fallback,
+        "a pointer to a struct":     &jsonLoggerProbeConfig{Fallback: &fallback, Port: 9007199254740993},
+        "a nested struct":           jsonLoggerProbeConfig{Nested: &jsonLoggerProbeConfig{Dsn: "postgres://app:s3cret@db/app"}, Port: 9007199254740993},
+        "a map of an integer key":   map[int64]string{9007199254740993: "postgres://app:s3cret@db/app"},
+        "a map of a marshaling key": map[jsonLoggerProbeKey]any{{name: "dsn"}: jsonLoggerProbeConfig{Dsn: "postgres://app:s3cret@db/app", Port: 9007199254740993}},
+    } {
+        var buffer bytes.Buffer
+        NewJsonLogger(&buffer, JsonLoggerConfig{}).Info("connect", loggingcontract.Context{"value": value})
+
+        if true == strings.Contains(buffer.String(), "s3cret") || false == strings.Contains(buffer.String(), "xxxxx@db") {
+            t.Fatalf("%s: expected the record redacted, got %s", name, buffer.String())
+        }
+
+        if "a pointer to a string" != name && false == strings.Contains(buffer.String(), "9007199254740993") {
+            t.Fatalf("%s: expected the number written exactly as the encoder writes it, got %s", name, buffer.String())
+        }
+    }
+}
+
+func TestJsonLogger_AStructAtTheDepthFloorIsTheMarkerAndAPointerToATextIsRedacted(t *testing.T) {
+    fallback := "mysql://app:s3cret@db/app"
+
+    var buffer bytes.Buffer
+    NewJsonLogger(&buffer, JsonLoggerConfig{ContextNormalizationDepth: bound.Of(1)}).Info("connect", loggingcontract.Context{
+        "outer": map[string]any{
+            "config":   jsonLoggerProbeConfig{Dsn: "postgres://app:s3cret@db/app"},
+            "fallback": &fallback,
+        },
+    })
+
+    if true == strings.Contains(buffer.String(), "s3cret") || false == strings.Contains(buffer.String(), `"config":"\u003cdepth limit\u003e"`) || false == strings.Contains(buffer.String(), "xxxxx@db") {
+        t.Fatalf("expected the struct at the floor written as the marker and the text redacted, got %s", buffer.String())
+    }
+}

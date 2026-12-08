@@ -64,6 +64,7 @@ type ServerSentEventBackplane struct {
     consumeChannel    *amqp091.Channel
     closing           bool
     reconnecting      bool
+    dialDone          chan struct{}
     ownsConnection    bool
     /* the publish side — the mutex, the writes in flight and the wedged flag — is the publishHalf every consumer of this package embeds; wedged is guarded by mutex above, beside closing and connection, as the type's doc says */
     publishHalf
@@ -647,15 +648,21 @@ func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection,
         )
     }
 
+    /* a caller arriving during the dial in flight waits for its outcome, the dial bounded by its own timeout */
     if true == instance.reconnecting {
-        /* the attempt word is read under the mutex, where the dialling goroutine writes connectedOnce */
-        attempt := instance.dialAttempt()
+        dialDone := instance.dialDone
         instance.mutex.Unlock()
 
-        return nil, exception.NewError("amqp sse backplane "+attempt+" dial already in progress", map[string]any{"attempt": attempt}, nil)
+        select {
+        case <-dialDone:
+            return instance.liveConnection()
+        case <-instance.ctx.Done():
+            return nil, exception.NewError("amqp sse backplane dial canceled", nil, instance.ctx.Err())
+        }
     }
 
     instance.reconnecting = true
+    instance.dialDone = make(chan struct{})
     instance.mutex.Unlock()
 
     connection, dialErr := instance.dialWithContext()
@@ -663,6 +670,8 @@ func (instance *ServerSentEventBackplane) liveConnection() (*amqp091.Connection,
     instance.mutex.Lock()
 
     instance.reconnecting = false
+    close(instance.dialDone)
+    instance.dialDone = nil
 
     if nil != dialErr {
         attempt := instance.dialAttempt()

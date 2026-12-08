@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "reflect"
+    "slices"
     "testing"
     "time"
 
@@ -298,21 +299,31 @@ func TestFromRuntimeByType_ResolvesThroughTheRuntimesScope(t *testing.T) {
 }
 
 func TestFromRuntimeByType_EveryDoorRefusesAnAbsentRuntime(t *testing.T) {
-    for _, refusedRuntime := range []containercontract.Runtime{nil, (*typedNilRuntime)(nil), &typedNilRuntime{}} {
+    refusals := []struct {
+        refusedRuntime containercontract.Runtime
+        refusal        string
+    }{
+        {refusedRuntime: nil, refusal: "runtime may not be nil"},
+        {refusedRuntime: (*typedNilRuntime)(nil), refusal: "runtime may not be nil"},
+        {refusedRuntime: &typedNilRuntime{}, refusal: "runtime resolver may not be nil"},
+    }
+
+    for _, refused := range refusals {
+        refusedRuntime := refused.refusedRuntime
         _, byTypeErr := FromRuntimeByType[*byTypeProbe](refusedRuntime)
         _, reflectErr := FromRuntimeByReflectType(refusedRuntime, reflect.TypeFor[*byTypeProbe]())
         _, collectErr := AllImplementingFromRuntime[byTypeCollected](refusedRuntime)
 
         for doorName, doorErr := range map[string]error{"FromRuntimeByType": byTypeErr, "FromRuntimeByReflectType": reflectErr, "AllImplementingFromRuntime": collectErr} {
-            if nil == doorErr {
-                t.Fatalf("%s: expected the absent runtime refused", doorName)
+            if nil == doorErr || false == slices.Contains(exception.BuildCauseChain(doorErr, 8), refused.refusal) {
+                t.Fatalf("%s: expected the absent runtime refused with %q, got %v", doorName, refused.refusal, doorErr)
             }
         }
 
-        assertByTypePanics(t, func() {
+        assertByTypePanicsWith(t, refused.refusal, func() {
             MustFromRuntimeByType[*byTypeProbe](refusedRuntime)
         })
-        assertByTypePanics(t, func() {
+        assertByTypePanicsWith(t, refused.refusal, func() {
             MustAllImplementingFromRuntime[byTypeCollected](refusedRuntime)
         })
     }
@@ -324,6 +335,25 @@ func TestMustFromRuntimeByType_PanicsOnAMissingType(t *testing.T) {
     assertByTypePanics(t, func() {
         MustFromRuntimeByType[*byTypeProbe](runtimeInstance)
     })
+}
+
+/* assertByTypePanicsWith asserts the Must form panics with the framework's refusal carrying the given refusal in its chain */
+func assertByTypePanicsWith(t *testing.T, refusal string, callback func()) {
+    t.Helper()
+
+    recoveredErr := func() (recoveredErr *exception.Error) {
+        defer func() {
+            recoveredErr, _ = recover().(*exception.Error)
+        }()
+
+        callback()
+
+        return nil
+    }()
+
+    if nil == recoveredErr || false == slices.Contains(exception.BuildCauseChain(recoveredErr, 8), refusal) {
+        t.Fatalf("expected the Must form to panic with %q, got %v", refusal, recoveredErr)
+    }
 }
 
 func assertByTypePanics(t *testing.T, callback func()) {

@@ -131,7 +131,7 @@ func (instance *GenerateCommand) writeDestinations(
 /* the door atomicWriteFile writes through, so a pin can answer the directory fsync failure that comes after the rename */
 var atomicWrite = atomicfile.Write
 
-/* atomicWriteFile writes the content through atomicfile.Write: a temporary file beside the destination, renamed into place and removed on every failure before the rename. The mode applies to a new destination; an existing one keeps its permission bits, without setuid, setgid and sticky, so a crontab narrowed to 0600 is not widened. A process killed before the rename leaves the temporary file carrying the ownership marker, which a later --prune removes and reports. */
+/* atomicWriteFile writes the content through atomicfile.Write: a temporary file beside the destination, renamed into place and removed on every failure before the rename. The mode applies to a new destination; an existing one keeps its permission bits, without setuid, setgid and sticky, so a crontab narrowed to 0600 is not widened. A process killed before the rename leaves the temporary file, which a later --prune removes and reports once it carries this application's marker or none. */
 func atomicWriteFile(destination string, content []byte, mode os.FileMode) error {
     writeErr := atomicWrite(destination, content, atomicfile.WriteConfig{NewFileMode: mode, TemporaryPattern: generatorTemporaryPrefix + "*" + generatorTemporarySuffix})
     if true == errors.Is(writeErr, atomicfile.ErrDirectorySync) {

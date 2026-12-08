@@ -320,22 +320,28 @@ func TestConfigurationRegisterRuntime_ConcurrentCallsDoNotPanic(t *testing.T) {
         t.Fatalf("new configuration error: %v", err)
     }
 
-    done := make(chan bool, 10)
+    done := make(chan any, 10)
 
     for i := 0; i < 10; i++ {
         go func(index int) {
             defer func() {
-                _ = recover()
-                done <- true
+                done <- recover()
             }()
 
-            name := "app.concurrent_" + filepath.Base(fmt.Sprintf("%d", index))
-            configuration.RegisterRuntime(name, index)
+            configuration.RegisterRuntime(fmt.Sprintf("app.concurrent_%d", index), index)
         }(i)
     }
 
     for i := 0; i < 10; i++ {
-        <-done
+        if recovered := <-done; nil != recovered {
+            t.Fatalf("expected no concurrent registration to panic, got %v", recovered)
+        }
+    }
+
+    for i := 0; i < 10; i++ {
+        if registered := configuration.MustGet(fmt.Sprintf("app.concurrent_%d", i)).Value(); i != registered {
+            t.Fatalf("expected app.concurrent_%d to hold %d, got %v", i, i, registered)
+        }
     }
 }
 

@@ -282,6 +282,13 @@ func (instance *Builder) selectDefinitions(
                 )
             }
 
+            report.setInactive(
+                append(
+                    report.Inactive(),
+                    newInactiveMiddleware(definition.Name, "replaced: by a later definition"),
+                ),
+            )
+
             selected[admitted.selectedIndex] = definition
             admitted.position = position
             admitted.allowDuplicates = false

@@ -1063,7 +1063,13 @@ func (instance *Migrator) applyRow(ctx context.Context, specification TableSpeci
             continue
         }
 
-        transformed, transformErr := transform(column, value.String)
+        /* a seal a text column held in bytea hex form keeps that form through convert_to, so it is read as Scan reads it, never sealed again as plaintext, and written back as the seal */
+        stored, _, hexErr := sealOfByteaHexText(value.String)
+        if nil != hexErr {
+            return false, migrateStats{}, exception.NewError("migrate transform failed", map[string]any{"table": specification.Table, "column": column, "id": row.primaryKey}, hexErr)
+        }
+
+        transformed, transformErr := transform(column, stored)
         if nil != transformErr {
             return false, migrateStats{}, exception.NewError("migrate transform failed", map[string]any{"table": specification.Table, "column": column, "id": row.primaryKey}, transformErr)
         }
@@ -1072,7 +1078,7 @@ func (instance *Migrator) applyRow(ctx context.Context, specification TableSpeci
             continue
         }
 
-        switch storedShape := sealShapeOf(value.String); {
+        switch storedShape := sealShapeOf(stored); {
         case sealShapeNone == storedShape:
             changes.sealedFromPlaintext++
         case sealShapeGcmV1 == storedShape && sealShapeGcmV2 == sealShapeOf(transformed):

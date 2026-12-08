@@ -735,7 +735,7 @@ func TestTickDedup_KeyNamesTheEntryAndTheMinute(t *testing.T) {
             prefix = "melody:cron:tick:"
         }
 
-        return tickDedupKey(prefix, runner.entries[0], at)
+        return tickDedupKey(prefix, runner.entries[0], at, at.Location())
     }
 
     base := keyOf("app:job", EntryConfig{}, RunnerConfig{}, tickDedupMinute)
@@ -1294,5 +1294,29 @@ func TestTickDedup_ALoggerPanickingAtTheRunWarningsStillRunsTheRun(t *testing.T)
             runner.warnWithoutTickDedupLocker(runtimeInstance, dedupRun)
             runner.warnOverALockerThatIsNotASharedLease(runtimeInstance, dedupRun)
         })
+    }
+}
+
+func TestTickDedup_ASpringForwardGapMinuteIsKeyedApartFromTheRealMinuteItsUtcFormNames(t *testing.T) {
+    bucharest, loadErr := time.LoadLocation("Europe/Bucharest")
+    if nil != loadErr {
+        t.Fatalf("load location: %v", loadErr)
+    }
+
+    runner := newTickDedupRunner(&countingCommand{commandName: "app:job"}, EntryConfig{}, RunnerConfig{})
+    entry := runner.entries[0]
+
+    gapMinute := wallMinuteTime(wallMinuteIndex(time.Date(2026, time.March, 29, 2, 59, 0, 0, bucharest))+31, bucharest)
+    if time.UTC != gapMinute.Location() {
+        t.Fatalf("expected 03:30 on the spring-forward day a gap minute in utc form, got %v", gapMinute)
+    }
+
+    realMinute := gapMinute.In(bucharest)
+    if tickDedupKey("p:", entry, gapMinute, bucharest) == tickDedupKey("p:", entry, realMinute, bucharest) {
+        t.Fatalf("expected the gap minute keyed apart from the real minute %v", realMinute)
+    }
+
+    if tickDedupKey("p:", entry, realMinute, bucharest) != tickDedupKey("p:", entry, realMinute.UTC(), time.UTC) {
+        t.Fatalf("expected a real minute keyed alike in every zone")
     }
 }

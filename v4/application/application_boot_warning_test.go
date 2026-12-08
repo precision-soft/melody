@@ -8,6 +8,7 @@ import (
     "path/filepath"
     "slices"
     "strings"
+    "sync/atomic"
     "testing"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
@@ -551,9 +552,12 @@ func TestRun_AnHttpRunRefusedBeforeItsWriterWritesTheBootWarningsBeforeItsExitRe
 
 type panickingWarningLogger struct {
     warningRecordingLogger
+    entered atomic.Int32
 }
 
 func (instance *panickingWarningLogger) Warning(message string, context loggingcontract.Context) {
+    instance.entered.Add(1)
+
     panic("the journal is gone")
 }
 
@@ -561,7 +565,12 @@ func TestWriteBootWarningsBeforeExit_AFailingWriteGivesWayToTheExitRecord(t *tes
     applicationInstance := newCacheWarningTestApplicationOver(t, config.ModeCli, map[string]string{}, &warningRecordingLogger{})
     applicationInstance.bootWarnings = []internal.BootWarning{{Name: internal.BootWarningNameProcessEnvironmentVariableIgnored, Message: "a process environment variable is ignored"}}
 
-    applicationInstance.writeBootWarningsBeforeExit(&panickingWarningLogger{})
+    panickingLogger := &panickingWarningLogger{}
+    applicationInstance.writeBootWarningsBeforeExit(panickingLogger)
+
+    if 1 != panickingLogger.entered.Load() {
+        t.Fatalf("expected the failing write entered once and given way to, entered %d times", panickingLogger.entered.Load())
+    }
 }
 
 type bootWarningKeepingModule struct {
